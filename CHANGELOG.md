@@ -6,6 +6,22 @@
 
 - 持续完善实机 Android TV 遥控器体验、外部字幕兼容与社区文档。
 
+## [0.1.4] - 2026-12-20
+
+### 修复
+
+- **剧集完播与中断续播进度回传修复**：
+  - `EmbyClient.playSource` 提取并透传 `PlaySessionId`，补齐 `MediaSourceId`、`EventName`（`TimeUpdate`/`Pause`）、`Failed: false`、`api_key` 及 Jellyfin `Authorization` 请求头（含 `Version`）；主上报接口失败时自动回退无状态 `/Users/{uid}/PlayingItems/{id}` 接口。
+  - 引入独立 `playbackReportScope` 与互斥锁严格串行上报，避免退出或切集取消最终 `Stopped` 包或并发乱序覆盖；暂停/恢复、快进/快退跳转、失焦与退后台 `onStop()` 即时补报进度。
+  - 完播（`STATE_ENDED` 或 ≥90%）先上报停止并补调 `setPlayed(true)`，自动刷新首页「继续观看」与当前剧集选集列表；预取源新增 `consumeSource` 防止复用过期 `PlaySessionId`。
+  - 修复 `mergeLibraryItemPreservingExisting` 与 `resolveResumePositionMs`，不再用旧续播进度复活已看剧集。
+- **弹幕滚屏速度与消失时机修复**：新增自适应物理滚动模式，字号与速度随实际画布宽高自动缩放，存活时长严格按 `(canvasWidth + textWidth) / itemSpeed` 计算（完整滑出左边界后才回收），并补齐 CJK 字符宽度估算防重叠分轨、顶部/底部居中及 4K/切集画布尺寸同步。
+- **详情页纵向滚动裁切与回翻不显示集数栏修复**：新增非对称前后安全留白（顶部 `96.dp` / 底部 `112.dp`），向下翻看「更多类似的」完整显示片名与年份，从「演职员」回翻选集一步完整露出顶部集数与分段栏。
+
+### 变更
+
+- **弹幕源合规收敛**：移除 B 站、腾讯视频、爱奇艺等非授权第三方站点抓取源，仅保留弹弹play 开放平台 API、自定义弹弹兼容服务与本地/外挂 XML 弹幕（默认 `"弹弹play,仅本地"`），并自动清洗迁移历史设置值。
+
 ## [0.1.3] - 2026-12-20
 
 ### 新增与增强

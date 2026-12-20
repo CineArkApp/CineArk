@@ -50,8 +50,8 @@ android {
         applicationId = "app.cineark.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.1.3"
+        versionCode = 5
+        versionName = "0.1.4"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
         resourceConfigurations += listOf("zh", "zh-rTW", "en", "ja", "ko")
     }
