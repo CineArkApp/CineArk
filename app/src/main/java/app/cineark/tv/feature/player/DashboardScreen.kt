@@ -166,6 +166,7 @@ import app.cineark.tv.core.ui.theme.tvClickable
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartRow
+import app.cineark.tv.core.data.home.formatChartSourceLabel
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
@@ -185,6 +186,12 @@ data class DashboardReturnFocus(
 internal const val DASHBOARD_RETURN_TOPBAR_SECTION = "topbar"
 internal const val DASHBOARD_RETURN_HERO_SECTION = "hero"
 internal const val DASHBOARD_RETURN_VIEW_ALL_KEY = "__view_all__"
+
+/** 首页媒体库/每日推荐分类旁的数据来源小字。 */
+internal fun formatHomeLibrarySourceLabel(serverLabel: String?): String {
+    val clean = serverLabel?.trim().orEmpty()
+    return if (clean.isNotEmpty()) "数据来源：$clean" else "数据来源：媒体库"
+}
 
 internal const val TOPBAR_IDX_ACCOUNT = 0
 internal const val TOPBAR_IDX_HOME = 1
@@ -553,6 +560,7 @@ fun DashboardScreen(
             onNavigateUpToTopBar = returnToTopBar,
             loading = loading,
             error = error,
+            accountLabel = accountLabel,
             resumeItems = resumeItems,
             contentFocusRequester = contentFocusRequester,
             listState = effectiveListState,
@@ -1407,6 +1415,7 @@ private fun DashboardContent(
     onNavigateUpToTopBar: () -> Unit = {},
     loading: Boolean = false,
     error: String? = null,
+    accountLabel: String? = null,
     resumeItems: List<LibraryItem> = emptyList(),
     contentFocusRequester: FocusRequester,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
@@ -1747,6 +1756,7 @@ private fun DashboardContent(
         ItemType.MOVIE, ItemType.SERIES, ItemType.EPISODE,
         ItemType.SEASON, ItemType.MUSIC, ItemType.OTHER,
     )
+    val librarySourceLabel = remember(accountLabel) { formatHomeLibrarySourceLabel(accountLabel) }
     val orderedTypes = remember(groups) {
         typeOrder.filter { groups.containsKey(it) } + groups.keys.filterNot { it in typeOrder }
     }
@@ -2031,6 +2041,7 @@ private fun DashboardContent(
                             cardGlowEnabled = cardGlowEnabled,
                             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                             unpinLeftFocus = unpinLeftFocus,
+                            dataSourceLabel = librarySourceLabel,
                         )
                     }
                 }
@@ -2145,6 +2156,7 @@ private fun DashboardContent(
                                 onItemClick = onSecItemClick,
                                 onViewAll = onSecViewAll,
                                 onCardFocused = onBodyCardFocused,
+                                sourceLabel = librarySourceLabel,
                             )
                         } else {
                             // 默认：服务端各媒体库分类采用 2:3 竖版海报行（可在设置中切换「横版海报」）。
@@ -2163,6 +2175,7 @@ private fun DashboardContent(
                                 onItemClick = onSecItemClick,
                                 onViewAll = onSecViewAll,
                                 onCardFocused = onBodyCardFocused,
+                                sourceLabel = librarySourceLabel,
                             )
                         }
                     }
@@ -2196,6 +2209,7 @@ private fun DashboardContent(
                                 onOpenLibrary(type, label)
                             },
                             onCardFocused = onBodyCardFocused,
+                            sourceLabel = librarySourceLabel,
                         )
                     }
                 }
@@ -2657,6 +2671,7 @@ private fun DashboardChartRow(
             title = chart.title,
             rowFocused = rowFocused,
             modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
+            sourceLabel = formatChartSourceLabel(chart),
         )
         val entryFocusIdx = remember(listState, chart.works.size) {
             derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (chart.works.size - 1).coerceAtLeast(0)) }
@@ -2831,6 +2846,7 @@ private fun DashboardSectionRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    sourceLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
@@ -2843,6 +2859,7 @@ private fun DashboardSectionRow(
             title = title,
             rowFocused = rowFocused,
             modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
+            sourceLabel = sourceLabel,
         )
         val entryFocusIdx = remember(listState, items.size) {
             derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
@@ -2908,6 +2925,7 @@ private fun DashboardPortraitSectionRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    sourceLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
@@ -2920,6 +2938,7 @@ private fun DashboardPortraitSectionRow(
             title = title,
             rowFocused = rowFocused,
             modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
+            sourceLabel = sourceLabel,
         )
         val entryFocusIdx = remember(listState, items.size) {
             derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
@@ -3174,6 +3193,7 @@ private fun DashboardHero(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
+    dataSourceLabel: String? = null,
 ) {
     val collectedMeta = heroMetadataFlow?.collectAsStateWithLifecycle()?.value ?: heroMetadata
     val collectedTrailer = heroTrailerUrlFlow?.collectAsStateWithLifecycle()?.value ?: heroTrailerUrl
@@ -3392,6 +3412,20 @@ private fun DashboardHero(
                             score = badge.scoreText,
                             bg = badge.accentColor,
                             fg = badge.contentColor,
+                        )
+                    }
+                    if (!dataSourceLabel.isNullOrBlank()) {
+                        Text(
+                            text = dataSourceLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                fontWeight = FontWeight.Normal,
+                            ),
+                            color = ArkTextSecondary.copy(alpha = 0.76f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 4.dp),
                         )
                     }
                 }

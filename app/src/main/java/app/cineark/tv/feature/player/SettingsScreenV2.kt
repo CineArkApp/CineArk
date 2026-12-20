@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.player
 
 import android.content.Context
-import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -13,11 +12,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -30,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -63,7 +61,6 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -75,25 +72,18 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -111,6 +101,10 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.TvDeferredInputPhase
+import app.cineark.tv.core.ui.theme.TvDeferredTextField
+import app.cineark.tv.core.ui.theme.tvDeferredContainerCanFocus
+import app.cineark.tv.core.ui.theme.tvDeferredContainerUsesLeftRail
 import app.cineark.tv.feature.server.MediaLibraryView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -1779,20 +1773,15 @@ private fun DataAboutContent(
     }
 }
 
-internal enum class DeferredInputPhase {
-    BROWSING,
-    ENTERING_EDIT,
-    EDITING,
-    EXITING_EDIT,
-}
+internal typealias DeferredInputPhase = TvDeferredInputPhase
 
 internal fun deferredContainerCanFocus(phase: DeferredInputPhase): Boolean =
-    phase != DeferredInputPhase.EDITING
+    tvDeferredContainerCanFocus(phase)
 
 internal fun deferredContainerUsesLeftRail(phase: DeferredInputPhase): Boolean =
-    phase == DeferredInputPhase.BROWSING
+    tvDeferredContainerUsesLeftRail(phase)
 
-/** 设置页两段式输入框：四阶段零空窗焦点交接，避免进入/退出编辑态时 FocusTarget 被提前摘除导致跳焦。 */
+/** 设置页两段式输入框：复用统一四阶段零空窗 [TvDeferredTextField]。 */
 @Composable
 private fun SettingsDeferredTextField(
     value: String,
@@ -1805,229 +1794,34 @@ private fun SettingsDeferredTextField(
     onDoneCommit: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val containerFocus = remember { FocusRequester() }
-    val inputFocus = remember { FocusRequester() }
-    var containerFocused by remember { mutableStateOf(false) }
-    var phase by remember { mutableStateOf(DeferredInputPhase.BROWSING) }
-    var swallowConfirmKeyUp by remember { mutableStateOf(false) }
-    var pendingExitMoveDir by remember { mutableStateOf<FocusDirection?>(null) }
-    var textFieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
-    if (textFieldValue.text != value) {
-        textFieldValue = TextFieldValue(value, TextRange(value.length))
-    }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val view = LocalView.current
-
-    fun showSoftKeyboard() {
-        keyboardController?.show()
-        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
-    }
-
-    fun requestEnterEdit() {
-        if (phase == DeferredInputPhase.BROWSING) {
-            textFieldValue = TextFieldValue(value, TextRange(value.length))
-            phase = DeferredInputPhase.ENTERING_EDIT
-        }
-    }
-
-    fun requestExitEdit(moveDir: FocusDirection? = null) {
-        if (phase == DeferredInputPhase.ENTERING_EDIT || phase == DeferredInputPhase.EDITING) {
-            pendingExitMoveDir = moveDir
-            keyboardController?.hide()
-            phase = DeferredInputPhase.EXITING_EDIT
-        }
-    }
-
-    BackHandler(enabled = phase != DeferredInputPhase.BROWSING) { requestExitEdit() }
-
-    LaunchedEffect(phase == DeferredInputPhase.ENTERING_EDIT) {
-        if (phase != DeferredInputPhase.ENTERING_EDIT) return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { inputFocus.requestFocus() }
-        delay(80)
-        if (phase == DeferredInputPhase.ENTERING_EDIT) {
-            runCatching { inputFocus.requestFocus() }
-            delay(120)
-        }
-        if (phase == DeferredInputPhase.ENTERING_EDIT) {
-            phase = DeferredInputPhase.BROWSING
-        }
-    }
-
-    LaunchedEffect(phase == DeferredInputPhase.EDITING) {
-        if (phase != DeferredInputPhase.EDITING) return@LaunchedEffect
-        withFrameNanos { }
-        showSoftKeyboard()
-        delay(60)
-        if (phase == DeferredInputPhase.EDITING) {
-            showSoftKeyboard()
-        }
-    }
-
-    LaunchedEffect(phase == DeferredInputPhase.EXITING_EDIT) {
-        if (phase != DeferredInputPhase.EXITING_EDIT) return@LaunchedEffect
-        keyboardController?.hide()
-        withFrameNanos { }
-        runCatching { containerFocus.requestFocus() }
-        val dir = pendingExitMoveDir
-        pendingExitMoveDir = null
-        phase = DeferredInputPhase.BROWSING
-        if (dir != null) {
-            withFrameNanos { }
-            runCatching { focusManager.moveFocus(dir) }
-        }
-    }
-
-    val highlighted = phase != DeferredInputPhase.BROWSING || containerFocused
-    val shape = RoundedCornerShape(10.dp)
-    Column(
+    TvDeferredTextField(
+        value = value,
+        onValueChange = onValueChange,
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) accent else SettingsDeckPalette.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(shape)
-                .background(CineArkBg)
-                .border(
-                    width = if (highlighted) 2.dp else 1.dp,
-                    color = if (highlighted) accent else CineArkGlassBorderStrong,
-                    shape = shape,
-                )
-                .focusRequester(containerFocus)
-                .focusProperties {
-                    canFocus = deferredContainerCanFocus(phase)
-                    if (leftFocusTarget != null && deferredContainerUsesLeftRail(phase)) {
-                        left = leftFocusTarget
-                    }
-                }
-                .onFocusChanged { st ->
-                    containerFocused = st.isFocused
-                    if (st.isFocused) onFocusInspect?.invoke()
-                }
-                .onPreviewKeyEvent { ev ->
-                    val isConfirm = ev.key == Key.DirectionCenter ||
-                        ev.key == Key.Enter ||
-                        ev.key == Key.NumPadEnter
-                    if (isConfirm && ev.type == KeyEventType.KeyUp && swallowConfirmKeyUp) {
-                        swallowConfirmKeyUp = false
-                        return@onPreviewKeyEvent true
-                    }
-                    if (phase == DeferredInputPhase.BROWSING && ev.type == KeyEventType.KeyDown && isConfirm) {
-                        swallowConfirmKeyUp = true
-                        requestEnterEdit()
-                        true
-                    } else false
-                }
-                .onKeyEvent { ev ->
-                    phase == DeferredInputPhase.EDITING &&
-                        (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
-                }
-                .pointerInput(Unit) {
-                    detectTapGestures {
-                        if (phase == DeferredInputPhase.BROWSING) requestEnterEdit()
-                    }
-                }
-                .focusable()
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (phase == DeferredInputPhase.BROWSING) {
-                Text(
-                    text = value.ifEmpty { placeholder },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (value.isEmpty()) SettingsDeckPalette.TextMuted else SettingsDeckPalette.TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (containerFocused) {
-                    Text(
-                        text = "按确认键输入",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = accent,
-                    )
-                }
-            } else {
-                BasicTextField(
-                    value = textFieldValue,
-                    onValueChange = { next ->
-                        textFieldValue = next
-                        if (next.text != value) onValueChange(next.text)
-                    },
-                    singleLine = true,
-                    cursorBrush = SolidColor(accent),
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = SettingsDeckPalette.TextPrimary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            onDoneCommit()
-                            requestExitEdit()
-                        },
-                    ),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (textFieldValue.text.isEmpty()) {
-                                Text(
-                                    text = placeholder,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = SettingsDeckPalette.TextMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(inputFocus)
-                        .onFocusChanged { st ->
-                            if (st.isFocused) {
-                                if (phase == DeferredInputPhase.ENTERING_EDIT) {
-                                    phase = DeferredInputPhase.EDITING
-                                }
-                            } else if (phase == DeferredInputPhase.EDITING) {
-                                phase = DeferredInputPhase.BROWSING
-                                keyboardController?.hide()
-                            }
-                        }
-                        .onPreviewKeyEvent { ev ->
-                            when {
-                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionCenter -> {
-                                    showSoftKeyboard()
-                                    true
-                                }
-                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
-                                    requestExitEdit(moveDir = FocusDirection.Up)
-                                    true
-                                }
-                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown -> {
-                                    requestExitEdit(moveDir = FocusDirection.Down)
-                                    true
-                                }
-                                ev.type == KeyEventType.KeyDown && ev.key == Key.Escape -> {
-                                    requestExitEdit()
-                                    true
-                                }
-                                else -> false
-                            }
-                        },
-                )
-            }
-        }
-    }
+        label = label,
+        labelInside = false,
+        placeholder = placeholder,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        textColor = SettingsDeckPalette.TextPrimary,
+        placeholderColor = SettingsDeckPalette.TextMuted,
+        labelDefaultColor = SettingsDeckPalette.TextSecondary,
+        hintColor = accent,
+        cursorColor = accent,
+        containerBgDefault = CineArkBg,
+        containerBgFocused = CineArkBg,
+        borderDefault = CineArkGlassBorderStrong,
+        borderFocused = accent,
+        borderWidthDefault = 1.dp,
+        borderWidthFocused = 2.dp,
+        cornerRadius = 10.dp,
+        height = 48.dp,
+        contentPadding = PaddingValues(horizontal = 14.dp),
+        horizontalSpacing = 10.dp,
+        leftFocusTarget = leftFocusTarget,
+        onFocusChanged = { focused -> if (focused) onFocusInspect?.invoke() },
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDoneCommit() }),
+    )
 }
 
 // —— 升级版多选下钻子页（Material 矢量勾选 + 返回焦点还原）——

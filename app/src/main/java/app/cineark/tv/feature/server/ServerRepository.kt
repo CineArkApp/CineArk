@@ -190,29 +190,26 @@ class ServerRepository(
         dao.touch(existing.id, System.currentTimeMillis())
     }
 
-    /** 收藏列表（按服务器类型分发）。 */
-    suspend fun favorites(server: MediaServer, limit: Int = 100): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).favorites(limit)
-        ServerType.EMBY -> EmbyClient(server, http).favorites(limit)
+    private fun client(server: MediaServer): MediaBrowserApiClient = when (server.type) {
+        ServerType.JELLYFIN -> JellyfinClient(server, http)
+        ServerType.EMBY -> EmbyClient(server, http)
     }
+
+    /** 收藏列表（按服务器类型分发）。 */
+    suspend fun favorites(server: MediaServer, limit: Int = 100): List<LibraryItem> =
+        client(server).favorites(limit)
 
     /** 标记/取消收藏。 */
-    suspend fun setFavorite(server: MediaServer, itemId: String, favorite: Boolean): Boolean = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).setFavorite(itemId, favorite)
-        ServerType.EMBY -> EmbyClient(server, http).setFavorite(itemId, favorite)
-    }
+    suspend fun setFavorite(server: MediaServer, itemId: String, favorite: Boolean): Boolean =
+        client(server).setFavorite(itemId, favorite)
 
     /** 剧集的季列表。 */
-    suspend fun seasons(server: MediaServer, seriesId: String): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).seasons(seriesId)
-        ServerType.EMBY -> EmbyClient(server, http).seasons(seriesId)
-    }
+    suspend fun seasons(server: MediaServer, seriesId: String): List<LibraryItem> =
+        client(server).seasons(seriesId)
 
     /** 某季的集列表（支持传 seriesId 走官方 /Shows/{seriesId}/Episodes）。 */
-    suspend fun episodes(server: MediaServer, seasonId: String, seriesId: String? = null): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).episodes(seasonId, seriesId)
-        ServerType.EMBY -> EmbyClient(server, http).episodes(seasonId, seriesId)
-    }
+    suspend fun episodes(server: MediaServer, seasonId: String, seriesId: String? = null): List<LibraryItem> =
+        client(server).episodes(seasonId, seriesId)
 
     /** 登录：按类型分发到 Jellyfin / Emby 客户端。 */
     suspend fun login(server: MediaServer, username: String, password: String): MediaServer {
@@ -250,28 +247,17 @@ class ServerRepository(
         types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
         includeHeroFields: Boolean = false,
     ): List<LibraryItem> =
-        when (server.type) {
-            ServerType.JELLYFIN -> JellyfinClient(server, http).browseLibrary(
-                parentId,
-                includeItemTypes = types,
-                startIndex = start,
-                limit = limit,
-                includeHeroFields = includeHeroFields,
-            )
-            ServerType.EMBY -> EmbyClient(server, http).browseLibrary(
-                parentId,
-                types = types,
-                startIndex = start,
-                limit = limit,
-                includeHeroFields = includeHeroFields,
-            )
-        }
+        client(server).browseLibrary(
+            parentId = parentId,
+            types = types,
+            startIndex = start,
+            limit = limit,
+            includeHeroFields = includeHeroFields,
+        )
 
     /** 查询服务器本地预告片列表。 */
-    suspend fun localTrailers(server: MediaServer, itemId: String): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).localTrailers(itemId)
-        ServerType.EMBY -> EmbyClient(server, http).localTrailers(itemId)
-    }
+    suspend fun localTrailers(server: MediaServer, itemId: String): List<LibraryItem> =
+        client(server).localTrailers(itemId)
 
     /** 分页拉取媒体库条目 + TotalRecordCount（支持全库服务端排序、状态过滤与归组合集）。 */
     suspend fun browsePage(
@@ -285,34 +271,20 @@ class ServerRepository(
         collapseBoxSetItems: Boolean = false,
         filters: String? = null,
     ): LibraryPage =
-        when (server.type) {
-            ServerType.JELLYFIN -> JellyfinClient(server, http).browseLibraryPage(
-                parentId = parentId,
-                includeItemTypes = types,
-                startIndex = start,
-                limit = limit,
-                sortBy = sortBy,
-                sortOrder = sortOrder,
-                collapseBoxSetItems = collapseBoxSetItems,
-                filters = filters,
-            )
-            ServerType.EMBY -> EmbyClient(server, http).browseLibraryPage(
-                parentId = parentId,
-                types = types,
-                startIndex = start,
-                limit = limit,
-                sortBy = sortBy,
-                sortOrder = sortOrder,
-                collapseBoxSetItems = collapseBoxSetItems,
-                filters = filters,
-            )
-        }
+        client(server).browseLibraryPage(
+            parentId = parentId,
+            types = types,
+            startIndex = start,
+            limit = limit,
+            sortBy = sortBy,
+            sortOrder = sortOrder,
+            collapseBoxSetItems = collapseBoxSetItems,
+            filters = filters,
+        )
 
     /** 按需拉取单条完整详情（含 Overview/OfficialRating/Studios/People/MediaSources/Chapters）。 */
-    suspend fun itemDetail(server: MediaServer, itemId: String): LibraryItem? = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).itemDetail(itemId)
-        ServerType.EMBY -> EmbyClient(server, http).itemDetail(itemId)
-    }
+    suspend fun itemDetail(server: MediaServer, itemId: String): LibraryItem? =
+        client(server).itemDetail(itemId)
 
     /** 拉取服务端原生片头片尾片段（Jellyfin 10.10+ MediaSegments 或插件兜底；Emby 通过 Chapters MarkerType 解析）。 */
     suspend fun mediaSegments(server: MediaServer, itemId: String, durationMs: Long = 0L): List<IntroSegment> = when (server.type) {
@@ -322,10 +294,7 @@ class ServerRepository(
 
     /** 从服务器同步真实用户名、服务器名与头像 tag 并写回 auth.db（修复「谁在看」显示）。 */
     suspend fun syncAccountProfile(server: MediaServer): MediaServer? {
-        val remote = when (server.type) {
-            ServerType.JELLYFIN -> JellyfinClient(server, http).fetchAccountProfile()
-            ServerType.EMBY -> EmbyClient(server, http).fetchAccountProfile()
-        } ?: return null
+        val remote = client(server).fetchAccountProfile() ?: return null
         val existing = dao.byServerId(server.id) ?: return null
         val nameIsUrl = existing.name.startsWith("http://", ignoreCase = true) ||
             existing.name.startsWith("https://", ignoreCase = true) ||
@@ -342,16 +311,12 @@ class ServerRepository(
     }
 
     /** 专用继续观看列表（/Users/{uid}/Items/Resume）。 */
-    suspend fun resumeItems(server: MediaServer, limit: Int = 20): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).resumeItems(limit)
-        ServerType.EMBY -> EmbyClient(server, http).resumeItems(limit)
-    }
+    suspend fun resumeItems(server: MediaServer, limit: Int = 20): List<LibraryItem> =
+        client(server).resumeItems(limit)
 
     /** 用户媒体库分类视图（/Users/{uid}/Views）。 */
-    suspend fun userViews(server: MediaServer): List<MediaLibraryView> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).userViews()
-        ServerType.EMBY -> EmbyClient(server, http).userViews()
-    }
+    suspend fun userViews(server: MediaServer): List<MediaLibraryView> =
+        client(server).userViews()
 
     /** 媒体库最新入库条目（优先 /Items/Latest，空结果回退按 ParentId 拉库）。 */
     suspend fun latestItems(
@@ -360,19 +325,14 @@ class ServerRepository(
         limit: Int = 14,
         fallbackTypes: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
     ): List<LibraryItem> {
-        val latest = when (server.type) {
-            ServerType.JELLYFIN -> JellyfinClient(server, http).latestItems(parentId, limit)
-            ServerType.EMBY -> EmbyClient(server, http).latestItems(parentId, limit)
-        }
+        val latest = client(server).latestItems(parentId, limit)
         if (latest.isNotEmpty()) return latest
         return runCatching { browse(server, parentId = parentId, limit = limit, types = fallbackTypes) }.getOrDefault(emptyList())
     }
 
     /** 相似影视推荐（/Items/{id}/Similar）。 */
-    suspend fun similarItems(server: MediaServer, itemId: String, limit: Int = 12): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).similarItems(itemId, limit)
-        ServerType.EMBY -> EmbyClient(server, http).similarItems(itemId, limit)
-    }
+    suspend fun similarItems(server: MediaServer, itemId: String, limit: Int = 12): List<LibraryItem> =
+        client(server).similarItems(itemId, limit)
 
     /** 按类型或高分/最近入库查询推荐候选（兜底相似推荐）。 */
     suspend fun itemsByGenres(
@@ -381,10 +341,8 @@ class ServerRepository(
         types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
         excludeItemIds: Set<String> = emptySet(),
         limit: Int = 12,
-    ): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).itemsByGenres(genres, types, excludeItemIds, limit)
-        ServerType.EMBY -> EmbyClient(server, http).itemsByGenres(genres, types, excludeItemIds, limit)
-    }
+    ): List<LibraryItem> =
+        client(server).itemsByGenres(genres, types, excludeItemIds, limit)
 
     /** 三级相似推荐：/Similar → 同类型高分/最近入库 → 全类型(电影/剧集)高分/最近入库。 */
     suspend fun similarItemsWithFallback(
@@ -421,10 +379,8 @@ class ServerRepository(
     }
 
     /** 媒体库站内搜索（/Users/{uid}/Items?SearchTerm=...）。 */
-    suspend fun search(server: MediaServer, query: String, limit: Int = 30): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).searchItems(query, limit)
-        ServerType.EMBY -> EmbyClient(server, http).searchItems(query, limit)
-    }
+    suspend fun search(server: MediaServer, query: String, limit: Int = 30): List<LibraryItem> =
+        client(server).searchItems(query, limit)
 
     /** 按外部 ProviderIds（AnyProviderIdEquals）跨服务器匹配同源电影/剧集。 */
     suspend fun itemsByProviderIds(
@@ -432,22 +388,16 @@ class ServerRepository(
         providerIds: List<String>,
         types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
         limit: Int = 20,
-    ): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).itemsByProviderIds(providerIds, types, limit)
-        ServerType.EMBY -> EmbyClient(server, http).itemsByProviderIds(providerIds, types, limit)
-    }
+    ): List<LibraryItem> =
+        client(server).itemsByProviderIds(providerIds, types, limit)
 
     /** 按人物名解析人物条目 ID。 */
-    suspend fun findPersonId(server: MediaServer, personName: String): String? = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).findPersonId(personName)
-        ServerType.EMBY -> EmbyClient(server, http).findPersonId(personName)
-    }
+    suspend fun findPersonId(server: MediaServer, personName: String): String? =
+        client(server).findPersonId(personName)
 
     /** 查询人物详情（简介/出生日期/出生地）。 */
-    suspend fun personInfo(server: MediaServer, personId: String): PersonServerInfo? = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).personInfo(personId)
-        ServerType.EMBY -> EmbyClient(server, http).personInfo(personId)
-    }
+    suspend fun personInfo(server: MediaServer, personId: String): PersonServerInfo? =
+        client(server).personInfo(personId)
 
     /** 查询演职员关联影视作品与单集（PersonIds）。 */
     suspend fun personItems(
@@ -455,10 +405,8 @@ class ServerRepository(
         personId: String?,
         personName: String,
         limit: Int = 80,
-    ): List<LibraryItem> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).personItems(personId, personName, limit)
-        ServerType.EMBY -> EmbyClient(server, http).personItems(personId, personName, limit)
-    }
+    ): List<LibraryItem> =
+        client(server).personItems(personId, personName, limit)
 
     /** 自动探测服务器类型（Emby vs Jellyfin），免去手动选型错配。 */
     suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType {
@@ -509,34 +457,24 @@ class ServerRepository(
         itemId: String,
         mediaSourceId: String? = null,
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
-    ): PlaySource = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).playSource(itemId, mediaSourceId = mediaSourceId, externalSubtitles = externalSubtitles)
-        ServerType.EMBY -> EmbyClient(server, http).playSource(itemId, mediaSourceId = mediaSourceId, externalSubtitles = externalSubtitles)
-    }
+    ): PlaySource =
+        client(server).playSource(itemId, mediaSourceId = mediaSourceId, externalSubtitles = externalSubtitles)
 
     /** 标记/取消已看（POST/DELETE /Users/{uid}/PlayedItems/{id}）。 */
-    suspend fun setPlayed(server: MediaServer, itemId: String, played: Boolean): Boolean = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).setPlayed(itemId, played)
-        ServerType.EMBY -> EmbyClient(server, http).setPlayed(itemId, played)
-    }
+    suspend fun setPlayed(server: MediaServer, itemId: String, played: Boolean): Boolean =
+        client(server).setPlayed(itemId, played)
 
     /** 上报开始播放。 */
-    suspend fun reportPlaybackStart(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long = 0L): Boolean = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).reportPlaybackStart(itemId, mediaSourceId, positionTicks)
-        ServerType.EMBY -> EmbyClient(server, http).reportPlaybackStart(itemId, mediaSourceId, positionTicks)
-    }
+    suspend fun reportPlaybackStart(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long = 0L): Boolean =
+        client(server).reportPlaybackStart(itemId, mediaSourceId, positionTicks)
 
     /** 上报定时播放进度。 */
-    suspend fun reportPlaybackProgress(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long, isPaused: Boolean): Boolean = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).reportPlaybackProgress(itemId, mediaSourceId, positionTicks, isPaused)
-        ServerType.EMBY -> EmbyClient(server, http).reportPlaybackProgress(itemId, mediaSourceId, positionTicks, isPaused)
-    }
+    suspend fun reportPlaybackProgress(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long, isPaused: Boolean): Boolean =
+        client(server).reportPlaybackProgress(itemId, mediaSourceId, positionTicks, isPaused)
 
     /** 上报停止播放。 */
-    suspend fun reportPlaybackStopped(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long): Boolean = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).reportPlaybackStopped(itemId, mediaSourceId, positionTicks)
-        ServerType.EMBY -> EmbyClient(server, http).reportPlaybackStopped(itemId, mediaSourceId, positionTicks)
-    }
+    suspend fun reportPlaybackStopped(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long): Boolean =
+        client(server).reportPlaybackStopped(itemId, mediaSourceId, positionTicks)
 
     private fun ServerAccount.effectiveDefaultBaseUrl(): String =
         normalizeBaseUrl(defaultBaseUrl).ifBlank { normalizeBaseUrl(baseUrl) }

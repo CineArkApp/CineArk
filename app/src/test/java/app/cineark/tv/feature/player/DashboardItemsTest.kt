@@ -137,4 +137,12 @@ class DashboardItemsTest {
         assertTrue(MainViewModel.resolveLibraryViewTypes("playlists").isEmpty())
         assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), MainViewModel.resolveLibraryViewTypes(null))
     }
+
+    @Test
+    fun formatHomeLibrarySourceLabelUsesServerNameOrGenericFallback() {
+        assertEquals("数据来源：家庭媒体库", formatHomeLibrarySourceLabel("家庭媒体库"))
+        assertEquals("数据来源：Emby NAS", formatHomeLibrarySourceLabel("  Emby NAS  "))
+        assertEquals("数据来源：媒体库", formatHomeLibrarySourceLabel(null))
+        assertEquals("数据来源：媒体库", formatHomeLibrarySourceLabel("   "))
+    }
 }

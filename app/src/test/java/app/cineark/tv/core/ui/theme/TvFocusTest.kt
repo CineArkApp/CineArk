@@ -91,4 +91,17 @@ class TvFocusTest {
         guard.clear()
         assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = false, isKeyUp = true, repeatCount = 0, nowMs = 2_100L))
     }
+
+    @Test
+    fun unifiedTvDeferredInputPhaseMaintainsFocusInvariants() {
+        assertTrue(tvDeferredContainerCanFocus(TvDeferredInputPhase.BROWSING))
+        assertTrue(tvDeferredContainerCanFocus(TvDeferredInputPhase.ENTERING_EDIT))
+        assertFalse(tvDeferredContainerCanFocus(TvDeferredInputPhase.EDITING))
+        assertTrue(tvDeferredContainerCanFocus(TvDeferredInputPhase.EXITING_EDIT))
+
+        assertTrue(tvDeferredContainerUsesLeftRail(TvDeferredInputPhase.BROWSING))
+        assertFalse(tvDeferredContainerUsesLeftRail(TvDeferredInputPhase.ENTERING_EDIT))
+        assertFalse(tvDeferredContainerUsesLeftRail(TvDeferredInputPhase.EDITING))
+        assertFalse(tvDeferredContainerUsesLeftRail(TvDeferredInputPhase.EXITING_EDIT))
+    }
 }

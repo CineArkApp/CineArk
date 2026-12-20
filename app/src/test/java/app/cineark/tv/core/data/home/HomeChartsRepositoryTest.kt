@@ -162,4 +162,27 @@ class HomeChartsRepositoryTest {
         assertNull(works[0].backdropUrl)
         assertEquals("https://image.tmdb.org/t/p/w780/b2.jpg", works[1].backdropUrl)
     }
+
+    @Test
+    fun chartSourceLabelPrefersActualWorkSourceThenFallsBackToEnum() {
+        val tmdbWork = ChartWork(ChartSource.TMDB, ChartMediaType.MOVIE, "1", "沙丘2")
+        val doubanWork = ChartWork(ChartSource.DOUBAN, ChartMediaType.MOVIE, "2", "豆瓣热映")
+
+        val tmdbRow = HomeChartRow(HomeChart.TRENDING_MOVIES.name, "今日热门电影", true, listOf(tmdbWork))
+        assertEquals(ChartSource.TMDB, tmdbRow.resolveEffectiveSource())
+        assertEquals("数据来源：TMDB", formatChartSourceLabel(tmdbRow))
+
+        // TMDB 榜单在无 Key 回退豆瓣时，数据来源应准确反映实际作品来源
+        val fallbackRow = HomeChartRow(HomeChart.TRENDING_MOVIES.name, "今日热门电影", false, listOf(doubanWork))
+        assertEquals(ChartSource.DOUBAN, fallbackRow.resolveEffectiveSource())
+        assertEquals("数据来源：豆瓣", formatChartSourceLabel(fallbackRow))
+
+        val emptyKnownRow = HomeChartRow(HomeChart.DOMESTIC_SERIES.name, "热门国产剧", false, emptyList())
+        assertEquals(ChartSource.DOUBAN, emptyKnownRow.resolveEffectiveSource())
+        assertEquals("数据来源：豆瓣", formatChartSourceLabel(emptyKnownRow))
+
+        val emptyUnknownRow = HomeChartRow("UNKNOWN_CHART", "未知榜单", false, emptyList())
+        assertNull(emptyUnknownRow.resolveEffectiveSource())
+        assertNull(formatChartSourceLabel(emptyUnknownRow))
+    }
 }

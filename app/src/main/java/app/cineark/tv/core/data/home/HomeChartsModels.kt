@@ -165,3 +165,16 @@ data class HomeChartRow(
     val isLandscape: Boolean,
     val works: List<ChartWork>,
 )
+
+/** 解析首页公共榜单的实际数据来源（优先取条目实际 source，兼容无 TMDB Key 回退豆瓣）。 */
+fun HomeChartRow.resolveEffectiveSource(): ChartSource? =
+    works.firstOrNull()?.source
+        ?: HomeChart.entries.firstOrNull { it.name == key }?.source
+
+/** 首页公共榜单分类旁展示的数据来源小字。 */
+fun formatChartSourceLabel(chart: HomeChartRow): String? =
+    when (chart.resolveEffectiveSource()) {
+        ChartSource.TMDB -> "数据来源：TMDB"
+        ChartSource.DOUBAN -> "数据来源：豆瓣"
+        null -> null
+    }

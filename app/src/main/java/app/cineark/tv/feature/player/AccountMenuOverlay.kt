@@ -27,8 +27,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -57,7 +55,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -68,12 +65,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -112,10 +106,10 @@ import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.PanelBg
+import app.cineark.tv.core.ui.theme.TvDeferredTextField
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.yield
 
 /** 长按菜单可选动作。 */
 enum class AccountMenuAction { EDIT_PROFILE, EDIT_CONNECTION, MOVE, SERVER_ROUTE, REMOVE }
@@ -981,158 +975,6 @@ private fun AppearanceActionButton(
 }
 
 @Composable
-private fun TvDeferredOverlayTextField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    textStyle: androidx.compose.ui.text.TextStyle,
-    height: androidx.compose.ui.unit.Dp,
-    bgDefault: Color,
-    bgFocused: Color,
-    borderDefault: Color,
-    borderFocused: Color,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
-    spacing: androidx.compose.ui.unit.Dp,
-    leadingContent: (@Composable () -> Unit)? = null,
-    focusRequester: FocusRequester? = null,
-    tag: String? = null,
-) {
-    val containerFocus = focusRequester ?: remember { FocusRequester() }
-    val inputFocus = remember { FocusRequester() }
-    var containerFocused by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    var inputEverFocused by remember(editing) { mutableStateOf(false) }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
-
-    fun exitEditing(moveDir: FocusDirection? = null) {
-        editing = false
-        keyboardController?.hide()
-        scope.launch {
-            yield()
-            runCatching {
-                containerFocus.requestFocus()
-                if (moveDir != null) focusManager.moveFocus(moveDir)
-            }
-        }
-    }
-
-    BackHandler(enabled = editing) { exitEditing() }
-
-    LaunchedEffect(editing) {
-        if (editing) {
-            yield()
-            runCatching { inputFocus.requestFocus() }
-            keyboardController?.show()
-        }
-    }
-
-    val shape = RoundedCornerShape(12.dp)
-    val highlighted = editing || containerFocused
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(height)
-            .clip(shape)
-            .background(if (highlighted) bgFocused else bgDefault)
-            .border(
-                width = if (highlighted) 2.dp else 1.dp,
-                color = when {
-                    editing -> ArkAccentGold
-                    containerFocused -> borderFocused
-                    else -> borderDefault
-                },
-                shape = shape,
-            )
-            .focusRequester(containerFocus)
-            .onFocusChanged { containerFocused = it.isFocused }
-            .onPreviewKeyEvent { ev ->
-                if (!editing && ev.type == KeyEventType.KeyDown &&
-                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
-                ) {
-                    editing = true
-                    true
-                } else false
-            }
-            .clickable(enabled = !editing) { editing = true }
-            .focusable(enabled = !editing)
-            .padding(horizontal = horizontalPadding)
-            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing),
-    ) {
-        leadingContent?.invoke()
-        if (!editing) {
-            Text(
-                text = value.ifEmpty { placeholder },
-                style = textStyle,
-                color = if (value.isEmpty()) CineArkTextDim else ArkTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (containerFocused) {
-                Text(
-                    text = "按确认键输入",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = ArkHintGrey,
-                )
-            }
-        } else {
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                cursorBrush = SolidColor(ArkTextPrimary),
-                textStyle = textStyle.copy(color = ArkTextPrimary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                keyboardActions = KeyboardActions(
-                    onNext = { exitEditing(moveDir = FocusDirection.Down) },
-                    onDone = { exitEditing() },
-                ),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) {
-                            Text(placeholder, style = textStyle, color = CineArkTextDim)
-                        }
-                        inner()
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(inputFocus)
-                    .onFocusChanged { st ->
-                        if (st.isFocused) {
-                            inputEverFocused = true
-                        } else if (inputEverFocused) {
-                            editing = false
-                            keyboardController?.hide()
-                        }
-                    }
-                    .onPreviewKeyEvent { ev ->
-                        when {
-                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
-                                exitEditing(moveDir = FocusDirection.Up)
-                                true
-                            }
-                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown -> {
-                                exitEditing(moveDir = FocusDirection.Down)
-                                true
-                            }
-                            ev.type == KeyEventType.KeyDown && ev.key == Key.Escape -> {
-                                exitEditing()
-                                true
-                            }
-                            else -> false
-                        }
-                    },
-            )
-        }
-    }
-}
-
-@Composable
 private fun AppearanceTextField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -1141,18 +983,26 @@ private fun AppearanceTextField(
     focusRequester: FocusRequester? = null,
     tag: String? = null,
 ) {
-    TvDeferredOverlayTextField(
+    TvDeferredTextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,
         textStyle = MaterialTheme.typography.bodyLarge,
-        height = 48.dp,
-        bgDefault = CineArkControlIdle,
-        bgFocused = CineArkControlHover,
+        textColor = ArkTextPrimary,
+        placeholderColor = CineArkTextDim,
+        hintColor = ArkHintGrey,
+        cursorColor = ArkTextPrimary,
+        containerBgDefault = CineArkControlIdle,
+        containerBgFocused = CineArkControlHover,
         borderDefault = CineArkBorderSubtle,
         borderFocused = ArkFocusBg,
-        horizontalPadding = 16.dp,
-        spacing = 10.dp,
+        borderEditing = ArkAccentGold,
+        borderWidthDefault = 1.dp,
+        borderWidthFocused = 2.dp,
+        cornerRadius = 12.dp,
+        height = 48.dp,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalSpacing = 10.dp,
         leadingContent = leadingIcon?.let { icon ->
             {
                 Icon(
@@ -1163,8 +1013,9 @@ private fun AppearanceTextField(
                 )
             }
         },
-        focusRequester = focusRequester,
-        tag = tag,
+        containerFocusRequester = focusRequester,
+        fieldTestTag = tag,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
     )
 }
 
@@ -1688,18 +1539,26 @@ private fun RouteFormField(
     focusRequester: FocusRequester? = null,
     tag: String? = null,
 ) {
-    TvDeferredOverlayTextField(
+    TvDeferredTextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,
         textStyle = MaterialTheme.typography.titleMedium,
-        height = 60.dp,
-        bgDefault = CineArkControlIdle,
-        bgFocused = CineArkControlHover,
+        textColor = ArkTextPrimary,
+        placeholderColor = CineArkTextDim,
+        hintColor = ArkHintGrey,
+        cursorColor = ArkTextPrimary,
+        containerBgDefault = CineArkControlIdle,
+        containerBgFocused = CineArkControlHover,
         borderDefault = CineArkBorderStrong,
         borderFocused = ArkFocusBg,
-        horizontalPadding = 18.dp,
-        spacing = 14.dp,
+        borderEditing = ArkAccentGold,
+        borderWidthDefault = 1.dp,
+        borderWidthFocused = 2.dp,
+        cornerRadius = 12.dp,
+        height = 60.dp,
+        contentPadding = PaddingValues(horizontal = 18.dp),
+        horizontalSpacing = 14.dp,
         leadingContent = {
             Icon(
                 imageVector = icon,
@@ -1708,8 +1567,9 @@ private fun RouteFormField(
                 modifier = Modifier.size(20.dp),
             )
         },
-        focusRequester = focusRequester,
-        tag = tag,
+        containerFocusRequester = focusRequester,
+        fieldTestTag = tag,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
     )
 }
 
