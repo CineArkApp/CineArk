@@ -2383,6 +2383,7 @@ private fun collectionTypeDisplayLabel(collectionType: String?): String? =
  * 「继续观看」栏目：16:9 卡 392×220px + 底缘 3.5dp 进度条（白/半透灰）
  * + 仅聚焦卡左下暗底「继续播放」胶囊 + 居中剧名。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DashboardResumeRow(
     items: List<LibraryItem>,
@@ -2430,6 +2431,7 @@ private fun DashboardResumeRow(
  * 「媒体库」2:1 宽卡横栏：
  * 卡宽 196dp × 高 98dp（2:1，圆角 12dp）；非聚焦淡出库名（保留固定槽高防抖动），聚焦行平滑放大标题并淡入库名。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DashboardLibrariesRow(
     views: List<MediaLibraryView>,
@@ -2548,6 +2550,7 @@ private fun DashboardLibrariesRow(
  * - 横版行（TMDB）：16:9 196×110dp
  * - 竖版行（豆瓣 / 海报兜底）：2:3 124×186dp
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DashboardChartRow(
     chart: HomeChartRow,
@@ -2609,6 +2612,7 @@ private fun DashboardChartRow(
 /**
  * 统一首页媒体库分类横栏（同时支持 16:9 横版与 2:3 竖版，并附带尾部「查看全部」卡）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DashboardLibraryBookshelfRow(
     title: String,
@@ -3294,6 +3298,7 @@ private fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
  * 收藏页 2:3 竖版海报书架：
  * 卡宽 124dp（248px）、2:3、圆角 12dp、间距 20dp；固定槽高防抖动，支持角标与评分。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FavoritesPosterRow(
     title: String,
