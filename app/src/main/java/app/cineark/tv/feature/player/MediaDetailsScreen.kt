@@ -228,27 +228,50 @@ fun MediaDetailsScreen(
         state.episodes.firstOrNull { it.id == ep.id } ?: ep
     }
 
-    BackHandler(enabled = overviewOverride != null) { overviewOverride = null }
-    BackHandler(enabled = overviewOverride == null && showOverviewReader) { showOverviewReader = false }
+    val playFocus = remember { FocusRequester() }
+    val episodeEntryFocus = remember { FocusRequester() }
+    val versionCapsuleFocus = remember { FocusRequester() }
+    val audioCapsuleFocus = remember { FocusRequester() }
+    val crossServerButtonFocus = remember { FocusRequester() }
+    val overviewBoxFocus = remember { FocusRequester() }
+    val coroutineScope = rememberCoroutineScope()
+    val restoreFocusTo: (FocusRequester, FocusRequester?) -> Unit = { target, fallback ->
+        coroutineScope.launch {
+            delay(32)
+            if (runCatching { target.requestFocus() }.isFailure && fallback != null) {
+                runCatching { fallback.requestFocus() }
+            }
+        }
+    }
+
+    BackHandler(enabled = overviewOverride != null) {
+        overviewOverride = null
+        if (activeMenuEpisode == null) restoreFocusTo(episodeEntryFocus, playFocus)
+    }
+    BackHandler(enabled = overviewOverride == null && showOverviewReader) {
+        showOverviewReader = false
+        restoreFocusTo(overviewBoxFocus, playFocus)
+    }
     BackHandler(enabled = overviewOverride == null && !showOverviewReader && menuEpisodeSubVersions) {
         menuEpisodeSubVersions = false
     }
     BackHandler(enabled = overviewOverride == null && !showOverviewReader && !menuEpisodeSubVersions && activeMenuEpisode != null) {
         menuEpisode = null
+        restoreFocusTo(episodeEntryFocus, playFocus)
     }
     BackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && showAudioPanel) {
         showAudioPanel = false
+        restoreFocusTo(audioCapsuleFocus, playFocus)
     }
     BackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && !showAudioPanel && showVersionPanel) {
         showVersionPanel = false
+        restoreFocusTo(versionCapsuleFocus, playFocus)
     }
     BackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && !showAudioPanel && !showVersionPanel && showCrossServerPanel) {
         showCrossServerPanel = false
+        restoreFocusTo(crossServerButtonFocus, playFocus)
     }
 
-    val playFocus = remember { FocusRequester() }
-    val episodeEntryFocus = remember { FocusRequester() }
-    val coroutineScope = rememberCoroutineScope()
     var episodeSectionTopPx by remember { mutableIntStateOf(0) }
     val episodeTopPadPx = with(LocalDensity.current) { 24.dp.toPx().roundToInt() }
     val jumpDownToEpisodes: () -> Unit = {
@@ -561,6 +584,7 @@ fun MediaDetailsScreen(
                                     color = if (ovFocused) Color(0x4DFFFFFF) else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp),
                                 )
+                                .focusRequester(overviewBoxFocus)
                                 .onFocusChanged { f -> ovFocused = f.isFocused || f.hasFocus }
                                 .clickable { showOverviewReader = true }
                                 .padding(horizontal = if (ovFocused) 10.dp else 0.dp, vertical = 4.dp),
@@ -593,6 +617,7 @@ fun MediaDetailsScreen(
                                     icon = Icons.Filled.Layers,
                                     text = formatVersionCapsuleLabel(activeVersion),
                                     onClick = { showVersionPanel = true },
+                                    modifier = Modifier.focusRequester(versionCapsuleFocus),
                                 )
                             }
                             if (hasMultiAudio && activeAudio != null) {
@@ -600,6 +625,7 @@ fun MediaDetailsScreen(
                                     icon = Icons.Rounded.Audiotrack,
                                     text = formatAudioTrackCapsuleLabel(activeAudio),
                                     onClick = { showAudioPanel = true },
+                                    modifier = Modifier.focusRequester(audioCapsuleFocus),
                                 )
                             }
                         }
@@ -650,6 +676,7 @@ fun MediaDetailsScreen(
                             icon = Icons.AutoMirrored.Filled.ManageSearch,
                             contentDescription = "搜索其它版本",
                             activeTint = if (showCrossServerPanel) DetailsEyebrowBlue else null,
+                            modifier = Modifier.focusRequester(crossServerButtonFocus),
                             onClick = {
                                 onSearchCrossServerVersions()
                                 showCrossServerPanel = true
@@ -773,7 +800,7 @@ fun MediaDetailsScreen(
                 )
             }
 
-            Spacer(Modifier.height(52.dp))
+            Spacer(Modifier.height(64.dp))
         }
 
         // 右侧「选择视频版本」预选面板（仅更新预选态，回详情页可继续调音轨后再点立即观看）
@@ -787,6 +814,7 @@ fun MediaDetailsScreen(
                     onPick = { ver ->
                         selectedVersionId = ver.id
                         showVersionPanel = false
+                        restoreFocusTo(versionCapsuleFocus, playFocus)
                     },
                     onPlayDefault = {
                         showVersionPanel = false
@@ -807,6 +835,7 @@ fun MediaDetailsScreen(
                     onPick = { track ->
                         selectedAudioOrder = track.audioOrderIndex
                         showAudioPanel = false
+                        restoreFocusTo(audioCapsuleFocus, playFocus)
                     },
                     modifier = Modifier.align(Alignment.CenterEnd),
                 )
@@ -1255,11 +1284,12 @@ private fun DetailsIconButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     activeTint: Color? = null,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     Box(
-        Modifier
+        modifier
             .size(46.dp)
             .scale(if (focused) 1.10f else 1f)
             .clip(CircleShape)
@@ -1787,18 +1817,27 @@ private fun DetailsCastRow(
                     Column(
                         Modifier
                             .width(156.dp)
-                            .zIndex(if (focused) 1f else 0f),
+                            .zIndex(if (focused) 1f else 0f)
+                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                            .onPreviewKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    ev.key == Key.DirectionLeft && idx == 0 -> true
+                                    ev.key == Key.DirectionRight && idx == cast.lastIndex -> true
+                                    else -> false
+                                }
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onPersonClick(member) },
+                            )
+                            .padding(bottom = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             Modifier
                                 .size(ArkCardMetrics.CastAvatarSize)
-                                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { onPersonClick(member) },
-                                )
                                 .arkCardFocus(
                                     focused = focused,
                                     scale = ArkCardMetrics.CircleCardScale,
