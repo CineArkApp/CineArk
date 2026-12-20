@@ -1,0 +1,86 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="CineArk Logo">
+  <defs>
+    <!-- Deep OLED Obsidian background -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#11151E"/>
+      <stop offset="100%" stop-color="#090B10"/>
+    </linearGradient>
+
+    <!-- Subtle warm projector ambient halo -->
+    <radialGradient id="ambientGlow" cx="50%" cy="48%" r="46%">
+      <stop offset="0%" stop-color="#F5A623" stop-opacity="0.22"/>
+      <stop offset="55%" stop-color="#FF6B4A" stop-opacity="0.07"/>
+      <stop offset="100%" stop-color="#0B0D12" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Rightward projection light cone -->
+    <linearGradient id="lightBeam" x1="0%" y1="50%" x2="100%" y2="50%">
+      <stop offset="0%" stop-color="#FFD166" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#F5A623" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Primary Ark cradle gradient: Amber Gold -> Coral Orange -->
+    <linearGradient id="arkGrad" x1="15%" y1="15%" x2="88%" y2="85%">
+      <stop offset="0%" stop-color="#FFD166"/>
+      <stop offset="45%" stop-color="#F5A623"/>
+      <stop offset="100%" stop-color="#FF6B4A"/>
+    </linearGradient>
+
+    <!-- Ark inner rim highlight -->
+    <linearGradient id="arkInner" x1="10%" y1="0%" x2="90%" y2="100%">
+      <stop offset="0%" stop-color="#FFE6A3"/>
+      <stop offset="60%" stop-color="#F5A623"/>
+      <stop offset="100%" stop-color="#E85D3F"/>
+    </linearGradient>
+
+    <!-- Play prism main face gradient -->
+    <linearGradient id="prismGrad" x1="10%" y1="10%" x2="92%" y2="88%">
+      <stop offset="0%" stop-color="#FFD97D"/>
+      <stop offset="48%" stop-color="#F5A623"/>
+      <stop offset="100%" stop-color="#FF6B4A"/>
+    </linearGradient>
+
+    <!-- Play prism inner facet highlight -->
+    <linearGradient id="prismFacet" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FFF2CC" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#FF6B4A" stop-opacity="0.1"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded-square TV app icon backdrop -->
+  <rect x="0" y="0" width="512" height="512" rx="112" fill="url(#bgGrad)"/>
+  <circle cx="256" cy="248" r="224" fill="url(#ambientGlow)"/>
+
+  <!-- Subtle light beam projecting rightward from the Play prism -->
+  <polygon points="222,140 448,68 448,376 222,296" fill="url(#lightBeam)"/>
+
+  <!-- Ark crescent cradle -->
+  <path
+    d="M104 252 C126 352 192 396 256 396 C320 396 386 352 408 252 C376 312 320 344 256 344 C192 344 136 312 104 252 Z"
+    fill="url(#arkGrad)"
+  />
+  <path
+    d="M112 260 C138 320 194 352 256 352 C318 352 374 320 400 260 C370 304 316 332 256 332 C196 332 142 304 112 260 Z"
+    fill="url(#arkInner)"
+    opacity="0.85"
+  />
+
+  <!-- Crisp rounded Play-triangle prism -->
+  <path
+    d="M214 148
+       C214 137.5 225.5 131.2 234.4 136.8
+       L336.8 201.4
+       C345.2 206.7 345.2 219.3 336.8 224.6
+       L234.4 289.2
+       C225.5 294.8 214 288.5 214 278 Z"
+    fill="url(#prismGrad)"
+  />
+
+  <!-- Inner beveled facet for crisp optical depth -->
+  <path
+    d="M229 159.5
+       L316 213
+       L229 266.5 Z"
+    fill="url(#prismFacet)"
+  />
+</svg>

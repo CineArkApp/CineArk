@@ -1,0 +1,801 @@
+package app.cineark.tv.app
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.collectAsState
+import app.cineark.tv.core.crash.RecoveryActivity
+import app.cineark.tv.core.crash.StartupGuard
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.CineArkTheme
+import app.cineark.tv.feature.player.PlayerScreen
+import app.cineark.tv.feature.player.MainViewModel
+import app.cineark.tv.feature.player.TvKeyState
+import app.cineark.tv.feature.player.ServerPickerScreen
+import app.cineark.tv.feature.player.AddAccountScreen
+import app.cineark.tv.feature.player.DASHBOARD_RETURN_TOPBAR_SECTION
+import app.cineark.tv.feature.player.DashboardReturnFocus
+import app.cineark.tv.feature.player.DashboardScreen
+import app.cineark.tv.feature.player.DashboardTab
+import app.cineark.tv.feature.player.TOPBAR_IDX_FAVORITES
+import app.cineark.tv.feature.player.TOPBAR_IDX_HOME
+import app.cineark.tv.feature.player.LibraryScreen
+import app.cineark.tv.feature.player.LibrarySortBy
+import app.cineark.tv.feature.player.LibraryStatusFilter
+import app.cineark.tv.feature.player.MediaDetailsScreen
+import app.cineark.tv.feature.player.PersonDetailsScreen
+import app.cineark.tv.feature.player.SearchScreen
+import app.cineark.tv.feature.player.SettingsScreenV2
+import app.cineark.tv.feature.player.WhoIsWatchingScreen
+import app.cineark.tv.feature.player.WatchAccount
+import app.cineark.tv.feature.player.AccountMenuOverlay
+import app.cineark.tv.feature.player.AccountMenuAction
+import app.cineark.tv.feature.player.AccountEditProfileOverlay
+import app.cineark.tv.feature.player.AccountServerRouteOverlay
+import app.cineark.tv.feature.player.LoginScreen
+import app.cineark.tv.feature.server.ItemType
+
+/**
+ * 主 Activity。
+ *
+ * 启动与路由入口：
+ *   extractItemId(Intent)：itemId 取 extra "cineark.tv.itemId"，否则 data query "itemId"（空串视为 null）。
+ *   dispatchKeyEvent：ACTION_DOWN/UP -> TvKeyState.onKey。
+ *   onCreate：若处于崩溃恢复模式则跳转 RecoveryActivity，否则初始化 Compose 路由与深链。
+ *   onNewIntent：处理深链 itemId。
+ *   onWindowFocusChanged(false)：TvKeyState.clear + 播放暂停。
+ */
+class MainActivity : ComponentActivity() {
+
+    private val vm: MainViewModel by viewModels()
+    private val keyState = TvKeyState()
+    // 添加账号扫码登录：启动电视端局域网 HTTP 表单服务。
+    private val qrLoginServer by lazy { app.cineark.tv.feature.player.QrLoginServer(this) }
+    private var qrUrl by mutableStateOf<String?>(null)
+    // 首屏策略：无服务器时直接进入添加账号页，并保留显式回退栈。
+    private var navState by mutableStateOf(NavState())
+    private var pendingLogin by mutableStateOf<app.cineark.tv.feature.server.MediaServer?>(null)
+    // Dashboard 顶栏标签（首页/收藏），受控状态。
+    private var dashboardTab by mutableStateOf(DashboardTab.HOME)
+    // 账号选择页长按账号打开操作菜单与资料/线路编辑浮层。
+    private var menuAccount by mutableStateOf<WatchAccount?>(null)
+    private var editingProfileAccount by mutableStateOf<WatchAccount?>(null)
+    private var editingRouteAccount by mutableStateOf<WatchAccount?>(null)
+    // 从 Dashboard 进入媒体库网格页时携带的初始分类筛选与标题，以及跨页面返回时保留的浏览状态。
+    private var libraryFilterType by mutableStateOf<ItemType?>(null)
+    private var libraryTitle by mutableStateOf<String?>(null)
+    private var dashboardListState = LazyListState()
+    private var favoritesListState = LazyListState()
+    private var dashboardRowListStates = mutableMapOf<String, LazyListState>()
+    private var dashboardHeroIndex by mutableStateOf(0)
+    private var dashboardInitialHeroLanded by mutableStateOf(false)
+    private var dashboardReturnFocus by mutableStateOf<DashboardReturnFocus?>(null)
+    private var libraryGridState = LazyGridState()
+    private var librarySortBy by mutableStateOf<LibrarySortBy?>(null)
+    private var libraryDescending by mutableStateOf<Boolean?>(null)
+    private var libraryStatusFilter by mutableStateOf<LibraryStatusFilter?>(null)
+    private var libraryCollapseCollections by mutableStateOf<Boolean?>(null)
+    private var libraryReturnFocusItemId by mutableStateOf<String?>(null)
+    private var searchQuery by mutableStateOf("")
+
+    private fun resetBrowseScrollStates() {
+        dashboardListState = LazyListState()
+        favoritesListState = LazyListState()
+        dashboardRowListStates = mutableMapOf()
+        dashboardHeroIndex = 0
+        dashboardInitialHeroLanded = false
+        dashboardReturnFocus = null
+        resetLibraryBrowseState()
+        searchQuery = ""
+    }
+
+    private fun resetLibraryBrowseState() {
+        libraryGridState = LazyGridState()
+        librarySortBy = null
+        libraryDescending = null
+        libraryStatusFilter = null
+        libraryCollapseCollections = null
+        libraryReturnFocusItemId = null
+    }
+
+    private fun navigateTo(target: Route, hasServers: Boolean, allowSameRoute: Boolean = false) {
+        val next = navState.push(target, hasServers, allowSameRoute = allowSameRoute)
+        android.util.Log.i("CineArkNav", "push -> $target (allowSame=$allowSameRoute) depth=${next.backStack.size}")
+        navState = next
+    }
+
+    private fun openDetails(
+        hasServers: Boolean,
+        allowSameRoute: Boolean = false,
+        openBlock: () -> Unit,
+    ) {
+        val cur = navState.active(hasServers)
+        if (cur == Route.Details || Route.Details in navState.backStack) {
+            vm.pushDetailSnapshot()
+        }
+        openBlock()
+        navigateTo(Route.Details, hasServers, allowSameRoute = allowSameRoute)
+    }
+
+    private fun openPerson(hasServers: Boolean, member: app.cineark.tv.feature.metadata.CastMember) {
+        val cur = navState.active(hasServers)
+        if (cur == Route.PersonDetails || Route.PersonDetails in navState.backStack) {
+            vm.pushPersonSnapshot()
+        }
+        vm.openPerson(member)
+        navigateTo(Route.PersonDetails, hasServers)
+    }
+
+    private fun resetTo(target: Route, resetScroll: Boolean = false) {
+        vm.clearNavigationSnapshots()
+        if (resetScroll) resetBrowseScrollStates()
+        android.util.Log.i("CineArkNav", "reset -> $target (resetScroll=$resetScroll)")
+        navState = navState.reset(target)
+    }
+
+    private fun navigateBack(hasServers: Boolean, hasCurrentItem: Boolean) {
+        val cur = navState.active(hasServers)
+        when (cur) {
+            Route.Player -> vm.stopPlayback()
+            Route.Login -> pendingLogin = null
+            Route.Details -> {
+                vm.cancelPendingDetailLoad()
+                vm.popDetailSnapshot()
+            }
+            Route.PersonDetails -> vm.popPersonSnapshot()
+            else -> Unit
+        }
+        val next = navState.pop(hasServers, hasCurrentItem)
+        android.util.Log.i("CineArkNav", "pop $cur -> ${next.active(hasServers)} depth=${next.backStack.size}")
+        navState = next
+    }
+
+    private fun addAccountRoute(hasServers: Boolean) {
+        navigateTo(Route.AddAccount, hasServers)
+    }
+
+    /** 启动扫码登录本地服务（幂等：已启动直接返回 URL）；手机提交后自动登录并跳首页。 */
+    /** 异步启动扫码服务（避免在组合期主线程做 Socket/网卡枚举 I/O）；就绪后刷新 qrUrl 触发二维码渲染。 */
+    private fun startQrLoginAsync() {
+        if (qrUrl != null) return
+        android.util.Log.i("QrLogin", "startQrLoginAsync: launching on background thread")
+        Thread {
+            val url = qrLoginServer.start { result ->
+                // 手机已填好：直接按 Jellyfin 登录（与手动表单同链路），成功进首页。
+                val type = app.cineark.tv.core.auth.store.db.ServerType.JELLYFIN
+                val srv = app.cineark.tv.feature.server.MediaServer(
+                    id = "srv-${System.currentTimeMillis()}",
+                    name = result.serverName.ifBlank { result.serverUrl },
+                    baseUrl = result.serverUrl.trimEnd('/'),
+                    type = type,
+                )
+                vm.loginServer(srv, result.username, result.password) {
+                    vm.openServer(it)
+                    resetTo(postLoginRoute())
+                }
+            }
+            runCatching { qrUrl = url }
+            android.util.Log.i("QrLogin", "startQrLoginAsync: qrUrl set to $url")
+        }.apply { isDaemon = true; name = "qr-login-start" }.start()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // 处于恢复模式时跳转恢复页
+        if (StartupGuard.recoveryMode) {
+            startActivity(
+                Intent(this, RecoveryActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+            )
+            finish()
+            return
+        }
+        StartupGuard.write(this, StartupGuard.recoveryCount)
+        setContent {
+            CineArkTheme {
+                val state by vm.uiState.collectAsStateWithLifecycle()
+                val appSettings by vm.settingsStore.state.collectAsState()
+                val hasServers = state.servers.isNotEmpty()
+                val configuredStartRoute = startupRoute(appSettings.startupPage)
+                // 首屏路由：无服务器直达 AddAccount；有服务器按设置项「启动页面」（首页推荐/谁在看/收藏）落页。
+                val activeRoute = navState.active(hasServers, configuredStartRoute)
+                LaunchedEffect(state.serversLoaded, hasServers) {
+                    if (state.serversLoaded && navState.current == null && hasServers) {
+                        val tab = startupDashboardTab(appSettings.startupPage)
+                        dashboardTab = tab
+                        if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
+                        resetTo(configuredStartRoute)
+                    }
+                }
+                // 遥控器返回键逐级回退，避免在子页面直接退出到桌面。
+                val hasOverlay = menuAccount != null || editingProfileAccount != null || editingRouteAccount != null
+                BackHandler(enabled = hasOverlay) {
+                    when {
+                        editingProfileAccount != null -> editingProfileAccount = null
+                        editingRouteAccount != null -> editingRouteAccount = null
+                        menuAccount != null -> menuAccount = null
+                    }
+                }
+                BackHandler(enabled = state.serversLoaded && !hasOverlay && navState.canHandleBack(hasServers)) {
+                    navigateBack(hasServers, state.currentItem != null)
+                }
+                // 深链播放就绪 → 跳到 Player 页（一次性事件计数驱动）。
+                val navTick by vm.navigateToPlayer.collectAsState()
+                LaunchedEffect(navTick) {
+                    if (navTick > 0) navigateTo(Route.Player, hasServers)
+                }
+                if (!state.serversLoaded) {
+                    Box(Modifier.fillMaxSize().background(ArkBgDeep))
+                } else when (activeRoute) {
+                    Route.Dashboard -> DashboardScreen(
+                        items = if (dashboardTab == DashboardTab.FAVORITES) state.favorites else state.items,
+                        selectedTab = dashboardTab,
+                        onTabSelected = { tab ->
+                            dashboardTab = tab
+                            dashboardReturnFocus = null
+                            if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
+                        },
+                        onItemClick = { item ->
+                            openDetails(hasServers) { vm.openItem(item) }
+                        },
+                        onSearchClick = {
+                            searchQuery = ""
+                            android.util.Log.i("CineArkNav", "onSearchClick -> Route.Search")
+                            navigateTo(Route.Search, hasServers)
+                        },
+                        onSettingsClick = { navigateTo(Route.Settings, hasServers) },
+                        onAccountClick = { navigateTo(Route.WhoIsWatching, hasServers) },
+                        onOpenLibrary = { type, title ->
+                            resetLibraryBrowseState()
+                            vm.openLibraryView(null, type)
+                            libraryFilterType = type
+                            libraryTitle = title
+                            navigateTo(Route.Library, hasServers)
+                        },
+                        heroItems = state.heroItems,
+                        heroMetadataFlow = vm.heroMetadata,
+                        heroTrailerUrlFlow = vm.heroTrailerUrl,
+                        onHeroFocusChanged = { item -> vm.onHeroItemFocused(item) },
+                        hideHomeRecommendations = appSettings.hideHomeRecommendations,
+                        homeCharts = if (dashboardTab == DashboardTab.FAVORITES || !appSettings.homeRankings) {
+                            emptyList()
+                        } else {
+                            state.homeCharts
+                        },
+                        onChartWorkClick = { work ->
+                            openDetails(hasServers) { vm.openChartWork(work) }
+                        },
+                        libraryViews = state.libraryViews,
+                        librarySections = if (dashboardTab == DashboardTab.FAVORITES) emptyList() else state.librarySections,
+                        landscapePoster = appSettings.landscapePoster,
+                        showCardWatchIndicators = appSettings.showCardWatchIndicators,
+                        showCardRatings = appSettings.showCardRatings,
+                        ratingSources = appSettings.ratingSources,
+                        cardGlowEnabled = appSettings.cardGlowEnabled,
+                        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+                        onLibraryViewClick = { view ->
+                            resetLibraryBrowseState()
+                            libraryFilterType = null
+                            libraryTitle = view.name
+                            vm.openLibraryView(view)
+                            navigateTo(Route.Library, hasServers)
+                        },
+                        onRemoveResume = { item -> vm.removeFromResume(item) },
+                        accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() }
+                            ?: state.activeServer?.let { displayUserName(it) },
+                        accountAvatarUrl = state.activeServer?.avatarUrl,
+                        loading = state.loading,
+                        error = state.error,
+                        resumeItems = if (dashboardTab == DashboardTab.FAVORITES) emptyList() else state.resumeItems,
+                        listState = dashboardListState,
+                        favoritesListState = favoritesListState,
+                        rowListStates = dashboardRowListStates,
+                        externalHeroIndex = dashboardHeroIndex,
+                        onHeroIndexChange = { dashboardHeroIndex = it },
+                        initialHeroLandedExternal = dashboardInitialHeroLanded,
+                        onInitialHeroLanded = { dashboardInitialHeroLanded = true },
+                        returnFocus = dashboardReturnFocus,
+                        onSaveReturnFocus = { dashboardReturnFocus = it },
+                        onReturnFocusConsumed = { dashboardReturnFocus = null },
+                    )
+                    Route.ServerPicker -> ServerPickerScreen(
+                        state = state,
+                        discovered = vm.discovered.collectAsState().value,
+                        onServerPicked = { server ->
+                            vm.openServer(server)
+                            resetTo(Route.Dashboard, resetScroll = true)
+                        },
+                        onDiscoveredPicked = { server ->
+                            // 发现到的服务器无 token：先登录再拉库。
+                            pendingLogin = server
+                            navigateTo(Route.Login, hasServers)
+                        },
+                        onAddServer = { addAccountRoute(hasServers) },
+                        onOpenSettings = { navigateTo(Route.Settings, hasServers) },
+                    )
+                    Route.Login -> {
+                        val srv = pendingLogin
+                        if (srv == null) {
+                            navigateBack(hasServers, state.currentItem != null)
+                        } else {
+                            LoginScreen(
+                                server = srv,
+                                state = state,
+                                onLogin = { u, p ->
+                                    vm.loginServer(srv, u, p) { logged ->
+                                        pendingLogin = null
+                                        vm.openServer(logged)
+                                        resetTo(postLoginRoute())
+                                    }
+                                },
+                                onBack = { navigateBack(hasServers, state.currentItem != null) },
+                            )
+                        }
+                    }
+                    Route.Search -> SearchScreen(
+                        state = state,
+                        onSearch = { q -> vm.search(q) },
+                        onPickLibraryItem = { item -> openDetails(hasServers) { vm.openItem(item) } },
+                        onPickCrossServerItem = { srv, item ->
+                            openDetails(hasServers) { vm.openItemOnServer(srv, item) }
+                        },
+                        onPick = { hit -> openDetails(hasServers) { vm.openSearchHit(hit) } },
+                        onBack = { navigateBack(hasServers, state.currentItem != null) },
+                        onTabSelected = { tab ->
+                            dashboardTab = tab
+                            val tabIdx = if (tab == DashboardTab.FAVORITES) TOPBAR_IDX_FAVORITES else TOPBAR_IDX_HOME
+                            dashboardReturnFocus = DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, tabIdx.toString(), tabIdx)
+                            if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
+                            resetTo(Route.Dashboard)
+                        },
+                        onLibraryClick = {
+                            resetLibraryBrowseState()
+                            vm.openLibraryView(null, null)
+                            libraryFilterType = null
+                            libraryTitle = "媒体库"
+                            navigateTo(Route.Library, hasServers)
+                        },
+                        onSettingsClick = { navigateTo(Route.Settings, hasServers) },
+                        onAccountClick = { navigateTo(Route.WhoIsWatching, hasServers) },
+                        showCardWatchIndicators = appSettings.showCardWatchIndicators,
+                        showCardRatings = appSettings.showCardRatings,
+                        cardGlowEnabled = appSettings.cardGlowEnabled,
+                        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+                        externalQuery = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                    )
+                    Route.Settings -> {
+                        val localBackupExists = remember(activeRoute) {
+                            app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
+                        }
+                        SettingsScreenV2(
+                            onBack = { navigateBack(hasServers, state.currentItem != null) },
+                            store = vm.settingsStore,
+                            updateStatus = state.updateStatus,
+                            onCheckUpdate = { vm.checkUpdate() },
+                            cacheStatus = state.cacheStatus,
+                            onClearCache = { vm.clearMediaCache() },
+                            tmdbStatus = state.tmdbTestStatus,
+                            onTestTmdb = { vm.testTmdbConnection() },
+                            backupStatus = state.backupStatus,
+                            onExportBackup = { vm.exportBackup() },
+                            onRestoreBackup = { vm.restoreBackup() },
+                            onProvideExportSnapshot = { vm.exportBackupSnapshotJson() },
+                            onConfirmRestoreData = { data -> vm.applyRestoredBackup(data) },
+                            localBackupExists = localBackupExists,
+                            libraryViews = state.libraryViews,
+                            activeAccountLabel = state.activeServer?.let { displayUserName(it) },
+                            activeServerLabel = state.activeServer?.name,
+                        )
+                    }
+                    Route.WhoIsWatching -> {
+                        // 每次进入「谁在看」静默校验并补齐服务器名、用户名与头像。
+                        LaunchedEffect(Unit) { vm.refreshAccountProfiles() }
+                        val accounts = state.servers.map { srv ->
+                            WatchAccount(
+                                id = srv.id,
+                                userName = displayUserName(srv),
+                                serverName = srv.name,
+                                avatarUrl = srv.avatarUrl,
+                                defaultAvatarUrl = srv.defaultAvatarUrl,
+                                avatarOverride = srv.avatarOverride,
+                                serverType = srv.type,
+                                baseUrl = srv.baseUrl,
+                                defaultBaseUrl = srv.defaultBaseUrl,
+                                routes = srv.routes,
+                                selectedRouteUrl = srv.selectedRouteUrl,
+                            )
+                        }
+                        WhoIsWatchingScreen(
+                            accounts = accounts,
+                            onAccountChosen = { account ->
+                                val srv = state.servers.firstOrNull { it.id == account.id }
+                                if (srv != null) {
+                                    vm.openServer(srv)
+                                }
+                                resetTo(Route.Dashboard, resetScroll = true)
+                            },
+                            onAddAccount = { addAccountRoute(hasServers) },
+                            onAccountLongPress = { account -> menuAccount = account },
+                        )
+                        val menu = menuAccount?.let { target ->
+                            accounts.firstOrNull { it.id == target.id } ?: target
+                        }
+                        if (menu != null) {
+                            AccountMenuOverlay(
+                                account = menu,
+                                onAction = { action ->
+                                    when (action) {
+                                        AccountMenuAction.EDIT_PROFILE -> { editingProfileAccount = menu }
+                                        AccountMenuAction.EDIT_CONNECTION -> { navigateTo(Route.ServerPicker, hasServers) }
+                                        AccountMenuAction.MOVE -> { vm.promoteAccount(menu.id) }
+                                        AccountMenuAction.SERVER_ROUTE -> { editingRouteAccount = menu }
+                                        AccountMenuAction.REMOVE -> {
+                                            state.servers.firstOrNull { it.id == menu.id }?.let { vm.removeServer(it) }
+                                        }
+                                    }
+                                    menuAccount = null
+                                },
+                                onDismiss = { menuAccount = null },
+                            )
+                        }
+                        val editProfile = editingProfileAccount?.let { target ->
+                            accounts.firstOrNull { it.id == target.id } ?: target
+                        }
+                        if (editProfile != null) {
+                            AccountEditProfileOverlay(
+                                account = editProfile,
+                                iconCatalog = state.avatarCatalog,
+                                iconCatalogLoading = state.avatarCatalogLoading,
+                                iconCatalogError = state.avatarCatalogError,
+                                onLoadIconCatalog = { vm.loadAccountIconCatalog() },
+                                onSave = { serverName, userName, avatarOverride ->
+                                    vm.updateAccountProfile(
+                                        serverId = editProfile.id,
+                                        displayName = serverName,
+                                        username = userName,
+                                        avatarOverride = avatarOverride,
+                                        updateAvatar = true,
+                                    )
+                                    editingProfileAccount = null
+                                },
+                                onDismiss = { editingProfileAccount = null },
+                            )
+                        }
+                        val editRoute = editingRouteAccount?.let { target ->
+                            accounts.firstOrNull { it.id == target.id } ?: target
+                        }
+                        if (editRoute != null) {
+                            AccountServerRouteOverlay(
+                                account = editRoute,
+                                onSelectRoute = { routeUrl -> vm.selectServerRoute(editRoute.id, routeUrl) },
+                                onAddRoute = { name, url -> vm.addServerRoute(editRoute.id, name, url) },
+                                onUpdateRoute = { routeId, name, url -> vm.updateServerRoute(editRoute.id, routeId, name, url) },
+                                onDeleteRoute = { routeId -> vm.deleteServerRoute(editRoute.id, routeId) },
+                                onDismiss = { editingRouteAccount = null },
+                            )
+                        }
+                    }
+                    Route.Library -> LibraryScreen(
+                        state = state,
+                        onItemClicked = { item ->
+                            libraryReturnFocusItemId = item.id
+                            openDetails(hasServers) { vm.openItem(item) }
+                        },
+                        onBack = { navigateBack(hasServers, state.currentItem != null) },
+                        onSearch = {
+                            searchQuery = ""
+                            navigateTo(Route.Search, hasServers)
+                        },
+                        onLoadMore = { vm.loadMoreLibrary() },
+                        onReloadOptions = { sortApi, desc, collapse, filterApi, typeFilter ->
+                            vm.reloadLibraryWithOptions(sortApi, desc, collapse, filterApi, typeFilter)
+                        },
+                        initialTypeFilter = libraryFilterType,
+                        titleOverride = libraryTitle,
+                        defaultSortSetting = appSettings.libraryDefaultSort,
+                        showCardWatchIndicators = appSettings.showCardWatchIndicators,
+                        showCardRatings = appSettings.showCardRatings,
+                        cardGlowEnabled = appSettings.cardGlowEnabled,
+                        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                        externalGridState = libraryGridState,
+                        externalSortBy = librarySortBy,
+                        externalDescending = libraryDescending,
+                        externalStatusFilter = libraryStatusFilter,
+                        externalTypeFilter = libraryFilterType,
+                        externalCollapseCollections = libraryCollapseCollections,
+                        onOptionsChanged = { sort, desc, status, type, collapse ->
+                            librarySortBy = sort
+                            libraryDescending = desc
+                            libraryStatusFilter = status
+                            libraryFilterType = type
+                            libraryCollapseCollections = collapse
+                        },
+                        returnFocusItemId = libraryReturnFocusItemId,
+                        onReturnFocusConsumed = { libraryReturnFocusItemId = null },
+                    )
+                    Route.Details -> MediaDetailsScreen(
+                        state = state,
+                        onPlay = { ver, audio ->
+                            vm.play(state.currentItem ?: return@MediaDetailsScreen, ver, audio)
+                            navigateTo(Route.Player, hasServers)
+                        },
+                        onBack = { navigateBack(hasServers, state.currentItem != null) },
+                        onLoadExternal = { vm.loadExternalVideos() },
+                        onPlayExternal = { url -> vm.playExternal(url); navigateTo(Route.Player, hasServers) },
+                        onToggleFavorite = { vm.toggleFavorite() },
+                        onTogglePlayed = { vm.togglePlayed() },
+                        onPlayVersion = { ver ->
+                            vm.play(state.currentItem ?: return@MediaDetailsScreen, ver)
+                            navigateTo(Route.Player, hasServers)
+                        },
+                        onTrailerClick = { trailer ->
+                            val url = when {
+                                trailer.key.startsWith("http://") || trailer.key.startsWith("https://") -> trailer.key
+                                trailer.site.equals("YouTube", ignoreCase = true) || trailer.site.isBlank() ->
+                                    "https://www.youtube.com/watch?v=${trailer.key}"
+                                else -> "https://www.youtube.com/watch?v=${trailer.key}"
+                            }
+                            runCatching {
+                                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        },
+                        appSettings = appSettings,
+                        onFetchSeasons = { seriesId -> vm.loadSeasons(seriesId) },
+                        onSelectSeason = { seasonId -> vm.selectSeason(seasonId) },
+                        onPlayEpisode = { ep ->
+                            vm.play(ep)
+                            navigateTo(Route.Player, hasServers)
+                        },
+                        onPlayEpisodeVersion = { ep, ver ->
+                            vm.play(ep, ver)
+                            navigateTo(Route.Player, hasServers)
+                        },
+                        onToggleEpisodeFavorite = { ep -> vm.toggleItemFavorite(ep) },
+                        onToggleEpisodePlayed = { ep -> vm.toggleItemPlayed(ep) },
+                        onPersonClick = { member ->
+                            openPerson(hasServers, member)
+                        },
+                        onSearchCrossServerVersions = { vm.searchCrossServerVersions() },
+                        onPlayCrossServerCandidate = { cand ->
+                            vm.playCrossServerCandidate(cand)
+                            navigateTo(Route.Player, hasServers)
+                        },
+                        onSimilarClick = { sim ->
+                            openDetails(hasServers, allowSameRoute = true) { vm.openItem(sim) }
+                        },
+                        showCardWatchIndicators = appSettings.showCardWatchIndicators,
+                        showCardRatings = appSettings.showCardRatings,
+                        ratingSources = appSettings.ratingSources,
+                        cardGlowEnabled = appSettings.cardGlowEnabled,
+                        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                    )
+                    Route.PersonDetails -> PersonDetailsScreen(
+                        personState = state.personDetails,
+                        onItemClick = { item ->
+                            openDetails(hasServers, allowSameRoute = true) {
+                                vm.openItemOnServer(state.personDetails?.server, item, fromCrossServer = false)
+                            }
+                        },
+                        onChartWorkClick = { work ->
+                            openDetails(hasServers, allowSameRoute = true) {
+                                vm.openChartWork(work)
+                            }
+                        },
+                        onBack = { navigateBack(hasServers, state.currentItem != null) },
+                        showCardWatchIndicators = appSettings.showCardWatchIndicators,
+                        showCardRatings = appSettings.showCardRatings,
+                        cardGlowEnabled = appSettings.cardGlowEnabled,
+                        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                    )
+                    Route.AddAccount -> {
+                        val localBackupExists = remember(activeRoute) {
+                            app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
+                        }
+                        AddAccountScreen(
+                            state = state,
+                            qrOnly = !hasServers,
+                            qrUrl = qrUrl,
+                            onQrStart = { startQrLoginAsync() },
+                            onAdd = { name, base, type ->
+                                vm.addServer(name, base, type) { resetTo(Route.ServerPicker) }
+                            },
+                            onLogin = { name, base, type, user, pass ->
+                                val srv = app.cineark.tv.feature.server.MediaServer(
+                                    id = "srv-${System.currentTimeMillis()}",
+                                    name = name.ifBlank { base },
+                                    baseUrl = base.trimEnd('/'),
+                                    type = type,
+                                )
+                                vm.loginServer(srv, user, pass) {
+                                    vm.openServer(it)
+                                    resetTo(postLoginRoute())
+                                }
+                            },
+                            onRestoreBackup = {
+                                vm.restoreBackup {
+                                    resetTo(Route.Dashboard)
+                                }
+                            },
+                            onConfirmRestoreData = { data ->
+                                vm.applyRestoredBackup(data) {
+                                    resetTo(Route.Dashboard)
+                                }
+                            },
+                            localBackupExists = localBackupExists,
+                            onDone = { navigateBack(hasServers, state.currentItem != null) },
+                        )
+                    }
+                    Route.Player -> PlayerScreen(
+                        session = vm.currentSession.collectAsState().value,
+                        controller = vm.controller.collectAsState().value,
+                        settingsStore = vm.settingsStore,
+                        episodes = state.episodes,
+                        seasons = state.seasons,
+                        selectedSeasonId = state.selectedSeasonId,
+                        onSelectSeason = { sid -> vm.selectSeason(sid) },
+                        onSelectEpisode = { ep -> vm.play(ep) },
+                        onSwitchVersion = { ver -> vm.switchPlaybackVersion(ver) },
+                        onRetryPlayback = { forceFfmpeg -> vm.retryPlayback(forceFfmpeg) },
+                        onCancelAutoNext = { itemId -> vm.setAutoNextSuppressed(itemId) },
+                        onMarkIntroStart = { item, pos, dur -> vm.saveManualIntroMark(item, introStartMs = pos, durationMs = dur) },
+                        onMarkIntroEnd = { item, pos, dur -> vm.saveManualIntroMark(item, introEndMs = pos, durationMs = dur) },
+                        onMarkOutroStart = { item, pos, dur -> vm.saveManualIntroMark(item, outroStartMs = pos, durationMs = dur) },
+                        onClearIntroMark = { item, dur -> vm.clearManualIntroMark(item, dur) },
+                        onBack = { navigateBack(hasServers, state.currentItem != null) },
+                    )
+                }
+            }
+        }
+        if (savedInstanceState == null) {
+            val itemId = itemId(intent)
+            if (itemId != null) {
+                vm.deepLinkOpen(itemId)
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val itemId = itemId(intent)
+        if (itemId != null) {
+            vm.deepLinkOpen(itemId)
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        when (event.action) {
+            KeyEvent.ACTION_DOWN -> keyState.onKey(event.keyCode, true)
+            KeyEvent.ACTION_UP -> keyState.onKey(event.keyCode, false)
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) keyState.clear()
+        vm.onWindowFocus(hasFocus)
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        qrLoginServer.shutdown()
+    }
+
+    companion object {
+        @JvmField val K: Int = 0
+        private val RAW_UUID_REGEX = Regex("^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+
+        /** 登录成功后的默认落地页：进入首页 Dashboard，避免空会话进入播放页或旧版纯列表。 */
+        internal fun postLoginRoute(): Route = Route.Dashboard
+
+        /** 根据设置项「启动页面」（首页推荐 / 谁在看 / 收藏）解析冷启动首屏路由。 */
+        internal fun startupRoute(startupPage: String): Route = when (startupPage.trim()) {
+            "谁在看" -> Route.WhoIsWatching
+            else -> Route.Dashboard
+        }
+
+        /** 根据设置项「启动页面」解析 Dashboard 初始标签（收藏 vs 首页）。 */
+        internal fun startupDashboardTab(startupPage: String): DashboardTab = when (startupPage.trim()) {
+            "收藏" -> DashboardTab.FAVORITES
+            else -> DashboardTab.HOME
+        }
+
+        /** 谁在看账号显示名：优先登录用户名，忽略 Emby/Jellyfin 原始 UUID，兜底清洗后的服务器名/主机名。 */
+        internal fun displayUserName(server: app.cineark.tv.feature.server.MediaServer): String {
+            server.username?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+            server.userId?.trim()?.takeIf { it.isNotEmpty() && !RAW_UUID_REGEX.matches(it) }?.let { return it }
+            val fallback = server.name.ifBlank { server.baseUrl }.trim()
+            return fallback
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .substringBefore('/')
+                .substringBefore(':')
+                .ifBlank { fallback }
+        }
+
+        /** 重建extractItemId(Intent)：itemId 取 extra "cineark.tv.itemId" 或 data query "itemId"。 */
+        fun itemId(intent: Intent?): String? {
+            if (intent == null) return null
+            intent.getStringExtra("cineark.tv.itemId")?.takeIf { it.isNotBlank() }?.let { return it }
+            return intent.data?.getQueryParameter("itemId")?.takeIf { it.isNotBlank() }
+        }
+    }
+
+    internal data class NavState(
+        val current: Route? = null,
+        val backStack: List<Route> = emptyList(),
+    ) {
+        fun active(hasServers: Boolean, defaultHomeRoute: Route = Route.Dashboard): Route =
+            current ?: if (hasServers) defaultHomeRoute else Route.AddAccount
+
+        fun push(
+            target: Route,
+            hasServers: Boolean,
+            defaultHomeRoute: Route = Route.Dashboard,
+            allowSameRoute: Boolean = false,
+        ): NavState {
+            val from = active(hasServers, defaultHomeRoute)
+            if (from == target && !allowSameRoute) return copy(current = target)
+            val nextStack = if (!allowSameRoute && backStack.lastOrNull() == from) backStack else backStack + from
+            return NavState(current = target, backStack = nextStack)
+        }
+
+        fun reset(target: Route): NavState = NavState(current = target, backStack = emptyList())
+
+        fun canHandleBack(hasServers: Boolean): Boolean {
+            if (backStack.isNotEmpty()) return true
+            val cur = active(hasServers)
+            return cur != Route.Dashboard && !(cur == Route.AddAccount && !hasServers)
+        }
+
+        fun pop(hasServers: Boolean, hasCurrentItem: Boolean): NavState {
+            if (backStack.isNotEmpty()) {
+                return NavState(current = backStack.last(), backStack = backStack.dropLast(1))
+            }
+            val fallback = when (active(hasServers)) {
+                Route.Player -> if (hasCurrentItem) Route.Details else Route.Dashboard
+                Route.Login -> Route.ServerPicker
+                Route.AddAccount -> if (hasServers) Route.WhoIsWatching else Route.AddAccount
+                Route.Details, Route.PersonDetails, Route.Search, Route.Library,
+                Route.Settings, Route.ServerPicker, Route.WhoIsWatching, Route.Dashboard -> Route.Dashboard
+            }
+            return NavState(current = fallback, backStack = emptyList())
+        }
+    }
+
+    internal sealed interface Route {
+        data object ServerPicker : Route
+        data object Dashboard : Route
+        data object AddAccount : Route
+        data object Login : Route
+        data object Search : Route
+        data object Settings : Route
+        data object Library : Route
+        data object Details : Route
+        data object PersonDetails : Route
+        data object Player : Route
+        data object WhoIsWatching : Route
+    }
+}
+

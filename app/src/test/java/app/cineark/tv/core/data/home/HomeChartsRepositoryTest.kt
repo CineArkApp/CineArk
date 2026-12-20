@@ -1,0 +1,106 @@
+package app.cineark.tv.core.data.home
+
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.nio.file.Files
+
+class HomeChartsRepositoryTest {
+
+    private fun mockHttp(handler: (Request) -> Pair<Int, String>): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val (code, body) = handler(req)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "ERR")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+    @Test
+    fun loadsTmdbAndDoubanChartsWithCacheAndKeyInvalidation() = runBlocking {
+        val tempDir = Files.createTempDirectory("home_charts_test").toFile()
+        try {
+            var key = "tmdb-key-1"
+            val requested = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                requested += url
+                when {
+                    "trending/movie/day" in url -> 200 to """
+                        {"results":[{"id":101,"title":"沙丘2","release_date":"2024-02-28","vote_average":8.2,"poster_path":"/p1.jpg","backdrop_path":"/b1.jpg","overview":"Dune"}]}
+                    """.trimIndent()
+                    "trending/tv/day" in url -> 200 to """
+                        {"results":[{"id":202,"name":"人生切割术","first_air_date":"2022-02-18","vote_average":8.4,"poster_path":"/p2.jpg","backdrop_path":"/b2.jpg"}]}
+                    """.trimIndent()
+                    "discover/movie" in url -> 200 to """
+                        {"results":[{"id":303,"title":"星际穿越","release_date":"2014-11-05","vote_average":8.4,"poster_path":"/p3.jpg","backdrop_path":"/b3.jpg"}]}
+                    """.trimIndent()
+                    "discover/tv" in url -> 200 to """
+                        {"results":[{"id":404,"name":"绝命毒师","first_air_date":"2008-01-20","vote_average":8.9,"poster_path":"/p4.jpg","backdrop_path":"/b4.jpg"}]}
+                    """.trimIndent()
+                    "subject_collection/tv_domestic" in url -> {
+                        assertEquals("https://m.douban.com/", req.header("Referer"))
+                        200 to """
+                            {"subject_collection_items":[{"id":"37069655","type":"tv","title":"逐玉","year":"2026","pic":{"large":"https://img3.doubanio.com/a.jpg"},"rating":{"count":1200,"value":7.8},"photos":["https://img3.doubanio.com/bg.jpg"]}]}
+                        """.trimIndent()
+                    }
+                    "subject_collection/tv_animation" in url -> 200 to """
+                        {"subject_collection_items":[{"id":"9988","type":"tv","title":"葬送的芙莉莲","year":"2023","pic":{"normal":"https://img3.doubanio.com/b.jpg"},"rating":{"count":50000,"value":9.4}}]}
+                    """.trimIndent()
+                    "subject_collection/movie_real_time_hotest" in url -> 200 to """
+                        {"subject_collection_items":[{"id":"111","type":"movie","title":"豆瓣热门电影","year":"2025","pic":{"large":"https://img3.doubanio.com/c.jpg"},"rating":{"count":100,"value":7.5}}]}
+                    """.trimIndent()
+                    "subject_collection/movie_top250" in url -> 200 to """
+                        {"subject_collection_items":[{"id":"1292052","type":"movie","title":"肖申克的救赎","card_subtitle":"1994 / 美国 / 剧情","pic":{"large":"https://img3.doubanio.com/d.jpg"},"rating":{"count":3000000,"value":9.7}}]}
+                    """.trimIndent()
+                    "subject_collection/tv_hot" in url -> 200 to """
+                        {"subject_collection_items":[{"id":"222","type":"tv","title":"豆瓣热门剧集","year":"2025","pic":{"large":"https://img3.doubanio.com/e.jpg"},"rating":{"count":200,"value":8.0}}]}
+                    """.trimIndent()
+                    else -> 404 to "{}"
+                }
+            }
+
+            val repo = HomeChartsRepository(http, { key }, { "zh-CN" }, cacheDir = tempDir)
+            val rows = repo.loadCharts()
+            assertEquals(
+                listOf("今日热门电影", "热门国产剧", "今日热门剧集", "高分电影", "热门动画", "高分剧集"),
+                rows.map { it.title },
+            )
+            assertTrue(rows[0].isLandscape)
+            assertFalse(rows[1].isLandscape)
+            assertEquals("沙丘2", rows[0].works.first().title)
+            assertEquals(101L, rows[0].works.first().tmdbId)
+            assertEquals("逐玉", rows[1].works.first().title)
+            assertEquals("https://img3.doubanio.com/bg.jpg", rows[1].works.first().backdropUrl)
+
+            // 命中缓存不再发网络请求。
+            val callsBeforeCacheHit = requested.size
+            val cachedRows = repo.loadCharts()
+            assertEquals(rows, cachedRows)
+            assertEquals(callsBeforeCacheHit, requested.size)
+
+            // 清空 TMDB Key 后缓存自动失效并无缝回退豆瓣公共电影/剧集榜。
+            key = ""
+            val fallbackRows = repo.loadCharts()
+            assertTrue(fallbackRows.any { it.title == "今日热门电影" && !it.isLandscape && it.works.first().title == "豆瓣热门电影" })
+            assertTrue(fallbackRows.any { it.title == "高分电影" && it.works.first().year == 1994 })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+}

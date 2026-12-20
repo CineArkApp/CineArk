@@ -1,0 +1,389 @@
+package app.cineark.tv.feature.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import app.cineark.tv.core.data.backup.BackupManager
+import app.cineark.tv.core.data.backup.BackupTransferServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class BackupQrMode { EXPORT, RESTORE }
+
+private sealed interface BackupQrUiState {
+    data object Starting : BackupQrUiState
+    data class ShowingQr(val url: String, val hint: String) : BackupQrUiState
+    data class ConfirmRestore(val data: BackupManager.RestoreData) : BackupQrUiState
+    data object Restoring : BackupQrUiState
+    data class Error(val message: String) : BackupQrUiState
+}
+
+/**
+ * 手机扫码备份/恢复全屏面板。
+ *
+ * - [BackupQrMode.EXPORT]：展示二维码，手机扫码后点击下载即时生成备份。
+ * - [BackupQrMode.RESTORE]：展示二维码，手机上传备份文件并在电视端弹出「备份已验证」，
+ *   仅在用户按下「确认覆盖」后才实际写入数据库与设置存储。
+ */
+@Composable
+fun BackupQrOverlay(
+    mode: BackupQrMode,
+    onProvideExportSnapshot: suspend () -> String,
+    onConfirmRestoreData: suspend (BackupManager.RestoreData) -> Result<BackupManager.BackupResult>,
+    onLocalRestoreFallback: (() -> Unit)? = null,
+    localBackupExists: Boolean = false,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler { onDismiss() }
+    val scope = rememberCoroutineScope()
+    var sessionTick by remember { mutableIntStateOf(0) }
+    var uiState by remember { mutableStateOf<BackupQrUiState>(BackupQrUiState.Starting) }
+    val server = remember { BackupTransferServer() }
+
+    LaunchedEffect(mode, sessionTick) {
+        uiState = BackupQrUiState.Starting
+        val url = withContext(Dispatchers.IO) {
+            if (mode == BackupQrMode.EXPORT) {
+                server.startExport(
+                    snapshotProvider = onProvideExportSnapshot,
+                    onEvent = { ev ->
+                        when (ev) {
+                            is BackupTransferServer.Event.DownloadGenerating -> {
+                                val cur = uiState
+                                if (cur is BackupQrUiState.ShowingQr) {
+                                    uiState = cur.copy(hint = "正在生成备份…")
+                                }
+                            }
+                            is BackupTransferServer.Event.DownloadStarted -> {
+                                val cur = uiState
+                                if (cur is BackupQrUiState.ShowingQr) {
+                                    uiState = cur.copy(hint = "下载已开始：${ev.fileName}（${(ev.sizeBytes / 1024).coerceAtLeast(1)} KiB）")
+                                }
+                            }
+                            is BackupTransferServer.Event.Expired -> {
+                                uiState = BackupQrUiState.Error(ev.message)
+                            }
+                            is BackupTransferServer.Event.Error -> {
+                                uiState = BackupQrUiState.Error(ev.message)
+                            }
+                            else -> Unit
+                        }
+                    },
+                )
+            } else {
+                server.startRestore(
+                    onEvent = { ev ->
+                        when (ev) {
+                            is BackupTransferServer.Event.ValidatingUpload -> {
+                                val cur = uiState
+                                if (cur is BackupQrUiState.ShowingQr) {
+                                    uiState = cur.copy(hint = "正在验证备份…")
+                                }
+                            }
+                            is BackupTransferServer.Event.Uploaded -> {
+                                server.stop()
+                                uiState = BackupQrUiState.ConfirmRestore(ev.data)
+                            }
+                            is BackupTransferServer.Event.Expired -> {
+                                uiState = BackupQrUiState.Error(ev.message)
+                            }
+                            is BackupTransferServer.Event.Error -> {
+                                uiState = BackupQrUiState.Error(ev.message)
+                            }
+                            else -> Unit
+                        }
+                    },
+                )
+            }
+        }
+        if (url.isBlank()) {
+            uiState = BackupQrUiState.Error("启动局域网传输失败，请重试。")
+        } else if (uiState is BackupQrUiState.Starting) {
+            val defaultHint = if (mode == BackupQrMode.EXPORT) {
+                "在手机上点击“下载备份”后才会即时生成文件。"
+            } else {
+                "上传后仍需在电视上确认，确认前不会修改数据。"
+            }
+            uiState = BackupQrUiState.ShowingQr(url, defaultHint)
+        }
+    }
+    DisposableEffect(mode, sessionTick) {
+        onDispose { server.stop() }
+    }
+    DisposableEffect(Unit) {
+        onDispose { server.shutdown() }
+    }
+
+    val primaryFocus = remember { FocusRequester() }
+    LaunchedEffect(uiState::class) {
+        runCatching { primaryFocus.requestFocus() }
+    }
+
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(Color(0xEE0E0E0F)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier
+                .width(520.dp)
+                .clip(RoundedCornerShape(24.dp))
+                .background(Color(0xFF1A1B1E))
+                .padding(horizontal = 36.dp, vertical = 32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = if (mode == BackupQrMode.EXPORT) "下载备份" else "恢复备份",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFF5F4F8),
+            )
+            when (val st = uiState) {
+                is BackupQrUiState.Starting -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color(0xFFF5F4F8),
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                        Text("正在准备局域网页面…", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB3B3B8))
+                    }
+                    BackupQrPill(
+                        text = "取消",
+                        primary = false,
+                        focusRequester = primaryFocus,
+                        onClick = onDismiss,
+                    )
+                }
+                is BackupQrUiState.ShowingQr -> {
+                    Text(
+                        text = if (mode == BackupQrMode.EXPORT) "用同一局域网中的手机扫码下载" else "用手机扫码上传备份",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFD6D6DB),
+                    )
+                    val qrBitmap by produceState<android.graphics.Bitmap?>(null, st.url) {
+                        value = withContext(Dispatchers.Default) {
+                            runCatching { QrLoginServer.qrBitmap(st.url) }.getOrNull()
+                        }
+                    }
+                    Box(
+                        Modifier
+                            .size(196.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color.White)
+                            .padding(12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val bmp = qrBitmap
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = if (mode == BackupQrMode.EXPORT) "下载备份二维码" else "恢复备份二维码",
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            CircularProgressIndicator(color = Color(0xFF1E2024), modifier = Modifier.size(28.dp))
+                        }
+                    }
+                    Text(
+                        text = st.url,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF8A8A8F),
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = st.hint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFB3B3B8),
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (mode == BackupQrMode.RESTORE && localBackupExists && onLocalRestoreFallback != null) {
+                            BackupQrPill(
+                                text = "从本机文件恢复",
+                                primary = true,
+                                focusRequester = primaryFocus,
+                                onClick = onLocalRestoreFallback,
+                            )
+                            BackupQrPill(
+                                text = "取消",
+                                primary = false,
+                                onClick = onDismiss,
+                            )
+                        } else {
+                            BackupQrPill(
+                                text = "取消",
+                                primary = false,
+                                focusRequester = primaryFocus,
+                                onClick = onDismiss,
+                            )
+                        }
+                    }
+                }
+                is BackupQrUiState.ConfirmRestore -> {
+                    Text(
+                        text = "备份已验证",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFFA8C7FA),
+                    )
+                    val metaText = buildString {
+                        if (st.data.createdAtUtc.isNotBlank()) append("创建时间：${st.data.createdAtUtc}\n")
+                        if (st.data.createdByAppVersion.isNotBlank()) append("应用版本：${st.data.createdByAppVersion}\n")
+                        append("包含 ${st.data.accounts.size} 个账号与 ${st.data.settings.size} 项设置")
+                    }
+                    Text(
+                        text = metaText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFD0D0D6),
+                        textAlign = TextAlign.Center,
+                    )
+                    Text(
+                        text = "确认后将覆盖当前账号与设置。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFFE7BD72),
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        BackupQrPill(
+                            text = "确认覆盖",
+                            primary = true,
+                            focusRequester = primaryFocus,
+                            onClick = {
+                                uiState = BackupQrUiState.Restoring
+                                scope.launch {
+                                    val res = onConfirmRestoreData(st.data)
+                                    res.onSuccess {
+                                        onDismiss()
+                                    }.onFailure { e ->
+                                        uiState = BackupQrUiState.Error("恢复失败：${e.message}")
+                                    }
+                                }
+                            },
+                        )
+                        BackupQrPill(
+                            text = "取消",
+                            primary = false,
+                            onClick = onDismiss,
+                        )
+                    }
+                }
+                is BackupQrUiState.Restoring -> {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(
+                            color = Color(0xFFF5F4F8),
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.5.dp,
+                        )
+                        Text("正在恢复，请勿关闭 CineArk…", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFF5F4F8))
+                    }
+                }
+                is BackupQrUiState.Error -> {
+                    Text(
+                        text = st.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFFCF6679),
+                        textAlign = TextAlign.Center,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        BackupQrPill(
+                            text = "重试",
+                            primary = true,
+                            focusRequester = primaryFocus,
+                            onClick = { sessionTick++ },
+                        )
+                        BackupQrPill(
+                            text = "返回",
+                            primary = false,
+                            onClick = onDismiss,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BackupQrPill(
+    text: String,
+    primary: Boolean,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .height(44.dp)
+            .scale(if (focused) 1.05f else 1f)
+            .clip(shape)
+            .background(
+                when {
+                    focused -> Color(0xFFECECEC)
+                    primary -> Color(0xFFE3E3E3)
+                    else -> Color(0xFF2F2F30)
+                },
+            )
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (primary || focused) Color(0xFF1E2024) else Color(0xFFF5F4F8),
+        )
+    }
+}

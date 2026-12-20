@@ -1,0 +1,1765 @@
+package app.cineark.tv.feature.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Label
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import app.cineark.tv.R
+import app.cineark.tv.core.auth.model.AccountAvatar
+import app.cineark.tv.core.auth.model.AccountAvatarPresets
+import app.cineark.tv.core.auth.model.AccountLibraryIcon
+import app.cineark.tv.core.auth.model.ServerRoute
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+
+/** 长按菜单可选动作。 */
+enum class AccountMenuAction { EDIT_PROFILE, EDIT_CONNECTION, MOVE, SERVER_ROUTE, REMOVE }
+
+/** 长按菜单条目（label + 动作）。 */
+val AccountMenuActions: List<Pair<String, AccountMenuAction>> = listOf(
+    "编辑显示资料" to AccountMenuAction.EDIT_PROFILE,
+    "编辑连接资料" to AccountMenuAction.EDIT_CONNECTION,
+    "移动" to AccountMenuAction.MOVE,
+    "服务器线路" to AccountMenuAction.SERVER_ROUTE,
+    "移除账号" to AccountMenuAction.REMOVE,
+)
+
+/**
+ * 共用圆形头像内容渲染器：
+ * - 若有 [AccountAvatar.Emoji]（或 `cineark-emoji://` URL）直接用圆形底色 + 居中 Emoji 渲染；
+ * - 若有 [AccountAvatar.Library] 或普通服务器头像 URL，底层显示品牌/首字母兜底 + 上层 Coil 裁剪铺满；
+ * - 无可用图片时显示服务器图标或用户名首字母。
+ */
+@Composable
+internal fun AccountAvatarCircleContent(
+    avatarUrl: String?,
+    avatarOverride: AccountAvatar?,
+    fallbackInitial: String,
+    serverType: ServerType = ServerType.JELLYFIN,
+    initialColor: Color = Color(0xFFF5F4F8),
+    emojiSizeSp: Int = 52,
+    showBrandFallback: Boolean = false,
+) {
+    val parsedEmoji = remember(avatarOverride, avatarUrl) {
+        when (avatarOverride) {
+            is AccountAvatar.Emoji -> avatarOverride.character to avatarOverride.color.toInt()
+            else -> AccountAvatarPresets.parseEmojiAvatarUri(avatarUrl)
+        }
+    }
+    if (parsedEmoji != null) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(Color(parsedEmoji.second)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = parsedEmoji.first,
+                fontSize = emojiSizeSp.sp,
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+    val resolvedUrl = when (avatarOverride) {
+        is AccountAvatar.Library -> avatarUrl?.takeIf { it.isNotBlank() } ?: avatarOverride.imageUrl
+        else -> avatarUrl
+    }
+    var loadFailed by remember(resolvedUrl) { mutableStateOf(false) }
+    var imgLoaded by remember(resolvedUrl) { mutableStateOf(false) }
+    if (!imgLoaded || loadFailed || resolvedUrl.isNullOrBlank()) {
+        if (showBrandFallback) {
+            val brandRes = if (serverType == ServerType.EMBY) R.drawable.ic_server_emby else R.drawable.ic_server_jellyfin
+            Image(
+                painter = painterResource(brandRes),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(0.56f),
+            )
+        } else {
+            Text(
+                text = fallbackInitial.ifBlank { "F" },
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = initialColor,
+            )
+        }
+    }
+    if (!resolvedUrl.isNullOrBlank() && !loadFailed) {
+        AsyncImage(
+            model = resolvedUrl,
+            contentDescription = fallbackInitial,
+            contentScale = ContentScale.Crop,
+            onSuccess = { imgLoaded = true },
+            onError = { loadFailed = true },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
+ * 全屏账号操作菜单。
+ */
+@Composable
+fun AccountMenuOverlay(
+    account: WatchAccount,
+    onAction: (AccountMenuAction) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val firstCapsuleFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstCapsuleFocus.requestFocus() } }
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(Color(0xFF0E0E0F), Color(0xFF181819)),
+                ),
+            ),
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 140.dp)
+                .width(260.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                Modifier
+                    .size(124.dp)
+                    .border(3.dp, Color(0xFFA8C7FA), CircleShape)
+                    .padding(4.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF393C3C)),
+                contentAlignment = Alignment.Center,
+            ) {
+                AccountAvatarCircleContent(
+                    avatarUrl = account.avatarUrl,
+                    avatarOverride = account.avatarOverride,
+                    fallbackInitial = account.userName.take(1).uppercase(),
+                    serverType = account.serverType,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = account.userName,
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFFF5F4F8),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = account.serverName,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color(0xFFB1B1B2),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .offset(x = 516.dp)
+                .width(248.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AccountMenuActions.forEachIndexed { index, (label, action) ->
+                AccountMenuCapsule(
+                    text = label,
+                    onClick = { onAction(action) },
+                    focusRequester = if (index == 0) firstCapsuleFocus else null,
+                )
+            }
+        }
+    }
+}
+
+/** 胶囊按钮：高 56dp（112px），未聚焦 #2F2F30 白字；聚焦 1.05 实心 #E3E3E3 黑字。 */
+@Composable
+private fun AccountMenuCapsule(
+    text: String,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    subtitle: String? = null,
+    trailing: String? = null,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(if (subtitle != null) 62.dp else 56.dp)
+            .scale(if (focused) 1.05f else 1f)
+            .clip(shape)
+            .background(if (focused) Color(0xFFE3E3E3) else Color(0xFF2F2F30))
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (trailing != null || subtitle != null) Arrangement.SpaceBetween else Arrangement.Center,
+    ) {
+        Column(Modifier.weight(1f, fill = subtitle != null || trailing != null)) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                color = if (focused) Color(0xFF1E2024) else Color(0xFFF5F4F8),
+                textAlign = if (subtitle == null && trailing == null) TextAlign.Center else TextAlign.Start,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (focused) Color(0xFF4B4D52) else Color(0xFF969AA3),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (!trailing.isNullOrBlank()) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = trailing,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (focused) Color(0xFF1E2024) else Color(0xFFA8C7FA),
+            )
+        }
+    }
+}
+
+/**
+ * 编辑显示资料双栏浮层：
+ * - 顶栏：左「编辑显示资料」；右「恢复默认」+「保存」。
+ * - 左栏：圆形头像预览 + 实时昵称/服务器名；选中 Emoji 模式时下方展示 12 色「背景颜色」选择器。
+ * - 竖线 `#232324` 分隔。
+ * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」三段胶囊（默认 / Emoji / 图标库）+ 对应选择列表。
+ */
+@Composable
+fun AccountEditProfileOverlay(
+    account: WatchAccount,
+    iconCatalog: List<AccountLibraryIcon> = emptyList(),
+    iconCatalogLoading: Boolean = false,
+    iconCatalogError: String? = null,
+    onLoadIconCatalog: () -> Unit = {},
+    onSave: (displayName: String, username: String, avatarOverride: AccountAvatar?) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var userInput by remember(account.id) { mutableStateOf(account.userName) }
+    var serverInput by remember(account.id) { mutableStateOf(account.serverName) }
+    var selectedAvatar by remember(account.id) { mutableStateOf(account.avatarOverride) }
+    var selectedEmojiColor by remember(account.id) {
+        mutableStateOf(
+            (account.avatarOverride as? AccountAvatar.Emoji)?.color
+                ?: AccountAvatarPresets.emojiColors.first(),
+        )
+    }
+    var activeTab by remember(account.id) {
+        mutableIntStateOf(
+            when (account.avatarOverride) {
+                is AccountAvatar.Emoji -> 1
+                is AccountAvatar.Library -> 2
+                null -> 0
+            },
+        )
+    }
+    var iconQuery by remember(account.id) { mutableStateOf("") }
+    val nameFieldFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { nameFieldFocus.requestFocus() } }
+    LaunchedEffect(activeTab) {
+        if (activeTab == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+            onLoadIconCatalog()
+        }
+    }
+
+    val previewAvatarUrl = remember(account.defaultAvatarUrl, selectedAvatar) {
+        when (val ov = selectedAvatar) {
+            null -> account.defaultAvatarUrl
+            is AccountAvatar.Emoji -> AccountAvatarPresets.emojiAvatarUri(ov.character, ov.color)
+            is AccountAvatar.Library -> ov.imageUrl
+        }
+    }
+
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(Color(0xFF0D0D0E))
+            .padding(horizontal = 48.dp, vertical = 30.dp),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            // 顶栏：左大标题 + 右「恢复默认」「保存」
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "编辑显示资料",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
+                )
+                Spacer(Modifier.weight(1f))
+                AppearanceActionButton(
+                    text = "恢复默认",
+                    primary = false,
+                    onClick = {
+                        userInput = account.userName
+                        serverInput = account.serverName
+                        selectedAvatar = null
+                        activeTab = 0
+                    },
+                )
+                Spacer(Modifier.width(10.dp))
+                AppearanceActionButton(
+                    text = "保存",
+                    primary = true,
+                    onClick = { onSave(serverInput, userInput, selectedAvatar) },
+                )
+                Spacer(Modifier.width(10.dp))
+                AppearanceActionButton(
+                    text = "取消",
+                    primary = false,
+                    onClick = onDismiss,
+                )
+            }
+            Spacer(Modifier.height(24.dp))
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(32.dp),
+            ) {
+                // 左栏：账号预览 + Emoji 背景色板（仅 Emoji 页签显示）
+                Column(
+                    modifier = Modifier
+                        .width(224.dp)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "账号预览",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF969AA3),
+                    )
+                    Spacer(Modifier.height(18.dp))
+                    Box(
+                        Modifier
+                            .size(132.dp)
+                            .border(1.dp, Color(0xFF25272B), CircleShape)
+                            .padding(4.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF222428)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AccountAvatarCircleContent(
+                            avatarUrl = previewAvatarUrl,
+                            avatarOverride = selectedAvatar,
+                            fallbackInitial = userInput.trim().ifBlank { serverInput }.take(1).uppercase(),
+                            serverType = account.serverType,
+                            emojiSizeSp = 58,
+                            showBrandFallback = selectedAvatar == null,
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = userInput.trim().ifBlank { account.userName },
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ArkTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = serverInput.trim().ifBlank { account.serverName },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF969AA3),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (selectedAvatar is AccountAvatar.Emoji || activeTab == 1) {
+                        Spacer(Modifier.height(22.dp))
+                        Text(
+                            text = "背景颜色",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xFF969AA3),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        AccountAvatarPresets.emojiColors.chunked(6).forEach { rowColors ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                rowColors.forEach { colorLong ->
+                                    val isColorSelected = selectedEmojiColor == colorLong
+                                    EmojiColorSwatch(
+                                        color = Color(colorLong.toInt()),
+                                        selected = isColorSelected,
+                                        onClick = {
+                                            selectedEmojiColor = colorLong
+                                            val curEmoji = selectedAvatar as? AccountAvatar.Emoji
+                                            selectedAvatar = curEmoji?.copy(color = colorLong)
+                                                ?: AccountAvatar.Emoji("😀", colorLong)
+                                        },
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                        }
+                    }
+                }
+                // 垂直分割线 #232324
+                Box(
+                    Modifier
+                        .width(1.dp)
+                        .fillMaxHeight()
+                        .padding(bottom = 24.dp)
+                        .background(Color(0x17FFFFFF)),
+                )
+                // 右栏：显示名称 / 服务器备注名 + 头像三段切换（默认 / Emoji / 图标库）+ 选择列表
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                ) {
+                    Text("显示名称", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                    Spacer(Modifier.height(6.dp))
+                    AppearanceTextField(
+                        value = userInput,
+                        onValueChange = { userInput = it },
+                        placeholder = account.userName,
+                        focusRequester = nameFieldFocus,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Text("服务器备注名", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                    Spacer(Modifier.height(6.dp))
+                    AppearanceTextField(
+                        value = serverInput,
+                        onValueChange = { serverInput = it },
+                        placeholder = account.serverName,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text("头像", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(Color(0xFF1A1B1E))
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        listOf("默认", "Emoji", "图标库").forEachIndexed { idx, label ->
+                            AvatarModeTab(
+                                text = label,
+                                selected = activeTab == idx,
+                                onClick = {
+                                    activeTab = idx
+                                    if (idx == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+                                        onLoadIconCatalog()
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    if (iconCatalogError != null && activeTab == 2) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = iconCatalogError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCF6679),
+                        )
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(18.dp),
+                    ) {
+                        when (activeTab) {
+                            0 -> {
+                                item(key = "default-avatar") {
+                                    DefaultAvatarOptionRow(
+                                        defaultAvatarUrl = account.defaultAvatarUrl,
+                                        serverType = account.serverType,
+                                        fallbackInitial = userInput.trim().ifBlank { account.userName }.take(1).uppercase(),
+                                        selected = selectedAvatar == null,
+                                        onClick = { selectedAvatar = null },
+                                    )
+                                }
+                            }
+                            1 -> {
+                                val currentEmojiChar = (selectedAvatar as? AccountAvatar.Emoji)?.character
+                                AccountAvatarPresets.emojiCategories.forEach { (categoryName, emojis) ->
+                                    val chunks = emojis.chunked(8)
+                                    chunks.forEachIndexed { chunkIdx, rowEmojis ->
+                                        item(key = "emoji-$categoryName-$chunkIdx") {
+                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                if (chunkIdx == 0) {
+                                                    Text(
+                                                        text = categoryName,
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = Color(0xFF969AA3),
+                                                    )
+                                                }
+                                                Row(
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                ) {
+                                                    rowEmojis.forEach { emoji ->
+                                                        val isSelected = currentEmojiChar == emoji
+                                                        AvatarPickerCircleTile(
+                                                            selected = isSelected,
+                                                            sizeDp = 48,
+                                                            onClick = {
+                                                                selectedAvatar = AccountAvatar.Emoji(
+                                                                    character = emoji,
+                                                                    color = selectedEmojiColor,
+                                                                )
+                                                            },
+                                                        ) {
+                                                            Text(
+                                                                text = emoji,
+                                                                fontSize = 24.sp,
+                                                                textAlign = TextAlign.Center,
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                item(key = "library-search") {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        AppearanceTextField(
+                                            value = iconQuery,
+                                            onValueChange = { iconQuery = it },
+                                            placeholder = "搜索图标名称",
+                                            leadingIcon = Icons.Filled.Search,
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text("离歌 Emby 图标库", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                                            Text(
+                                                text = if (iconCatalogLoading) "加载中…" else "${iconCatalog.size} 个图标",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = Color(0xFF969AA3),
+                                            )
+                                        }
+                                        if (iconCatalogLoading) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = ArkTextPrimary,
+                                                    modifier = Modifier.size(20.dp),
+                                                    strokeWidth = 2.dp,
+                                                )
+                                                Text("正在加载图标库…", style = MaterialTheme.typography.bodySmall, color = Color(0xFF969AA3))
+                                            }
+                                        } else if (iconCatalog.isEmpty()) {
+                                            AppearanceActionButton(
+                                                text = "重新加载",
+                                                primary = false,
+                                                onClick = onLoadIconCatalog,
+                                            )
+                                        }
+                                    }
+                                }
+                                val trimmedQuery = iconQuery.trim()
+                                val filteredIcons = if (trimmedQuery.isEmpty()) {
+                                    iconCatalog
+                                } else {
+                                    iconCatalog.filter { it.name.contains(trimmedQuery, ignoreCase = true) }
+                                }
+                                if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIcons.isEmpty()) {
+                                    item(key = "library-empty") {
+                                        Text(
+                                            text = "没有匹配的图标",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = Color(0xFF969AA3),
+                                        )
+                                    }
+                                } else {
+                                    val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
+                                    val rows = filteredIcons.chunked(6)
+                                    itemsIndexed(rows, key = { idx, row -> "lib-row-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                        ) {
+                                            rowIcons.forEach { icon ->
+                                                val isSelected = selectedLibUrl == icon.url
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                                ) {
+                                                    AvatarPickerCircleTile(
+                                                        selected = isSelected,
+                                                        sizeDp = 52,
+                                                        onClick = {
+                                                            selectedAvatar = AccountAvatar.Library(
+                                                                fileName = "",
+                                                                catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
+                                                                imageUrl = icon.url,
+                                                                name = icon.name,
+                                                            )
+                                                        },
+                                                    ) {
+                                                        AsyncImage(
+                                                            model = icon.url,
+                                                            contentDescription = icon.name,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize(),
+                                                        )
+                                                    }
+                                                    Spacer(Modifier.height(5.dp))
+                                                    Text(
+                                                        text = icon.name,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color(0xFF969AA3),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        textAlign = TextAlign.Center,
+                                                    )
+                                                }
+                                            }
+                                            repeat((6 - rowIcons.size).coerceAtLeast(0)) {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DefaultAvatarOptionRow(
+    defaultAvatarUrl: String?,
+    serverType: ServerType,
+    fallbackInitial: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        AvatarPickerCircleTile(
+            selected = selected,
+            sizeDp = 64,
+            onClick = onClick,
+        ) {
+            AccountAvatarCircleContent(
+                avatarUrl = defaultAvatarUrl,
+                avatarOverride = null,
+                fallbackInitial = fallbackInitial,
+                serverType = serverType,
+                showBrandFallback = true,
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "默认头像",
+                style = MaterialTheme.typography.titleSmall,
+                color = ArkTextPrimary,
+            )
+            Text(
+                text = "使用服务器头像；没有头像时使用服务器图标。",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF969AA3),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AvatarPickerCircleTile(
+    selected: Boolean,
+    sizeDp: Int,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .scale(if (focused) 1.12f else 1f),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .background(if (focused) Color(0xFF3A3D44) else Color(0xFF222428))
+                .border(
+                    width = when {
+                        focused -> 2.5.dp
+                        selected -> 2.dp
+                        else -> 1.5.dp
+                    },
+                    color = when {
+                        focused -> Color.White
+                        selected -> Color(0xFFA8C7FA)
+                        else -> Color(0x18FFFFFF)
+                    },
+                    shape = CircleShape,
+                )
+                .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                .clickable(onClick = onClick)
+                .focusable(),
+            contentAlignment = Alignment.Center,
+        ) {
+            content()
+        }
+        if (selected) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomEnd)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFA8C7FA))
+                    .border(1.5.dp, Color(0xFF0D0D0E), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = "已选中",
+                    tint = Color(0xFF0D0D0E),
+                    modifier = Modifier.size(12.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmojiColorSwatch(
+    color: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .scale(if (focused) 1.16f else 1f)
+            .clip(CircleShape)
+            .background(color)
+            .border(
+                width = if (focused) 2.5.dp else if (selected) 2.dp else 1.dp,
+                color = if (focused || selected) Color.White else Color(0x33FFFFFF),
+                shape = CircleShape,
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable(),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "已选中颜色",
+                tint = Color(0xFF0D0D0E),
+                modifier = Modifier.size(14.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AvatarModeTab(
+    text: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .height(34.dp)
+            .scale(if (focused) 1.05f else 1f)
+            .clip(shape)
+            .background(
+                when {
+                    focused -> Color(0xFFE3E3E3)
+                    selected -> Color(0xFF34363B)
+                    else -> Color.Transparent
+                },
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 18.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) Color(0xFF1E2024) else if (selected) ArkTextPrimary else Color(0xFF969AA3),
+        )
+    }
+}
+
+@Composable
+private fun AppearanceActionButton(
+    text: String,
+    primary: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .height(40.dp)
+            .scale(if (focused && enabled) 1.05f else 1f)
+            .clip(shape)
+            .background(
+                when {
+                    !enabled -> Color(0xFF25262A)
+                    focused -> Color(0xFFE3E3E3)
+                    primary -> Color(0xFF25262A)
+                    else -> Color.Transparent
+                },
+            )
+            .border(
+                width = if (!focused && !primary) 1.dp else 0.dp,
+                color = if (!focused && !primary) Color(0xFF3C3E42) else Color.Transparent,
+                shape = shape,
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(enabled = enabled, onClick = onClick)
+            .focusable()
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = if (primary || focused) FontWeight.SemiBold else FontWeight.Medium,
+            color = when {
+                !enabled -> Color(0xFF6B6E75)
+                focused -> Color(0xFF1E2024)
+                primary -> Color.White
+                else -> Color(0xFF969AA3)
+            },
+        )
+    }
+}
+
+@Composable
+private fun TvDeferredOverlayTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    textStyle: androidx.compose.ui.text.TextStyle,
+    height: androidx.compose.ui.unit.Dp,
+    bgDefault: Color,
+    bgFocused: Color,
+    borderDefault: Color,
+    borderFocused: Color,
+    horizontalPadding: androidx.compose.ui.unit.Dp,
+    spacing: androidx.compose.ui.unit.Dp,
+    leadingContent: (@Composable () -> Unit)? = null,
+    focusRequester: FocusRequester? = null,
+    tag: String? = null,
+) {
+    val containerFocus = focusRequester ?: remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    var containerFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var inputEverFocused by remember(editing) { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+
+    fun exitEditing(moveDir: FocusDirection? = null) {
+        editing = false
+        keyboardController?.hide()
+        scope.launch {
+            yield()
+            runCatching {
+                containerFocus.requestFocus()
+                if (moveDir != null) focusManager.moveFocus(moveDir)
+            }
+        }
+    }
+
+    BackHandler(enabled = editing) { exitEditing() }
+
+    LaunchedEffect(editing) {
+        if (editing) {
+            yield()
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    val shape = RoundedCornerShape(12.dp)
+    val highlighted = editing || containerFocused
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(shape)
+            .background(if (highlighted) bgFocused else bgDefault)
+            .border(
+                width = if (highlighted) 2.dp else 1.dp,
+                color = when {
+                    editing -> Color(0xFFA8C7FA)
+                    containerFocused -> borderFocused
+                    else -> borderDefault
+                },
+                shape = shape,
+            )
+            .focusRequester(containerFocus)
+            .onFocusChanged { containerFocused = it.isFocused }
+            .onPreviewKeyEvent { ev ->
+                if (!editing && ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    editing = true
+                    true
+                } else false
+            }
+            .clickable(enabled = !editing) { editing = true }
+            .focusable(enabled = !editing)
+            .padding(horizontal = horizontalPadding)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(spacing),
+    ) {
+        leadingContent?.invoke()
+        if (!editing) {
+            Text(
+                text = value.ifEmpty { placeholder },
+                style = textStyle,
+                color = if (value.isEmpty()) Color(0xFF636668) else Color(0xFFE8E8EA),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (containerFocused) {
+                Text(
+                    text = "按确认键输入",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9A9A9F),
+                )
+            }
+        } else {
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                cursorBrush = SolidColor(Color(0xFFE8E8EA)),
+                textStyle = textStyle.copy(color = Color(0xFFE8E8EA)),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                keyboardActions = KeyboardActions(
+                    onNext = { exitEditing(moveDir = FocusDirection.Down) },
+                    onDone = { exitEditing() },
+                ),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(placeholder, style = textStyle, color = Color(0xFF636668))
+                        }
+                        inner()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(inputFocus)
+                    .onFocusChanged { st ->
+                        if (st.isFocused) {
+                            inputEverFocused = true
+                        } else if (inputEverFocused) {
+                            editing = false
+                            keyboardController?.hide()
+                        }
+                    }
+                    .onPreviewKeyEvent { ev ->
+                        when {
+                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
+                                exitEditing(moveDir = FocusDirection.Up)
+                                true
+                            }
+                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown -> {
+                                exitEditing(moveDir = FocusDirection.Down)
+                                true
+                            }
+                            ev.type == KeyEventType.KeyDown && ev.key == Key.Escape -> {
+                                exitEditing()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
+            )
+        }
+    }
+}
+
+@Composable
+private fun AppearanceTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    leadingIcon: ImageVector? = null,
+    focusRequester: FocusRequester? = null,
+    tag: String? = null,
+) {
+    TvDeferredOverlayTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        textStyle = MaterialTheme.typography.bodyLarge,
+        height = 48.dp,
+        bgDefault = Color(0xFF1B1C1F),
+        bgFocused = Color(0xFF2A2A2B),
+        borderDefault = Color(0xFF323438),
+        borderFocused = Color(0xFFE3E3E3),
+        horizontalPadding = 16.dp,
+        spacing = 10.dp,
+        leadingContent = leadingIcon?.let { icon ->
+            {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = Color(0xFF8E8E94),
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        },
+        focusRequester = focusRequester,
+        tag = tag,
+    )
+}
+
+/**
+ * 服务器多线路管理浮层：
+ * - 左栏圆形头像 + 昵称/服务器名。
+ * - 右栏：默认线路 ✓ + 自定义线路胶囊列表（右侧带 ✓，长按编辑或删除）+ 「+ 添加线路」入口。
+ * - 点击「+ 添加线路」或编辑线路进入与 `AddAccountScreen` 同构的双栏扫码添加/编辑页（支持手机扫码填写 + 电视端手动填写）。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AccountServerRouteOverlay(
+    account: WatchAccount,
+    onSelectRoute: (routeUrl: String?) -> Unit,
+    onAddRoute: (name: String, url: String) -> Unit,
+    onUpdateRoute: (routeId: String, name: String, url: String) -> Unit,
+    onDeleteRoute: (routeId: String) -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var editingRoute by remember { mutableStateOf<ServerRoute?>(null) }
+    var showAddRoute by remember { mutableStateOf(false) }
+    var actionRouteTarget by remember { mutableStateOf<ServerRoute?>(null) }
+
+    BackHandler(enabled = actionRouteTarget != null) { actionRouteTarget = null }
+    BackHandler(enabled = actionRouteTarget == null && (showAddRoute || editingRoute != null)) {
+        showAddRoute = false
+        editingRoute = null
+    }
+
+    if (showAddRoute || editingRoute != null) {
+        val target = editingRoute
+        AccountAddRouteOverlay(
+            initialName = target?.name.orEmpty(),
+            initialUrl = target?.url.orEmpty(),
+            isEdit = target != null,
+            onSubmit = { name, url ->
+                if (target != null) {
+                    onUpdateRoute(target.id, name, url)
+                } else {
+                    onAddRoute(name, url)
+                }
+                showAddRoute = false
+                editingRoute = null
+            },
+            onCancel = {
+                showAddRoute = false
+                editingRoute = null
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    val activeDefault = account.selectedRouteUrl.isNullOrBlank()
+    val defaultUrlDisplay = account.defaultBaseUrl.ifBlank { account.baseUrl }
+
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(colors = listOf(Color(0xFF0E0E0F), Color(0xFF181819))),
+            ),
+    ) {
+        // 右上柔和氛围光晕
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color(0x1F8399C8), Color.Transparent),
+                        radius = 900f,
+                    ),
+                ),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 80.dp, vertical = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(
+                modifier = Modifier.width(260.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .size(124.dp)
+                        .border(3.dp, Color(0xFFA8C7FA), CircleShape)
+                        .padding(4.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF393C3C)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AccountAvatarCircleContent(
+                        avatarUrl = account.avatarUrl,
+                        avatarOverride = account.avatarOverride,
+                        fallbackInitial = account.userName.take(1).uppercase(),
+                        serverType = account.serverType,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    account.userName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    account.serverName,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ArkTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(96.dp))
+            Column(
+                modifier = Modifier
+                    .width(340.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "服务器线路",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
+                )
+                Text(
+                    text = "点击切换当前生效线路；长按自定义线路可编辑或删除。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF969AA3),
+                )
+                Spacer(Modifier.height(4.dp))
+                AccountMenuCapsule(
+                    text = "默认线路",
+                    subtitle = defaultUrlDisplay,
+                    trailing = if (activeDefault) "✓" else null,
+                    focusRequester = firstFocus,
+                    onClick = { onSelectRoute(null) },
+                )
+                account.routes.forEach { route ->
+                    val isSelected = !activeDefault &&
+                        account.selectedRouteUrl.equals(route.url, ignoreCase = true)
+                    RouteCapsuleItem(
+                        route = route,
+                        selected = isSelected,
+                        onClick = { onSelectRoute(route.url) },
+                        onLongClick = { actionRouteTarget = route },
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                AddRouteCapsuleButton(
+                    onClick = { showAddRoute = true },
+                )
+            }
+        }
+        GlobalHintText(Modifier.align(Alignment.BottomEnd))
+
+        // 长按自定义线路子菜单（编辑 / 删除）
+        val targetRoute = actionRouteTarget
+        if (targetRoute != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(Color(0x99000000)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val editFocus = remember { FocusRequester() }
+                LaunchedEffect(targetRoute.id) { runCatching { editFocus.requestFocus() } }
+                Column(
+                    Modifier
+                        .width(320.dp)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF1C1C1E))
+                        .padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = targetRoute.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ArkTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = targetRoute.url,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArkTextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    RouteActionMenuRow(
+                        icon = Icons.Filled.Edit,
+                        label = "编辑",
+                        focusRequester = editFocus,
+                        onClick = {
+                            actionRouteTarget = null
+                            editingRoute = targetRoute
+                        },
+                    )
+                    RouteActionMenuRow(
+                        icon = Icons.Filled.DeleteOutline,
+                        label = "删除",
+                        onClick = {
+                            actionRouteTarget = null
+                            onDeleteRoute(targetRoute.id)
+                        },
+                    )
+                    RouteActionMenuRow(
+                        icon = null,
+                        label = "取消",
+                        onClick = { actionRouteTarget = null },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun RouteCapsuleItem(
+    route: ServerRoute,
+    selected: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(62.dp)
+            .scale(if (focused) 1.05f else 1f)
+            .clip(shape)
+            .background(if (focused) Color(0xFFE3E3E3) else Color(0xFF2F2F30))
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "线路操作",
+            )
+            .focusable()
+            .padding(horizontal = 22.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(
+                text = route.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = route.url,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (focused) Color(0xFF4B4D52) else Color(0xFF969AA3),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (selected) {
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "✓",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (focused) Color(0xFF1E2024) else Color(0xFFA8C7FA),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AddRouteCapsuleButton(onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .scale(if (focused) 1.05f else 1f)
+            .clip(shape)
+            .background(if (focused) Color(0xFFE3E3E3) else Color(0xFF2F2F30))
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Add,
+            contentDescription = null,
+            tint = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+            modifier = Modifier.size(20.dp),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "添加线路",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+        )
+    }
+}
+
+@Composable
+private fun RouteActionMenuRow(
+    icon: ImageVector?,
+    label: String,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .clip(shape)
+            .background(if (focused) Color(0xFFE3E3E3) else Color(0x18FFFFFF))
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+        )
+    }
+}
+
+/**
+ * 添加 / 编辑服务器线路双栏页：
+ * - 左栏：「用手机扫码填写」+ 二维码（启动 [QrAddRouteServer] 本地 HTTP 服务，手机保存后自动回填保存）
+ * - 右栏：电视端手动输入框（`add_route_url_field` / `add_route_name_field`）+ 提交胶囊「添加线路 / 保存修改」+「取消」
+ */
+@Composable
+fun AccountAddRouteOverlay(
+    initialName: String = "",
+    initialUrl: String = "",
+    isEdit: Boolean = false,
+    onSubmit: (name: String, url: String) -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BackHandler { onCancel() }
+    var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var nameInput by remember(initialName) { mutableStateOf(initialName) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var qrUrl by remember { mutableStateOf<String?>(null) }
+
+    val qrServer = remember { QrAddRouteServer() }
+    LaunchedEffect(initialUrl, initialName, isEdit) {
+        val startedUrl = withContext(Dispatchers.IO) {
+            qrServer.start(
+                initialUrl = initialUrl,
+                initialName = initialName,
+                isEdit = isEdit,
+            ) { result ->
+                onSubmit(result.name, result.url)
+            }
+        }
+        qrUrl = startedUrl.takeIf { it.isNotBlank() }
+    }
+    DisposableEffect(initialUrl, initialName, isEdit) {
+        onDispose { qrServer.stop() }
+    }
+    DisposableEffect(Unit) {
+        onDispose { qrServer.shutdown() }
+    }
+
+    val urlFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { urlFocus.requestFocus() } }
+
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(ArkBgDeep),
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .padding(horizontal = 80.dp, vertical = 40.dp)
+                .testTag("add_route_root"),
+        ) {
+            Text(
+                text = if (isEdit) "编辑线路" else "添加线路",
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 36.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary,
+            )
+            Spacer(Modifier.height(28.dp))
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(56.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                // 左栏：用手机扫码填写
+                Column(
+                    modifier = Modifier.weight(0.4f),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "用手机扫码填写",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ArkTextPrimary,
+                    )
+                    Text(
+                        text = "扫描二维码，在手机上填写线路信息，电视将自动保存。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArkTextSecondary,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    RouteQrCodeBox(
+                        content = qrUrl,
+                        modifier = Modifier.size(180.dp),
+                    )
+                    qrUrl?.let { u ->
+                        Text(
+                            text = u,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFF8A8A8E),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                // 右栏：手动填写线路地址与名称
+                Column(
+                    modifier = Modifier
+                        .weight(0.6f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    RouteFormField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it; errorMsg = null },
+                        placeholder = "线路地址（例: https://example.com:8096）",
+                        icon = Icons.Filled.Dns,
+                        focusRequester = urlFocus,
+                        tag = "add_route_url_field",
+                    )
+                    RouteFormField(
+                        value = nameInput,
+                        onValueChange = { nameInput = it; errorMsg = null },
+                        placeholder = "名称",
+                        icon = Icons.AutoMirrored.Filled.Label,
+                        tag = "add_route_name_field",
+                    )
+                    errorMsg?.let { err ->
+                        Text(
+                            text = err,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color(0xFFCF6679),
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        val submitEnabled = urlInput.isNotBlank() && nameInput.isNotBlank()
+                        RouteSubmitPill(
+                            text = if (isEdit) "保存修改" else "添加线路",
+                            enabled = submitEnabled,
+                            primary = true,
+                            onClick = {
+                                val u = urlInput.trim()
+                                val n = nameInput.trim()
+                                when {
+                                    u.isEmpty() -> errorMsg = "请填写线路地址。"
+                                    n.isEmpty() -> errorMsg = "请填写名称。"
+                                    else -> onSubmit(n, u)
+                                }
+                            },
+                            modifier = Modifier.testTag("add_route_submit_button"),
+                        )
+                        RouteSubmitPill(
+                            text = "取消",
+                            enabled = true,
+                            primary = false,
+                            onClick = onCancel,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteFormField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    icon: ImageVector,
+    focusRequester: FocusRequester? = null,
+    tag: String? = null,
+) {
+    TvDeferredOverlayTextField(
+        value = value,
+        onValueChange = onValueChange,
+        placeholder = placeholder,
+        textStyle = MaterialTheme.typography.titleMedium,
+        height = 60.dp,
+        bgDefault = Color(0xFF212326),
+        bgFocused = Color(0xFF313132),
+        borderDefault = Color(0xFF434446),
+        borderFocused = Color(0xFFE3E3E3),
+        horizontalPadding = 18.dp,
+        spacing = 14.dp,
+        leadingContent = {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = Color(0xFF8E8E94),
+                modifier = Modifier.size(20.dp),
+            )
+        },
+        focusRequester = focusRequester,
+        tag = tag,
+    )
+}
+
+@Composable
+private fun RouteSubmitPill(
+    text: String,
+    enabled: Boolean,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        modifier
+            .height(48.dp)
+            .scale(if (focused && enabled) 1.05f else 1f)
+            .clip(shape)
+            .background(
+                when {
+                    !enabled -> Color(0xFF393C3C)
+                    focused -> Color(0xFFECECEC)
+                    primary -> Color(0xFFE3E3E3)
+                    else -> Color(0xFF2F2F30)
+                },
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(enabled = enabled, onClick = onClick)
+            .focusable()
+            .padding(horizontal = 28.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = when {
+                !enabled -> Color(0xFF8E8E94)
+                primary || focused -> Color(0xFF1E2024)
+                else -> ArkTextPrimary
+            },
+        )
+    }
+}
+
+@Composable
+private fun RouteQrCodeBox(content: String?, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(16.dp)
+    val bitmap by produceState<android.graphics.Bitmap?>(null, content) {
+        value = null
+        if (!content.isNullOrBlank()) {
+            value = withContext(Dispatchers.Default) {
+                runCatching { QrLoginServer.qrBitmap(content) }.getOrNull()
+            }
+        }
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(Color.White, shape)
+            .padding(12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        val bmp = bitmap
+        if (bmp != null) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "添加线路二维码",
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            CircularProgressIndicator(
+                color = Color(0xFF1A1D29),
+                modifier = Modifier.size(28.dp),
+            )
+        }
+    }
+}

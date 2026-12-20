@@ -1,0 +1,1240 @@
+package app.cineark.tv.core.ui.theme
+
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.os.SystemClock
+import android.util.LruCache
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+val TvFocusAccent = Color(0xFFF5A623)
+val TvFocusRing = Color(0xFFF5A623)
+val TvFocusTextOnAccent = Color(0xFF0B0D12)
+val TvCardBg = Color(0xFF151821)
+val TvCardFocusedBg = Color(0xFF24201C)
+val TvCardBorder = Color(0xFF2B303E)
+val TvPillBg = Color(0xFF1D212D)
+val TvSelectedBg = Color(0xFFF5A623)
+
+// —— CineArk 影院琥珀金主题色板 ——
+/** 全局背景（OLED 曜石黑）。 */
+val ArkBgDeep = Color(0xFF0B0D12)
+/** 主文字（瓷白）。 */
+val ArkTextPrimary = Color(0xFFF4F6FA)
+/** 次级文字（柔和冷灰）。 */
+val ArkTextSecondary = Color(0xFF9AA3B2)
+/** 右下角操作提示灰字。 */
+val ArkHintGrey = Color(0xFF7B8394)
+/** 聚焦控件底（瓷白，配深字）。 */
+val ArkFocusBg = Color(0xFFF4F6FA)
+/** 亮底控件上的深字。 */
+val ArkFocusText = Color(0xFF0B0D12)
+/** 未聚焦控件底。 */
+val ArkBtnUnfocused = Color(0xFF252A36)
+/** 顶栏选中标签药丸底。 */
+val ArkTabPillSelected = Color(0xFF2D271E)
+/** 顶栏未选中标签药丸底。 */
+val ArkTabPillUnselected = Color(0xFF1A1E28)
+/** 账号/设置圆钮底。 */
+val ArkIconCircleBg = Color(0xFF1E222E)
+/** 品牌强调色（放映机琥珀金）。 */
+val ArkAccentGold = Color(0xFFF5A623)
+
+// —— CineArk 焦点系统配色 ——
+/** 按钮/列表行/圆钮/Tab 胶囊聚焦：瓷白填充。 */
+val FocusFillBg = Color(0xFFF4F6FA)
+/** 亮底上的深曜石文字/图标。 */
+val FocusFillText = Color(0xFF0B0D12)
+/** 媒体卡片聚焦外描边环（琥珀金）。 */
+val CardFocusRing = Color(0xFFF5A623)
+/** 媒体卡片聚焦暗色内留白缝隙（背景色）。 */
+val CardFocusGap = Color(0xFF0B0D12)
+/** 未聚焦媒体卡底。 */
+val CardIdleBg = Color(0xFF151821)
+/** 悬空面板底。 */
+val PanelBg = Color(0xFF151821)
+/** 设置页深色画布。 */
+val SettingsCanvasBg = Color(0xFF11141C)
+/** 顶栏胶囊底。 */
+val TopBarPillBg = Color(0xFF1D212D)
+/** 强调色（Switch 轨道 / 头像描边环）。 */
+val AccentBlue = Color(0xFFF5A623)
+/** 弱灰字。 */
+val WeakGrey = Color(0xFF6B7280)
+
+/**
+ * 卡片环境光晕 9-patch ALPHA_8 位图缓存：
+ * 每种 `(cornerPx, spreadPx)` 只生成一次高斯模糊 ALPHA_8 模板，
+ * 每帧通过 `drawBitmapMesh(3×3)` + `PorterDuffColorFilter(SRC_IN)` 零分配绘制在卡片背后，
+ * 兼容 API 24-35 硬件加速画布且不触发逐帧 Blur。
+ */
+private object CardAmbientGlowCache {
+    private val cache = LruCache<Long, Bitmap>(24)
+
+    fun getOrCreate(cornerPx: Float, spreadPx: Float): Bitmap {
+        val ratioKey = ((cornerPx / (cornerPx + spreadPx).coerceAtLeast(1f)) * 100f).roundToInt().coerceIn(2, 40)
+        val key = ratioKey.toLong()
+        cache.get(key)?.let { if (!it.isRecycled) return it }
+
+        val side = 96
+        val inset = side * 0.14f
+        val blurRadius = inset * 0.90f
+        val radius = (cornerPx / (cornerPx + spreadPx).coerceAtLeast(1f) * inset * 1.4f).coerceIn(2f, inset * 1.5f)
+        val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ALPHA_8)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            maskFilter = BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL)
+        }
+        Canvas(bmp).drawRoundRect(
+            inset,
+            inset,
+            side - inset,
+            side - inset,
+            radius,
+            radius,
+            paint,
+        )
+        cache.put(key, bmp)
+        return bmp
+    }
+}
+
+/**
+ * 焦点原语 1：按钮 / 列表行 / 圆形工具键 / Tab 胶囊。
+ * 聚焦=实心浅灰白 #E3E3E3 + 深炭黑内容 + 缩放（行 1.05 / 圆钮 1.10），无彩色外框。
+ */
+@Composable
+fun Modifier.arkFocusable(
+    focused: Boolean,
+    scale: Float = 1.05f,
+): Modifier = this
+    .scale(if (focused) scale else 1f)
+    .onFocusChanged { }
+
+/** 按钮反白配方底色：聚焦浅白，未聚焦给定的深灰。 */
+fun focusFillBg(focused: Boolean, idle: Color): Color = if (focused) FocusFillBg else idle
+
+/** 按钮反白配方字色：聚焦深炭黑，未聚焦白。 */
+fun focusFillText(focused: Boolean, idle: Color = Color.White): Color = if (focused) FocusFillText else idle
+
+/**
+ * 统一 TV 卡片度量（配合 CineArkTheme 960×540dp 归一化画布）。
+ * 留足横向间距与顶部/底部安全留白，保证 1.11x 缩放 + 暗缝白框 + 28dp 光晕不被相邻卡片遮挡或裁剪。
+ */
+object ArkCardMetrics {
+    val PageMarginHorizontal: Dp = 58.dp
+    val PortraitWidth: Dp = 138.dp
+    val LandscapeWidth: Dp = 222.dp
+    val HeroThumbWidth: Dp = 164.dp
+    val PortraitSpacing: Dp = 26.dp
+    val LandscapeSpacing: Dp = 28.dp
+    val HeroThumbSpacing: Dp = 22.dp
+    val RowTopPadding: Dp = 24.dp
+    val RowBottomPadding: Dp = 20.dp
+    val CastAvatarSize: Dp = 134.dp
+    val CastSpacing: Dp = 26.dp
+    val EpisodeSpacing: Dp = 28.dp
+    const val DefaultCardScale: Float = 1.11f
+    const val WideCardScale: Float = 1.09f
+    const val CircleCardScale: Float = 1.12f
+}
+
+/**
+ * 焦点原语 2：媒体卡片（16:9 / 2:3 / 2:1 / 圆形头像）。
+ * - 缩放：无回弹阻尼弹簧（1.0 ↔ scale），仅走 graphicsLayer（不触发重排）。
+ * - 聚光灯对比：当同排存在其他聚焦卡时（[dimmed] = true），严格在卡片轮廓内叠加半透暗遮罩，突出选中项。
+ * - 边框：暗色隔离槽（gapWidth）+ 高对比白外框（ringWidth），聚焦保持明亮（可选轻微呼吸 1.0 ↔ 0.78）。
+ * - 光晕：提取封面主色（ImagePaletteExtractor）通过 9-patch ALPHA_8 模板向四周柔和晕染。
+ */
+@Composable
+fun Modifier.arkCardFocus(
+    focused: Boolean,
+    scale: Float = ArkCardMetrics.DefaultCardScale,
+    ringWidth: Dp = 2.5.dp,
+    shape: Shape = RoundedCornerShape(12.dp),
+    imageUrl: String? = null,
+    glowColor: Color? = null,
+    enableGlow: Boolean = true,
+    enableBreathing: Boolean = true,
+    gapWidth: Dp = 3.5.dp,
+    dimmed: Boolean = false,
+): Modifier {
+    val context = LocalContext.current
+    var extractedColor by remember(imageUrl) {
+        mutableStateOf(ImagePaletteExtractor.peekCachedColor(imageUrl))
+    }
+    LaunchedEffect(focused, imageUrl, glowColor, enableGlow) {
+        if (enableGlow && glowColor == null && focused && !imageUrl.isNullOrBlank()) {
+            val cached = ImagePaletteExtractor.peekCachedColor(imageUrl)
+            if (cached != null) {
+                extractedColor = cached
+            } else if (extractedColor == null) {
+                delay(90)
+                extractedColor = ImagePaletteExtractor.extractGlowColor(context, imageUrl)
+            }
+        }
+    }
+    val targetGlow = when {
+        !enableGlow -> null
+        glowColor != null -> glowColor
+        extractedColor != null -> extractedColor
+        !imageUrl.isNullOrBlank() -> Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB)
+        else -> null
+    }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) scale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = if (focused) 750f else 500f,
+        ),
+        label = "arkCardFocusScale",
+    )
+    // 聚焦即刻移除暗遮罩，避免长按快速切卡时新落焦卡片先暗数帧；失焦保持柔和压暗。
+    val scrimAlphaState = animateFloatAsState(
+        targetValue = when {
+            focused -> 0f
+            dimmed -> 0.28f
+            else -> 0f
+        },
+        animationSpec = if (focused) snap() else tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        label = "arkCardDimScrim",
+    )
+    val glowAlphaState = animateFloatAsState(
+        targetValue = if (focused && targetGlow != null) 1f else 0f,
+        animationSpec = tween(durationMillis = if (focused) 85 else 110, easing = FastOutSlowInEasing),
+        label = "arkCardGlowAlpha",
+    )
+    val glowColorState = animateColorAsState(
+        targetValue = targetGlow ?: Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB),
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "arkCardGlowColor",
+    )
+    // 聚焦白框 0ms 瞬亮（彻底消除高速连切中途“无白框”闪断感），失焦 95ms 柔和退去，停留 550ms 后开启静置呼吸。
+    val borderPresenceState = animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
+        animationSpec = if (focused) snap() else tween(durationMillis = 95, easing = FastOutSlowInEasing),
+        label = "arkCardBorderPresence",
+    )
+    val breathingFactor = remember { Animatable(1f) }
+    LaunchedEffect(focused, enableBreathing) {
+        if (focused && enableBreathing) {
+            breathingFactor.snapTo(1f)
+            delay(550)
+            breathingFactor.animateTo(
+                targetValue = 0.78f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+            )
+        } else {
+            breathingFactor.snapTo(1f)
+        }
+    }
+    return this
+        .graphicsLayer {
+            scaleX = scaleState.value
+            scaleY = scaleState.value
+        }
+        // 光晕与呼吸描边分层绘制：单次 drawBitmap 替代 drawBitmapMesh，且呼吸动画不触发光晕层重绘。
+        .drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this@drawWithCache)
+            val spreadPx = 28.dp.toPx()
+            val cornerPx = when (outline) {
+                is Outline.Rounded -> {
+                    val rr = outline.roundRect
+                    min(
+                        min(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
+                        min(size.width, size.height) / 2f,
+                    ).coerceAtLeast(2f)
+                }
+                else -> 12.dp.toPx().coerceAtMost(min(size.width, size.height) / 2f)
+            }
+            val glowBmp = CardAmbientGlowCache.getOrCreate(cornerPx, spreadPx)
+            val dstRect = RectF(-spreadPx, -spreadPx, size.width + spreadPx, size.height + spreadPx)
+            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            var lastTint = 0
+            onDrawBehind {
+                val glowAlpha = glowAlphaState.value
+                if (glowAlpha > 0.01f && !glowBmp.isRecycled) {
+                    val base = glowColorState.value
+                    val tintArgb = base.copy(alpha = (base.alpha * 0.84f * glowAlpha).coerceIn(0f, 0.92f)).toArgb()
+                    if (tintArgb != lastTint) {
+                        glowPaint.color = tintArgb
+                        glowPaint.colorFilter = PorterDuffColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
+                        lastTint = tintArgb
+                    }
+                    drawIntoCanvas { canvas ->
+                        canvas.nativeCanvas.drawBitmap(glowBmp, null, dstRect, glowPaint)
+                    }
+                }
+            }
+        }
+        .drawWithCache {
+            val outline = shape.createOutline(size, layoutDirection, this@drawWithCache)
+            val ringPx = ringWidth.toPx()
+            val gapPx = gapWidth.toPx()
+            val moatOutset = gapPx * 0.5f
+            val outset = gapPx + ringPx * 0.5f
+            val isCircle = shape === CircleShape
+            val cornerPx = when (outline) {
+                is Outline.Rounded -> {
+                    val rr = outline.roundRect
+                    min(
+                        min(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
+                        min(size.width, size.height) / 2f,
+                    ).coerceAtLeast(2f)
+                }
+                else -> 12.dp.toPx().coerceAtMost(min(size.width, size.height) / 2f)
+            }
+            val moatCorner = cornerPx + moatOutset
+            val ringCorner = cornerPx + outset
+            onDrawWithContent {
+                drawContent()
+                val scrimAlpha = scrimAlphaState.value
+                if (scrimAlpha > 0.01f) {
+                    val scrimColor = Color.Black.copy(alpha = scrimAlpha)
+                    if (isCircle) {
+                        drawCircle(
+                            color = scrimColor,
+                            radius = min(size.width, size.height) / 2f,
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = scrimColor,
+                            topLeft = Offset.Zero,
+                            size = size,
+                            cornerRadius = CornerRadius(cornerPx, cornerPx),
+                        )
+                    }
+                }
+                val bAlpha = borderPresenceState.value * breathingFactor.value
+                if (bAlpha > 0.01f) {
+                    val moatColor = Color(0xDD0E0E0F).copy(alpha = 0.86f * bAlpha)
+                    val ringColor = CardFocusRing.copy(alpha = bAlpha)
+                    if (isCircle) {
+                        val baseRadius = min(size.width, size.height) / 2f
+                        drawCircle(
+                            color = moatColor,
+                            radius = baseRadius + moatOutset,
+                            style = Stroke(width = gapPx),
+                        )
+                        drawCircle(
+                            color = ringColor,
+                            radius = baseRadius + outset,
+                            style = Stroke(width = ringPx),
+                        )
+                    } else {
+                        drawRoundRect(
+                            color = moatColor,
+                            topLeft = Offset(-moatOutset, -moatOutset),
+                            size = Size(size.width + moatOutset * 2f, size.height + moatOutset * 2f),
+                            cornerRadius = CornerRadius(moatCorner, moatCorner),
+                            style = Stroke(width = gapPx),
+                        )
+                        drawRoundRect(
+                            color = ringColor,
+                            topLeft = Offset(-outset, -outset),
+                            size = Size(size.width + outset * 2f, size.height + outset * 2f),
+                            cornerRadius = CornerRadius(ringCorner, ringCorner),
+                            style = Stroke(width = ringPx),
+                        )
+                    }
+                }
+            }
+        }
+}
+
+/**
+ * TV 遥控器长按方向键平滑节流器：
+ * - 单次点按（repeatCount == 0）始终 0ms 放行，绝不拖慢手动连点；
+ * - 长按连发（repeatCount > 0）按 repeatIntervalMs（默认 115ms ≈ 8.7 张/秒）稳步步进，
+ *   确保每张经过的卡片都能完整呈现白框、放大、光晕与左枢轴平滑滑入动画，彻底消除 50ms 硬件连发掉帧感。
+ */
+internal class DpadRepeatThrottler(private val repeatIntervalMs: Long = 130L) {
+    private var lastAcceptedKey: Int = -1
+    private var lastAcceptedTimeMs: Long = 0L
+
+    fun shouldConsumeRepeat(keyCode: Int, isKeyDown: Boolean, repeatCount: Int, nowMs: Long): Boolean {
+        if (!isKeyDown) {
+            if (keyCode == lastAcceptedKey) {
+                lastAcceptedKey = -1
+                lastAcceptedTimeMs = 0L
+            }
+            return false
+        }
+        if (repeatCount <= 0 || keyCode != lastAcceptedKey) {
+            lastAcceptedKey = keyCode
+            lastAcceptedTimeMs = nowMs
+            return false
+        }
+        return if (nowMs - lastAcceptedTimeMs < repeatIntervalMs) {
+            true
+        } else {
+            lastAcceptedTimeMs = nowMs
+            false
+        }
+    }
+}
+
+/** 横向卡片行挂载：仅对长按左右连发（repeatCount > 0）做 130ms 节流，单点 0ms 瞬响。 */
+@Composable
+fun Modifier.arkHorizontalKeyThrottle(repeatIntervalMs: Long = 130L): Modifier {
+    val throttler = remember(repeatIntervalMs) { DpadRepeatThrottler(repeatIntervalMs) }
+    return this.onPreviewKeyEvent { ev ->
+        val k = ev.key
+        if (k != Key.DirectionLeft && k != Key.DirectionRight) return@onPreviewKeyEvent false
+        val native = ev.nativeKeyEvent
+        val isDown = ev.type == KeyEventType.KeyDown
+        val now = native.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        throttler.shouldConsumeRepeat(
+            keyCode = native.keyCode,
+            isKeyDown = isDown,
+            repeatCount = native.repeatCount,
+            nowMs = now,
+        )
+    }
+}
+
+/** TV 遥控器 OK/Enter 键长按检测动作。 */
+internal enum class TvLongPressAction { NONE, CONSUME, CLICK, LONG_CLICK }
+
+/**
+ * 纯逻辑 TV OK 长按状态机（可单元测试）：
+ * - 短按（KeyDown → KeyUp 且未超时）→ CLICK；
+ * - 长按（定时器触发或硬件 isLongPress 标志置位）→ LONG_CLICK，并在随后的 KeyUp 中返回 CONSUME 吞掉误触发短按；
+ * - 失焦/销毁时调用 onCancel() 防止延迟回调误弹菜单。
+ */
+internal class TvOkLongPressController(private val longPressTimeoutMs: Long = 480L) {
+    private var active = false
+    private var longPressTriggered = false
+    private var downAtMs = 0L
+
+    fun onKeyDown(repeatCount: Int, isLongPressFlag: Boolean, nowMs: Long): TvLongPressAction {
+        if (repeatCount == 0) {
+            active = true
+            longPressTriggered = false
+            downAtMs = nowMs
+            return if (isLongPressFlag) {
+                longPressTriggered = true
+                TvLongPressAction.LONG_CLICK
+            } else {
+                TvLongPressAction.CONSUME
+            }
+        }
+        if (!active) return TvLongPressAction.CONSUME
+        if (!longPressTriggered && (isLongPressFlag || (nowMs - downAtMs) >= longPressTimeoutMs)) {
+            longPressTriggered = true
+            return TvLongPressAction.LONG_CLICK
+        }
+        return TvLongPressAction.CONSUME
+    }
+
+    fun onTimerElapsed(): Boolean {
+        if (!active || longPressTriggered) return false
+        longPressTriggered = true
+        return true
+    }
+
+    fun onKeyUp(): TvLongPressAction {
+        if (!active) return TvLongPressAction.NONE
+        val wasLong = longPressTriggered
+        active = false
+        longPressTriggered = false
+        return if (wasLong) TvLongPressAction.CONSUME else TvLongPressAction.CLICK
+    }
+
+    fun onCancel() {
+        active = false
+        longPressTriggered = false
+        downAtMs = 0L
+    }
+}
+
+/**
+ * 兼容 TV 遥控器物理 OK/Enter 长按与 Menu 键的点击修饰符。
+ * 解决 Compose 1.7.5 combinedClickable 仅对触屏长按生效、TV 遥控器长按无响应的问题。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun Modifier.tvClickable(
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    longPressTimeoutMs: Long = 480L,
+    onLongClickLabel: String? = null,
+): Modifier {
+    if (onLongClick == null) {
+        return this.clickable(
+            enabled = enabled,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+        )
+    }
+    val scope = rememberCoroutineScope()
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnLongClick by rememberUpdatedState(onLongClick)
+    val controller = remember(longPressTimeoutMs) { TvOkLongPressController(longPressTimeoutMs) }
+    var timerJob by remember { mutableStateOf<Job?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            timerJob?.cancel()
+            timerJob = null
+            controller.onCancel()
+        }
+    }
+
+    return this
+        .onFocusChanged { fs ->
+            if (!fs.isFocused && !fs.hasFocus) {
+                timerJob?.cancel()
+                timerJob = null
+                controller.onCancel()
+            }
+        }
+        .onPreviewKeyEvent { ev ->
+            if (!enabled) return@onPreviewKeyEvent false
+            if (ev.type == KeyEventType.KeyDown && ev.key == Key.Menu && ev.nativeKeyEvent.repeatCount == 0) {
+                timerJob?.cancel()
+                timerJob = null
+                controller.onCancel()
+                currentOnLongClick()
+                return@onPreviewKeyEvent true
+            }
+            val isOkKey = ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter
+            if (!isOkKey) return@onPreviewKeyEvent false
+            when (ev.type) {
+                KeyEventType.KeyDown -> {
+                    val now = ev.nativeKeyEvent.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+                    when (controller.onKeyDown(ev.nativeKeyEvent.repeatCount, ev.nativeKeyEvent.isLongPress, now)) {
+                        TvLongPressAction.LONG_CLICK -> {
+                            timerJob?.cancel()
+                            timerJob = null
+                            currentOnLongClick()
+                            true
+                        }
+                        TvLongPressAction.CONSUME -> {
+                            if (ev.nativeKeyEvent.repeatCount == 0) {
+                                timerJob?.cancel()
+                                timerJob = scope.launch {
+                                    delay(longPressTimeoutMs)
+                                    if (controller.onTimerElapsed()) {
+                                        currentOnLongClick()
+                                    }
+                                }
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                KeyEventType.KeyUp -> {
+                    timerJob?.cancel()
+                    timerJob = null
+                    when (controller.onKeyUp()) {
+                        TvLongPressAction.CLICK -> {
+                            currentOnClick()
+                            true
+                        }
+                        TvLongPressAction.CONSUME -> true
+                        else -> false
+                    }
+                }
+                else -> false
+            }
+        }
+        .combinedClickable(
+            enabled = enabled,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel,
+        )
+}
+
+/**
+ * 枢轴滚动物理规格：Compose 1.7.5 UpdatableAnimationState 每帧传入的是单帧 delta 而非累计时长，
+ * 必须使用无回弹 spring，避免 tween 导致的极慢爬行与焦点漂移。
+ */
+internal val ArkPivotScrollAnimationSpec: AnimationSpec<Float> = spring(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 580f,
+)
+
+/**
+ * 统一枢轴/边界滚动规格：
+ * - 默认固定枢轴：焦点卡前缘平稳对齐至 `pivotOffsetDp`（接近末尾自动限幅；1.5dp 死区防微抖）。
+ * - `keepWithinBounds = true`（设置「不固定焦点在左侧」）：焦点卡保持在 `[boundsPaddingDp, containerSize - boundsPaddingDp]` 内。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun rememberArkPivotBringIntoViewSpec(
+    pivotOffsetDp: Dp = 58.dp,
+    keepWithinBounds: Boolean = false,
+    boundsPaddingDp: Dp = 58.dp,
+    enabled: () -> Boolean = { true },
+): BringIntoViewSpec {
+    val density = LocalDensity.current
+    val pivotPx = with(density) { pivotOffsetDp.toPx() }
+    val boundsPaddingPx = with(density) { boundsPaddingDp.toPx() }
+    val deadZonePx = with(density) { 1.5.dp.toPx() }
+    val currentEnabled by rememberUpdatedState(enabled)
+    return remember(pivotPx, boundsPaddingPx, deadZonePx, keepWithinBounds) {
+        object : BringIntoViewSpec {
+            override val scrollAnimationSpec: AnimationSpec<Float> = ArkPivotScrollAnimationSpec
+
+            override fun calculateScrollDistance(
+                offset: Float,
+                size: Float,
+                containerSize: Float,
+            ): Float {
+                if (!currentEnabled.invoke() || containerSize <= 0f) return 0f
+                val distance = if (keepWithinBounds) {
+                    val end = offset + size
+                    val minStart = boundsPaddingPx
+                    val maxEnd = containerSize - boundsPaddingPx
+                    when {
+                        (offset >= minStart && end <= maxEnd) || (offset < minStart && end > maxEnd) -> 0f
+                        offset < minStart -> offset - minStart
+                        end > maxEnd -> end - maxEnd
+                        else -> 0f
+                    }
+                } else {
+                    val fits = size <= containerSize
+                    var targetPivot = pivotPx
+                    if (fits && (containerSize - targetPivot) < size) {
+                        targetPivot = containerSize - size
+                    }
+                    offset - targetPivot.roundToInt()
+                }
+                return if (abs(distance) <= deadZonePx) 0f else distance
+            }
+        }
+    }
+}
+
+/**
+ * 栏目标题组件：
+ * 始终以固定 21sp 排版，通过 GPU graphicsLayer 做 0.86x ↔ 1.0x 缩放与 0.62 ↔ 1.0 透明度过渡，
+ * 切换焦点行时零布局高度变化、精致克制。
+ */
+@Composable
+fun ArkSectionTitle(
+    title: String,
+    rowFocused: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val titleScale by animateFloatAsState(
+        targetValue = if (rowFocused) 1f else 0.86f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "arkSectionTitleScale",
+    )
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (rowFocused) 1f else 0.62f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "arkSectionTitleAlpha",
+    )
+    Text(
+        text = title,
+        style = MaterialTheme.typography.headlineLarge.copy(
+            fontSize = 21.sp,
+            lineHeight = 26.sp,
+        ),
+        fontWeight = FontWeight.Medium,
+        color = ArkTextPrimary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.graphicsLayer {
+            scaleX = titleScale
+            scaleY = titleScale
+            transformOrigin = TransformOrigin(0f, 0.85f)
+            alpha = titleAlpha
+        },
+    )
+}
+
+/** 卡片右上角观看状态角标（已看显示 ✓，剧集未看显示剩余集数）。 */
+@Composable
+fun ArkCardWatchBadge(
+    played: Boolean,
+    unplayedCount: Int?,
+    modifier: Modifier = Modifier,
+) {
+    val count = unplayedCount?.takeIf { it > 0 }
+    if (!played && count == null) return
+    Box(
+        modifier = modifier
+            .padding(6.dp)
+            .size(24.dp)
+            .background(Color(0xFF0B57D0), CircleShape)
+            .border(1.dp, Color(0x1AC4C7C5), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (played) {
+            Icon(
+                imageVector = Icons.Filled.Check,
+                contentDescription = "已完成",
+                tint = Color.White,
+                modifier = Modifier.size(15.dp),
+            )
+        } else if (count != null) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = 10.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                ),
+                color = Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 卡片右下角社区评分徽标：极简暗半透胶囊 + 暖金星标，确保浅色海报上清晰可辨。 */
+@Composable
+fun ArkCardRatingText(
+    rating: Double?,
+    modifier: Modifier = Modifier,
+) {
+    val score = rating?.takeIf { it > 0.0 } ?: return
+    Row(
+        modifier = modifier
+            .padding(end = 6.dp, bottom = 6.dp)
+            .background(Color(0xBD0E0E0F), RoundedCornerShape(5.dp))
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "★",
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.Bold,
+            ),
+            color = Color(0xFFFBBF24),
+            maxLines = 1,
+        )
+        Text(
+            text = String.format(Locale.ROOT, "%.1f", score),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 11.sp,
+                lineHeight = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            color = Color.White.copy(alpha = 0.96f),
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 卡片下方固定高度文字槽：
+ * - 始终保留固定高度（twoLines=50dp / 单行=32dp），切换焦点行时仅通过 GPU alpha 淡入淡出，零重排零抖动。
+ * - 卡片聚焦时跟随 1.08x 放大平滑下移 5dp 避让外框，文字同步提亮至纯白。
+ */
+@Composable
+fun ArkCardCaption(
+    title: String,
+    subtitle: String? = null,
+    rowFocused: Boolean,
+    cardFocused: Boolean,
+    twoLines: Boolean = true,
+    alwaysShow: Boolean = false,
+    subtitleMaxLines: Int = 1,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val captionAlpha by animateFloatAsState(
+        targetValue = if (rowFocused) 1f else if (alwaysShow) 0.86f else 0f,
+        animationSpec = tween(
+            durationMillis = if (rowFocused) 260 else 130,
+            easing = FastOutSlowInEasing,
+        ),
+        label = "arkCardCaptionAlpha",
+    )
+    val titleAlpha by animateFloatAsState(
+        targetValue = if (cardFocused) 1f else 0.56f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "arkCardTitleAlpha",
+    )
+    val shiftPx by animateFloatAsState(
+        targetValue = if (cardFocused) with(density) { 9.dp.toPx() } else 0f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
+        label = "arkCardCaptionShift",
+    )
+    val minHeight = if (twoLines) {
+        if (subtitleMaxLines > 1) 74.dp else 62.dp
+    } else 40.dp
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = minHeight)
+            .graphicsLayer {
+                alpha = captionAlpha
+                translationY = shiftPx
+            }
+            .padding(top = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = if (cardFocused) FontWeight.SemiBold else FontWeight.Normal,
+            color = ArkTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .graphicsLayer { alpha = titleAlpha },
+        )
+        if (twoLines && !subtitle.isNullOrBlank()) {
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp),
+                color = ArkTextPrimary.copy(alpha = 0.58f),
+                maxLines = subtitleMaxLines,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+            )
+        }
+    }
+}
+
+/** 电视端高对比度主/次按钮：遥控器聚焦时切亮青底 + 白粗框 + 轻微放大。 */
+@Composable
+fun TvButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    secondary: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    val bg = when {
+        !enabled -> Color(0xFF252733)
+        focused -> TvFocusAccent
+        secondary -> TvPillBg
+        else -> TvSelectedBg
+    }
+    val fg = when {
+        !enabled -> Color(0xFF777C91)
+        focused -> TvFocusTextOnAccent
+        else -> Color.White
+    }
+    val border = when {
+        focused -> BorderStroke(3.dp, TvFocusRing)
+        secondary -> BorderStroke(1.dp, TvCardBorder)
+        else -> null
+    }
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = shape,
+        border = border,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = bg,
+            contentColor = fg,
+            disabledContainerColor = Color(0xFF252733),
+            disabledContentColor = Color(0xFF777C91),
+        ),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+        modifier = modifier
+            .scale(if (focused) 1.03f else 1f)
+            .onFocusChanged { focused = it.isFocused },
+    ) {
+        Text(text, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium)
+    }
+}
+
+/** 电视端高对比度可点击文字标签（设置 / 返回 / 搜索 / 电视 / 播放）。 */
+@Composable
+fun TvActionPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    val bg = when {
+        focused -> TvFocusAccent
+        selected -> TvSelectedBg
+        else -> TvPillBg
+    }
+    val fg = if (focused) TvFocusTextOnAccent else Color.White
+    val borderColor = when {
+        focused -> TvFocusRing
+        selected -> TvFocusAccent
+        else -> TvCardBorder
+    }
+    Box(
+        modifier = modifier
+            .scale(if (focused) 1.06f else 1f)
+            .clip(shape)
+            .background(bg)
+            .border(if (focused) 3.dp else 1.dp, borderColor, shape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = if (selected) "✓ $text" else text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
+            color = fg,
+        )
+    }
+}
+
+/** 电视端高对比度列表卡片：聚焦时亮青粗框 + 蓝灰提亮 + 轻微放大。 */
+@Composable
+fun TvCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(12.dp)
+    Card(
+        onClick = onClick,
+        shape = shape,
+        colors = CardDefaults.cardColors(
+            containerColor = if (focused) TvCardFocusedBg else TvCardBg,
+            contentColor = Color.White,
+        ),
+        border = BorderStroke(if (focused) 3.dp else 1.dp, if (focused) TvFocusAccent else TvCardBorder),
+        modifier = modifier
+            .scale(if (focused) 1.02f else 1f)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus },
+        content = content,
+    )
+}
+
+/** 电视端两段式高对比度单行输入框：浏览态不弹输入法，按确认键/点击后进入编辑态并唤起输入法。 */
+@Composable
+fun TvTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String? = null,
+    placeholder: String? = null,
+    modifier: Modifier = Modifier,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+) {
+    val containerFocus = remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    var containerFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var inputEverFocused by remember(editing) { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+
+    fun exitEditing(moveDir: FocusDirection? = null) {
+        editing = false
+        keyboardController?.hide()
+        scope.launch {
+            yield()
+            runCatching {
+                containerFocus.requestFocus()
+                if (moveDir != null) focusManager.moveFocus(moveDir)
+            }
+        }
+    }
+
+    BackHandler(enabled = editing) { exitEditing() }
+
+    LaunchedEffect(editing) {
+        if (editing) {
+            yield()
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    val shape = RoundedCornerShape(10.dp)
+    val highlighted = editing || containerFocused
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .border(
+                width = if (highlighted) 3.dp else 1.dp,
+                color = if (highlighted) TvFocusAccent else Color(0xFF474E6B),
+                shape = shape,
+            )
+            .background(if (highlighted) Color(0xFF212D44) else Color(0xFF151822))
+            .focusRequester(containerFocus)
+            .onFocusChanged { containerFocused = it.isFocused }
+            .onPreviewKeyEvent { ev ->
+                if (!editing && ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    editing = true
+                    true
+                } else false
+            }
+            .clickable(enabled = !editing) { editing = true }
+            .focusable(enabled = !editing)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (!label.isNullOrBlank()) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (highlighted) TvFocusAccent else Color(0xFFB7BFE0),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (!editing) {
+                Text(
+                    text = value.ifEmpty { placeholder.orEmpty() },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (value.isEmpty()) Color(0xFF8B93B0) else Color(0xFFE6EAF7),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                if (containerFocused) {
+                    Text(
+                        text = "按确认键输入",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TvFocusAccent,
+                    )
+                }
+            } else {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(TvFocusAccent),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = KeyboardActions(
+                        onDone = {
+                            keyboardActions.onDone?.invoke(this)
+                            exitEditing()
+                        },
+                        onGo = {
+                            keyboardActions.onGo?.invoke(this)
+                            exitEditing()
+                        },
+                        onNext = {
+                            keyboardActions.onNext?.invoke(this)
+                            exitEditing(moveDir = FocusDirection.Down)
+                        },
+                        onSearch = {
+                            keyboardActions.onSearch?.invoke(this)
+                            exitEditing()
+                        },
+                        onSend = {
+                            keyboardActions.onSend?.invoke(this)
+                            exitEditing()
+                        },
+                        onPrevious = {
+                            keyboardActions.onPrevious?.invoke(this)
+                            exitEditing(moveDir = FocusDirection.Up)
+                        },
+                    ),
+                    decorationBox = { inner ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty() && !placeholder.isNullOrEmpty()) {
+                                Text(
+                                    text = placeholder,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = Color(0xFF8B93B0),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            inner()
+                        }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(inputFocus)
+                        .onFocusChanged { st ->
+                            if (st.isFocused) {
+                                inputEverFocused = true
+                            } else if (inputEverFocused) {
+                                editing = false
+                                keyboardController?.hide()
+                            }
+                        }
+                        .onPreviewKeyEvent { ev ->
+                            when {
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
+                                    exitEditing(moveDir = FocusDirection.Up)
+                                    true
+                                }
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown -> {
+                                    exitEditing(moveDir = FocusDirection.Down)
+                                    true
+                                }
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.Escape -> {
+                                    exitEditing()
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                )
+            }
+        }
+    }
+}
+
+/** 电视端整行可聚焦的开关行：遥控器移到整行即高亮，按确认键直接切换。 */
+@Composable
+fun TvToggleRow(
+    label: String,
+    value: Boolean,
+    onChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(10.dp)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(if (focused) TvCardFocusedBg else TvCardBg)
+            .border(if (focused) 3.dp else 1.dp, if (focused) TvFocusAccent else TvCardBorder, shape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable { onChange(!value) }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
+            color = Color.White,
+        )
+        Switch(checked = value, onCheckedChange = onChange)
+    }
+}

@@ -1,0 +1,194 @@
+package app.cineark.tv.feature.server
+
+import app.cineark.tv.core.auth.model.AccountAvatar
+import app.cineark.tv.core.auth.model.ServerRoute
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.feature.metadata.CastMember
+import kotlinx.serialization.Serializable
+
+/** 一个已配置/已发现的媒体服务器。 */
+data class MediaServer(
+    val id: String,
+    val name: String,
+    val baseUrl: String,
+    val type: ServerType,
+    val accessToken: String? = null,
+    val userId: String? = null,
+    val username: String? = null,
+    val avatarUrl: String? = null,
+    val defaultAvatarUrl: String? = null,
+    val avatarOverride: AccountAvatar? = null,
+    val routes: List<ServerRoute> = emptyList(),
+    val selectedRouteUrl: String? = null,
+    val defaultBaseUrl: String = baseUrl,
+)
+
+/** 从服务器同步的账号资料（User.Name / ServerName / PrimaryImageTag）。 */
+data class RemoteAccountProfile(
+    val username: String? = null,
+    val serverName: String? = null,
+    val avatarTag: String? = null,
+)
+
+/** 媒体库视图入口（Emby/Jellyfin /Users/{uid}/Views）。 */
+@Serializable
+data class MediaLibraryView(
+    val id: String,
+    val name: String,
+    val collectionType: String? = null,
+    val imageUrl: String? = null,
+)
+
+/** 首页按媒体库分类拉取的横向栏目（如 动画电影 / 华语电影 / 国产剧 / 日番...）。 */
+@Serializable
+data class HomeLibrarySection(
+    val view: MediaLibraryView,
+    val items: List<LibraryItem>,
+)
+
+/** 服务端外挂字幕轨道（来自 MediaSources[].MediaStreams[Type=Subtitle, IsExternal=true]）。 */
+@Serializable
+data class ExternalSubtitle(
+    val index: Int,
+    val language: String? = null,
+    val title: String,
+    val codec: String = "srt",
+    val url: String,
+)
+
+/** 同一视频版本的音轨摘要（来自 MediaSources[].MediaStreams[Type=Audio]，供详情页起播前预选音轨）。 */
+@Serializable
+data class MediaAudioTrack(
+    val streamIndex: Int,
+    val audioOrderIndex: Int,
+    val language: String? = null,
+    val title: String? = null,
+    val codec: String? = null,
+    val channelLayout: String? = null,
+    val channels: Int? = null,
+    val isDefault: Boolean = false,
+)
+
+/** 同一影视条目的多版本/码率源（对齐 Emby/Jellyfin MediaSourceInfo，供「选择版本并播放」面板）。 */
+@Serializable
+data class MediaVersion(
+    val id: String,
+    val name: String,
+    val container: String? = null,
+    val bitrate: Long? = null,
+    val sizeBytes: Long? = null,
+    val resolution: String? = null,
+    val videoCodec: String? = null,
+    val externalSubtitles: List<ExternalSubtitle> = emptyList(),
+    val videoRange: String? = null,
+    val audioCodecs: List<String> = emptyList(),
+    val maxAudioChannels: Int? = null,
+    val audioSummary: String? = null,
+    val audioTracks: List<MediaAudioTrack> = emptyList(),
+)
+
+/** 媒体章节 / 服务端标记（Emby MarkerType 或 MKV/MP4 内嵌章节）。 */
+@Serializable
+data class MediaChapter(
+    val name: String = "",
+    val startMs: Long = 0L,
+    val markerType: String? = null,
+)
+
+/** 库条目（电影/剧集/混合），对齐 Jellyfin BaseItemDto 子集。 */
+@Serializable
+data class LibraryItem(
+    val id: String,
+    val name: String,
+    val type: ItemType,
+    val year: Int? = null,
+    val overview: String? = null,
+    val runTicks: Long? = null,          // Jellyfin 100ns ticks
+    val imageTag: String? = null,
+    val parentIndexNumber: Int? = null,  // 剧集季
+    val indexNumber: Int? = null,        // 剧集集
+    val userDataPlayed: Boolean = false, // Jellyfin/Emby UserData.Played
+    val userDataFavorite: Boolean = false, // Jellyfin/Emby UserData.IsFavorite
+    val unplayedItemCount: Int? = null,  // 剧集/合集未看集数（UserData.UnplayedItemCount）
+    val playbackPositionTicks: Long? = null, // 续播位置（100ns ticks）
+    val seriesName: String? = null,      // 剧集所属系列名（继续观看 S1:E1 展示）
+    val status: String? = null,          // 剧集状态（Continuing / Ended）
+    val endYear: Int? = null,            // 剧集完结年份（EndDate 年份）
+    val officialRating: String? = null,  // 分级（如 PG / TV-MA / R）
+    val resolution: String? = null,      // 分辨率徽章（4K / 1080p / 720p）
+    val videoRange: String? = null,      // 动态范围徽章（DV / HDR / SDR）
+    val audioSummary: String? = null,    // 音频胶囊（如 TrueHD | 7.1 / DD+ | 5.1）
+    val studios: List<String> = emptyList(),
+    val people: List<String> = emptyList(),
+    val castMembers: List<CastMember> = emptyList(),
+    val mediaVersions: List<MediaVersion> = emptyList(),
+    val backdropUrl: String? = null,     // 高清横幅背景图（Hero / 详情页 Backdrop，maxWidth=1920）
+    val logoUrl: String? = null,         // 透明片名 ClearLogo
+    val genres: List<String> = emptyList(), // 类型标签（如 剧情 / 动作冒险）
+    val communityRating: Double? = null, // 服务器评分（如 TMDB 7.6）
+    val imdbId: String? = null,          // ProviderIds.Imdb（如 tt123456）
+    val tmdbId: String? = null,          // ProviderIds.Tmdb
+    val tvdbId: String? = null,          // ProviderIds.Tvdb
+    val remoteTrailerUrl: String? = null, // RemoteTrailers[0].Url
+    val seriesId: String? = null,        // 剧集所属 SeriesId（单集/季反查同季选集）
+    val seasonId: String? = null,        // 单集所属 SeasonId（直接拉取同季选集）
+    val criticRating: Int? = null,       // 影评人评分百分比（Emby/Jellyfin CriticRating，1..100）
+    val chapters: List<MediaChapter> = emptyList(), // 章节与服务端 MarkerType 标记
+) {
+    /** 卡片下方主标题：单集优先展示所属剧集名。 */
+    fun cardTitleText(): String =
+        if (type == ItemType.EPISODE && !seriesName.isNullOrBlank()) seriesName else name
+
+    /** 卡片下方副标题：剧集显示年份区间（如 2024 - 现在），单集显示 S1:E1 - 集名，电影显示年份。 */
+    fun cardSubtitleText(): String? {
+        if (type == ItemType.EPISODE) {
+            val se = buildString {
+                parentIndexNumber?.let { append("S$it:") }
+                indexNumber?.let { append("E$it") }
+            }
+            return when {
+                se.isNotBlank() && name.isNotBlank() -> "$se - $name"
+                se.isNotBlank() -> se
+                else -> year?.toString()
+            }
+        }
+        if (type == ItemType.SEASON) return name
+        val y = year ?: return null
+        if (type == ItemType.SERIES) {
+            if (status.equals("Continuing", ignoreCase = true)) return "$y - 现在"
+            if (endYear != null && endYear > y) return "$y - $endYear"
+        }
+        return y.toString()
+    }
+}
+
+/** 服务端人物详情（GET /Users/{uid}/Items/{personId}）。 */
+data class PersonServerInfo(
+    val id: String,
+    val name: String,
+    val overview: String? = null,
+    val birthDate: String? = null,
+    val deathDate: String? = null,
+    val birthPlace: String? = null,
+    val imageUrl: String? = null,
+)
+
+@Serializable
+enum class ItemType { MOVIE, EPISODE, SEASON, SERIES, MUSIC, OTHER }
+
+/** 分页媒体库响应（含服务端真实总数 TotalRecordCount，用于滚动分页加载全部媒体）。 */
+data class LibraryPage(
+    val items: List<LibraryItem>,
+    val totalCount: Int,
+)
+
+/** 播放源（解析后的流地址，含可选版本 ID 与外挂字幕列表）。 */
+data class PlaySource(
+    val itemId: String,
+    val streamUrl: String,
+    val container: String,
+    val directPlay: Boolean,
+    val transcodeReasons: List<String> = emptyList(),
+    val mediaSourceId: String? = null,
+    val externalSubtitles: List<ExternalSubtitle> = emptyList(),
+)

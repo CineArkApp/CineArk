@@ -1,0 +1,357 @@
+package app.cineark.tv.feature.player
+
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaAudioTrack
+import app.cineark.tv.feature.server.MediaVersion
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerUiLogicTest {
+
+    @Test
+    fun formatPlayerDisplayTitleCoversEpisodeAndMovieCases() {
+        val fullEp = LibraryItem(
+            id = "ep58",
+            name = "西都",
+            type = ItemType.EPISODE,
+            seriesName = "药屋少女的呢喃",
+            parentIndexNumber = 1,
+            indexNumber = 58,
+        )
+        assertEquals("药屋少女的呢喃 · S1:E58 西都", formatPlayerDisplayTitle(fullEp))
+
+        val epNoSeries = LibraryItem(
+            id = "ep3",
+            name = "夜雨",
+            type = ItemType.EPISODE,
+            indexNumber = 3,
+        )
+        assertEquals("E3 夜雨", formatPlayerDisplayTitle(epNoSeries))
+
+        val movie = LibraryItem(id = "m1", name = "千与千寻", type = ItemType.MOVIE)
+        assertEquals("千与千寻", formatPlayerDisplayTitle(movie))
+
+        val blankMovie = LibraryItem(id = "m2", name = "", type = ItemType.MOVIE)
+        assertEquals("正在播放", formatPlayerDisplayTitle(blankMovie))
+    }
+
+    @Test
+    fun trackLanguageCodecChannelsAndDisambiguation() {
+        assertEquals("简体中文", formatTrackLanguageName("zh-CN"))
+        assertEquals("繁体中文", formatTrackLanguageName("zh_TW"))
+        assertEquals("中文", formatTrackLanguageName("zh"))
+        assertEquals("英语", formatTrackLanguageName("en"))
+        assertEquals("日语", formatTrackLanguageName("jpn"))
+        assertEquals("西班牙语", formatTrackLanguageName("es"))
+        assertNull(formatTrackLanguageName("und"))
+        assertNull(formatTrackLanguageName(""))
+
+        assertEquals("AAC", formatAudioCodecLabel("audio/mp4a-latm", null))
+        assertEquals("EAC3", formatAudioCodecLabel("audio/eac3", null))
+        assertEquals("TrueHD", formatAudioCodecLabel("audio/true-hd", null))
+        assertEquals("DTS", formatAudioCodecLabel("audio/vnd.dts", null))
+
+        assertEquals("单声道", formatChannelLayout(1))
+        assertEquals("2.0", formatChannelLayout(2))
+        assertEquals("5.1", formatChannelLayout(6))
+        assertEquals("7.1", formatChannelLayout(8))
+        assertNull(formatChannelLayout(0))
+
+        assertEquals(
+            listOf("简体中文", "西班牙语 #1", "英语", "西班牙语 #2"),
+            disambiguateTrackLabels(listOf("简体中文", "西班牙语", "英语", "西班牙语")),
+        )
+    }
+
+    @Test
+    fun aspectModeCyclesThroughAllModes() {
+        assertEquals(PlayerAspectMode.ZOOM, PlayerAspectMode.FIT.next())
+        assertEquals(PlayerAspectMode.FILL, PlayerAspectMode.ZOOM.next())
+        assertEquals(PlayerAspectMode.FIT, PlayerAspectMode.FILL.next())
+    }
+
+    @Test
+    fun resolvePlayerBackActionFollowsStrictLayerPriority() {
+        assertEquals(
+            PlayerBackAction.POP_PANEL_SUB,
+            resolvePlayerBackAction(
+                hasPanelSub = true,
+                hasPanel = true,
+                episodeDrawerVisible = true,
+                infoHudVisible = true,
+                seekPreviewActive = true,
+                osdVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.CLOSE_PANEL,
+            resolvePlayerBackAction(
+                hasPanelSub = true,
+                hasPanel = true,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                panelOpenedDirectlyToSub = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.CLOSE_PANEL,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = true,
+                episodeDrawerVisible = true,
+                infoHudVisible = true,
+                seekPreviewActive = true,
+                osdVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.CLOSE_EPISODES,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = true,
+                infoHudVisible = true,
+                seekPreviewActive = true,
+                osdVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.CLOSE_INFO_HUD,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = true,
+                seekPreviewActive = true,
+                osdVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.CANCEL_SEEK_PREVIEW,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = true,
+                osdVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.HIDE_OSD,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = false,
+                osdVisible = true,
+                skipPromptVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.DISMISS_SKIP_PROMPT,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                skipPromptVisible = true,
+            ),
+        )
+        assertEquals(
+            PlayerBackAction.EXIT_PLAYER,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                skipPromptVisible = false,
+            ),
+        )
+    }
+
+    @Test
+    fun audioCodecLikelyPassthroughDetectsSurroundFormats() {
+        assertTrue(audioCodecLikelyPassthrough("AC3"))
+        assertTrue(audioCodecLikelyPassthrough("EAC3"))
+        assertTrue(audioCodecLikelyPassthrough("E-AC3"))
+        assertTrue(audioCodecLikelyPassthrough("DD+"))
+        assertTrue(audioCodecLikelyPassthrough("DTS"))
+        assertTrue(audioCodecLikelyPassthrough("TrueHD"))
+        assertTrue(audioCodecLikelyPassthrough("MLP"))
+        assertTrue(audioCodecLikelyPassthrough("Dolby Atmos"))
+
+        assertFalse(audioCodecLikelyPassthrough("AAC"))
+        assertFalse(audioCodecLikelyPassthrough("Opus"))
+        assertFalse(audioCodecLikelyPassthrough("FLAC"))
+        assertFalse(audioCodecLikelyPassthrough("PCM"))
+        assertFalse(audioCodecLikelyPassthrough(null))
+        assertFalse(audioCodecLikelyPassthrough(""))
+    }
+
+    @Test
+    fun resolveEpisodeHeaderUpTargetPrioritizesBucketSeasonToggleThenExit() {
+        assertEquals(EpisodeHeaderFocusTarget.BUCKET, resolveEpisodeHeaderUpTarget(bucketCount = 3, seasonCount = 2, episodeCount = 60))
+        assertEquals(EpisodeHeaderFocusTarget.SEASON, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 2, episodeCount = 24))
+        assertEquals(EpisodeHeaderFocusTarget.VIEW_MODE, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 1, episodeCount = 16))
+        assertEquals(EpisodeHeaderFocusTarget.MOVE_UP_OUT, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 1, episodeCount = 12))
+    }
+
+    @Test
+    fun windowFocusTrackerRespectsUserPause() {
+        val tracker = WindowFocusPlaybackTracker()
+
+        // 播放中失焦 → 自动暂停，重新获焦 → 自动恢复。
+        assertTrue(tracker.onFocusLost(wasPlayWhenReady = true))
+        assertTrue(tracker.onFocusGained())
+        // 再次获焦不会重复触发恢复。
+        assertFalse(tracker.onFocusGained())
+
+        // 用户已手动暂停后失焦 → 不应标记，重新获焦 → 绝不强行恢复播放。
+        assertFalse(tracker.onFocusLost(wasPlayWhenReady = false))
+        assertFalse(tracker.onFocusGained())
+
+        // reset 后清除遗留状态。
+        assertTrue(tracker.onFocusLost(wasPlayWhenReady = true))
+        tracker.reset()
+        assertFalse(tracker.onFocusGained())
+    }
+
+    @Test
+    fun buildEpisodeRangeBucketsHandlesShortMediumAndLongSeries() {
+        assertTrue(buildEpisodeRangeBuckets(emptyList()).isEmpty())
+
+        val ep12 = (1..12).map { LibraryItem(id = "e$it", name = "第${it}集", type = ItemType.EPISODE, indexNumber = it) }
+        val b12 = buildEpisodeRangeBuckets(ep12)
+        assertEquals(1, b12.size)
+        assertEquals("1-12", b12[0].label)
+
+        val ep60 = (1..60).map { LibraryItem(id = "e$it", name = "第${it}集", type = ItemType.EPISODE, indexNumber = it) }
+        val b60 = buildEpisodeRangeBuckets(ep60)
+        assertEquals(listOf("1-20", "21-40", "41-60"), b60.map { it.label })
+        assertEquals(2, findEpisodeBucketIndex(b60, ep60, "e58"))
+        assertEquals(0, findEpisodeBucketIndex(b60, ep60, "missing"))
+
+        val ep220 = (1..220).map { LibraryItem(id = "e$it", name = "第${it}集", type = ItemType.EPISODE, indexNumber = it) }
+        val b220 = buildEpisodeRangeBuckets(ep220)
+        assertEquals(listOf("1-50", "51-100", "101-150", "151-200", "201-220"), b220.map { it.label })
+    }
+
+    @Test
+    fun computeAcceleratedSeekStepMsRampsSmoothlyAndCaps() {
+        assertEquals(15_000L, computeAcceleratedSeekStepMs(15_000L, 0))
+        assertEquals(15_000L, computeAcceleratedSeekStepMs(15_000L, 2))
+        assertEquals(30_000L, computeAcceleratedSeekStepMs(15_000L, 3))
+        assertEquals(60_000L, computeAcceleratedSeekStepMs(15_000L, 7))
+        assertEquals(120_000L, computeAcceleratedSeekStepMs(60_000L, 10))
+    }
+
+    @Test
+    fun doubleBackExitGuardRespectsWindowAndToggle() {
+        val guard = DoubleBackExitGuard(windowMs = 2_000L)
+        assertTrue(guard.onBackPressed(nowMs = 1_000L, enabled = false))
+
+        assertFalse(guard.onBackPressed(nowMs = 1_000L, enabled = true))
+        assertTrue(guard.onBackPressed(nowMs = 2_200L, enabled = true))
+
+        // 超过 2 秒后需要重新双击。
+        assertFalse(guard.onBackPressed(nowMs = 5_000L, enabled = true))
+        assertFalse(guard.onBackPressed(nowMs = 7_500L, enabled = true))
+        assertTrue(guard.onBackPressed(nowMs = 8_500L, enabled = true))
+    }
+
+    @Test
+    fun formatVersionCapsuleLabelHandlesFullSparseAndKbps() {
+        val full = MediaVersion(
+            id = "v1",
+            name = "Remux",
+            resolution = "4K",
+            videoRange = "DV",
+            bitrate = 28_600_000L,
+        )
+        assertEquals("4K · DV · 28.6 Mbps", formatVersionCapsuleLabel(full))
+
+        val sparse = MediaVersion(id = "v2", name = "WEB-DL", resolution = "1080p", bitrate = 850_000L)
+        assertEquals("1080p · 850 kbps", formatVersionCapsuleLabel(sparse))
+
+        val fallback = MediaVersion(id = "v3", name = "默认片源")
+        assertEquals("默认片源", formatVersionCapsuleLabel(fallback))
+    }
+
+    @Test
+    fun formatAudioTrackCapsuleLabelNormalizesChineseAndAvoidsDuplicates() {
+        val mandarin = MediaAudioTrack(
+            streamIndex = 1,
+            audioOrderIndex = 0,
+            language = "chi",
+            title = "国语配音",
+            codec = "TrueHD",
+            channelLayout = "7.1",
+            channels = 8,
+        )
+        assertEquals("国语 · TrueHD 7.1", formatAudioTrackCapsuleLabel(mandarin))
+
+        val cantonese = MediaAudioTrack(
+            streamIndex = 2,
+            audioOrderIndex = 1,
+            language = "yue",
+            title = "Cantonese",
+            codec = "DD+",
+            channelLayout = "5.1",
+            channels = 6,
+        )
+        assertEquals("粤语 · DD+ 5.1", formatAudioTrackCapsuleLabel(cantonese))
+
+        val english = MediaAudioTrack(
+            streamIndex = 3,
+            audioOrderIndex = 2,
+            language = "eng",
+            title = "English TrueHD 7.1",
+            codec = "TrueHD 7.1",
+            channelLayout = "7.1",
+            channels = 8,
+        )
+        assertEquals("英语 · TrueHD 7.1", formatAudioTrackCapsuleLabel(english))
+    }
+
+    @Test
+    fun matchExoAudioTrackIndexPrefersSameOrderThenScoresLanguageChannelsCodec() {
+        val tracks = listOf(
+            AudioTrackMatchCandidate(flatIndex = 0, language = "eng", channels = 6, codecLabel = "EAC3"),
+            AudioTrackMatchCandidate(flatIndex = 1, language = "chi", channels = 8, codecLabel = "TrueHD"),
+            AudioTrackMatchCandidate(flatIndex = 2, language = "jpn", channels = 2, codecLabel = "AAC"),
+        )
+        assertEquals(
+            1,
+            matchExoAudioTrackIndex(tracks, PreferredAudioSpec(audioOrderIndex = 1, language = "zh", channels = 8, codec = "TrueHD")),
+        )
+        // 序号不一致时仍能按语言/声道/编码精准匹配。
+        assertEquals(
+            1,
+            matchExoAudioTrackIndex(tracks, PreferredAudioSpec(audioOrderIndex = 0, language = "zh-CN", channels = 8, codec = "TrueHD")),
+        )
+        assertEquals(
+            0,
+            matchExoAudioTrackIndex(tracks, PreferredAudioSpec(audioOrderIndex = 2, language = "en", channels = 6, codec = "DD+")),
+        )
+    }
+
+    @Test
+    fun wikipediaDisambiguationFilterCatchesJunkPages() {
+        assertTrue(isWikipediaDisambiguation("disambiguation", "任意内容"))
+        assertTrue(isWikipediaDisambiguation("standard", "西都可以指：中国西宁市…"))
+        assertTrue(isWikipediaDisambiguation("standard", "Saito may refer to: ..."))
+        assertFalse(isWikipediaDisambiguation("standard", "药屋少女的呢喃是一部日本轻小说作品。"))
+    }
+}

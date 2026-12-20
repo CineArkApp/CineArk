@@ -1,0 +1,1319 @@
+package app.cineark.tv.feature.player
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.VideoSettings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.intro.IntroKind
+import app.cineark.tv.feature.server.MediaVersion
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+
+internal val BENTO_OPACITY_STEPS = listOf(0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
+private val BENTO_DM_FONT_STEPS = listOf("小", "标准", "大")
+private val BENTO_DM_SPEED_STEPS = listOf("0.75×", "1×", "1.25×", "1.5×")
+private val BENTO_DM_AREA_STEPS = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
+private val BENTO_SUB_SIZE_STEPS = listOf("小", "标准", "大", "特大")
+
+/** 按步进档位调整弹幕不透明度（夹紧在 20%..100%）。 */
+internal fun stepBentoOpacity(current: Float, delta: Int): Float {
+    val curIdx = BENTO_OPACITY_STEPS.indices.minByOrNull { abs(BENTO_OPACITY_STEPS[it] - current) } ?: 3
+    val nextIdx = (curIdx + delta).coerceIn(0, BENTO_OPACITY_STEPS.lastIndex)
+    return BENTO_OPACITY_STEPS[nextIdx]
+}
+
+/** 按步进档位调整播放倍速（夹紧在 SPEED_OPTIONS 范围内）。 */
+internal fun stepPlaybackSpeed(current: Float, delta: Int): Float {
+    val curIdx = SPEED_OPTIONS.indices.minByOrNull { abs(SPEED_OPTIONS[it] - current) } ?: 2
+    val nextIdx = (curIdx + delta).coerceIn(0, SPEED_OPTIONS.lastIndex)
+    return SPEED_OPTIONS[nextIdx]
+}
+
+/** 弹幕区域对应的迷你电视图标填充高度比例。 */
+internal fun danmakuAreaFillFraction(area: String): Float = when (area) {
+    "1/4 屏" -> 0.25f
+    "半屏" -> 0.50f
+    "3/4 屏" -> 0.75f
+    else -> 1.0f
+}
+
+/** 弹幕区域在紧凑三列 Bento 磁贴中的短文案。 */
+internal fun danmakuAreaShortLabel(area: String): String = when (area) {
+    "1/4 屏" -> "1/4"
+    "半屏" -> "半屏"
+    "3/4 屏" -> "3/4"
+    else -> "全屏"
+}
+
+/** 将弹幕加载状态转换为紧凑副标题及是否需要琥珀色提示。 */
+internal fun formatDanmakuTileStatus(
+    loading: Boolean,
+    count: Int,
+    message: String?,
+): Pair<String, Boolean> = when {
+    loading -> "搜索中…" to false
+    count > 0 -> "已加载 $count 条" to false
+    !message.isNullOrBlank() -> {
+        val compact = message.replace("未找到", "未命中").take(14)
+        compact to true
+    }
+    else -> "未命中弹幕" to true
+}
+
+/** 方案 C：右下角 Bento 磨砂磁贴浮窗（自适应内容高度，零空黑区）。 */
+@Composable
+internal fun PlayerBentoOsdPanel(
+    activeTab: OsdPanel,
+    onTabChange: (OsdPanel) -> Unit,
+    subRoute: PlaybackSubPanel?,
+    onSubRouteChange: (PlaybackSubPanel?) -> Unit,
+    openedDirectlyToSub: Boolean = false,
+    returnToOsd: Boolean = false,
+    session: PlayerSession,
+    controller: PlayerController,
+    settings: AppSettingsStore.Settings,
+    settingsStore: AppSettingsStore?,
+    aspectMode: PlayerAspectMode,
+    onAspectModeChange: (PlayerAspectMode) -> Unit,
+    onSpeedChanged: (Float) -> Unit = {},
+    showInfoHud: Boolean,
+    onToggleInfoHud: () -> Unit,
+    onSwitchVersion: (MediaVersion) -> Unit,
+    livePosMs: Long = 0L,
+    liveDurMs: Long = 0L,
+    onMarkIntroStart: (Long, Long) -> Unit = { _, _ -> },
+    onMarkIntroEnd: (Long, Long) -> Unit = { _, _ -> },
+    onMarkOutroStart: (Long, Long) -> Unit = { _, _ -> },
+    onClearIntroMark: (Long) -> Unit = {},
+    onClosePanel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val tracksRev = controller.tracksRevision
+    val currentSpeed = controller.playbackSpeed
+    val dmState = controller.danmakuState
+    var danmakuOn by remember(controller) { mutableStateOf(controller.isDanmakuEnabled()) }
+
+    val tabFocusMap = remember { OsdPanel.entries.associateWith { FocusRequester() } }
+    val firstContentFocus = remember { FocusRequester() }
+    val versionRowFocus = remember { FocusRequester() }
+    val listScrollState = rememberScrollState()
+    var tabBarFocused by remember { mutableStateOf(false) }
+    var prevSubRoute by remember { mutableStateOf(subRoute) }
+
+    LaunchedEffect(Unit) {
+        delay(32)
+        runCatching { firstContentFocus.requestFocus() }
+    }
+    LaunchedEffect(subRoute) {
+        if (subRoute != prevSubRoute) {
+            val exitedSub = prevSubRoute
+            prevSubRoute = subRoute
+            if (!tabBarFocused) {
+                delay(32)
+                val target = if (subRoute == null && exitedSub == PlaybackSubPanel.VERSION && session.item.mediaVersions.size > 1) {
+                    versionRowFocus
+                } else firstContentFocus
+                runCatching { target.requestFocus() }
+            }
+        }
+    }
+    LaunchedEffect(activeTab, subRoute) {
+        listScrollState.scrollTo(0)
+    }
+
+    val selectedSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() }
+    val selectedAud = remember(tracksRev, controller) { controller.selectedAudioTrackIndex() }
+    val subTracks = remember(tracksRev, controller) { controller.subtitleTracks() }
+    val audioTracks = remember(tracksRev, controller) { controller.audioTracks() }
+
+    val focusTab: () -> Unit = {
+        runCatching { tabFocusMap.getValue(activeTab).requestFocus() }
+    }
+
+    val glassBrush = remember {
+        Brush.verticalGradient(
+            listOf(Color(0xDE20232E), Color(0xEE101219)),
+        )
+    }
+    val rimBrush = remember {
+        Brush.verticalGradient(
+            listOf(Color(0x4DFFFFFF), Color(0x1CFFFFFF)),
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .padding(end = 26.dp, bottom = 22.dp)
+            .width(412.dp)
+            .wrapContentHeight()
+            .heightIn(max = 560.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(glassBrush)
+            .border(1.dp, rimBrush, RoundedCornerShape(24.dp))
+            .padding(16.dp),
+    ) {
+        // 顶部 4 标签磨砂胶囊栏：字幕 | 音轨 | 弹幕 | 设置
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(15.dp))
+                .background(Color(0x54000000))
+                .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(15.dp))
+                .padding(4.dp)
+                .onFocusChanged { tabBarFocused = it.hasFocus }
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
+                        runCatching { firstContentFocus.requestFocus() }
+                        true
+                    } else false
+                },
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val allTabs = OsdPanel.entries
+            allTabs.forEachIndexed { idx, tab ->
+                val isSelected = tab == activeTab
+                var focused by remember { mutableStateOf(false) }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(
+                            when {
+                                focused -> Color(0x46FFFFFF)
+                                isSelected -> Color(0x30FFFFFF)
+                                else -> Color.Transparent
+                            },
+                        )
+                        .border(
+                            width = if (focused) 1.dp else 0.dp,
+                            color = if (focused) Color(0xCCFFFFFF) else Color.Transparent,
+                            shape = RoundedCornerShape(11.dp),
+                        )
+                        .focusRequester(tabFocusMap.getValue(tab))
+                        .onFocusChanged {
+                            val f = it.isFocused || it.hasFocus
+                            focused = f
+                            if (f && activeTab != tab) onTabChange(tab)
+                        }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when {
+                                event.key == Key.DirectionLeft && idx == 0 -> true
+                                event.key == Key.DirectionRight && idx == allTabs.lastIndex -> true
+                                else -> false
+                            }
+                        }
+                        .clickable {
+                            onTabChange(tab)
+                            runCatching { firstContentFocus.requestFocus() }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = tab.tabLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontSize = 13.sp,
+                        fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected || focused) Color.White else Color(0x9EFFFFFF),
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        when {
+            activeTab == OsdPanel.DANMAKU -> {
+                val (dmSub, dmWarn) = formatDanmakuTileStatus(dmState.loading, dmState.count, dmState.message)
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // Row 1：2 列大磁贴（弹幕总开关 + 重新搜索）
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        BentoTileContainer(
+                            active = danmakuOn,
+                            focusRequester = firstContentFocus,
+                            onMoveUp = focusTab,
+                            onClick = {
+                                danmakuOn = !danmakuOn
+                                controller.setDanmakuEnabled(danmakuOn)
+                                settingsStore?.setDanmakuEnabled(danmakuOn)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(82.dp),
+                        ) { focused ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ChatBubbleOutline,
+                                    contentDescription = null,
+                                    tint = if (danmakuOn || focused) Color.White else Color(0xC2FFFFFF),
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = "弹幕",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = if (danmakuOn) "已开启" else "已关闭",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (danmakuOn) Color(0xFFDBEAFE) else Color(0x99FFFFFF),
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+
+                        BentoTileContainer(
+                            active = false,
+                            onMoveUp = focusTab,
+                            onClick = {
+                                val queryTitle = session.item.seriesName?.takeIf { it.isNotBlank() } ?: session.item.name
+                                val epNum = session.item.indexNumber ?: 1
+                                val durMs = (session.item.runTicks ?: 0L) / 10_000L
+                                controller.setDanmakuEnabled(true)
+                                danmakuOn = true
+                                controller.loadDanmaku(
+                                    animeName = queryTitle,
+                                    episode = epNum,
+                                    durationMs = durMs,
+                                    sourceSetting = settings.danmakuSource,
+                                    customBaseUrl = settings.danmakuCustomUrl,
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(82.dp),
+                        ) { _ ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                    Text(
+                                        text = if (dmState.loading) "搜索中…" else "重新搜索",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = dmSub,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (dmWarn) Color(0xFFFCD34D) else Color(0xFFA7F3D0),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 2：通栏粗滑条调节不透明度（支持 ← / → 实时调档）
+                    BentoOpacitySliderTile(
+                        opacity = settings.danmakuOpacity,
+                        onAdjust = { next ->
+                            settingsStore?.setDanmakuOpacity(next)
+                            controller.applyDanmakuStyle(next, settings.danmakuFontSize, settings.danmakuSpeed, settings.danmakuArea)
+                        },
+                    )
+
+                    // Row 3：3 列紧凑 Bento 磁贴（字号 / 速度 / 区域）
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        val sizeIdx = BENTO_DM_FONT_STEPS.indexOf(settings.danmakuFontSize).coerceAtLeast(1)
+                        BentoCompactValueTile(
+                            title = "字号",
+                            value = settings.danmakuFontSize,
+                            stepTotal = BENTO_DM_FONT_STEPS.size,
+                            stepIndex = sizeIdx,
+                            onStep = { dir ->
+                                val next = BENTO_DM_FONT_STEPS[(sizeIdx + dir + BENTO_DM_FONT_STEPS.size) % BENTO_DM_FONT_STEPS.size]
+                                settingsStore?.setDanmakuFontSize(next)
+                                controller.applyDanmakuStyle(settings.danmakuOpacity, next, settings.danmakuSpeed, settings.danmakuArea)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        val speedIdx = BENTO_DM_SPEED_STEPS.indexOf(settings.danmakuSpeed).coerceAtLeast(1)
+                        BentoCompactValueTile(
+                            title = "速度",
+                            value = settings.danmakuSpeed,
+                            stepTotal = BENTO_DM_SPEED_STEPS.size,
+                            stepIndex = speedIdx,
+                            onStep = { dir ->
+                                val next = BENTO_DM_SPEED_STEPS[(speedIdx + dir + BENTO_DM_SPEED_STEPS.size) % BENTO_DM_SPEED_STEPS.size]
+                                settingsStore?.setDanmakuSpeed(next)
+                                controller.applyDanmakuStyle(settings.danmakuOpacity, settings.danmakuFontSize, next, settings.danmakuArea)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+
+                        val areaIdx = BENTO_DM_AREA_STEPS.indexOf(settings.danmakuArea).coerceAtLeast(3)
+                        BentoCompactValueTile(
+                            title = "区域",
+                            value = danmakuAreaShortLabel(settings.danmakuArea),
+                            stepTotal = BENTO_DM_AREA_STEPS.size,
+                            stepIndex = areaIdx,
+                            leadingIcon = {
+                                BentoMiniTvAreaIcon(
+                                    fillFraction = danmakuAreaFillFraction(settings.danmakuArea),
+                                    tint = Color.White,
+                                )
+                            },
+                            onStep = { dir ->
+                                val next = BENTO_DM_AREA_STEPS[(areaIdx + dir + BENTO_DM_AREA_STEPS.size) % BENTO_DM_AREA_STEPS.size]
+                                settingsStore?.setDanmakuArea(next)
+                                controller.applyDanmakuStyle(settings.danmakuOpacity, settings.danmakuFontSize, settings.danmakuSpeed, next)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+
+            activeTab == OsdPanel.SUBTITLE -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(listScrollState),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        BentoListCard(
+                            title = "关闭字幕",
+                            selected = selectedSub == null,
+                            focusRequester = firstContentFocus,
+                            onMoveUp = focusTab,
+                            onMoveLeft = onClosePanel,
+                            onClick = {
+                                controller.disableSubtitles()
+                                settingsStore?.setSubtitleEnabled(false)
+                            },
+                        )
+                        subTracks.forEach { (idx, label) ->
+                            val badges = buildList {
+                                if (label.contains("ASS", ignoreCase = true)) add("ASS")
+                                if (label.contains("外挂")) add("外挂")
+                            }
+                            BentoListCard(
+                                title = label,
+                                badges = badges,
+                                selected = selectedSub == idx,
+                                onMoveLeft = onClosePanel,
+                                onClick = {
+                                    controller.selectSubtitleTrack(idx)
+                                    settingsStore?.setSubtitleEnabled(true)
+                                },
+                            )
+                        }
+                    }
+
+                    // 底部通栏字幕字号分段磁贴（4K 电视校准）
+                    val subIdx = BENTO_SUB_SIZE_STEPS.indexOf(settings.subtitleSize).coerceAtLeast(1)
+                    BentoTileContainer(
+                        active = false,
+                        onKeyEvent = { event ->
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    val next = BENTO_SUB_SIZE_STEPS[(subIdx - 1).coerceAtLeast(0)]
+                                    settingsStore?.setSubtitleSize(next)
+                                    controller.setAssFontScaleForLabel(next)
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    val next = BENTO_SUB_SIZE_STEPS[(subIdx + 1).coerceAtMost(BENTO_SUB_SIZE_STEPS.lastIndex)]
+                                    settingsStore?.setSubtitleSize(next)
+                                    controller.setAssFontScaleForLabel(next)
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                        onClick = {
+                            val next = BENTO_SUB_SIZE_STEPS[(subIdx + 1) % BENTO_SUB_SIZE_STEPS.size]
+                            settingsStore?.setSubtitleSize(next)
+                            controller.setAssFontScaleForLabel(next)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { _ ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "字号",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = Color(0xCCFFFFFF),
+                                modifier = Modifier.width(34.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0x40000000))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                BENTO_SUB_SIZE_STEPS.forEach { step ->
+                                    val active = settings.subtitleSize == step
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) Color(0xF0FFFFFF) else Color.Transparent)
+                                            .clickable {
+                                                settingsStore?.setSubtitleSize(step)
+                                                controller.setAssFontScaleForLabel(step)
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = step,
+                                            fontSize = 12.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) Color(0xFF10131A) else Color(0xB8FFFFFF),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            activeTab == OsdPanel.AUDIO -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 310.dp)
+                        .verticalScroll(listScrollState),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (audioTracks.isEmpty()) {
+                        BentoListCard(
+                            title = "无可用音轨",
+                            selected = false,
+                            focusRequester = firstContentFocus,
+                            onMoveUp = focusTab,
+                            onMoveLeft = onClosePanel,
+                            onClick = onClosePanel,
+                        )
+                    } else {
+                        audioTracks.forEachIndexed { pos, (idx, label) ->
+                            val isSel = selectedAud == idx
+                            BentoListCard(
+                                title = label,
+                                subtitle = if (isSel) "当前播放音轨" else null,
+                                badgeRight = if (isSel) "当前" else null,
+                                selected = isSel,
+                                useSapphireActive = isSel,
+                                focusRequester = if (pos == 0) firstContentFocus else null,
+                                onMoveUp = if (pos == 0) focusTab else null,
+                                onMoveLeft = onClosePanel,
+                                onClick = { controller.selectAudioTrack(idx) },
+                            )
+                        }
+                    }
+                }
+            }
+
+            activeTab == OsdPanel.PLAYBACK && subRoute == PlaybackSubPanel.SPEED -> {
+                val selectedSpeedIdx = SPEED_OPTIONS.indices.minByOrNull { abs(SPEED_OPTIONS[it] - currentSpeed) } ?: 2
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SPEED_OPTIONS.chunked(2).forEachIndexed { rowIdx, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            pair.forEachIndexed { colIdx, sp ->
+                                val flatIdx = rowIdx * 2 + colIdx
+                                val isSel = abs(currentSpeed - sp) < 0.02f
+                                BentoTileContainer(
+                                    active = isSel,
+                                    focusRequester = if (flatIdx == selectedSpeedIdx) firstContentFocus else null,
+                                    onMoveUp = if (rowIdx == 0) focusTab else null,
+                                    onMoveLeft = if (colIdx == 0) {
+                                        if (openedDirectlyToSub) onClosePanel else {
+                                            { onSubRouteChange(null) }
+                                        }
+                                    } else null,
+                                    onClick = {
+                                        controller.setPlaybackSpeed(sp)
+                                        onSpeedChanged(sp)
+                                        if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null)
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp),
+                                ) { _ ->
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = formatSpeedLabel(sp),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                            color = Color.White,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    BentoBackTile(
+                        label = if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
+                        onClick = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
+                    )
+                }
+            }
+
+            activeTab == OsdPanel.PLAYBACK && subRoute == PlaybackSubPanel.VERSION -> {
+                val versions = session.item.mediaVersions
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(listScrollState),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        versions.forEachIndexed { pos, ver ->
+                            val meta = listOfNotNull(
+                                ver.resolution,
+                                ver.videoRange,
+                                ver.audioSummary,
+                                ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) },
+                            ).joinToString(" · ")
+                            val isCurrent = ver.id == session.activeVersionId ||
+                                (session.activeVersionId == null && ver.id == versions.firstOrNull()?.id)
+                            BentoListCard(
+                                title = ver.name,
+                                subtitle = meta.ifBlank { null },
+                                badgeRight = if (isCurrent) "当前" else null,
+                                selected = isCurrent,
+                                useSapphireActive = isCurrent,
+                                focusRequester = if (pos == 0) firstContentFocus else null,
+                                onMoveUp = if (pos == 0) focusTab else null,
+                                onMoveLeft = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
+                                onClick = { if (!isCurrent) onSwitchVersion(ver) },
+                            )
+                        }
+                    }
+                    BentoBackTile(
+                        label = if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
+                        onClick = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
+                    )
+                }
+            }
+
+            activeTab == OsdPanel.PLAYBACK && subRoute == PlaybackSubPanel.INTRO_MARKS -> {
+                val segs = controller.introSegments
+                val opSeg = segs.firstOrNull { it.kind == IntroKind.OP }
+                val edSeg = segs.firstOrNull { it.kind == IntroKind.ED }
+                val scopeTag = if (session.item.seriesId != null) "本季" else "本片"
+                val hasManual = segs.any { it.source.equals("manual", true) }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0x2B000000))
+                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (opSeg != null) "片头 ${fmtMs(opSeg.startMs)}–${fmtMs(opSeg.endMs)} · ${introSourceDisplayName(opSeg.source)}" else "片头：未识别",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFBAE6FD),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = if (edSeg != null) "片尾 ${fmtMs(edSeg.startMs)}–${fmtMs(edSeg.endMs)} · ${introSourceDisplayName(edSeg.source)}" else "片尾：未识别",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color(0xFFFDE68A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BentoActionValueTile(
+                            title = "片头起点",
+                            value = fmtMs(livePosMs),
+                            accent = Color.White,
+                            focusRequester = firstContentFocus,
+                            onMoveUp = focusTab,
+                            onClick = { onMarkIntroStart(livePosMs, liveDurMs) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        BentoActionValueTile(
+                            title = "片头结束",
+                            value = fmtMs(livePosMs),
+                            accent = Color(0xFF7DD3FC),
+                            onMoveUp = focusTab,
+                            onClick = { onMarkIntroEnd(livePosMs, liveDurMs) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        BentoActionValueTile(
+                            title = "片尾开始",
+                            value = fmtMs(livePosMs),
+                            accent = Color(0xFFFCD34D),
+                            onClick = { onMarkOutroStart(livePosMs, liveDurMs) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        BentoActionValueTile(
+                            title = if (hasManual) "清除${scopeTag}标记" else "恢复自动识别",
+                            value = if (hasManual) "点击清除" else "无手动标记",
+                            accent = if (hasManual) Color(0xFFFCA5A5) else Color(0x88FFFFFF),
+                            onClick = { if (hasManual) onClearIntroMark(liveDurMs) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    BentoBackTile(
+                        label = "← 返回设置",
+                        onClick = { onSubRouteChange(null) },
+                    )
+                }
+            }
+
+            else -> {
+                // OsdPanel.PLAYBACK 根视图：2 列 Bento 磁贴 + 通栏片头片尾标记
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        BentoTileContainer(
+                            active = false,
+                            focusRequester = firstContentFocus,
+                            onMoveUp = focusTab,
+                            onKeyEvent = { event ->
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        val next = stepPlaybackSpeed(currentSpeed, -1)
+                                        controller.setPlaybackSpeed(next)
+                                        onSpeedChanged(next)
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        val next = stepPlaybackSpeed(currentSpeed, +1)
+                                        controller.setPlaybackSpeed(next)
+                                        onSpeedChanged(next)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
+                            onClick = { onSubRouteChange(PlaybackSubPanel.SPEED) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(74.dp),
+                        ) { focused ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(Icons.Rounded.Speed, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text("倍速", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                    Text(
+                                        text = if (focused) "‹ ${formatSpeedLabel(currentSpeed)} ›" else formatSpeedLabel(currentSpeed),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                        }
+
+                        BentoTileContainer(
+                            active = false,
+                            onMoveUp = focusTab,
+                            onClick = { onAspectModeChange(aspectMode.next()) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(74.dp),
+                        ) { _ ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(Icons.Rounded.AspectRatio, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text("画幅", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                    Text(aspectMode.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (session.item.mediaVersions.size > 1) {
+                            BentoTileContainer(
+                                active = false,
+                                focusRequester = versionRowFocus,
+                                onMoveLeft = onClosePanel,
+                                onClick = { onSubRouteChange(PlaybackSubPanel.VERSION) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(74.dp),
+                            ) { _ ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 13.dp, vertical = 11.dp),
+                                    verticalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Icon(Icons.Rounded.VideoSettings, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                    Column {
+                                        Text("视频版本", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                        Text("共 ${session.item.mediaVersions.size} 版", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color(0xFFBAE6FD))
+                                    }
+                                }
+                            }
+                        }
+
+                        BentoTileContainer(
+                            active = showInfoHud,
+                            onMoveLeft = if (session.item.mediaVersions.size <= 1) onClosePanel else null,
+                            onClick = onToggleInfoHud,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(74.dp),
+                        ) { _ ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Icon(Icons.Rounded.Info, null, tint = if (showInfoHud) Color.White else Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                Column {
+                                    Text("信息 HUD", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                    Text(if (showInfoHud) "已开启" else "已关闭", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+
+                    BentoTileContainer(
+                        active = false,
+                        onMoveLeft = onClosePanel,
+                        onClick = { onSubRouteChange(PlaybackSubPanel.INTRO_MARKS) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { _ ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Icon(Icons.Rounded.Bookmarks, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(18.dp))
+                            Text(
+                                text = "片头片尾手动标记",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = formatIntroStatusBrief(controller.introSegments),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xFFA7F3D0),
+                            )
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = if (returnToOsd) "↑ 切分类 · ←→ 调档 · OK 确认 · 返回回控制栏" else "↑ 切分类 · ←→ 调档 · OK 确认 · 返回收起",
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            color = Color(0x78FFFFFF),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun BentoTileContainer(
+    active: Boolean,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveLeft: (() -> Unit)? = null,
+    onKeyEvent: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null,
+    onClick: () -> Unit,
+    content: @Composable (focused: Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(
+        targetValue = if (focused) 1.028f else 1f,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "bentoScale",
+    )
+    val shape = RoundedCornerShape(16.dp)
+    val bgBrush = when {
+        active && focused -> Brush.linearGradient(listOf(Color(0x993B82F6), Color(0x662563EB)))
+        active -> Brush.linearGradient(listOf(Color(0x6B3B82F6), Color(0x3B2563EB)))
+        focused -> Brush.linearGradient(listOf(Color(0x30FFFFFF), Color(0x20FFFFFF)))
+        else -> Brush.linearGradient(listOf(Color(0x16FFFFFF), Color(0x0EFFFFFF)))
+    }
+    val borderColor = when {
+        focused -> Color(0xEBFFFFFF)
+        active -> Color(0x7893C5FD)
+        else -> Color(0x22FFFFFF)
+    }
+    val borderWidth = if (focused) 1.5.dp else 1.dp
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .clip(shape)
+            .background(bgBrush)
+            .border(borderWidth, borderColor, shape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (onKeyEvent != null && onKeyEvent(event)) return@onPreviewKeyEvent true
+                when (event.key) {
+                    Key.DirectionUp -> if (onMoveUp != null) { onMoveUp(); true } else false
+                    Key.DirectionLeft -> if (onMoveLeft != null) { onMoveLeft(); true } else false
+                    else -> false
+                }
+            }
+            .clickable(onClick = onClick),
+    ) {
+        content(focused)
+    }
+}
+
+@Composable
+private fun BentoOpacitySliderTile(
+    opacity: Float,
+    onAdjust: (Float) -> Unit,
+) {
+    val pct = (opacity.coerceIn(0.2f, 1.0f) * 100).toInt()
+    val frac = opacity.coerceIn(0.2f, 1.0f)
+    BentoTileContainer(
+        active = false,
+        onKeyEvent = { event ->
+            when (event.key) {
+                Key.DirectionLeft -> {
+                    onAdjust(stepBentoOpacity(opacity, -1))
+                    true
+                }
+                Key.DirectionRight -> {
+                    onAdjust(stepBentoOpacity(opacity, +1))
+                    true
+                }
+                else -> false
+            }
+        },
+        onClick = {
+            val next = if (opacity >= 0.99f) 0.2f else stepBentoOpacity(opacity, +1)
+            onAdjust(next)
+        },
+        modifier = Modifier.fillMaxWidth(),
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "不透明度",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xE0FFFFFF),
+                )
+                Text(
+                    text = "$pct%",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(14.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(Color(0x29FFFFFF)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(frac)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(Color(0xFF7DD3FC), Color(0xFFF8FAFC)),
+                            ),
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BentoCompactValueTile(
+    title: String,
+    value: String,
+    stepTotal: Int,
+    stepIndex: Int,
+    modifier: Modifier = Modifier,
+    leadingIcon: (@Composable () -> Unit)? = null,
+    onStep: (Int) -> Unit,
+) {
+    BentoTileContainer(
+        active = false,
+        onKeyEvent = { event ->
+            when (event.key) {
+                Key.DirectionLeft -> {
+                    onStep(-1)
+                    true
+                }
+                Key.DirectionRight -> {
+                    onStep(+1)
+                    true
+                }
+                else -> false
+            }
+        },
+        onClick = { onStep(+1) },
+        modifier = modifier.height(84.dp),
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0x99FFFFFF),
+                maxLines = 1,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                leadingIcon?.invoke()
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+            BentoStepDots(total = stepTotal, activeIndex = stepIndex)
+        }
+    }
+}
+
+@Composable
+private fun BentoStepDots(total: Int, activeIndex: Int) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        repeat(total) { i ->
+            val isActive = i == activeIndex
+            val w by animateDpAsState(
+                targetValue = if (isActive) 12.dp else 4.dp,
+                label = "dotWidth",
+            )
+            Box(
+                modifier = Modifier
+                    .width(w)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(if (isActive) Color.White else Color(0x47FFFFFF)),
+            )
+        }
+    }
+}
+
+@Composable
+private fun BentoMiniTvAreaIcon(fillFraction: Float, tint: Color) {
+    Canvas(modifier = Modifier.size(width = 18.dp, height = 13.dp)) {
+        val stroke = 1.3.dp.toPx()
+        drawRoundRect(
+            color = tint.copy(alpha = 0.85f),
+            cornerRadius = CornerRadius(2.5.dp.toPx(), 2.5.dp.toPx()),
+            style = Stroke(width = stroke),
+        )
+        val innerH = (size.height - stroke * 3f).coerceAtLeast(2f)
+        val fillH = (innerH * fillFraction.coerceIn(0.18f, 1f)).coerceAtLeast(2f)
+        drawRoundRect(
+            color = tint.copy(alpha = 0.9f),
+            topLeft = Offset(stroke * 1.5f, stroke * 1.5f),
+            size = Size(size.width - stroke * 3f, fillH),
+            cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+        )
+    }
+}
+
+@Composable
+private fun BentoListCard(
+    title: String,
+    subtitle: String? = null,
+    badges: List<String> = emptyList(),
+    badgeRight: String? = null,
+    selected: Boolean,
+    useSapphireActive: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveLeft: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    BentoTileContainer(
+        active = useSapphireActive && selected,
+        focusRequester = focusRequester,
+        onMoveUp = onMoveUp,
+        onMoveLeft = onMoveLeft,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) { _ ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0x9EFFFFFF),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            badges.forEach { b ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(Color(0x26FFFFFF))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(b, fontSize = 10.sp, color = Color(0xE0FFFFFF), maxLines = 1)
+                }
+            }
+            when {
+                !badgeRight.isNullOrBlank() -> Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (selected) Color(0xF0FFFFFF) else Color(0x22FFFFFF))
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        badgeRight,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) Color(0xFF0E172A) else Color.White,
+                    )
+                }
+                selected -> Icon(
+                    imageVector = Icons.Rounded.Check,
+                    contentDescription = "已选中",
+                    tint = Color(0xFF7DD3FC),
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BentoActionValueTile(
+    title: String,
+    value: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    BentoTileContainer(
+        active = false,
+        focusRequester = focusRequester,
+        onMoveUp = onMoveUp,
+        onClick = onClick,
+        modifier = modifier.height(64.dp),
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(title, style = MaterialTheme.typography.labelSmall, color = Color(0xA6FFFFFF), maxLines = 1)
+            Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun BentoBackTile(
+    label: String,
+    onClick: () -> Unit,
+) {
+    BentoTileContainer(
+        active = false,
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+    ) { _ ->
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontSize = 12.5.sp,
+                color = Color(0xCCFFFFFF),
+            )
+        }
+    }
+}

@@ -1,0 +1,31 @@
+package app.cineark.tv.feature.danmaku
+
+/** 弹幕显示模式（对齐 bilibili/dandanplay mode 字段）。 */
+enum class DanmakuMode(val code: Int) {
+    ROLLING(0),   // 滚动
+    TOP(1),       // 顶部
+    BOTTOM(2),    // 底部
+    REVERSE(3),   // 逆向
+    ADVANCED(4),  // 高级
+    COLOR(5),     // 彩色
+    ;
+    companion object { fun of(code: Int) = entries.firstOrNull { it.code == code } ?: ROLLING }
+}
+
+/** 一条弹幕。 */
+data class Danmaku(
+    val id: String,
+    val text: String,
+    val timeMs: Long,          // 出现时间
+    val durationMs: Long,      // 持续时长
+    val mode: DanmakuMode,
+    val color: Int,            // ARGB
+    val author: String? = null,
+)
+
+/** 一部番剧在某一集的弹幕集。 */
+data class DanmakuEpisode(
+    val animeId: String,
+    val episode: Int,
+    val items: List<Danmaku>,
+)

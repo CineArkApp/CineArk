@@ -1,0 +1,12 @@
+<resources>
+    <style name="Theme.CineArk" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/cineark_primary</item>
+        <item name="android:colorBackground">@color/cineark_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@color/cineark_bg</item>
+        <item name="android:windowBackground">@color/cineark_bg</item>
+    </style>
+    <style name="Theme.CineArk.Player" parent="Theme.CineArk">
+        <item name="android:windowFullscreen">true</item>
+    </style>
+</resources>

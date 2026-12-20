@@ -1,0 +1,541 @@
+package app.cineark.tv.feature.server.emby
+
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.MediaServer
+import kotlinx.coroutines.runBlocking
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EmbyClientTest {
+
+    private fun mockHttp(handler: (Request) -> Pair<Int, String>): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val (code, body) = handler(req)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "ERR")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+    @Test
+    fun authenticateSendsEmbyHeadersAndRunsOffCallerThread() = runBlocking {
+        var capturedAuth = ""
+        var capturedUrl = ""
+        var execThreadName = ""
+        val callerThread = Thread.currentThread().name
+        val server = MediaServer(
+            id = "emby-1",
+            name = "My Emby",
+            baseUrl = "https://example.emby.test:443/",
+            type = ServerType.EMBY,
+        )
+        val http = mockHttp { req ->
+            capturedAuth = req.header("X-Emby-Authorization").orEmpty()
+            capturedUrl = req.url.toString()
+            execThreadName = Thread.currentThread().name
+            200 to """{"User":{"Id":"u-77"},"AccessToken":"tok-abc"}"""
+        }
+
+        val (uid, tok) = EmbyClient(server, http).authenticate("alice", "pass")
+
+        assertEquals("https://example.emby.test/emby/Users/AuthenticateByName", capturedUrl)
+        assertTrue(capturedAuth.contains("MediaBrowser Client=\"CineArk\""))
+        assertTrue("OkHttp execute must dispatch to IO thread, got $execThreadName", execThreadName != callerThread)
+        assertEquals("u-77", uid)
+        assertEquals("tok-abc", tok)
+    }
+
+    @Test
+    fun authenticateRetriesWithoutPrefixOnlyForMissingEndpoint() = runBlocking {
+        val server = MediaServer("1", "Test", "https://example.emby.test", ServerType.EMBY)
+        val paths = mutableListOf<String>()
+        var firstCode = 404
+        val client = EmbyClient(server, mockHttp { request ->
+            val path = request.url.encodedPath
+            paths += path
+            if (path.startsWith("/emby/")) firstCode to "{}"
+            else 200 to """{"User":{"Id":"u"},"AccessToken":"t"}"""
+        })
+        assertEquals("u" to "t", client.authenticate("viewer", ""))
+        assertEquals(listOf("/emby/Users/AuthenticateByName", "/Users/AuthenticateByName"), paths)
+
+        paths.clear()
+        firstCode = 401
+        val error = runCatching { client.authenticate("viewer", "") }.exceptionOrNull()
+        assertTrue(error is IllegalStateException && error.message.orEmpty().contains("401"))
+        assertEquals(listOf("/emby/Users/AuthenticateByName"), paths)
+    }
+
+    @Test
+    fun browseLibraryUsesUserScopedEndpointAndParsesItems() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "My Emby",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """
+                {
+                  "Items": [
+                    {
+                      "Id": "m-1",
+                      "Name": "Dune",
+                      "Type": "Movie",
+                      "ProductionYear": 2021,
+                      "RunTimeTicks": 93000000000,
+                      "ImageTags": {"Primary": "tag-1"}
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+
+        val items = EmbyClient(server, http).browseLibrary()
+
+        assertTrue(capturedUrl.startsWith("https://example.emby.test/emby/Users/u-77/Items?"))
+        assertEquals(1, items.size)
+        assertEquals("Dune", items[0].name)
+        assertEquals(ItemType.MOVIE, items[0].type)
+        // imageTag 列表使用缩略图尺寸参数（maxWidth=400&quality=80）显著提速海报加载。
+        assertEquals(
+            "https://example.emby.test/emby/Items/m-1/Images/Primary?api_key=tok-abc&tag=tag-1&maxWidth=400&quality=80",
+            items[0].imageTag,
+        )
+        assertEquals(93000000000L, items[0].runTicks)
+    }
+
+    @Test
+    fun parsesResumeViewsSimilarAndMediaBadges() = runBlocking {
+        val server = MediaServer(
+            id = "emby-1",
+            name = "My Emby",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/Views") -> 200 to """
+                    {"Items":[{"Id":"v-1","Name":"动画电影","CollectionType":"movies","ImageTags":{"Primary":"vt1"}}]}
+                """.trimIndent()
+                path.endsWith("/Items/Resume") -> 200 to """
+                    {
+                      "Items": [
+                        {
+                          "Id": "ep-1",
+                          "Name": "第 1 集",
+                          "SeriesName": "恶魔纹章",
+                          "Type": "Episode",
+                          "ParentIndexNumber": 1,
+                          "IndexNumber": 1,
+                          "OfficialRating": "TV-MA",
+                          "Studios": [{"Name": "LAIKA"}],
+                          "People": [{"Name": "张三"}, {"Name": "李四"}],
+                          "UserData": {"Played": false, "PlaybackPositionTicks": 5000000000},
+                          "MediaSources": [{
+                            "MediaStreams": [
+                              {"Type": "Video", "Width": 3840, "Height": 2160, "VideoRange": "DOVI"},
+                              {"Type": "Audio", "Codec": "truehd", "Channels": 8}
+                            ]
+                          }]
+                        }
+                      ]
+                    }
+                """.trimIndent()
+                path.endsWith("/Similar") -> 200 to """
+                    {"Items":[{"Id":"sim-1","Name":"相似电影","Type":"Movie","ProductionYear":2024}]}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val client = EmbyClient(server, http)
+
+        val views = client.userViews()
+        assertEquals(1, views.size)
+        assertEquals("动画电影", views[0].name)
+        assertTrue(views[0].imageUrl!!.contains("/Items/v-1/Images/Primary"))
+
+        val resume = client.resumeItems()
+        assertEquals(1, resume.size)
+        val ep = resume[0]
+        assertEquals("恶魔纹章", ep.seriesName)
+        assertEquals("TV-MA", ep.officialRating)
+        assertEquals("4K", ep.resolution)
+        assertEquals("DV", ep.videoRange)
+        assertEquals("TrueHD | 7.1", ep.audioSummary)
+        assertEquals(listOf("LAIKA"), ep.studios)
+        assertEquals(listOf("张三", "李四"), ep.people)
+
+        val sim = client.similarItems("ep-1")
+        assertEquals(1, sim.size)
+        assertEquals("相似电影", sim[0].name)
+    }
+
+    @Test
+    fun syncAccountProfilePopulatesRealUsernameServerNameAndAvatar() = runBlocking {
+        val server = MediaServer(
+            id = "emby-1",
+            name = "https://example.emby.test:443",
+            baseUrl = "https://example.emby.test:443",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/Users/u-77") -> 200 to """{"Id":"u-77","Name":"demo_user","PrimaryImageTag":"av-99"}"""
+                path.endsWith("/System/Info/Public") -> 200 to """{"ServerName":"家庭媒体库","Id":"srv-real"}"""
+                else -> 404 to "{}"
+            }
+        }
+        val profile = EmbyClient(server, http).fetchAccountProfile()
+        assertEquals("demo_user", profile?.username)
+        assertEquals("家庭媒体库", profile?.serverName)
+        assertEquals("av-99", profile?.avatarTag)
+    }
+
+    @Test
+    fun parsesMediaVersionsExternalSubtitlesAndReportsPlaybackEvents() = runBlocking {
+        val postedPaths = mutableListOf<String>()
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/Items/m-4k") -> 200 to """
+                    {
+                      "Id": "m-4k",
+                      "Name": "Dune",
+                      "Type": "Movie",
+                      "MediaSources": [
+                        {
+                          "Id": "src-4k",
+                          "Name": "Dune.2160p.DV",
+                          "Container": "mkv",
+                          "Bitrate": 24000000,
+                          "Size": 10737418240,
+                          "MediaStreams": [
+                            {"Type": "Video", "Width": 3840, "Codec": "hevc", "VideoRange": "DOVI"},
+                            {"Type": "Subtitle", "Index": 5, "IsExternal": true, "Codec": "srt", "Language": "chi", "DisplayTitle": "简体中文", "DeliveryUrl": "/emby/Videos/m-4k/src-4k/Subtitles/5/Stream.srt"}
+                          ]
+                        },
+                        {
+                          "Id": "src-1080",
+                          "Name": "Dune.1080p",
+                          "Container": "mp4",
+                          "Bitrate": 5600000,
+                          "MediaStreams": [
+                            {"Type": "Video", "Width": 1920, "Codec": "h264", "VideoRange": "SDR"}
+                          ]
+                        }
+                      ]
+                    }
+                """.trimIndent()
+                path.contains("/Sessions/Playing") || path.contains("/PlayedItems/") -> {
+                    postedPaths += "${req.method} $path"
+                    204 to ""
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val client = EmbyClient(server, http)
+
+        val detail = client.itemDetail("m-4k")!!
+        assertEquals(2, detail.mediaVersions.size)
+        assertEquals("src-4k", detail.mediaVersions[0].id)
+        assertEquals("4K", detail.mediaVersions[0].resolution)
+        assertEquals("HEVC", detail.mediaVersions[0].videoCodec)
+        assertEquals(1, detail.mediaVersions[0].externalSubtitles.size)
+        assertEquals("简体中文", detail.mediaVersions[0].externalSubtitles[0].title)
+        assertEquals(
+            "https://example.emby.test/emby/Videos/m-4k/src-4k/Subtitles/5/Stream.srt",
+            detail.mediaVersions[0].externalSubtitles[0].url,
+        )
+
+        val playSrc = client.playSource("m-4k", "src-4k", detail.mediaVersions[0].externalSubtitles)
+        assertTrue(playSrc.streamUrl.contains("MediaSourceId=src-4k"))
+        assertEquals(1, playSrc.externalSubtitles.size)
+
+        assertTrue(client.reportPlaybackStart("m-4k", "src-4k", 0L))
+        assertTrue(client.reportPlaybackProgress("m-4k", "src-4k", 300_000_000L, isPaused = false))
+        assertTrue(client.reportPlaybackStopped("m-4k", "src-4k", 600_000_000L))
+        assertTrue(client.setPlayed("m-4k", true))
+        assertTrue(client.setPlayed("m-4k", false))
+
+        assertEquals(
+            listOf(
+                "POST /emby/Sessions/Playing",
+                "POST /emby/Sessions/Playing/Progress",
+                "POST /emby/Sessions/Playing/Stopped",
+                "POST /emby/Users/u-77/PlayedItems/m-4k",
+                "DELETE /emby/Users/u-77/PlayedItems/m-4k",
+            ),
+            postedPaths,
+        )
+    }
+
+    @Test
+    fun searchItemsAndBackdropClearLogoParsingWork() = runBlocking {
+        var capturedQuery = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedQuery = req.url.query.orEmpty()
+            200 to """
+                {
+                  "Items": [
+                    {
+                      "Id": "m-1",
+                      "Name": "沙丘",
+                      "Type": "Movie",
+                      "ProductionYear": 2021,
+                      "BackdropImageTags": ["bd-1"],
+                      "ImageTags": {"Primary": "p-1", "Logo": "lg-1"}
+                    },
+                    {
+                      "Id": "ep-2",
+                      "Name": "第 2 集",
+                      "Type": "Episode",
+                      "ParentBackdropItemId": "ser-9",
+                      "ParentBackdropImageTags": ["pbd-9"],
+                      "ParentLogoItemId": "ser-9",
+                      "ParentLogoImageTag": "plg-9"
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+        val hits = EmbyClient(server, http).searchItems("沙丘")
+        assertTrue("应携带 SearchTerm 参数: $capturedQuery", capturedQuery.contains("SearchTerm="))
+        assertEquals(2, hits.size)
+        assertTrue(hits[0].backdropUrl!!.contains("/Items/m-1/Images/Backdrop/0"))
+        assertTrue(hits[0].backdropUrl!!.contains("maxWidth=1920"))
+        assertTrue(hits[0].logoUrl!!.contains("/Items/m-1/Images/Logo"))
+        assertTrue(hits[1].backdropUrl!!.contains("/Items/ser-9/Images/Backdrop/0"))
+        assertTrue(hits[1].logoUrl!!.contains("/Items/ser-9/Images/Logo"))
+    }
+
+    @Test
+    fun browseLibraryPageReturnsTotalCountAndFallsBackPosterOrNull() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """
+                {
+                  "TotalRecordCount": 4079,
+                  "Items": [
+                    {
+                      "Id": "ep-1",
+                      "Name": "第 1 集",
+                      "Type": "Episode",
+                      "SeriesId": "ser-5",
+                      "SeriesPrimaryImageTag": "stag-5",
+                      "ImageTags": {}
+                    },
+                    {
+                      "Id": "m-empty",
+                      "Name": "无图电影",
+                      "Type": "Movie",
+                      "ImageTags": {}
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+        val page = EmbyClient(server, http).browseLibraryPage(parentId = "lib-foreign", startIndex = 200, limit = 100)
+        assertTrue(capturedUrl.contains("ParentId=lib-foreign"))
+        assertTrue(capturedUrl.contains("StartIndex=200"))
+        assertTrue(capturedUrl.contains("Limit=100"))
+        assertEquals(4079, page.totalCount)
+        assertEquals(2, page.items.size)
+        assertEquals(
+            "https://example.emby.test/emby/Items/ser-5/Images/Primary?api_key=tok-abc&tag=stag-5&maxWidth=400&quality=80",
+            page.items[0].imageTag,
+        )
+        assertEquals(null, page.items[1].imageTag)
+    }
+
+    @Test
+    fun uppercaseHttpsSchemeInBaseUrlIsNormalizedToLowercaseForCoil() = runBlocking {
+        val server = MediaServer(
+            id = "emby-upper",
+            name = "家庭媒体库",
+            baseUrl = "HTTPS://media.example.com:443/",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp {
+            200 to """
+                {
+                  "TotalRecordCount": 1,
+                  "Items": [
+                    {
+                      "Id": "m-9",
+                      "Name": "测试电影",
+                      "Type": "Movie",
+                      "ImageTags": {"Primary": "tag-9"}
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+        val page = EmbyClient(server, http).browseLibraryPage()
+        assertTrue(page.items[0].imageTag!!.startsWith("https://media.example.com:443/"))
+    }
+
+    @Test
+    fun latestItemsParsesRootJsonArrayForHomeLibrarySections() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """
+                [
+                  {
+                    "Id": "ser-1",
+                    "Name": "国产好剧",
+                    "Type": "Series",
+                    "ProductionYear": 2026,
+                    "ImageTags": {"Primary": "p-ser1"},
+                    "BackdropImageTags": ["bd-ser1"]
+                  }
+                ]
+            """.trimIndent()
+        }
+        val items = EmbyClient(server, http).latestItems(parentId = "view-cn", limit = 14)
+        assertTrue(capturedUrl.contains("/emby/Users/u-77/Items/Latest"))
+        assertTrue(capturedUrl.contains("ParentId=view-cn"))
+        assertEquals(1, items.size)
+        assertEquals("国产好剧", items[0].name)
+        assertEquals(ItemType.SERIES, items[0].type)
+        assertTrue(items[0].backdropUrl!!.contains("/Items/ser-1/Images/Backdrop/0"))
+    }
+
+    @Test
+    fun browseLibraryPageSupportsServerSideSortOrderCollapseAndFilters() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """{"TotalRecordCount":0,"Items":[]}"""
+        }
+        EmbyClient(server, http).browseLibraryPage(
+            parentId = "lib-1",
+            sortBy = "CommunityRating",
+            sortOrder = "Ascending",
+            collapseBoxSetItems = true,
+            filters = "IsUnplayed",
+        )
+        assertTrue(capturedUrl.contains("SortBy=CommunityRating"))
+        assertTrue(capturedUrl.contains("SortOrder=Ascending"))
+        assertTrue(capturedUrl.contains("CollapseBoxSetItems=true"))
+        assertTrue(capturedUrl.contains("Filters=IsUnplayed"))
+    }
+
+    @Test
+    fun latestItemsRequestsCommunityRatingAndParsesUnplayedCountStatusAndThumbFallback() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """
+                [
+                  {
+                    "Id": "m-1",
+                    "Name": "梦想照相馆",
+                    "Type": "Movie",
+                    "ProductionYear": 2025,
+                    "CommunityRating": 5.0,
+                    "ImageTags": {"Primary": "p-m1", "Thumb": "th-m1"},
+                    "UserData": {"Played": false}
+                  },
+                  {
+                    "Id": "s-1",
+                    "Name": "国产热剧",
+                    "Type": "Series",
+                    "ProductionYear": 2024,
+                    "Status": "Continuing",
+                    "EndDate": "2026-01-01T00:00:00Z",
+                    "BackdropImageTags": ["bd-s1"],
+                    "UserData": {"Played": false, "UnplayedItemCount": 80}
+                  }
+                ]
+            """.trimIndent()
+        }
+        val items = EmbyClient(server, http).latestItems(parentId = "view-cn", limit = 14)
+        assertTrue(capturedUrl.contains("CommunityRating"))
+        assertTrue(capturedUrl.contains("EndDate"))
+        assertTrue(capturedUrl.contains("Status"))
+        assertEquals(2, items.size)
+        assertEquals(5.0, items[0].communityRating ?: 0.0, 0.01)
+        assertTrue(items[0].backdropUrl!!.contains("/Items/m-1/Images/Thumb"))
+        assertEquals(80, items[1].unplayedItemCount)
+        assertEquals("Continuing", items[1].status)
+        assertEquals(2026, items[1].endYear)
+    }
+}

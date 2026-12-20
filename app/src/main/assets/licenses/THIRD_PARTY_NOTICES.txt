@@ -1,0 +1,43 @@
+CineArk - Third-Party Open-Source Notices
+=========================================
+
+CineArk is distributed under the GNU General Public License v3.0 (GPL-3.0).
+
+This build includes the following third-party software components:
+
+1. Jellyfin Media3 FFmpeg Decoder (org.jellyfin.media3:media3-ffmpeg-decoder)
+   License: GNU General Public License v3.0 (GPL-3.0)
+   Upstream: https://github.com/jellyfin/jellyfin-androidx-media
+
+2. ass-media / ass-kt (io.github.peerless2012:ass-media, ass-kt)
+   License: MIT / ISC / LGPL-2.1+
+   Upstream: https://github.com/peerless2012/ass-media
+   Bundled native libraries include:
+   - libass (ISC License)
+   - FreeType (FreeType License / GPLv2)
+   - FriBidi (LGPL-2.1-or-later)
+   - HarfBuzz (Old MIT License)
+   - Fontconfig (MIT-like License)
+
+3. AndroidX Media3 / Jetpack Libraries
+   License: Apache License 2.0
+   Upstream: https://developer.android.com/jetpack
+
+4. Kotlin Standard Library, Coroutines & Serialization
+   License: Apache License 2.0
+   Upstream: https://github.com/JetBrains/kotlin
+
+5. OkHttp
+   License: Apache License 2.0
+   Upstream: https://github.com/square/okhttp
+
+6. Coil 3
+   License: Apache License 2.0
+   Upstream: https://github.com/coil-kt/coil
+
+7. ZXing Core
+   License: Apache License 2.0
+   Upstream: https://github.com/zxing/zxing
+
+8. Android Core Library Desugaring (com.android.tools:desugar_jdk_libs)
+   License: GNU General Public License v2.0 with Classpath Exception

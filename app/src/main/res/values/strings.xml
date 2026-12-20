@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">CineArk</string>
+    <string name="androidx_compose_foundation_autofill">Autofill</string>
+    <string name="app_description">Jellyfin / Emby Android TV 媒体播放器（CineArk 影舟）</string>
+    <string name="exo_play">播放</string>
+    <string name="exo_pause">暂停</string>
+    <string name="exo_rewind">快退</string>
+    <string name="exo_fast_forward">快进</string>
+    <string name="exo_enter_fullscreen">进入全屏</string>
+    <string name="exo_exit_fullscreen">退出全屏</string>
+    <string name="exo_show_controls">显示播放控件</string>
+    <string name="exo_hide_controls">隐藏播放控件</string>
+    <string name="exo_subtitles">字幕</string>
+    <string name="exo_audio_track">音频轨道</string>
+    <string name="danmaku_enable">弹幕</string>
+    <string name="intro_skip">跳过片头/片尾</string>
+    <string name="pref_server_title">媒体服务器</string>
+    <string name="pref_server_jellyfin">Jellyfin</string>
+    <string name="pref_server_emby">Emby</string>
+    <string name="pref_add_server">添加服务器</string>
+    <string name="pref_metadata_title">元数据</string>
+    <string name="pref_metadata_tmdb">TMDB</string>
+    <string name="pref_metadata_douban">豆瓣</string>
+    <string name="pref_metadata_imdb">IMDb</string>
+    <string name="pref_intro_title">片头/片尾跳过</string>
+    <string name="pref_intro_introdb">IntroDB</string>
+    <string name="pref_intro_seekr">Seekr</string>
+    <string name="pref_update_title">检查更新</string>
+    <string name="err_crash_title">出了点问题</string>
+    <string name="err_crash_report">上报</string>
+</resources>

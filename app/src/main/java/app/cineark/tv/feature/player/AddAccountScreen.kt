@@ -1,0 +1,518 @@
+package app.cineark.tv.feature.player
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+
+/**
+ * 添加账号页。
+ *
+ * 布局说明：
+ *   标题「添加账号」；左栏「用手机扫码登录」+ 二维码 + 底部「恢复备份」；
+ *   右栏手动表单：服务器地址 / 用户名 / 密码 +「连接并登录」。
+ *   包含服务器地址、用户名、密码输入区与局域网扫码登录入口。
+ *   login_password_field / login_submit_button —— 这里用 testTag 沿用同一命名。
+ *
+ * 与壳工程业务对接：仍走 ServerRepository.addServer + login（Jellyfin/Emby）。
+ * 局域网二维码由本地 HTTP 登录服务实时生成。
+ */
+@Composable
+fun AddAccountScreen(
+    state: MainUiState,
+    onAdd: (name: String, baseUrl: String, type: ServerType) -> Unit,
+    onLogin: (name: String, baseUrl: String, type: ServerType, user: String, pass: String) -> Unit,
+    onDone: () -> Unit,
+    onRestoreBackup: () -> Unit = {},
+    onConfirmRestoreData: (suspend (app.cineark.tv.core.data.backup.BackupManager.RestoreData) -> Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult>)? = null,
+    localBackupExists: Boolean = false,
+    qrUrl: String? = null,
+    onQrStart: () -> Unit = {},
+    modifier: Modifier = Modifier,
+    qrOnly: Boolean = false,
+    onBack: (() -> Unit)? = null,
+) {
+    var showBackupRestoreQr by remember { mutableStateOf(false) }
+    var baseUrl by remember { mutableStateOf("") }
+    var type by remember { mutableStateOf(ServerType.JELLYFIN) }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
+    // 默认聚焦服务器地址浏览框（不弹出输入法，按确认键后再进入编辑模式弹输入法）。
+    val serverFocus = remember { FocusRequester() }
+    val userFocus = remember { FocusRequester() }
+    val passFocus = remember { FocusRequester() }
+    val submitFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { serverFocus.requestFocus() } }
+    // 进入扫码页即异步启动本地服务（不阻塞组合）；就绪后 qrUrl 变化自动渲染二维码。
+    LaunchedEffect(Unit) { onQrStart() }
+
+    fun normalizedUrl(raw: String): String {
+        val s = raw.trim()
+        return if (s.isNotEmpty() && !s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
+            "http://$s"
+        } else {
+            s
+        }
+    }
+
+    val submitEnabled = baseUrl.isNotBlank() && user.isNotBlank() && !state.loading
+
+    // 固定 960×540dp 视口布局：不挂载 verticalScroll，不随焦点或错误文案上下跳动。
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ArkBgDeep),
+    ) {
+    Row(
+        Modifier
+            .fillMaxSize()
+            .padding(horizontal = 72.dp, vertical = 44.dp)
+            .testTag("add_account_root"),
+        horizontalArrangement = Arrangement.spacedBy(64.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        // 左栏：扫码登录（固定位置，二维码 196dp）。
+        Column(
+            modifier = Modifier.width(248.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
+        ) {
+            Text(
+                "添加账号",
+                style = MaterialTheme.typography.displaySmall.copy(fontSize = 38.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary,
+            )
+            Spacer(Modifier.height(26.dp))
+            Text("用手机扫码登录", style = MaterialTheme.typography.titleMedium, color = ArkTextPrimary)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "扫描二维码，在手机上填写账号信息，电视将自动登录。",
+                style = MaterialTheme.typography.bodySmall,
+                color = ArkTextSecondary,
+            )
+            Spacer(Modifier.height(20.dp))
+            QrCodeImage(
+                content = qrUrl,
+                modifier = Modifier.size(196.dp),
+            )
+        }
+
+        // 右栏：手动表单 + 固定高度操作行与状态槽（避免加载/报错撑开页面）。
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 62.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            FlowField(
+                value = baseUrl,
+                onValueChange = { baseUrl = it },
+                placeholder = "服务器地址（例: 192.168.1.100:8096）",
+                icon = "🖥",
+                ime = ImeAction.Next,
+                focusRequester = serverFocus,
+                nextFocusRequester = userFocus,
+                tag = "login_server_field",
+            )
+            FlowField(
+                value = user,
+                onValueChange = { user = it },
+                placeholder = "用户名",
+                icon = "👤",
+                ime = ImeAction.Next,
+                focusRequester = userFocus,
+                nextFocusRequester = passFocus,
+                tag = "login_username_field",
+            )
+            FlowField(
+                value = pass,
+                onValueChange = { pass = it },
+                placeholder = "密码",
+                icon = "🔒",
+                ime = ImeAction.Done,
+                focusRequester = passFocus,
+                nextFocusRequester = submitFocus,
+                tag = "login_password_field",
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AddAccountSubmitButton(
+                    text = "连接并登录",
+                    onClick = { onLogin("", normalizedUrl(baseUrl), type, user.trim(), pass) },
+                    enabled = submitEnabled,
+                    modifier = Modifier
+                        .focusRequester(submitFocus)
+                        .testTag("login_submit_button"),
+                )
+                AddAccountGhostPill(
+                    text = "恢复备份",
+                    onClick = {
+                        if (onConfirmRestoreData != null) {
+                            showBackupRestoreQr = true
+                        } else {
+                            onRestoreBackup()
+                        }
+                    },
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(32.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                when {
+                    state.loading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    state.error != null -> Text(
+                        text = state.error,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+    if (showBackupRestoreQr && onConfirmRestoreData != null) {
+        BackupQrOverlay(
+            mode = BackupQrMode.RESTORE,
+            onProvideExportSnapshot = { "" },
+            onConfirmRestoreData = onConfirmRestoreData,
+            onLocalRestoreFallback = {
+                showBackupRestoreQr = false
+                onRestoreBackup()
+            },
+            localBackupExists = localBackupExists,
+            onDismiss = { showBackupRestoreQr = false },
+        )
+    }
+    }
+}
+
+/**
+ * 两段式 TV 输入框：
+ * - 浏览态（光标落在此处）：仅聚焦外层容器，不触发输入法；显示高亮白描边与「按确认键输入」提示。
+ * - 编辑态（按确认键/点击后）：切入 BasicTextField 并主动唤起输入法；按返回/上下键/完成退出并隐藏键盘。
+ */
+@Composable
+private fun FlowField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    icon: String,
+    ime: ImeAction,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
+    tag: String? = null,
+) {
+    val containerFocus = focusRequester ?: remember { FocusRequester() }
+    val inputFocus = remember { FocusRequester() }
+    var containerFocused by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf(false) }
+    var inputEverFocused by remember(editing) { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val scope = rememberCoroutineScope()
+
+    fun exitEditing(moveNext: Boolean = false, moveDir: FocusDirection? = null) {
+        editing = false
+        keyboardController?.hide()
+        scope.launch {
+            yield()
+            runCatching {
+                if (moveNext && nextFocusRequester != null) {
+                    nextFocusRequester.requestFocus()
+                } else {
+                    containerFocus.requestFocus()
+                    if (moveDir != null) focusManager.moveFocus(moveDir)
+                }
+            }
+        }
+    }
+
+    BackHandler(enabled = editing) { exitEditing() }
+
+    LaunchedEffect(editing) {
+        if (editing) {
+            yield()
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        }
+    }
+
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(58.dp)
+            .clip(shape)
+            .background(if (editing || containerFocused) Color(0xFF313132) else Color(0xFF212326))
+            .border(
+                width = if (editing || containerFocused) 2.dp else 1.dp,
+                color = when {
+                    editing -> Color(0xFFA8C7FA)
+                    containerFocused -> Color(0xFFE3E3E3)
+                    else -> Color(0xFF434446)
+                },
+                shape = shape,
+            )
+            .focusRequester(containerFocus)
+            .onFocusChanged { containerFocused = it.isFocused }
+            .onPreviewKeyEvent { ev ->
+                if (!editing && ev.type == KeyEventType.KeyDown &&
+                    (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
+                ) {
+                    editing = true
+                    true
+                } else false
+            }
+            .clickable(enabled = !editing) { editing = true }
+            .focusable(enabled = !editing)
+            .padding(start = 22.dp, end = 18.dp)
+            .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(icon, style = MaterialTheme.typography.titleMedium, color = Color(0xFF8E8E94))
+        if (!editing) {
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = value.ifEmpty { placeholder },
+                    style = MaterialTheme.typography.titleMedium,
+                    color = if (value.isEmpty()) Color(0xFF636668) else Color(0xFFE8E8EA),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (containerFocused) {
+                Text(
+                    text = "按确认键输入",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFF9A9A9F),
+                )
+            }
+        } else {
+            androidx.compose.foundation.text.BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFE8E8EA)),
+                textStyle = MaterialTheme.typography.titleMedium.copy(color = Color(0xFFE8E8EA)),
+                keyboardOptions = KeyboardOptions(imeAction = ime),
+                keyboardActions = KeyboardActions(
+                    onNext = { exitEditing(moveNext = true) },
+                    onDone = { exitEditing() },
+                ),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty()) {
+                            Text(
+                                placeholder,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = Color(0xFF636668),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        inner()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(inputFocus)
+                    .onFocusChanged { st ->
+                        if (st.isFocused) {
+                            inputEverFocused = true
+                        } else if (inputEverFocused) {
+                            editing = false
+                            keyboardController?.hide()
+                        }
+                    }
+                    .onPreviewKeyEvent { ev ->
+                        when {
+                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
+                                exitEditing(moveDir = FocusDirection.Up)
+                                true
+                            }
+                            ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown -> {
+                                exitEditing(moveDir = FocusDirection.Down)
+                                true
+                            }
+                            ev.type == KeyEventType.KeyDown && ev.key == Key.Escape -> {
+                                exitEditing()
+                                true
+                            }
+                            else -> false
+                        }
+                    },
+            )
+        }
+    }
+}
+
+/** 「连接并登录」主按钮：浅白底深字，聚焦 GPU 缩放不引发重排。 */
+@Composable
+private fun AddAccountSubmitButton(
+    text: String,
+    onClick: () -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        modifier
+            .width(137.dp)
+            .height(48.dp)
+            .graphicsLayer {
+                val s = if (focused && enabled) 1.05f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .clip(shape)
+            .background(
+                when {
+                    !enabled -> Color(0xFF393C3C)
+                    focused -> Color(0xFFECECEC)
+                    else -> Color(0xFFE3E3E3)
+                },
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(enabled = enabled, onClick = onClick)
+            .focusable(),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = if (enabled) Color(0xFF1E2024) else Color(0xFF8E8E94),
+        )
+    }
+}
+
+/** 「恢复备份」幽灵按钮：与「连接并登录」等高并排，聚焦反白。 */
+@Composable
+private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        Modifier
+            .height(48.dp)
+            .graphicsLayer {
+                val s = if (focused) 1.05f else 1f
+                scaleX = s
+                scaleY = s
+            }
+            .clip(shape)
+            .background(if (focused) Color(0xFFE3E3E3) else Color.Transparent)
+            .border(1.dp, if (focused) Color.Transparent else Color(0xFF636668), shape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(onClick = onClick)
+            .focusable()
+            .padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.titleSmall,
+            color = if (focused) Color(0xFF1E2024) else Color(0xFF9A9A9F),
+        )
+    }
+}
+
+/** 二维码图：有 URL 时渲染真实二维码（zxing），无则显示占位块。 */
+@Composable
+private fun QrCodeImage(content: String?, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(8.dp)
+    val bitmap by produceState<android.graphics.Bitmap?>(null, content) {
+        value = null
+        if (!content.isNullOrBlank()) value = withContext(Dispatchers.Default) {
+            runCatching { QrLoginServer.qrBitmap(content) }
+                .onFailure { android.util.Log.e("QrCodeImage", "qr encode failed", it) }
+                .getOrNull()
+        }
+    }
+    Box(
+        modifier = modifier
+            .background(Color.White, shape)
+            .border(1.dp, Color(0xFF33394D), shape),
+        contentAlignment = Alignment.Center,
+    ) {
+        val code = bitmap
+        if (code != null) {
+            Image(
+                bitmap = code.asImageBitmap(),
+                contentDescription = "添加账号二维码",
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text("二维码", color = Color(0xFF1A1D29), style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}

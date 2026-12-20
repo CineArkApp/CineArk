@@ -1,0 +1,7 @@
+<resources>
+    <color name="cineark_primary">#FFF5A623</color>
+    <color name="cineark_accent">#FFFF6B4A</color>
+    <color name="cineark_bg">#FF0B0D12</color>
+    <color name="cineark_surface">#FF151821</color>
+    <color name="ic_launcher_background">#FF0B0D12</color>
+</resources>

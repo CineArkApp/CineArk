@@ -1,0 +1,56 @@
+package app.cineark.tv.feature.player
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class PlayerBentoOsdTest {
+
+    @Test
+    fun stepBentoOpacityClampsAndStepsCleanly() {
+        assertEquals(0.2f, stepBentoOpacity(0.2f, -1), 1e-4f)
+        assertEquals(0.4f, stepBentoOpacity(0.2f, +1), 1e-4f)
+        assertEquals(0.8f, stepBentoOpacity(1.0f, -1), 1e-4f)
+        assertEquals(1.0f, stepBentoOpacity(1.0f, +1), 1e-4f)
+        assertEquals(0.6f, stepBentoOpacity(0.79f, -1), 1e-4f)
+    }
+
+    @Test
+    fun danmakuAreaHelpersMapAllSteps() {
+        assertEquals(0.25f, danmakuAreaFillFraction("1/4 屏"), 1e-4f)
+        assertEquals(0.50f, danmakuAreaFillFraction("半屏"), 1e-4f)
+        assertEquals(0.75f, danmakuAreaFillFraction("3/4 屏"), 1e-4f)
+        assertEquals(1.00f, danmakuAreaFillFraction("全屏"), 1e-4f)
+
+        assertEquals("1/4", danmakuAreaShortLabel("1/4 屏"))
+        assertEquals("半屏", danmakuAreaShortLabel("半屏"))
+        assertEquals("3/4", danmakuAreaShortLabel("3/4 屏"))
+        assertEquals("全屏", danmakuAreaShortLabel("全屏"))
+    }
+
+    @Test
+    fun formatDanmakuTileStatusDistinguishesLoadingLoadedAndWarning() {
+        val (loadingText, loadingWarn) = formatDanmakuTileStatus(loading = true, count = 0, message = null)
+        assertEquals("搜索中…", loadingText)
+        assertFalse(loadingWarn)
+
+        val (okText, okWarn) = formatDanmakuTileStatus(loading = false, count = 1284, message = null)
+        assertEquals("已加载 1284 条", okText)
+        assertFalse(okWarn)
+
+        val (missText, missWarn) = formatDanmakuTileStatus(loading = false, count = 0, message = "未找到第58集弹幕")
+        assertTrue(missText.contains("未命中"))
+        assertTrue(missWarn)
+    }
+
+    @Test
+    fun stepPlaybackSpeedClampsAndStepsCleanly() {
+        assertEquals(0.5f, stepPlaybackSpeed(0.5f, -1), 1e-4f)
+        assertEquals(0.75f, stepPlaybackSpeed(0.5f, +1), 1e-4f)
+        assertEquals(1.25f, stepPlaybackSpeed(1.0f, +1), 1e-4f)
+        assertEquals(0.75f, stepPlaybackSpeed(1.0f, -1), 1e-4f)
+        assertEquals(2.0f, stepPlaybackSpeed(2.0f, +1), 1e-4f)
+        assertEquals(1.5f, stepPlaybackSpeed(2.0f, -1), 1e-4f)
+    }
+}

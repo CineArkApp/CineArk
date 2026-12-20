@@ -1,0 +1,1119 @@
+package app.cineark.tv.feature.player
+
+import app.cineark.tv.BuildConfig
+
+import android.content.Context
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackSelectionOverride
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.VideoSize
+import app.cineark.tv.feature.danmaku.ak.DanmakuTimeline
+import androidx.media3.common.C
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.SubtitleParser
+import app.cineark.tv.feature.danmaku.DanmakuRepository
+import app.cineark.tv.feature.danmaku.ak.DanmakuContext
+import app.cineark.tv.core.player.db.IntroManualMark
+import app.cineark.tv.feature.intro.IntroKind
+import app.cineark.tv.feature.intro.IntroLookupRequest
+import app.cineark.tv.feature.intro.IntroMap
+import app.cineark.tv.feature.intro.IntroRepository
+import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
+import app.cineark.tv.feature.player.ass.CineArkAssSubtitleParserFactory
+import app.cineark.tv.feature.player.ass.createCineArkAssHandler
+import app.cineark.tv.feature.player.ass.loadLocalFontsIntoAss
+import io.github.peerless2012.ass.media.AssHandler
+import io.github.peerless2012.ass.media.factory.AssRenderersFactory
+import app.cineark.tv.feature.server.ExternalSubtitle
+import app.cineark.tv.feature.server.PlaySource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/** 播放中实时媒体信息（供左上角播放信息 HUD 与 OSD 技术徽章展示）。 */
+data class PlayerMediaStats(
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val videoCodec: String? = null,
+    val videoFps: Float = 0f,
+    val audioCodec: String? = null,
+    val audioChannels: Int = 0,
+    val audioSampleRate: Int = 0,
+    val audioLanguage: String? = null,
+    val streamContainer: String = "",
+    val directPlay: Boolean = true,
+    val usingFfmpegAudio: Boolean = false,
+)
+
+/** 弹幕拉取状态与命中条数。 */
+data class DanmakuLoadState(
+    val loading: Boolean = false,
+    val count: Int = 0,
+    val query: String = "",
+    val message: String? = null,
+)
+
+/**
+ * 播放控制器（重写）：Media3 ExoPlayer + FFmpeg 音频软解 + libass ASS 字幕 + 弹幕叠加 + 片头片尾自动跳过。
+ * 整合 server（流地址）/ danmaku（弹幕）/ intro（跳过区间）三大特性。
+ */
+class PlayerController(
+    private val context: Context,
+    private val danmakuRepo: DanmakuRepository,
+    private val introRepo: IntroRepository,
+    private val positionDao: app.cineark.tv.core.player.db.PlaybackPositionDao? = null,
+) {
+
+    var player by mutableStateOf<ExoPlayer?>(null)
+        private set
+    var isBuffering by mutableStateOf(true)
+        private set
+    var playerError by mutableStateOf<String?>(null)
+        private set
+    /** 轨道变化或用户切轨后递增，驱动 OSD 字幕/音轨面板实时刷新选中态。 */
+    var tracksRevision by mutableIntStateOf(0)
+        private set
+    var isPlaying by mutableStateOf(false)
+        private set
+    var playWhenReady by mutableStateOf(true)
+        private set
+    private var playbackSpeedState by mutableFloatStateOf(1f)
+    val playbackSpeed: Float get() = playbackSpeedState
+    var playbackEnded by mutableStateOf(false)
+        private set
+    var mediaStats by mutableStateOf(PlayerMediaStats())
+        private set
+    var danmakuState by mutableStateOf(DanmakuLoadState())
+        private set
+    var assHandler by mutableStateOf<AssHandler?>(null)
+        private set
+    var isAssActive by mutableStateOf(false)
+        private set
+    private var currentAssFontScale: Float = 1.05f
+    private var preferFfmpegAudioState by mutableStateOf(false)
+    val preferFfmpegAudio: Boolean get() = preferFfmpegAudioState
+    private var forcePcmAudioForSpeed = false
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var danmakuJob: Job? = null
+    private val danmakuContext = DanmakuContext()
+    var drawOps by mutableStateOf(emptyList<DanmakuContext.DrawOp>())
+        private set
+    var opacity by mutableStateOf(0.85f)
+        private set
+    private var lastSource: PlaySource? = null
+    private var retriedWithDvFallback = false
+    private var retriedWithFfmpegFallback = false
+    private var introMap: IntroMap? = null
+    private var lastIntroRequest: IntroLookupRequest? = null
+    private var lastAssStyleHints: List<IntroSegment> = emptyList()
+    private val autoSkippedKeys = mutableSetOf<String>()
+    var introSegments by mutableStateOf<List<IntroSegment>>(emptyList())
+        private set
+    var activeIntroSegment by mutableStateOf<IntroSegment?>(null)
+        private set
+    private var danmakuEnabled = true
+    private var skipIntroEnabled = true
+    private var skipOutroEnabled = false
+    private var pendingSubtitlePolicy: Boolean? = null
+    private var preferredSubtitleVersion: String = "自动"
+    private var pendingPreferredAudio: PreferredAudioSpec? = null
+    private var resumeItemId: String? = null
+    private var resumeServerId: String? = null
+    private var canvasWidth = 1920
+    private var canvasHeight = 1080
+    private var lastPosMs = 0L
+    private var danmakuPositionMs = 0L
+    private var lastReportAtMs = 0L
+    private var lastReportedPlaying: Boolean? = null
+    private var onProgressReport: ((positionMs: Long, isPaused: Boolean, stopped: Boolean) -> Unit)? = null
+    private var onPlaybackEnded: (() -> Unit)? = null
+    private var endedNotified = false
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    /** 注册服务端进度上报回调（由 MainViewModel 接线至 Sessions/Playing 接口）。 */
+    fun setProgressReporter(cb: (positionMs: Long, isPaused: Boolean, stopped: Boolean) -> Unit) {
+        onProgressReport = cb
+    }
+
+    /** 注册播放结束回调（供剧集自动连播下一集）。 */
+    fun setOnPlaybackEnded(cb: () -> Unit) {
+        onPlaybackEnded = cb
+    }
+
+    fun prepare(
+        source: PlaySource,
+        resumeFromMs: Long = 0L,
+        preferFfmpegAudio: Boolean = this.preferFfmpegAudio,
+    ) {
+        lastSource = source
+        this.preferFfmpegAudioState = preferFfmpegAudio
+        forcePcmAudioForSpeed = false
+        retriedWithDvFallback = false
+        retriedWithFfmpegFallback = false
+        prepareInternal(
+            source = source,
+            resumeFromMs = resumeFromMs,
+            forceDvFallback = false,
+            forceFfmpegFallback = false,
+        )
+    }
+
+    /** 运行时切换「优先 FFmpeg 音频解码」开关，保留当前播放位置重建播放器。 */
+    fun setPreferFfmpegAudio(enabled: Boolean) {
+        if (preferFfmpegAudioState == enabled) return
+        preferFfmpegAudioState = enabled
+        val curSrc = lastSource ?: return
+        val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+        val wasPlaying = player?.playWhenReady ?: true
+        val prevSubTrack = selectedSubtitleTrackIndex()
+        val prevAudioTrack = selectedAudioTrackIndex()
+        player?.release()
+        player = null
+        retriedWithFfmpegFallback = false
+        prepareInternal(
+            source = curSrc,
+            resumeFromMs = curPos,
+            forceDvFallback = retriedWithDvFallback,
+            forceFfmpegFallback = false,
+            autoPlay = wasPlaying,
+            targetPlaybackSpeed = playbackSpeedState,
+        )
+        if (prevSubTrack != null) {
+            handler.postDelayed({ selectSubtitleTrack(prevSubTrack) }, 300)
+        }
+        if (prevAudioTrack != null) {
+            handler.postDelayed({ selectAudioTrack(prevAudioTrack) }, 300)
+        }
+    }
+
+    /** 同步 ASS 字幕字号缩放（适配 4K 电视：小/标准/大/特大）。 */
+    fun setAssFontScaleForLabel(sizeLabel: String) {
+        val scale = when (sizeLabel) {
+            "小" -> 0.85f
+            "大" -> 1.25f
+            "特大" -> 1.50f
+            else -> 1.05f
+        }
+        currentAssFontScale = scale
+        assHandler?.render?.setFontScale(scale)
+        assHandler?.let { h ->
+            if (h.videoTime >= 0L) h.videoTimeCallback?.invoke(h.videoTime)
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun prepareInternal(
+        source: PlaySource,
+        resumeFromMs: Long,
+        forceDvFallback: Boolean,
+        forceFfmpegFallback: Boolean,
+        autoPlay: Boolean = true,
+        targetPlaybackSpeed: Float = 1f,
+    ) {
+        endedNotified = false
+        isBuffering = true
+        playerError = null
+        playbackEnded = false
+        isPlaying = false
+        playWhenReady = autoPlay
+        playbackSpeedState = targetPlaybackSpeed
+        activeIntroSegment = null
+        tracksRevision += 1
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        lastReportedPlaying = null
+        val builder = MediaItem.Builder().setUri(source.streamUrl)
+        if (source.container.equals("ts", ignoreCase = true) ||
+            source.container.equals("m3u8", ignoreCase = true) ||
+            source.streamUrl.contains(".m3u8", ignoreCase = true)
+        ) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        }
+        // 注入服务端外挂字幕（SRT / VTT / ASS），过滤掉外挂 XML 弹幕流并标记 ext: 前缀以便区分外挂/内封。
+        val realSubtitles = source.externalSubtitles.filterNot(::isExternalDanmakuTrack)
+        if (realSubtitles.isNotEmpty()) {
+            val subConfigs = realSubtitles.map { sub ->
+                MediaItem.SubtitleConfiguration.Builder(android.net.Uri.parse(sub.url))
+                    .setId("ext:${sub.index}")
+                    .setMimeType(subtitleMimeType(sub.codec))
+                    .setLanguage(sub.language)
+                    .setLabel(sub.title)
+                    .setSelectionFlags(0)
+                    .build()
+            }
+            builder.setSubtitleConfigurations(subConfigs)
+        }
+        val item = builder.build()
+        val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(30_000)
+            .setUserAgent("CineArk/${BuildConfig.VERSION_NAME}")
+        val codecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
+            if (forceDvFallback && mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
+                val hevc = MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
+                if (hevc.isNotEmpty()) hevc else MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H264, requiresSecureDecoder, requiresTunnelingDecoder)
+            } else {
+                val primary = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+                if (primary.isNotEmpty() || !mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
+                    primary
+                } else {
+                    MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
+                }
+            }
+        }
+        val usePreferFfmpeg = preferFfmpegAudio || forceFfmpegFallback
+        val usePcmDecode = usePreferFfmpeg || forcePcmAudioForSpeed
+        mediaStats = PlayerMediaStats(
+            streamContainer = source.container,
+            directPlay = source.directPlay,
+            usingFfmpegAudio = usePcmDecode,
+        )
+        val extMode = if (usePcmDecode) {
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        } else {
+            DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+        }
+        val baseRenderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean,
+            ): androidx.media3.exoplayer.audio.AudioSink? {
+                return if (usePcmDecode) {
+                    androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                        .setAudioCapabilities(androidx.media3.exoplayer.audio.AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
+                        .setEnableFloatOutput(enableFloatOutput)
+                        .setEnableAudioOutputPlaybackParameters(false)
+                        .build()
+                } else {
+                    super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams)
+                }
+            }
+        }
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(extMode)
+            .setMediaCodecSelector(codecSelector)
+
+        assHandler?.release()
+        val newAssHandler = createCineArkAssHandler().also { h ->
+            h.renderCallback = { r -> r?.setFontScale(currentAssFontScale) }
+        }
+        assHandler = newAssHandler
+        isAssActive = false
+        val renderersFactory = AssRenderersFactory(newAssHandler, baseRenderersFactory)
+
+        val assParserFactory = CineArkAssSubtitleParserFactory(newAssHandler) { hints ->
+            handler.post { mergeAssStyleIntroSegments(hints) }
+        }
+        val baseExtractorsFactory = DefaultExtractorsFactory()
+            .setSubtitleParserFactory(assParserFactory)
+        val extractorsFactory = object : ExtractorsFactory {
+            override fun createExtractors(): Array<Extractor> =
+                wrapMatroska(baseExtractorsFactory.createExtractors())
+
+            override fun createExtractors(
+                uri: android.net.Uri,
+                responseHeaders: Map<String, List<String>>,
+            ): Array<Extractor> =
+                wrapMatroska(baseExtractorsFactory.createExtractors(uri, responseHeaders))
+
+            @Deprecated("Deprecated in Media3")
+            @Suppress("DEPRECATION")
+            override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): ExtractorsFactory {
+                baseExtractorsFactory.setSubtitleParserFactory(subtitleParserFactory)
+                return this
+            }
+
+            @Deprecated("Deprecated in Media3")
+            @Suppress("DEPRECATION")
+            override fun experimentalSetTextTrackTranscodingEnabled(textTrackTranscodingEnabled: Boolean): ExtractorsFactory {
+                baseExtractorsFactory.experimentalSetTextTrackTranscodingEnabled(textTrackTranscodingEnabled)
+                return this
+            }
+
+            private fun wrapMatroska(arr: Array<Extractor>): Array<Extractor> {
+                for (i in arr.indices) {
+                    if (arr[i] is MatroskaExtractor) {
+                        arr[i] = CineArkAssMatroskaExtractor(assParserFactory, newAssHandler)
+                    }
+                }
+                return arr
+            }
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory, extractorsFactory)
+            .setSubtitleParserFactory(assParserFactory)
+
+        val fontsDir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "fonts")
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            loadLocalFontsIntoAss(newAssHandler, fontsDir)
+        }
+        val p = ExoPlayer.Builder(context, renderersFactory)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .setUsage(C.USAGE_MEDIA)
+                    .build(),
+                true,
+            )
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setHandleAudioBecomingNoisy(true)
+            .build().apply {
+                newAssHandler.init(this)
+                addListener(object : androidx.media3.common.Player.Listener {
+                    override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        android.util.Log.e("CineArkPlayer", "Playback error: ${error.errorCodeName} ${error.message}", error)
+                        val curSrc = lastSource
+                        val isAudioFailure = error.errorCodeName.contains("AUDIO", ignoreCase = true) ||
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
+                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+                        if (!usePreferFfmpeg && !retriedWithFfmpegFallback && curSrc != null &&
+                            (isAudioFailure || error.errorCodeName.contains("DECODER", ignoreCase = true))
+                        ) {
+                            retriedWithFfmpegFallback = true
+                            val pos = currentPosition.coerceAtLeast(resumeFromMs)
+                            this@PlayerController.player?.release()
+                            this@PlayerController.player = null
+                            prepareInternal(
+                                source = curSrc,
+                                resumeFromMs = pos,
+                                forceDvFallback = forceDvFallback,
+                                forceFfmpegFallback = true,
+                            )
+                        } else if (!retriedWithDvFallback && curSrc != null &&
+                            (error.errorCodeName.contains("DECODER", ignoreCase = true) ||
+                                error.errorCodeName.contains("VIDEO", ignoreCase = true))
+                        ) {
+                            retriedWithDvFallback = true
+                            val pos = currentPosition.coerceAtLeast(resumeFromMs)
+                            this@PlayerController.player?.release()
+                            this@PlayerController.player = null
+                            prepareInternal(
+                                source = curSrc,
+                                resumeFromMs = pos,
+                                forceDvFallback = true,
+                                forceFfmpegFallback = forceFfmpegFallback,
+                            )
+                        } else {
+                            this@PlayerController.isBuffering = false
+                            this@PlayerController.playerError = "${error.errorCodeName}: ${error.cause?.localizedMessage ?: error.message ?: "无法播放该视频"}"
+                        }
+                    }
+                    override fun onRenderedFirstFrame() {
+                        this@PlayerController.isBuffering = false
+                        this@PlayerController.playerError = null
+                        refreshMediaStats()
+                    }
+                    override fun onIsPlayingChanged(playing: Boolean) {
+                        this@PlayerController.isPlaying = playing
+                    }
+                    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                        this@PlayerController.playWhenReady = playWhenReady
+                    }
+                    override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                        this@PlayerController.playbackSpeedState = playbackParameters.speed
+                    }
+                    override fun onVideoSizeChanged(videoSize: VideoSize) {
+                        refreshMediaStats()
+                    }
+                    override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                        if (pendingSubtitlePolicy != null) applySubtitlePolicy()
+                        if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
+                        isAssActive = (newAssHandler.track != null) ||
+                            flattenedTextTracks().any {
+                                it.isSelected && (it.format.sampleMimeType == MimeTypes.TEXT_SSA || it.format.codecs == MimeTypes.TEXT_SSA)
+                            }
+                        tracksRevision += 1
+                        refreshMediaStats()
+                    }
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        this@PlayerController.playbackEnded = (playbackState == androidx.media3.common.Player.STATE_ENDED)
+                        when (playbackState) {
+                            androidx.media3.common.Player.STATE_BUFFERING,
+                            androidx.media3.common.Player.STATE_IDLE -> if (this@PlayerController.playerError == null) this@PlayerController.isBuffering = true
+                            androidx.media3.common.Player.STATE_READY -> this@PlayerController.isBuffering = false
+                            androidx.media3.common.Player.STATE_ENDED -> {
+                                this@PlayerController.isBuffering = false
+                                if (!endedNotified) {
+                                    endedNotified = true
+                                    onPlaybackEnded?.invoke()
+                                }
+                            }
+                        }
+                    }
+                })
+                if (resumeFromMs > 0L) setMediaItem(item, resumeFromMs) else setMediaItem(item)
+                if (kotlin.math.abs(targetPlaybackSpeed - 1f) > 0.01f) {
+                    setPlaybackParameters(PlaybackParameters(targetPlaybackSpeed, 1f))
+                }
+                prepare()
+                playWhenReady = autoPlay
+            }
+        player = p
+        tracksRevision += 1
+        startTicker()
+    }
+
+    /** 使用当前播放源手动重试（支持一键切换 FFmpeg 音频软解重试）。 */
+    fun retryLast(forceFfmpeg: Boolean = false) {
+        val curSrc = lastSource ?: return
+        val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+        if (forceFfmpeg) preferFfmpegAudioState = true
+        retriedWithDvFallback = false
+        retriedWithFfmpegFallback = forceFfmpeg
+        player?.release()
+        player = null
+        prepareInternal(
+            source = curSrc,
+            resumeFromMs = curPos,
+            forceDvFallback = false,
+            forceFfmpegFallback = forceFfmpeg,
+            autoPlay = true,
+        )
+    }
+
+    private fun refreshMediaStats() {
+        val p = player ?: return
+        val vs = p.videoSize
+        var vFmt: androidx.media3.common.Format? = null
+        var aFmt: androidx.media3.common.Format? = null
+        for (group in p.currentTracks.groups) {
+            if (group.type == C.TRACK_TYPE_VIDEO && vFmt == null) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        vFmt = group.getTrackFormat(i)
+                        break
+                    }
+                }
+            } else if (group.type == C.TRACK_TYPE_AUDIO && aFmt == null) {
+                for (i in 0 until group.length) {
+                    if (group.isTrackSelected(i)) {
+                        aFmt = group.getTrackFormat(i)
+                        break
+                    }
+                }
+            }
+        }
+        val vCodec = formatVideoCodecLabel(vFmt?.sampleMimeType, vFmt?.codecs)
+        val aCodec = formatAudioCodecLabel(aFmt?.sampleMimeType, aFmt?.codecs)
+        mediaStats = PlayerMediaStats(
+            videoWidth = if (vs.width > 0) vs.width else (vFmt?.width?.coerceAtLeast(0) ?: 0),
+            videoHeight = if (vs.height > 0) vs.height else (vFmt?.height?.coerceAtLeast(0) ?: 0),
+            videoCodec = vCodec,
+            videoFps = vFmt?.frameRate?.takeIf { it > 0f } ?: 0f,
+            audioCodec = aCodec,
+            audioChannels = aFmt?.channelCount?.takeIf { it > 0 } ?: 0,
+            audioSampleRate = aFmt?.sampleRate?.takeIf { it > 0 } ?: 0,
+            audioLanguage = formatTrackLanguageName(aFmt?.language),
+            streamContainer = lastSource?.container.orEmpty(),
+            directPlay = lastSource?.directPlay ?: true,
+            usingFfmpegAudio = preferFfmpegAudioState || retriedWithFfmpegFallback,
+        )
+    }
+
+    private fun formatVideoCodecLabel(mimeType: String?, codecs: String?): String? {
+        val raw = listOfNotNull(mimeType, codecs).joinToString(" ").lowercase()
+        return when {
+            "dolby-vision" in raw || "dvhe" in raw || "dvh1" in raw -> "DV"
+            "hevc" in raw || "h265" in raw || "hvc1" in raw || "hev1" in raw -> "HEVC"
+            "avc" in raw || "h264" in raw -> "H.264"
+            "av01" in raw || "av1" in raw -> "AV1"
+            "vp9" in raw || "vp09" in raw -> "VP9"
+            "mpeg2" in raw -> "MPEG2"
+            !mimeType.isNullOrBlank() -> mimeType.substringAfterLast('/').uppercase()
+            else -> null
+        }
+    }
+
+    /** 不阻塞首帧缓冲。退出或换集时，旧控制器的请求随 scope 一起取消。 */
+    fun loadIntro(itemId: String, durationMs: Long, preferredSource: String? = null) {
+        loadIntro(IntroLookupRequest(itemId = itemId, durationMs = durationMs, preferredSource = preferredSource))
+    }
+
+    /** 统一片头片尾加载入口：聚合本地手动、服务器标记、章节/ASS 样式及公网免登录源。 */
+    fun loadIntro(request: IntroLookupRequest) {
+        lastIntroRequest = request
+        autoSkippedKeys.clear()
+        val withAss = if (request.assSegments.isEmpty() && lastAssStyleHints.isNotEmpty()) {
+            request.copy(assSegments = lastAssStyleHints)
+        } else request
+        scope.launch {
+            val map = runCatching { introRepo.build(withAss) }.getOrNull()
+            if (map != null) {
+                val merged = if (lastAssStyleHints.isNotEmpty()) {
+                    IntroRepository.mergeIntroSegments(map.segments + lastAssStyleHints)
+                } else map.segments
+                introMap = map.copy(segments = merged, autoSkip = merged.any { it.confidence >= 0.7f })
+                introSegments = merged
+            }
+        }
+    }
+
+    /** 外部 ASS 歌词解析出 OP/ED 区间后增量并入（绝不覆盖更高优先级的手动/服务器/章节标记）。 */
+    fun mergeAssStyleIntroSegments(segments: List<IntroSegment>) {
+        if (segments.isEmpty()) return
+        lastAssStyleHints = segments
+        val req = lastIntroRequest
+        val chapterAllowed = req?.preferredSource == null ||
+            req.preferredSource.split(',', '，')
+                .mapNotNull(IntroRepository::normalizeSourceKey)
+                .any { it == "chapter" }
+        if (!chapterAllowed) return
+        val base = introMap?.segments.orEmpty()
+        val merged = IntroRepository.mergeIntroSegments(base + segments)
+        introMap = IntroMap(
+            itemId = req?.itemId ?: resumeItemId.orEmpty(),
+            segments = merged,
+            autoSkip = merged.any { it.confidence >= 0.7f },
+        )
+        introSegments = merged
+    }
+
+    /** 用户在播放页保存/清除手动标记后立即生效（不重拉网络）。 */
+    fun applyManualIntroMark(mark: IntroManualMark?, durationMs: Long) {
+        autoSkippedKeys.clear()
+        val manualSegs = mark?.toIntroSegments(durationMs).orEmpty()
+        val prev = introMap?.segments.orEmpty().filterNot { it.source.equals("manual", true) }
+        val merged = IntroRepository.mergeIntroSegments(manualSegs + prev)
+        introMap = IntroMap(
+            itemId = lastIntroRequest?.itemId ?: resumeItemId.orEmpty(),
+            segments = merged,
+            autoSkip = merged.any { it.confidence >= 0.7f },
+        )
+        introSegments = merged
+    }
+
+    internal fun subtitleMimeType(codec: String): String = resolveSubtitleMimeType(codec)
+
+    /** 记录续播用的 item/server 标识（保存进度时用）。 */
+    fun setResumeIdentity(itemId: String, serverId: String) {
+        resumeItemId = itemId
+        resumeServerId = serverId
+    }
+
+    /** 保存当前进度到 PlaybackPositionDao（续播）。 */
+    fun saveProgress() {
+        val dao = positionDao ?: return
+        val id = resumeItemId ?: return
+        val p = player ?: return
+        val pos = p.currentPosition
+        val dur = p.duration.coerceAtLeast(0)
+        if (pos <= 0L) return
+        val entity = app.cineark.tv.core.player.db.PlaybackPosition(
+            itemId = id,
+            serverId = resumeServerId ?: "",
+            positionMs = pos,
+            durationMs = dur,
+            watched = dur > 0 && pos >= dur * 0.95,
+        )
+        // 最后一次保存必须能在播放器释放后完成。
+        CoroutineScope(Dispatchers.IO).launch { runCatching { dao.upsert(entity) } }
+    }
+
+    /** 设置叠加画布尺寸（由播放页 onSizeChanged 提供）。 */
+    fun setCanvasSize(w: Int, h: Int) {
+        if (w > 0) canvasWidth = w
+        if (h > 0) canvasHeight = h
+    }
+
+    /** 应用用户设置：片头/片尾跳过开关 + 弹幕不透明度。 */
+    fun applyUserPrefs(skipIntro: Boolean, skipOutro: Boolean, danmakuOpacity: Float) {
+        skipIntroEnabled = skipIntro
+        skipOutroEnabled = skipOutro
+        opacity = danmakuOpacity.coerceIn(0f, 1f)
+    }
+
+    /** 即时更新弹幕样式（不透明度 / 字号 / 滚动速度 / 区域）。 */
+    fun applyDanmakuStyle(
+        opacity: Float,
+        fontSizeLabel: String,
+        speedLabel: String,
+        areaLabel: String = "全屏",
+    ) {
+        val fontSizePx = when (fontSizeLabel) {
+            "小" -> 36f
+            "大" -> 60f
+            else -> 48f
+        }
+        val speedPx = when (speedLabel) {
+            "0.75×", "慢" -> 105f
+            "1.25×", "快" -> 180f
+            "1.5×" -> 220f
+            else -> 140f
+        }
+        val maxLanes = when (areaLabel) {
+            "1/4 屏" -> 3
+            "半屏" -> 5
+            "3/4 屏" -> 7
+            else -> 10
+        }
+        this.opacity = opacity.coerceIn(0.1f, 1f)
+        danmakuContext.config = danmakuContext.config.copy(
+            fontSize = fontSizePx,
+            scrollSpeed = speedPx,
+            maxLanes = maxLanes,
+        )
+    }
+
+    fun isSkipIntroEnabled(): Boolean = skipIntroEnabled
+    fun isSkipOutroEnabled(): Boolean = skipOutroEnabled
+
+    private data class FlattenedTextTrack(
+        val flatIndex: Int,
+        val group: androidx.media3.common.Tracks.Group,
+        val trackIndex: Int,
+        val format: androidx.media3.common.Format,
+        val isExternal: Boolean,
+        val isSelected: Boolean,
+    )
+
+    private fun flattenedTextTracks(): List<FlattenedTextTrack> {
+        val p = player ?: return emptyList()
+        val list = mutableListOf<FlattenedTextTrack>()
+        var idx = 0
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_TEXT) continue
+            for (i in 0 until group.length) {
+                val fmt = group.getTrackFormat(i)
+                val isExt = fmt.id?.startsWith("ext:") == true
+                list += FlattenedTextTrack(
+                    flatIndex = idx++,
+                    group = group,
+                    trackIndex = i,
+                    format = fmt,
+                    isExternal = isExt,
+                    isSelected = group.isTrackSelected(i),
+                )
+            }
+        }
+        return list
+    }
+
+    private data class FlattenedAudioTrack(
+        val flatIndex: Int,
+        val group: androidx.media3.common.Tracks.Group,
+        val trackIndex: Int,
+        val format: androidx.media3.common.Format,
+        val isSelected: Boolean,
+    )
+
+    private fun flattenedAudioTracks(): List<FlattenedAudioTrack> {
+        val p = player ?: return emptyList()
+        val list = mutableListOf<FlattenedAudioTrack>()
+        var idx = 0
+        for (group in p.currentTracks.groups) {
+            if (group.type != C.TRACK_TYPE_AUDIO) continue
+            for (i in 0 until group.length) {
+                list += FlattenedAudioTrack(
+                    flatIndex = idx++,
+                    group = group,
+                    trackIndex = i,
+                    format = group.getTrackFormat(i),
+                    isSelected = group.isTrackSelected(i),
+                )
+            }
+        }
+        return list
+    }
+
+    /** 当前选中字幕轨索引；字幕关闭或无选中轨时返回 null。 */
+    fun selectedSubtitleTrackIndex(): Int? {
+        val p = player ?: return null
+        if (p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return null
+        return flattenedTextTracks().firstOrNull { it.isSelected }?.flatIndex
+    }
+
+    /** 当前选中音轨索引（展平所有音频轨道组，兼容 MKV/MP4 多音轨）；无音轨时返回 null。 */
+    fun selectedAudioTrackIndex(): Int? {
+        val tracks = flattenedAudioTracks()
+        return tracks.firstOrNull { it.isSelected }?.flatIndex
+    }
+
+    /** 当前播放倍速。 */
+    fun currentPlaybackSpeed(): Float = playbackSpeed
+
+    /** 字幕开关（在 prepare 后调用；若轨道未就绪则延到轨道/帧回调再应用）。 */
+    fun setSubtitleEnabled(enabled: Boolean) {
+        pendingSubtitlePolicy = enabled
+        applySubtitlePolicy()
+    }
+
+    /** 字幕开关 + 首选字幕版本策略（在 prepare 后调用；支持外挂与内封字幕混合匹配）。 */
+    fun setSubtitlePolicy(enabled: Boolean, preferredVersion: String) {
+        preferredSubtitleVersion = preferredVersion
+        pendingSubtitlePolicy = enabled && preferredVersion.trim() != "关闭"
+        applySubtitlePolicy()
+    }
+
+    /** 当前文本（字幕）轨道摘要列表：中文语言名 + 去重消歧（外挂与内封全部展平）。 */
+    fun subtitleTracks(): List<Pair<Int, String>> {
+        val tracks = flattenedTextTracks()
+        val rawLabels = tracks.map { item ->
+            val fmt = item.format
+            val langName = formatTrackLanguageName(fmt.language)
+            val label = fmt.label?.trim()?.takeIf { it.isNotBlank() }
+            val isSsa = fmt.sampleMimeType == MimeTypes.TEXT_SSA || fmt.codecs == MimeTypes.TEXT_SSA
+            val core = when {
+                label != null && langName != null -> {
+                    val lower = label.lowercase()
+                    when {
+                        lower.contains("simplified") || lower.contains("hans") || lower.contains("简体") || lower.contains("简中") -> "简体中文"
+                        lower.contains("traditional") || lower.contains("hant") || lower.contains("繁体") || lower.contains("繁中") -> "繁体中文"
+                        label.equals(langName, ignoreCase = true) || label.equals(fmt.language, ignoreCase = true) -> langName
+                        else -> "$langName · $label"
+                    }
+                }
+                label != null -> {
+                    val lower = label.lowercase()
+                    when {
+                        lower.contains("simplified") -> "简体中文"
+                        lower.contains("traditional") -> "繁体中文"
+                        else -> label
+                    }
+                }
+                langName != null -> langName
+                else -> "字幕 ${item.flatIndex + 1}"
+            }
+            val tags = buildList {
+                if (item.isExternal && "外挂" !in core) add("外挂")
+                if (isSsa && "ASS" !in core.uppercase()) add("ASS")
+            }
+            if (tags.isNotEmpty()) "$core · ${tags.joinToString("/")}" else core
+        }
+        val uniqueLabels = disambiguateTrackLabels(rawLabels)
+        return tracks.mapIndexed { i, item -> item.flatIndex to uniqueLabels[i] }
+    }
+
+    /** 选中第 index 条字幕轨道（0 起，支持跨多个外挂/内封轨道组切换）。 */
+    fun selectSubtitleTrack(index: Int) {
+        val p = player ?: return
+        val target = flattenedTextTracks().getOrNull(index) ?: return
+        pendingSubtitlePolicy = null
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setOverrideForType(TrackSelectionOverride(target.group.mediaTrackGroup, target.trackIndex))
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .build()
+        tracksRevision += 1
+    }
+
+    /** 关闭字幕轨。 */
+    fun disableSubtitles() {
+        val p = player ?: return
+        pendingSubtitlePolicy = null
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .build()
+        tracksRevision += 1
+    }
+
+    /** 当前音频轨道摘要列表：展平全部 C.TRACK_TYPE_AUDIO 轨道组 + 中文语言名/编码/声道 + 重名消歧。 */
+    fun audioTracks(): List<Pair<Int, String>> {
+        val tracks = flattenedAudioTracks()
+        if (tracks.isEmpty()) return emptyList()
+        val rawLabels = tracks.map { item ->
+            val fmt = item.format
+            val langName = formatTrackLanguageName(fmt.language)
+            val customLabel = fmt.label?.trim()?.takeIf { it.isNotBlank() && !it.equals(fmt.language, ignoreCase = true) }
+            val codec = formatAudioCodecLabel(fmt.sampleMimeType, fmt.codecs)
+            val ch = formatChannelLayout(fmt.channelCount)
+            val tech = listOfNotNull(codec, ch).joinToString(" ")
+            val head = customLabel ?: langName ?: "音轨 ${item.flatIndex + 1}"
+            if (tech.isNotBlank()) "$head · $tech" else head
+        }
+        val uniqueLabels = disambiguateTrackLabels(rawLabels)
+        return tracks.mapIndexed { i, item -> item.flatIndex to uniqueLabels[i] }
+    }
+
+    /** 起播前预选音轨意图（在轨道就绪后自动锁定，用户手动切轨会清除该待选状态）。 */
+    internal fun setPreferredAudio(spec: PreferredAudioSpec?) {
+        pendingPreferredAudio = spec
+        if (spec != null) applyPreferredAudioPolicy()
+    }
+
+    /** 选中第 index 条音频轨道（跨全部音频轨道组）。 */
+    fun selectAudioTrack(index: Int) {
+        val p = player ?: return
+        val target = flattenedAudioTracks().getOrNull(index) ?: return
+        pendingPreferredAudio = null
+        p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .setOverrideForType(TrackSelectionOverride(target.group.mediaTrackGroup, target.trackIndex))
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .build()
+        tracksRevision += 1
+    }
+
+    private fun applyPreferredAudioPolicy() {
+        val spec = pendingPreferredAudio ?: return
+        val tracks = flattenedAudioTracks()
+        if (tracks.isEmpty()) return
+        val candidates = tracks.map { t ->
+            AudioTrackMatchCandidate(
+                flatIndex = t.flatIndex,
+                language = t.format.language,
+                channels = t.format.channelCount,
+                codecLabel = formatAudioCodecLabel(t.format.sampleMimeType, t.format.codecs),
+            )
+        }
+        val chosen = matchExoAudioTrackIndex(candidates, spec)
+        if (chosen != null) {
+            selectAudioTrack(chosen)
+        }
+        pendingPreferredAudio = null
+    }
+
+    /** 播放速度倍率（0.25x–4x）；透传音轨自动切 PCM 软解以确保电视端变速稳定生效。 */
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 4f)
+        playbackSpeedState = clamped
+        val needPcmRebuild = kotlin.math.abs(clamped - 1f) > 0.01f &&
+            !forcePcmAudioForSpeed &&
+            !preferFfmpegAudioState &&
+            audioCodecLikelyPassthrough(mediaStats.audioCodec)
+        val curSrc = lastSource
+        if (needPcmRebuild && curSrc != null && player != null) {
+            forcePcmAudioForSpeed = true
+            val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+            val wasPlaying = player?.playWhenReady ?: true
+            val prevSubTrack = selectedSubtitleTrackIndex()
+            val prevAudioTrack = selectedAudioTrackIndex()
+            player?.release()
+            player = null
+            prepareInternal(
+                source = curSrc,
+                resumeFromMs = curPos,
+                forceDvFallback = retriedWithDvFallback,
+                forceFfmpegFallback = retriedWithFfmpegFallback,
+                autoPlay = wasPlaying,
+                targetPlaybackSpeed = clamped,
+            )
+            if (prevSubTrack != null) handler.postDelayed({ selectSubtitleTrack(prevSubTrack) }, 300)
+            if (prevAudioTrack != null) handler.postDelayed({ selectAudioTrack(prevAudioTrack) }, 300)
+            return
+        }
+        player?.setPlaybackParameters(PlaybackParameters(clamped, 1f))
+    }
+
+    private fun applySubtitlePolicy() {
+        val enabled = pendingSubtitlePolicy ?: return
+        val p = player ?: return
+        if (!enabled || preferredSubtitleVersion.trim() == "关闭") {
+            disableSubtitles()
+            pendingSubtitlePolicy = null
+            return
+        }
+        val tracks = flattenedTextTracks()
+        if (tracks.isEmpty()) return
+        val candidates = tracks.map { t ->
+            SubtitleTrackCandidate(
+                index = t.flatIndex,
+                language = t.format.language,
+                label = t.format.label,
+                isExternal = t.isExternal,
+                isDefault = (t.format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0,
+            )
+        }
+        val chosen = selectPreferredSubtitleTrackIndex(candidates, subtitleEnabled = true, preferredVersion = preferredSubtitleVersion)
+        if (chosen != null) {
+            selectSubtitleTrack(chosen)
+        } else {
+            disableSubtitles()
+        }
+        pendingSubtitlePolicy = null
+    }
+
+    /** 每 ~40ms 推进一次弹幕布局（近似帧驱动，无需真实 onFrame 回调）。 */
+    private fun startTicker() {
+        handler.removeCallbacks(tickRunnable)
+        handler.post(tickRunnable)
+    }
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            val p = player
+            if (p != null) {
+                val pos = p.currentPosition
+                val delta = (pos - lastPosMs).coerceAtLeast(0)
+                lastPosMs = pos
+                onFrame(pos, delta, canvasWidth, canvasHeight)
+                if (pendingSubtitlePolicy != null) applySubtitlePolicy()
+                if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
+                val now = android.os.SystemClock.elapsedRealtime()
+                val playing = p.isPlaying
+                val stateChanged = lastReportedPlaying != null && lastReportedPlaying != playing
+                if ((now - lastReportAtMs >= 10_000L && pos > 0L) || stateChanged) {
+                    lastReportAtMs = now
+                    lastReportedPlaying = playing
+                    saveProgress()
+                    onProgressReport?.invoke(pos, !playing, false)
+                } else if (lastReportedPlaying == null && pos > 0L) {
+                    lastReportedPlaying = playing
+                }
+            }
+            handler.postDelayed(this, 40)
+        }
+    }
+
+    /** 播放器帧回调：驱动弹幕布局 与 intro 跳过。 */
+    fun onFrame(positionMs: Long, deltaMs: Long, width: Int, height: Int) {
+        if (danmakuEnabled) {
+            danmakuContext.update(positionMs, deltaMs, width, height)
+            danmakuPositionMs = positionMs
+            drawOps = danmakuContext.pendingDrawOps
+        }
+        val im = introMap
+        val inSeg = im?.segments?.firstOrNull { seg ->
+            positionMs >= seg.startMs && positionMs < seg.endMs
+        }
+        if (activeIntroSegment != inSeg) {
+            activeIntroSegment = inSeg
+        }
+        if (im != null && inSeg != null && im.autoSkip &&
+            ((inSeg.kind == IntroKind.OP && skipIntroEnabled) || (inSeg.kind == IntroKind.ED && skipOutroEnabled))
+        ) {
+            val key = "${inSeg.kind}:${inSeg.startMs}:${inSeg.endMs}"
+            if (autoSkippedKeys.add(key)) {
+                player?.seekTo(inSeg.endMs)
+            }
+        }
+    }
+
+    fun loadDanmaku(
+        animeName: String,
+        episode: Int,
+        durationMs: Long,
+        sourceSetting: String = "弹弹play",
+        customBaseUrl: String = "",
+        localDanmakuUrls: List<String> = emptyList(),
+        streamUrl: String? = lastSource?.streamUrl,
+        itemId: String? = resumeItemId,
+    ) {
+        val q = animeName.trim()
+        if (q.isBlank()) {
+            danmakuState = DanmakuLoadState(loading = false, count = 0, query = "", message = "缺少剧名，无法搜索弹幕")
+            return
+        }
+        val sidecarUrls = localDanmakuUrls.ifEmpty {
+            lastSource?.externalSubtitles.orEmpty().filter(::isExternalDanmakuTrack).map { it.url }
+        }
+        val localDir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "danmaku")
+        danmakuJob?.cancel()
+        danmakuState = DanmakuLoadState(
+            loading = true,
+            count = danmakuState.count,
+            query = q,
+            message = "正在搜索「$q」弹幕…",
+        )
+        danmakuJob = scope.launch {
+            val timeline = withContext(Dispatchers.Default) {
+                val ep = danmakuRepo.fetchForTitle(
+                    keyword = q,
+                    episode = episode,
+                    durationMs = durationMs,
+                    sourceSetting = sourceSetting,
+                    customBaseUrl = customBaseUrl,
+                    localDanmakuUrls = sidecarUrls,
+                    streamUrl = streamUrl,
+                    localDanmakuDir = localDir,
+                    itemId = itemId,
+                )
+                DanmakuTimeline(ep.items)
+            }
+            if (timeline.items.isNotEmpty()) {
+                danmakuContext.replace(timeline)
+                danmakuState = DanmakuLoadState(
+                    loading = false,
+                    count = timeline.items.size,
+                    query = q,
+                    message = "已加载 ${timeline.items.size} 条弹幕",
+                )
+            } else {
+                danmakuState = DanmakuLoadState(
+                    loading = false,
+                    count = 0,
+                    query = q,
+                    message = "未找到「$q」第 $episode 集弹幕",
+                )
+            }
+        }
+    }
+
+    fun setDanmakuEnabled(enabled: Boolean) {
+        danmakuEnabled = enabled
+        if (!enabled) drawOps = emptyList()
+        else lastPosMs = danmakuPositionMs
+    }
+
+    /** 弹幕当前开关状态（OSD 弹幕面板 Switch 用）。 */
+    fun isDanmakuEnabled(): Boolean = danmakuEnabled
+
+    fun release() {
+        scope.cancel()
+        drawOps = emptyList()
+        introSegments = emptyList()
+        activeIntroSegment = null
+        handler.removeCallbacks(tickRunnable)
+        val finalPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+        saveProgress()
+        onProgressReport?.invoke(finalPos, true, true)
+        onProgressReport = null
+        onPlaybackEnded = null
+        player?.release()
+        player = null
+        assHandler?.release()
+        assHandler = null
+        isAssActive = false
+        danmakuContext.clear()
+    }
+}
+
+internal fun resolveSubtitleMimeType(codec: String): String = when (codec.lowercase()) {
+    "vtt", "webvtt" -> MimeTypes.TEXT_VTT
+    "ass", "ssa" -> MimeTypes.TEXT_SSA
+    "ttml", "dfxp" -> MimeTypes.APPLICATION_TTML
+    "pgs", "pgssub", "hdmv_pgs_subtitle", "sup" -> MimeTypes.APPLICATION_PGS
+    "vobsub", "dvdsub", "dvd_subtitle", "sub" -> MimeTypes.APPLICATION_VOBSUB
+    "tx3g", "mov_text" -> MimeTypes.APPLICATION_TX3G
+    else -> MimeTypes.APPLICATION_SUBRIP
+}
+
+/** 识别服务端外挂轨道中的 XML 弹幕文件，避免混入字幕轨。 */
+internal fun audioCodecLikelyPassthrough(codec: String?): Boolean {
+    val c = codec?.trim()?.lowercase() ?: return false
+    return c.contains("ac3") || c.contains("eac3") || c.contains("e-ac3") ||
+        c.contains("dd+") || c.contains("dts") || c.contains("truehd") ||
+        c.contains("mlp") || c.contains("atmos") || c.contains("dolby")
+}
+
+internal fun isExternalDanmakuTrack(sub: ExternalSubtitle): Boolean {
+    val cleanUrl = sub.url.substringBefore('?')
+    return sub.codec.equals("xml", ignoreCase = true) ||
+        cleanUrl.endsWith(".xml", ignoreCase = true) ||
+        sub.title.contains("弹幕") ||
+        sub.title.contains("danmaku", ignoreCase = true)
+}

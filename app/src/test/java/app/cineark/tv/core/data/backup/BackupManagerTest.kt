@@ -1,0 +1,100 @@
+package app.cineark.tv.core.data.backup
+
+import app.cineark.tv.core.auth.model.AccountAvatar
+import app.cineark.tv.core.auth.model.AccountAvatarPresets
+import app.cineark.tv.core.auth.model.ServerRoute
+import app.cineark.tv.core.auth.store.db.ServerAccount
+import app.cineark.tv.core.auth.store.db.ServerType
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.ByteArrayOutputStream
+import java.util.zip.GZIPOutputStream
+
+class BackupManagerTest {
+
+    @Test
+    fun encodeAndDecodeSnapshotRoundTripsAccountsAndTypedSettings() {
+        val avatarJson = AccountAvatarPresets.encodeAvatarOverride(AccountAvatar.Emoji("🦊", 0xFFF5A623L))
+        val routesJson = AccountAvatarPresets.encodeRoutes(
+            listOf(ServerRoute("r1", "公网", "https://media.example.com")),
+        )
+        val accounts = listOf(
+            ServerAccount(
+                id = 1L,
+                serverId = "srv-1",
+                userId = "u-77",
+                name = "家庭媒体库",
+                baseUrl = "https://media.example.com",
+                accessToken = "tok-secret",
+                type = ServerType.EMBY,
+                lastUsed = 1700000000000L,
+                username = "demo_user",
+                avatarTag = "av-1",
+                avatarOverrideJson = avatarJson,
+                routesJson = routesJson,
+                selectedUrl = "https://media.example.com",
+                defaultBaseUrl = "https://backup.example.com:443",
+            ),
+        )
+        val prefs = mapOf<String, Any?>(
+            "danmaku_enabled" to false,
+            "danmaku_opacity" to 0.6f,
+            "seek_step_ms" to 15_000L,
+            "seek_delay_sec" to 3,
+            "tmdb_api_key" to "key-abc",
+        )
+
+        val json = BackupManager.encodeSnapshot(
+            accounts = accounts,
+            prefsMap = prefs,
+            appVersion = "0.1.0",
+            createdAtUtc = "2026-12-20T00:00:00Z",
+        )
+        assertTrue(json.contains(BackupManager.BACKUP_FORMAT))
+
+        val restored = BackupManager.decodeSnapshot(json)
+        assertEquals("2026-12-20T00:00:00Z", restored.createdAtUtc)
+        assertEquals("0.1.0", restored.createdByAppVersion)
+        assertEquals(1, restored.accounts.size)
+        val acc = restored.accounts[0]
+        assertEquals("srv-1", acc.serverId)
+        assertEquals("u-77", acc.userId)
+        assertEquals("家庭媒体库", acc.name)
+        assertEquals("tok-secret", acc.accessToken)
+        assertEquals(ServerType.EMBY, acc.type)
+        assertEquals(1700000000000L, acc.lastUsed)
+        assertEquals("demo_user", acc.username)
+        assertEquals("av-1", acc.avatarTag)
+        assertEquals(avatarJson, acc.avatarOverrideJson)
+        assertEquals(routesJson, acc.routesJson)
+        assertEquals("https://media.example.com", acc.selectedUrl)
+        assertEquals("https://backup.example.com:443", acc.defaultBaseUrl)
+
+        assertEquals(false, restored.settings["danmaku_enabled"])
+        assertEquals(0.6f, restored.settings["danmaku_opacity"])
+        assertEquals(15_000L, restored.settings["seek_step_ms"])
+        assertEquals(3, restored.settings["seek_delay_sec"])
+        assertEquals("key-abc", restored.settings["tmdb_api_key"])
+
+        val gzBytes = ByteArrayOutputStream().also { baos ->
+            GZIPOutputStream(baos).use { it.write(json.toByteArray(Charsets.UTF_8)) }
+        }.toByteArray()
+        val fromGz = BackupManager.decodeBackupBytes(gzBytes)
+        assertEquals(1, fromGz.accounts.size)
+        assertEquals(avatarJson, fromGz.accounts[0].avatarOverrideJson)
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun decodeSnapshotRejectsUnknownFormat() {
+        val bad = """
+            {
+              "format": "other.backup",
+              "version": 1,
+              "createdAtUtc": "2026-12-20T00:00:00Z",
+              "appVersion": "1.0.0"
+            }
+        """.trimIndent()
+        BackupManager.decodeSnapshot(bad)
+    }
+}

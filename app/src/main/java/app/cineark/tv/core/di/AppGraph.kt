@@ -1,0 +1,102 @@
+package app.cineark.tv.core.di
+
+import android.content.Context
+import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.auth.AccountIconCatalogRepository
+import app.cineark.tv.core.auth.store.db.AuthDatabase
+import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.data.cache.db.ContentCacheDatabase
+import app.cineark.tv.core.data.cache.db.MetadataCacheDao
+import app.cineark.tv.core.data.home.HomeChartsRepository
+import app.cineark.tv.core.player.db.IntroManualMarkDao
+import app.cineark.tv.core.player.db.PlaybackPositionDao
+import app.cineark.tv.core.player.db.PlaybackStateDatabase
+import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.metadata.MetadataRepository
+import app.cineark.tv.feature.server.ServerRepository
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
+
+/**
+ * 轻量级手写依赖注入容器，统一装配数据库、网络客户端与仓库实例。
+ */
+class AppGraph(private val ctx: Context) {
+
+    /** 共享 OkHttpClient：统一 User-Agent、豆瓣图片 Referer 防盗链与连接复用，供 API 与 Coil 图片加载共用。 */
+    val httpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(25, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val host = req.url.host.lowercase()
+                val needUa = req.header("User-Agent") == null
+                val needDoubanRef = req.header("Referer") == null &&
+                    (host == "douban.com" || host.endsWith(".douban.com") || host.endsWith(".doubanio.com"))
+                val next = if (needUa || needDoubanRef) {
+                    req.newBuilder().apply {
+                        if (needUa) header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+                        if (needDoubanRef) header("Referer", "https://m.douban.com/")
+                    }.build()
+                } else {
+                    req
+                }
+                chain.proceed(next)
+            }
+            .build()
+    }
+
+    val authDb: AuthDatabase by lazy { AuthDatabase.get(ctx) }
+    val cacheDb: ContentCacheDatabase by lazy { ContentCacheDatabase.get(ctx) }
+    val playbackDb: PlaybackStateDatabase by lazy { PlaybackStateDatabase.get(ctx) }
+    val settingsStore: AppSettingsStore by lazy { AppSettingsStore.get(ctx) }
+
+    val serverAccountDao: ServerAccountDao by lazy { authDb.serverAccountDao() }
+    val metadataCacheDao: MetadataCacheDao by lazy { cacheDb.metadataCacheDao() }
+    val playbackPositionDao: PlaybackPositionDao by lazy { playbackDb.playbackPositionDao() }
+    val introManualMarkDao: IntroManualMarkDao by lazy { playbackDb.introManualMarkDao() }
+
+    val serverRepository: ServerRepository by lazy { ServerRepository(serverAccountDao, httpClient, ctx.filesDir) }
+    val accountIconCatalogRepository: AccountIconCatalogRepository by lazy {
+        AccountIconCatalogRepository(http = httpClient, filesDir = ctx.filesDir)
+    }
+    val metadataRepository: MetadataRepository by lazy {
+        MetadataRepository(
+            cache = metadataCacheDao,
+            http = httpClient,
+            tmdbKeyProvider = {
+                resolveTmdbKey(settingsStore.state.value.tmdbApiKey, BuildConfig.TMDB_API_KEY)
+            },
+            languageProvider = {
+                resolveTmdbLanguage(settingsStore.state.value.preferredMetadataLang)
+            },
+        )
+    }
+    val homeChartsRepository: HomeChartsRepository by lazy {
+        HomeChartsRepository.fromContext(
+            ctx = ctx,
+            http = httpClient,
+            tmdbKeyProvider = {
+                resolveTmdbKey(settingsStore.state.value.tmdbApiKey, BuildConfig.TMDB_API_KEY)
+            },
+            languageProvider = {
+                resolveTmdbLanguage(settingsStore.state.value.preferredMetadataLang)
+            },
+        )
+    }
+
+    companion object {
+        /** 解析 TMDB API Key：优先用户设置项，回退到构建期注入的 BuildConfig.TMDB_API_KEY。 */
+        internal fun resolveTmdbKey(userKey: String, buildKey: String): String =
+            userKey.trim().ifBlank { buildKey.trim() }
+
+        /** 将应用语言设置映射为 TMDB API 语言代码。 */
+        internal fun resolveTmdbLanguage(prefLang: String): String = when (prefLang.lowercase()) {
+            "en" -> "en-US"
+            "ja" -> "ja-JP"
+            else -> "zh-CN"
+        }
+    }
+}

@@ -1,0 +1,19 @@
+# Third-Party Licenses
+
+CineArk is licensed under the **GNU General Public License v3.0 (GPL-3.0)** (see [LICENSE](LICENSE)).
+
+The application links against the following open-source libraries via Maven Central / Google Maven / JitPack:
+
+| Library / Artifact | License | Source / Notes |
+| --- | --- | --- |
+| `org.jellyfin.media3:media3-ffmpeg-decoder` | **GPL-3.0** | [jellyfin/jellyfin-androidx-media](https://github.com/jellyfin/jellyfin-androidx-media) — software audio decoding (AC3/E-AC3/DTS/TrueHD/FLAC/Opus/ALAC etc.) |
+| `io.github.peerless2012:ass-media`, `ass-kt` | MIT / ISC / LGPL-2.1+ | [peerless2012/ass-media](https://github.com/peerless2012/ass-media) — bundles `libass` (ISC), FreeType (FTL/GPLv2), FriBidi (LGPL-2.1+), HarfBuzz (MIT), Fontconfig (MIT) |
+| `androidx.media3:*` | Apache-2.0 | [androidx/media](https://github.com/androidx/media) — ExoPlayer playback engine & UI |
+| `androidx.compose.*`, `androidx.core:*`, `androidx.lifecycle:*`, `androidx.activity:*`, `androidx.room:*`, `androidx.startup:*`, `androidx.profileinstaller:*` | Apache-2.0 | Android Jetpack libraries |
+| `org.jetbrains.kotlin:*`, `kotlinx-coroutines-android`, `kotlinx-serialization-json` | Apache-2.0 | JetBrains Kotlin ecosystem |
+| `com.squareup.okhttp3:okhttp` | Apache-2.0 | [square/okhttp](https://github.com/square/okhttp) |
+| `io.coil-kt.coil3:coil-compose`, `coil-network-okhttp` | Apache-2.0 | [coil-kt/coil](https://github.com/coil-kt/coil) |
+| `com.google.zxing:core` | Apache-2.0 | [zxing/zxing](https://github.com/zxing/zxing) — QR code generation |
+| `junit:junit` (test only) | EPL-1.0 | [junit-team/junit4](https://github.com/junit-team/junit4) |
+
+> **Trademarks**: Jellyfin, Emby, TMDB, Bangumi, and other third-party names mentioned in this project belong to their respective owners and are used solely to describe API interoperability.
