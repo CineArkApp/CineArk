@@ -1,0 +1,70 @@
+name: Bug Report
+description: 报告 CineArk 播放、焦点导航、字幕/弹幕或媒体库问题
+title: '[Bug]: '
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢提交问题反馈！请尽量提供设备型号、Android TV 系统版本及复现步骤，以便快速定位。
+
+  - type: input
+    id: app_version
+    attributes:
+      label: CineArk 版本
+      placeholder: 例如：v0.1.0 (build 1) 或 Git commit SHA
+    validations:
+      required: true
+
+  - type: input
+    id: device_info
+    attributes:
+      label: 设备型号与 Android TV 版本
+      placeholder: 例如：Nvidia Shield TV Pro (Android 11) / 索尼电视 (Android TV 12)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: server_type
+    attributes:
+      label: 媒体服务器类型
+      options:
+        - Jellyfin
+        - Emby
+        - 多服务器混合
+        - 与服务器无关
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 CineArk 并进入…
+        2. 使用遥控器按…
+        3. 出现…
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: 预期行为与实际表现
+      placeholder: 描述你期望看到的结果以及实际发生了什么。
+    validations:
+      required: true
+
+  - type: textarea
+    id: media_info
+    attributes:
+      label: 媒体 / 字幕 / 音轨信息（可选）
+      placeholder: 如容器格式（MKV/MP4）、视频编码（HEVC/DV/HDR）、音轨（TrueHD/DTS/EAC3）、字幕（ASS/PGS/SRT）等。
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图（可选）
+      description: 请先移除服务器地址、Token 或 API Key 等敏感信息。
+      render: shell

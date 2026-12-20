@@ -8,36 +8,117 @@
   面向 Android TV 的开源 Jellyfin / Emby 媒体播放器（Kotlin · Jetpack Compose · Media3 · GPL-3.0）
 </p>
 
+<p align="center">
+  <a href="https://github.com/<owner>/CineArk/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/<owner>/CineArk/ci.yml?branch=main&label=CI" alt="CI" />
+  </a>
+  <a href="LICENSE">
+    <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL-3.0" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Android%20TV%20(API%2024%2B)-F5A623.svg" alt="Platform: Android TV" />
+</p>
+
+## 界面预览（占位）
+
+> 创建仓库并完成实机/模拟器截图后，请将图片放入 `docs/screenshots/` 目录并替换下方占位说明。
+
+| 首页 Ark Dock | 影片详情页 |
+| :---: | :---: |
+| `docs/screenshots/home.png`（待补充） | `docs/screenshots/details.png`（待补充） |
+
+| ASS 特效字幕播放 | 设置中心（Cinema Control Deck） |
+| :---: | :---: |
+| `docs/screenshots/player-ass.png`（待补充） | `docs/screenshots/settings.png`（待补充） |
+
 ## 特性
 
 - **双服务支持**：原生对接 Jellyfin 与 Emby 服务器，支持局域网自动发现、多账号切换、多线路备用地址。
-- **电视遥控优先**：专为 D-Pad 方向键与焦点导航设计的界面、卡片缩放动效与环境光晕。
+- **电视遥控优先**：专为 D-Pad 方向键与焦点导航设计的界面、琥珀金语义主题、卡片缩放动效与环境光晕。
 - **强力播放栈**：
   - AndroidX Media3 / ExoPlayer（`1.9.3`）核心播放器。
   - `org.jellyfin.media3:media3-ffmpeg-decoder` 软件音频解码（AC3 / E-AC3 / DTS / TrueHD / FLAC / Opus / ALAC 等）。
-  - `ass-media` / `libass` 原生 ASS / SSA 特效字幕渲染（支持外置字体目录 `Android/data/app.cineark.tv/files/fonts/`）。
+  - `ass-media` / `libass` 原生 ASS / SSA 特效字幕渲染，支持加载外置字体。
 - **观影增强**：
   - 多源弹幕聚合与时间轴渲染。
-  - 多源片头 / 片尾跳过（服务端标记、章节、ASS 歌词区间、TheIntroDB、AniSkip、TheOtherDB、Seekr 及本地按季记忆）。
-  - TMDB / Bangumi 等元数据补充。
+  - 多源片头 / 片尾跳过（本地按季记忆、服务端标记、内嵌章节 / ASS 歌词 OP/ED、TheIntroDB、AniSkip，以及可选补充源）。
+  - 多版本片源智能优选策略与 TMDB / Bangumi 等元数据补充。
 - **局域网扫码工具**：手机扫码添加账号、配置线路、导出/恢复 `.json` 或 `.gz` 备份（`cineark.backup` 格式）。
+- **应用内开源声明**：在「设置 -> 数据与关于 -> 开源许可与声明」中可直接通过遥控器浏览 GPL-3.0 与第三方组件声明。
+
+## 外置 ASS 字幕字体指南
+
+播放内嵌或外挂 ASS / SSA 特效字幕时，如需补充电视系统缺失的字体，可将字体文件放入应用专属外部目录：
+
+- **Release 包**：`Android/data/app.cineark.tv/files/fonts/`
+- **Debug 包**：`Android/data/app.cineark.tv.debug/files/fonts/`
+
+说明（与 `AssSubtitleSupport.kt` 实现一致）：
+
+- 支持格式：`.ttf`、`.otf`、`.ttc`、`.woff`、`.woff2`
+- 体积限制：单个字体文件最大 **24 MB**
+- 放入字体后重新起播即可自动扫描并注入 `libass`
+
+## 第三方数据源说明
+
+CineArk 在默认状态下尽量减少不必要的外部网络请求；以下表格明确区分**默认开启**与**按需开启（默认关闭）**的数据源：
+
+| 类别 | 数据源 | 默认状态 | 说明 |
+| --- | --- | --- | --- |
+| 评分来源 | `媒体库` | 默认开启 | 读取 Emby / Jellyfin 服务端自带社区评分 |
+| 评分来源 | `TMDB` | 默认开启 | 需配置 TMDB API Key 后生效 |
+| 评分来源 | `Bangumi` | 默认开启 | 公开免登录，用于动画/番剧条目匹配 |
+| 评分来源 | `豆瓣` / `IMDb` / `烂番茄` | 默认关闭 | 可选第三方公开源，可在「设置 -> 界面与视觉 -> 评分来源」按需开启 |
+| 片头片尾跳过 | `本地手动` / `服务器标记` / `内嵌章节` | 默认开启 | 本地记录、Emby/Jellyfin 标记、MKV/MP4 章节与 ASS OP/ED 识别 |
+| 片头片尾跳过 | `TheIntroDB` / `AniSkip` | 默认开启 | 公开免登录时间轴库 |
+| 片头片尾跳过 | `TheOtherDB` / `Seekr` | 默认关闭 | 可选社区/第三方补充源，可在「设置 -> 播控与跳过 -> 片头片尾数据来源」开启 |
+| 首页发现榜单 | TMDB / 豆瓣公开榜单接口 | 默认关闭 | 可在「设置 -> 媒体库与服务 -> 首页影视榜单」手动开启 |
+| 弹幕服务 | `弹弹play` / `自定义` / `仅本地` | 默认仅 `弹弹play` | 可在「设置 -> 弹幕体验」自由组合或填入自建服务地址 |
+| 应用更新检查 | `GithubReleaseUpdater` | 占位空地址 | 当前开源模板默认留空，不主动访问任何第三方更新服务器；Fork 后可自行配置 |
 
 ## 构建与测试
 
-环境要求：JDK 17、Android SDK Platform 35、Build Tools 35.0.0。
+环境要求：**JDK 17**、**Android SDK Platform 35**、**Build Tools 35.0.0**。
 
 ```powershell
-# 运行单元测试并构建 Release APK
+# Windows：运行单元测试并构建 Debug APK
+.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+
+# Windows：运行单元测试并构建 Release APK
 .\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
 ```
 
-### 可选配置
+```bash
+# Linux / macOS
+chmod +x gradlew
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+### 可选本地配置
 
 - **TMDB API Key**：可在应用内设置填写，或在构建时通过 `local.properties`（`tmdb.api.key=...`）或环境变量 `TMDB_API_KEY` 注入。
-- **Release 签名**：默认未配置正式签名时回退为本地 debug 签名；发布正式包请在根目录创建被忽略的 `keystore.properties`（包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或通过对应环境变量传入。
+- **Release 签名**：默认未配置正式签名时回退为本地 debug 签名；发布正式包请在根目录创建被 `.gitignore` 忽略的 `keystore.properties`（包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或通过环境变量 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 传入。
 
-## 开源协议
+## GitHub Actions CI / Release
 
-本项目采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 许可协议。
+- **CI（`.github/workflows/ci.yml`）**：在 `push main` 和 `pull_request` 时自动执行单元测试与 Debug 构建，归档测试报告和 Debug APK。
+- **Release（`.github/workflows/release.yml`）**：在推送 `v*` 标签时自动执行单元测试、签名构建 `CineArk-<tag>-release.apk`、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
 
-第三方组件与开源许可说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)。
+发布正式包前，请在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下 Secrets：
+
+| Secret 名称 | 必填 | 用途 |
+| --- | :---: | --- |
+| `RELEASE_KEYSTORE_BASE64` | 是 | Release Keystore 文件的 Base64 编码内容 |
+| `RELEASE_STORE_PASSWORD` | 是 | Keystore 密码 |
+| `RELEASE_KEY_ALIAS` | 是 | 签名密钥别名 |
+| `RELEASE_KEY_PASSWORD` | 是 | 签名密钥密码 |
+| `TMDB_API_KEY` | 否 | 构建时可选注入的 TMDB API Key |
+
+> 正式创建仓库后，请将 README 与 [SECURITY.md](SECURITY.md) 中的 `<owner>/CineArk` 替换为实际仓库路径。
+
+## 开源协议与免责声明
+
+- 本项目采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 许可协议。
+- 第三方组件与开源许可说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 及应用内「设置 -> 数据与关于 -> 开源许可与声明」（对应资源文件 [THIRD_PARTY_NOTICES.txt](app/src/main/assets/licenses/THIRD_PARTY_NOTICES.txt)）。
+- 参与贡献请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；安全漏洞报告请阅读 [SECURITY.md](SECURITY.md)；版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+
+> **商标与非关联声明**：Jellyfin、Emby、TMDB、Bangumi、豆瓣、IMDb、烂番茄、弹弹play 及其他提及的第三方名称与商标均归各自所有者所有，本项目仅用于描述接口互操作性，与上述服务及其运营方不存在任何官方关联或背书关系。CineArk 不提供、不托管也不分发任何影视内容。
