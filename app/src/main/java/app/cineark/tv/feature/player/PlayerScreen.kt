@@ -9,6 +9,9 @@ import android.util.TypedValue
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -17,6 +20,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -73,7 +77,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -82,6 +85,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -126,6 +130,7 @@ import app.cineark.tv.feature.player.ass.CineArkAssOverlayHost
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import okhttp3.OkHttpClient
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -316,12 +321,12 @@ fun PlayerScreen(
     }
 
     val player = controller?.player
+    val isBuffering = controller == null || controller.isBuffering
     val promptSeg = controller?.activeIntroSegment
     val promptSegKey = promptSeg?.let { "${it.kind}:${it.startMs}:${it.endMs}" }
-    val offerSkip = promptSeg != null && settings.introSkipBehavior == "仅提示" &&
-        !isPaused && seekPreviewMs == null && panel == null && !episodeDrawerVisible && !hasError &&
-        ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
-            (promptSeg.kind == IntroKind.ED && settings.skipOutro))
+    LaunchedEffect(promptSegKey) {
+        if (promptSegKey == null) dismissedSkipSegmentKey = null
+    }
     // 仅在有下一集且处于净播放态时检测末尾 15s；常规播放期间值恒为 null，零整页重组。
     val autoNextCountdownSec by produceState<Int?>(
         initialValue = null,
@@ -352,7 +357,19 @@ fun PlayerScreen(
         }
     }
     val showAutoNextCard = autoNextCountdownSec != null && nextEpisode != null
-    val showSkipPill = offerSkip && !osdVisible && !showAutoNextCard && promptSegKey != dismissedSkipSegmentKey
+    val showSkipPill = shouldShowSkipIntroPill(
+        promptSeg = promptSeg,
+        introSkipBehavior = settings.introSkipBehavior,
+        skipIntro = settings.skipIntro,
+        skipOutro = settings.skipOutro,
+        isPaused = isPaused,
+        isBuffering = isBuffering,
+        seekPreviewActive = seekPreviewMs != null,
+        osdVisible = osdVisible,
+        hasModalOverlay = hasModalOverlay,
+        showAutoNextCard = showAutoNextCard,
+        dismissedKey = dismissedSkipSegmentKey,
+    )
 
     val videoFocusRequester = remember { FocusRequester() }
     val skipIntroFocusRequester = remember { FocusRequester() }
@@ -425,11 +442,14 @@ fun PlayerScreen(
         handleBack()
     }
 
-    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard) {
+    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard, isBuffering) {
         if (session != null && !osdVisible && !hasModalOverlay) {
             if (showSkipPill) {
-                delay(32)
-                runCatching { skipIntroFocusRequester.requestFocus() }
+                for (attempt in 0 until 8) {
+                    yield()
+                    if (runCatching { skipIntroFocusRequester.requestFocus() }.isSuccess) break
+                    delay(32)
+                }
             } else if (!showAutoNextCard) {
                 runCatching { videoFocusRequester.requestFocus() }
             }
@@ -714,9 +734,9 @@ fun PlayerScreen(
         ) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(PlayerPillShape)
                     .background(CineArkGlassFillStrong)
-                    .border(1.dp, CineArkGlassBorder, RoundedCornerShape(50))
+                    .border(1.dp, CineArkGlassBorder, PlayerPillShape)
                     .padding(horizontal = 20.dp, vertical = 9.dp),
             ) {
                 Text(statusToast.orEmpty(), style = MaterialTheme.typography.labelLarge, color = OsdTextPrimary)
@@ -734,9 +754,9 @@ fun PlayerScreen(
         ) {
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(PlayerPillShape)
                     .background(CineArkGlassFillStrong)
-                    .border(1.dp, CineArkGlassBorderStrong, RoundedCornerShape(50))
+                    .border(1.dp, CineArkGlassBorderStrong, PlayerPillShape)
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             ) {
                 Text(
@@ -785,13 +805,12 @@ fun PlayerScreen(
             )
         }
 
-        // 「仅提示」跳过片头/片尾浮动胶囊（自动获焦：确定直接跳过、↓ 开控制栏、←→ 快进退、↑ HUD、返回收起提示）
+        // 「仅提示」跳过片头/片尾浮动胶囊（自动获焦：文案仅显示“跳过片头”/“跳过片尾”；确定跳过、↓ 开控制栏、←→ 快进退、↑ HUD、返回收起）
         if (showSkipPill && promptSeg != null) {
             val isOp = promptSeg.kind == IntroKind.OP
-            val skipLabel = if (isOp) "跳过片头" else "跳过片尾"
+            val skipLabel = resolveSkipSegmentLabel(promptSeg.kind)
             SkipIntroFloatingPill(
                 label = skipLabel,
-                focusedLabel = "按确定$skipLabel",
                 focusRequester = skipIntroFocusRequester,
                 onClick = {
                     player?.seekTo(promptSeg.endMs)
@@ -886,16 +905,7 @@ fun PlayerScreen(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0f to Color.Transparent,
-                                0.14f to CineArkScrimSolid.copy(alpha = 0.85f),
-                                0.42f to CineArkScrimSolid.copy(alpha = 0.95f),
-                                1f to CineArkScrimSolid.copy(alpha = 0.99f),
-                            ),
-                        ),
-                    )
+                    .background(PlayerDrawerScrimBrush)
                     .padding(top = 52.dp, bottom = 22.dp),
             ) {
                 SegmentedEpisodePicker(
@@ -1070,7 +1080,80 @@ internal enum class OsdPanel(val tabLabel: String) {
 
 internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS }
 
-internal enum class OsdPillTarget { EPISODES, SUBTITLE, AUDIO, DANMAKU, VERSION, SPEED, SETTINGS }
+internal enum class OsdPillTarget { SKIP_INTRO, EPISODES, SUBTITLE, AUDIO, DANMAKU, VERSION, SPEED, SETTINGS }
+
+internal fun resolveSkipSegmentLabel(kind: IntroKind): String =
+    if (kind == IntroKind.OP) "跳过片头" else "跳过片尾"
+
+internal fun shouldShowSkipIntroPill(
+    promptSeg: IntroSegment?,
+    introSkipBehavior: String,
+    skipIntro: Boolean,
+    skipOutro: Boolean,
+    isPaused: Boolean,
+    isBuffering: Boolean,
+    seekPreviewActive: Boolean,
+    osdVisible: Boolean,
+    hasModalOverlay: Boolean,
+    showAutoNextCard: Boolean,
+    dismissedKey: String?,
+): Boolean {
+    if (promptSeg == null || introSkipBehavior != "仅提示") return false
+    if (isPaused || isBuffering || seekPreviewActive || osdVisible || hasModalOverlay || showAutoNextCard) return false
+    val allowed = (promptSeg.kind == IntroKind.OP && skipIntro) || (promptSeg.kind == IntroKind.ED && skipOutro)
+    if (!allowed) return false
+    val segKey = "${promptSeg.kind}:${promptSeg.startMs}:${promptSeg.endMs}"
+    return segKey != dismissedKey
+}
+
+internal fun resolveOsdInitialPillTarget(
+    initialFocusTarget: OsdPillTarget?,
+    hasActiveIntroPrompt: Boolean,
+    hasEpisodes: Boolean,
+    hasMultipleVersions: Boolean,
+): OsdPillTarget = when {
+    initialFocusTarget == OsdPillTarget.SKIP_INTRO && !hasActiveIntroPrompt ->
+        if (hasEpisodes) OsdPillTarget.EPISODES else OsdPillTarget.SUBTITLE
+    initialFocusTarget == OsdPillTarget.EPISODES && !hasEpisodes -> OsdPillTarget.SUBTITLE
+    initialFocusTarget == OsdPillTarget.VERSION && !hasMultipleVersions -> OsdPillTarget.SUBTITLE
+    initialFocusTarget != null -> initialFocusTarget
+    hasActiveIntroPrompt -> OsdPillTarget.SKIP_INTRO
+    hasEpisodes -> OsdPillTarget.EPISODES
+    else -> OsdPillTarget.SUBTITLE
+}
+
+private val PlayerPillShape = RoundedCornerShape(50)
+private val PlayerBadgeShape5 = RoundedCornerShape(5.dp)
+private val PlayerTrackShape2 = RoundedCornerShape(2.dp)
+private val PlayerTrackShape3 = RoundedCornerShape(3.dp)
+private val PlayerThumbShape10 = RoundedCornerShape(10.dp)
+private val PlayerCardShape14 = RoundedCornerShape(14.dp)
+private val PlayerCardShape16 = RoundedCornerShape(16.dp)
+private val PlayerCardShape18 = RoundedCornerShape(18.dp)
+private val PlayerDrawerScrimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0f to Color.Transparent,
+        0.14f to CineArkScrimSolid.copy(alpha = 0.85f),
+        0.42f to CineArkScrimSolid.copy(alpha = 0.95f),
+        1f to CineArkScrimSolid.copy(alpha = 0.99f),
+    ),
+)
+private val PlayerPauseScrimBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.80f)),
+)
+private val PlayerOsdScrimBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.80f), CineArkScrimSolid.copy(alpha = 0.96f)),
+)
+private val PlayerLoadingScrimBrush = Brush.verticalGradient(
+    colors = listOf(CineArkScrimSolid.copy(alpha = 0.60f), CineArkScrimSolid.copy(alpha = 0.80f)),
+)
+private val PlayerSeekThumbScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.85f)),
+)
+private val PlayerSeekBarScrimBrush = Brush.verticalGradient(
+    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.90f)),
+)
+private val PlayerFocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
 
 private val OsdTextPrimary = ArkTextPrimary
 private val OsdTextSecondary = ArkTextSecondary
@@ -1091,11 +1174,7 @@ private fun MinimalPauseBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.80f)),
-                ),
-            )
+            .background(PlayerPauseScrimBrush)
             .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 22.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1129,7 +1208,7 @@ private fun MinimalPauseBar(
                 Modifier
                     .weight(1f)
                     .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(PlayerTrackShape2)
                     .background(CineArkOnDark.copy(alpha = 0.24f)),
             ) {
                 Box(
@@ -1192,14 +1271,13 @@ private fun OsdBottomBarV2(
         session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
             ?: session.item.mediaVersions.firstOrNull()
     }
-    val resolvedInitialTarget = remember(initialFocusTarget, hasEpisodes, hasMultipleVersions) {
-        when {
-            initialFocusTarget == OsdPillTarget.EPISODES && !hasEpisodes -> OsdPillTarget.SUBTITLE
-            initialFocusTarget == OsdPillTarget.VERSION && !hasMultipleVersions -> OsdPillTarget.SUBTITLE
-            initialFocusTarget != null -> initialFocusTarget
-            hasEpisodes -> OsdPillTarget.EPISODES
-            else -> OsdPillTarget.SUBTITLE
-        }
+    val resolvedInitialTarget = remember(initialFocusTarget, activeIntroPrompt != null, hasEpisodes, hasMultipleVersions) {
+        resolveOsdInitialPillTarget(
+            initialFocusTarget = initialFocusTarget,
+            hasActiveIntroPrompt = activeIntroPrompt != null,
+            hasEpisodes = hasEpisodes,
+            hasMultipleVersions = hasMultipleVersions,
+        )
     }
     val pillFocusMap = remember { OsdPillTarget.entries.associateWith { FocusRequester() } }
     val progressFocus = remember { FocusRequester() }
@@ -1208,6 +1286,13 @@ private fun OsdBottomBarV2(
 
     LaunchedEffect(Unit) {
         runCatching { pillFocusMap.getValue(resolvedInitialTarget).requestFocus() }
+    }
+    val activeIntroKey = activeIntroPrompt?.let { "${it.kind}:${it.startMs}:${it.endMs}" }
+    LaunchedEffect(activeIntroKey) {
+        if (activeIntroKey != null && initialFocusTarget == null) {
+            delay(24)
+            runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requestFocus() }
+        }
     }
 
     val badges = remember(stats, session.item, speed, aspectMode) {
@@ -1230,7 +1315,9 @@ private fun OsdBottomBarV2(
         }
     }
 
-    val timeMeta = remember(position, duration, speed) {
+    val nowBucket = System.currentTimeMillis() / 30_000L
+    val remainBucket = if (duration > 0L && position < duration) (duration - position) / 30_000L else -1L
+    val timeMeta = remember(nowBucket, remainBucket, speed) {
         val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
         val nowMs = System.currentTimeMillis()
         val nowStr = fmt.format(Date(nowMs))
@@ -1244,11 +1331,7 @@ private fun OsdBottomBarV2(
     Column(
         modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.80f), CineArkScrimSolid.copy(alpha = 0.96f)),
-                ),
-            )
+            .background(PlayerOsdScrimBrush)
             .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1274,9 +1357,9 @@ private fun OsdBottomBarV2(
                 badges.forEach { b ->
                     Box(
                         Modifier
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(PlayerBadgeShape5)
                             .background(CineArkGlassHighlight)
-                            .border(0.8.dp, CineArkGlassBorder, RoundedCornerShape(5.dp))
+                            .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
                         Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary)
@@ -1330,11 +1413,12 @@ private fun OsdBottomBarV2(
                                 true
                             }
                             Key.DirectionDown -> {
-                                val target = when {
-                                    lastFocusedPill == OsdPillTarget.EPISODES && !hasEpisodes -> OsdPillTarget.SUBTITLE
-                                    lastFocusedPill == OsdPillTarget.VERSION && !hasMultipleVersions -> OsdPillTarget.SUBTITLE
-                                    else -> lastFocusedPill
-                                }
+                                val target = resolveOsdInitialPillTarget(
+                                    initialFocusTarget = lastFocusedPill,
+                                    hasActiveIntroPrompt = activeIntroPrompt != null,
+                                    hasEpisodes = hasEpisodes,
+                                    hasMultipleVersions = hasMultipleVersions,
+                                )
                                 runCatching { pillFocusMap.getValue(target).requestFocus() }
                                 onUserInteraction()
                                 true
@@ -1342,7 +1426,11 @@ private fun OsdBottomBarV2(
                             else -> false
                         }
                     }
-                    .clickable { onTogglePlayPause() }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onTogglePlayPause,
+                    )
                     .focusable(),
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1353,10 +1441,10 @@ private fun OsdBottomBarV2(
                     Modifier
                         .fillMaxWidth()
                         .height(trackHeight)
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(PlayerBadgeShape5)
                         .background(CineArkGlassBorder)
                         .then(
-                            if (barFocused) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.72f), RoundedCornerShape(5.dp))
+                            if (barFocused) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.72f), PlayerBadgeShape5)
                             else Modifier,
                         ),
                 )
@@ -1365,7 +1453,7 @@ private fun OsdBottomBarV2(
                         Modifier
                             .fillMaxWidth(bufFrac)
                             .height(trackHeight)
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(PlayerBadgeShape5)
                             .background(CineArkOnDark.copy(alpha = 0.36f)),
                     )
                 }
@@ -1374,7 +1462,7 @@ private fun OsdBottomBarV2(
                         Modifier
                             .fillMaxWidth(frac)
                             .height(trackHeight)
-                            .clip(RoundedCornerShape(5.dp))
+                            .clip(PlayerBadgeShape5)
                             .background(ArkAccentGold),
                     )
                 }
@@ -1434,12 +1522,15 @@ private fun OsdBottomBarV2(
             ) {
                 if (activeIntroPrompt != null) {
                     item(key = "pill_skip") {
-                        val lbl = if (activeIntroPrompt.kind == IntroKind.OP) "跳过片头" else "跳过片尾"
                         OsdActionPill(
                             icon = Icons.Rounded.SkipNext,
-                            label = lbl,
+                            label = resolveSkipSegmentLabel(activeIntroPrompt.kind),
                             highlight = true,
-                            onFocused = onUserInteraction,
+                            focusRequester = pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO),
+                            onFocused = {
+                                lastFocusedPill = OsdPillTarget.SKIP_INTRO
+                                onUserInteraction()
+                            },
                             onClick = { onSkipIntro(activeIntroPrompt) },
                         )
                     }
@@ -1559,12 +1650,20 @@ private fun OsdActionPill(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = PlayerFocusScaleSpec,
+        label = "osdPillScale",
+    )
     Row(
         modifier = Modifier
             .height(40.dp)
-            .scale(if (focused) 1.06f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PlayerPillShape)
             .background(
                 when {
                     focused -> OsdCircleFocus
@@ -1579,7 +1678,7 @@ private fun OsdActionPill(
                     highlight -> OsdAccentGold
                     else -> CineArkGlassBorder
                 },
-                shape = shape,
+                shape = PlayerPillShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
@@ -1587,7 +1686,11 @@ private fun OsdActionPill(
                 focused = f
                 if (f) onFocused()
             }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1638,9 +1741,7 @@ private fun PlayerLoadingOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(colors = listOf(CineArkScrimSolid.copy(alpha = 0.60f), CineArkScrimSolid.copy(alpha = 0.80f))),
-                    ),
+                    .background(PlayerLoadingScrimBrush),
             )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1660,9 +1761,9 @@ private fun PlayerLoadingOverlay(
         } else {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(PlayerPillShape)
                     .background(CineArkGlassFillStrong)
-                    .border(1.dp, CineArkGlassBorder, RoundedCornerShape(50))
+                    .border(1.dp, CineArkGlassBorder, PlayerPillShape)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1687,9 +1788,9 @@ private fun PlayerErrorOverlay(
     Column(
         modifier = modifier
             .widthIn(min = 380.dp, max = 560.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(PlayerCardShape18)
             .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
+            .border(1.dp, CineArkGlassBorder, PlayerCardShape18)
             .padding(horizontal = 28.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1719,19 +1820,32 @@ private fun PlayerPillButton(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = PlayerFocusScaleSpec,
+        label = "playerPillScale",
+    )
     Row(
         modifier = Modifier
-            .scale(if (focused) 1.06f else 1f)
-            .clip(RoundedCornerShape(50))
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PlayerPillShape)
             .background(if (focused) OsdCircleFocus else CineArkGlassHighlight)
             .border(
                 width = if (focused) 0.dp else 1.dp,
                 color = if (focused) Color.Transparent else CineArkGlassBorder,
-                shape = RoundedCornerShape(50),
+                shape = PlayerPillShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1756,7 +1870,6 @@ private fun PlayerPillButton(
 @Composable
 private fun SkipIntroFloatingPill(
     label: String,
-    focusedLabel: String = "按确定$label",
     focusRequester: FocusRequester,
     onClick: () -> Unit,
     onDismiss: () -> Unit,
@@ -1766,15 +1879,24 @@ private fun SkipIntroFloatingPill(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = PlayerFocusScaleSpec,
+        label = "skipPillScale",
+    )
     Row(
         modifier = modifier
-            .scale(if (focused) 1.06f else 1f)
-            .clip(RoundedCornerShape(50))
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PlayerPillShape)
             .background(if (focused) OsdCircleFocus else CineArkGlassFillStrong)
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = if (focused) Color.White else CineArkBorderSubtle,
-                shape = RoundedCornerShape(50),
+                shape = PlayerPillShape,
             )
             .focusRequester(focusRequester)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -1789,7 +1911,12 @@ private fun SkipIntroFloatingPill(
                     else -> false
                 }
             }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .focusable()
             .padding(horizontal = 18.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1801,10 +1928,11 @@ private fun SkipIntroFloatingPill(
             modifier = Modifier.size(18.dp),
         )
         Text(
-            text = if (focused) focusedLabel else label,
+            text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
             color = if (focused) OsdCircleIconOnFocus else Color.White,
+            maxLines = 1,
         )
     }
 }
@@ -1825,9 +1953,9 @@ private fun NextEpisodeCountdownCard(
     Column(
         modifier = modifier
             .width(310.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .clip(PlayerCardShape16)
             .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, CineArkGlassBorder, PlayerCardShape16)
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1885,9 +2013,9 @@ private fun PlayerInfoHud(
     Column(
         modifier = Modifier
             .width(340.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(PlayerCardShape14)
             .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassHighlight, RoundedCornerShape(14.dp))
+            .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -1951,9 +2079,9 @@ private fun SeekPreviewHud(
                     Modifier
                         .width(240.dp)
                         .height(135.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(PlayerThumbShape10)
                         .background(Color.Black)
-                        .border(2.dp, ArkAccentGold.copy(alpha = 0.85f), RoundedCornerShape(10.dp)),
+                        .border(2.dp, ArkAccentGold.copy(alpha = 0.85f), PlayerThumbShape10),
                 ) {
                     Image(
                         bitmap = previewBitmap,
@@ -1965,11 +2093,7 @@ private fun SeekPreviewHud(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.85f)),
-                                ),
-                            )
+                            .background(PlayerSeekThumbScrimBrush)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                     ) {
                         Row(
@@ -2011,9 +2135,9 @@ private fun SeekPreviewHud(
                 Spacer(Modifier.height(12.dp))
                 Box(
                     Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(PlayerPillShape)
                         .background(CineArkScrimSolid.copy(alpha = 0.85f))
-                        .border(1.dp, CineArkGlassHighlight, RoundedCornerShape(50))
+                        .border(1.dp, CineArkGlassHighlight, PlayerPillShape)
                         .padding(horizontal = 20.dp, vertical = 7.dp),
                 ) {
                     Text(
@@ -2027,9 +2151,9 @@ private fun SeekPreviewHud(
             Spacer(Modifier.height(8.dp))
             Box(
                 Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(PlayerPillShape)
                     .background(CineArkScrimSolid.copy(alpha = 0.76f))
-                    .border(1.dp, CineArkGlassBorder, RoundedCornerShape(50))
+                    .border(1.dp, CineArkGlassBorder, PlayerPillShape)
                     .padding(horizontal = 16.dp, vertical = 5.dp),
             ) {
                 Text(delayLabel, style = MaterialTheme.typography.bodySmall, color = ArkTextPrimary)
@@ -2043,19 +2167,19 @@ private fun SeekPreviewHud(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.90f))))
+                .background(PlayerSeekBarScrimBrush)
                 .padding(horizontal = 48.dp, vertical = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(fmtMs(previewPosMs), style = MaterialTheme.typography.bodySmall, color = Color.White)
             Box(Modifier.weight(1f).height(20.dp), contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(CineArkGlassBorder))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(PlayerTrackShape3).background(CineArkGlassBorder))
                 if (maxFrac > 0f) {
-                    Box(Modifier.fillMaxWidth(maxFrac).height(6.dp).clip(RoundedCornerShape(3.dp)).background(CineArkOnDark.copy(alpha = 0.50f)))
+                    Box(Modifier.fillMaxWidth(maxFrac).height(6.dp).clip(PlayerTrackShape3).background(CineArkOnDark.copy(alpha = 0.50f)))
                 }
                 if (minFrac > 0f) {
-                    Box(Modifier.fillMaxWidth(minFrac).height(6.dp).clip(RoundedCornerShape(3.dp)).background(ArkAccentGold))
+                    Box(Modifier.fillMaxWidth(minFrac).height(6.dp).clip(PlayerTrackShape3).background(ArkAccentGold))
                 }
                 if (introSegments.isNotEmpty()) {
                     ProgressBarIntroMarkers(introSegments, totalDurMs, Modifier.fillMaxWidth().height(6.dp))
@@ -2123,7 +2247,8 @@ private fun DanmakuOverlay(controller: PlayerController) {
         if (ops.isEmpty()) return@Canvas
         val opacity = controller.opacity
         val nativeCanvas = drawContext.canvas.nativeCanvas
-        ops.forEach { op ->
+        for (i in ops.indices) {
+            val op = ops[i]
             val alpha = (android.graphics.Color.alpha(op.color) * opacity).toInt().coerceIn(0, 255)
             paint.color = android.graphics.Color.argb(
                 alpha,

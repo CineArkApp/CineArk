@@ -4,9 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +19,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -65,7 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -84,6 +87,7 @@ import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -93,6 +97,7 @@ import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
+import app.cineark.tv.core.ui.theme.ArkCardShape
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkMediaBookshelfRow
@@ -122,6 +127,7 @@ import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
+import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Ratings
@@ -141,6 +147,32 @@ private val DetailsGlassBg = CineArkGlassHighlight
 private val DetailsGlassBorder = CineArkGlassBorderStrong
 private val DetailsAccentGold = ArkAccentGold
 private val DetailsGoldStar = CineArkGoldLight
+private val DetailsBgBrush = Brush.verticalGradient(
+    colors = listOf(CineArkSurfaceElevated, ArkBgDeep),
+)
+private val DetailsLeftScrimBrush = Brush.horizontalGradient(
+    colorStops = arrayOf(
+        0f to ArkBgDeep.copy(alpha = 0.92f),
+        0.44f to ArkBgDeep.copy(alpha = 0.72f),
+        0.74f to ArkBgDeep.copy(alpha = 0.21f),
+        1f to Color.Transparent,
+    ),
+)
+private val DetailsBottomScrimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0f to Color.Transparent,
+        0.55f to ArkBgDeep.copy(alpha = 0.60f),
+        1f to ArkBgDeep.copy(alpha = 0.96f),
+    ),
+)
+private val DetailsPillShape = RoundedCornerShape(50)
+private val DetailsBadgeShape6 = RoundedCornerShape(6.dp)
+private val DetailsBadgeShape4 = RoundedCornerShape(4.dp)
+private val DetailsCardShape10 = RoundedCornerShape(10.dp)
+private val DetailsPosterShape14 = RoundedCornerShape(14.dp)
+private val DetailsSidePanelShape = RoundedCornerShape(18.dp)
+private val DetailsFocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
+private val DetailsCaptionShiftSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f)
 
 /**
  * 媒体详情页 V2（Cinema Details）：
@@ -401,17 +433,12 @@ fun MediaDetailsScreen(
     val ambientColor = remember(backdropGlowColor) {
         ImagePaletteExtractor.deriveAmbientBackdropColor(backdropGlowColor)
     }
-    val scrollDim = (scrollState.value / 320f).coerceIn(0f, 1f)
 
     CompositionLocalProvider(LocalBringIntoViewSpec provides verticalKeepInBoundsSpec) {
     Box(
         modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(CineArkSurfaceElevated, ArkBgDeep),
-                ),
-            ),
+            .background(DetailsBgBrush),
     ) {
         // 整屏高清背景剧照
         if (backdrop != null) {
@@ -430,16 +457,7 @@ fun MediaDetailsScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        colorStops = arrayOf(
-                            0f to ArkBgDeep.copy(alpha = 0.92f),
-                            0.44f to ArkBgDeep.copy(alpha = 0.72f),
-                            0.74f to ArkBgDeep.copy(alpha = 0.21f),
-                            1f to Color.Transparent,
-                        ),
-                    ),
-                ),
+                .background(DetailsLeftScrimBrush),
         )
         // 底部柔和暗渐层
         Box(
@@ -447,25 +465,20 @@ fun MediaDetailsScreen(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .height(320.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            0.55f to ArkBgDeep.copy(alpha = 0.60f),
-                            1f to ArkBgDeep.copy(alpha = 0.96f),
-                        ),
-                    ),
-                ),
+                .background(DetailsBottomScrimBrush),
         )
-        // 向下滚动时平滑压暗并融入动态主色氛围底（让下半屏卡片如浮于影院幕布上）
-        if (scrollDim > 0.01f) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(ambientColor.copy(alpha = scrollDim * 0.56f))
-                    .background(ArkBgDeep.copy(alpha = scrollDim * 0.72f)),
-            )
-        }
+        // 向下滚动时在绘制阶段平滑压暗并融入动态主色氛围底（零组合态整页重组）。
+        Box(
+            Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    val dim = (scrollState.value / 320f).coerceIn(0f, 1f)
+                    if (dim > 0.01f) {
+                        drawRect(ambientColor.copy(alpha = dim * 0.56f))
+                        drawRect(ArkBgDeep.copy(alpha = dim * 0.72f))
+                    }
+                },
+        )
 
         if (state.loading) {
             if (item == null) {
@@ -599,16 +612,19 @@ fun MediaDetailsScreen(
                         var ovFocused by remember { mutableStateOf(false) }
                         Column(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(DetailsCardShape10)
                                 .background(if (ovFocused) CineArkGlassBorder else Color.Transparent)
                                 .border(
                                     width = if (ovFocused) 1.dp else 0.dp,
                                     color = if (ovFocused) CineArkGlassBorderStrong else Color.Transparent,
-                                    shape = RoundedCornerShape(10.dp),
+                                    shape = DetailsCardShape10,
                                 )
                                 .focusRequester(overviewBoxFocus)
                                 .onFocusChanged { f -> ovFocused = f.isFocused || f.hasFocus }
-                                .clickable { showOverviewReader = true }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { showOverviewReader = true }
                                 .padding(horizontal = if (ovFocused) 10.dp else 0.dp, vertical = 4.dp),
                         ) {
                             Text(
@@ -957,10 +973,10 @@ fun MediaDetailsScreen(
         ) {
             Box(
                 Modifier
-                    .shadow(12.dp, RoundedCornerShape(50))
-                    .clip(RoundedCornerShape(50))
+                    .shadow(12.dp, DetailsPillShape)
+                    .clip(DetailsPillShape)
                     .background(CineArkGlassFillStrong)
-                    .border(1.dp, CineArkGlassBorderStrong, RoundedCornerShape(50))
+                    .border(1.dp, CineArkGlassBorderStrong, DetailsPillShape)
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             ) {
                 Text(
@@ -1126,20 +1142,19 @@ internal fun buildRatingBadges(
 /** 详情页毛玻璃多源评分徽章：左侧品牌色来源小标签 + 右侧加粗分值。 */
 @Composable
 private fun DetailsSourceRatingBadge(badge: RatingBadgeModel) {
-    val shape = RoundedCornerShape(6.dp)
     Row(
         modifier = Modifier
             .height(24.dp)
-            .clip(shape)
+            .clip(DetailsBadgeShape6)
             .background(CineArkBg.copy(alpha = 0.72f))
-            .border(0.8.dp, CineArkGlassBorder, shape)
+            .border(0.8.dp, CineArkGlassBorder, DetailsBadgeShape6)
             .padding(start = 3.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Box(
             modifier = Modifier
-                .clip(RoundedCornerShape(4.dp))
+                .clip(DetailsBadgeShape4)
                 .background(badge.accentColor)
                 .padding(horizontal = 5.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center,
@@ -1192,20 +1207,32 @@ private fun DetailsSelectorCapsule(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = DetailsFocusScaleSpec,
+        label = "detailsSelScale",
+    )
     Row(
         modifier = modifier
             .height(34.dp)
-            .scale(if (focused) 1.05f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(DetailsPillShape)
             .background(if (focused) ArkFocusBg else CineArkGlassFill)
             .border(
                 width = if (focused) 1.5.dp else 1.dp,
                 color = if (focused) Color.White else CineArkGlassBorderStrong,
-                shape = shape,
+                shape = DetailsPillShape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(start = 12.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1236,13 +1263,12 @@ private fun DetailsSelectorCapsule(
 /** 统一极简细描边毛玻璃规格胶囊（等高 24dp，清爽无违和白块）。 */
 @Composable
 private fun DetailsGlassBadge(text: String) {
-    val shape = RoundedCornerShape(6.dp)
     Box(
         Modifier
             .height(24.dp)
-            .clip(shape)
+            .clip(DetailsBadgeShape6)
             .background(CineArkGlassHighlightStrong)
-            .border(0.8.dp, CineArkGlassBorderStrong, shape)
+            .border(0.8.dp, CineArkGlassBorderStrong, DetailsBadgeShape6)
             .padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1264,12 +1290,20 @@ private fun DetailsPrimaryPill(
     enabled: Boolean = true,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused && enabled) 1.06f else 1f,
+        animationSpec = DetailsFocusScaleSpec,
+        label = "detailsPrimaryScale",
+    )
     Row(
         modifier = modifier
             .height(46.dp)
-            .scale(if (focused && enabled) 1.06f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(DetailsPillShape)
             .background(
                 when {
                     !enabled -> CineArkSurfaceDisabled
@@ -1280,10 +1314,15 @@ private fun DetailsPrimaryPill(
             .border(
                 width = if (focused && enabled) 2.dp else 1.dp,
                 color = if (focused && enabled) Color.White else CineArkGlassBorderStrong,
-                shape = shape,
+                shape = DetailsPillShape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 24.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1320,16 +1359,28 @@ private fun DetailsSecondaryPill(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = DetailsFocusScaleSpec,
+        label = "detailsSecondaryScale",
+    )
     Row(
         modifier = modifier
             .height(46.dp)
-            .scale(if (focused) 1.06f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(DetailsPillShape)
             .background(if (focused) ArkFocusBg else DetailsGlassBg)
-            .border(1.dp, if (focused) Color.White else DetailsGlassBorder, shape)
+            .border(1.dp, if (focused) Color.White else DetailsGlassBorder, DetailsPillShape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1361,15 +1412,28 @@ private fun DetailsIconButton(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.10f else 1f,
+        animationSpec = DetailsFocusScaleSpec,
+        label = "detailsIconScale",
+    )
     Box(
         modifier
             .size(46.dp)
-            .scale(if (focused) 1.10f else 1f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(CircleShape)
             .background(if (focused) ArkFocusBg else DetailsGlassBg)
             .border(1.dp, if (focused) Color.White else DetailsGlassBorder, CircleShape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
@@ -1423,18 +1487,42 @@ private fun OverviewReaderOverlay(
                 )
             }
             if (!posterUrl.isNullOrBlank()) {
+                val optimizedPoster = remember(posterUrl) { optimizeCardImageUrl(posterUrl, 400) }
                 AsyncImage(
-                    model = posterUrl,
+                    model = optimizedPoster,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .width(172.dp)
                         .aspectRatio(2f / 3f)
-                        .clip(RoundedCornerShape(14.dp)),
+                        .clip(DetailsPosterShape14),
                 )
             }
         }
     }
+}
+
+/** 详情页右侧毛玻璃侧栏共用壳。 */
+@Composable
+private fun DetailsSidePanelShell(
+    width: Dp,
+    modifier: Modifier = Modifier,
+    horizontalPadding: Dp = 20.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier
+            .width(width)
+            .fillMaxHeight()
+            .padding(24.dp)
+            .clip(DetailsSidePanelShape)
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, DetailsSidePanelShape)
+            .padding(horizontal = horizontalPadding, vertical = 22.dp)
+            .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = content,
+    )
 }
 
 /** 右侧「选择版本并播放」面板。 */
@@ -1450,18 +1538,7 @@ private fun DetailsVersionSidePanel(
 ) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(header, versions.size) { runCatching { firstFocus.requestFocus() } }
-    Column(
-        modifier
-            .width(340.dp)
-            .fillMaxHeight()
-            .padding(24.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
-            .padding(horizontal = 20.dp, vertical = 22.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    DetailsSidePanelShell(width = 340.dp, modifier = modifier) {
         Text(header, style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         if (!subtitle.isNullOrBlank()) {
             Text(
@@ -1523,18 +1600,7 @@ private fun DetailsAudioSidePanel(
 ) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(tracks.size, selectedAudioOrder) { runCatching { firstFocus.requestFocus() } }
-    Column(
-        modifier
-            .width(380.dp)
-            .fillMaxHeight()
-            .padding(24.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
-            .padding(horizontal = 20.dp, vertical = 22.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    DetailsSidePanelShell(width = 380.dp, modifier = modifier) {
         Text("选择音轨", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         if (!subtitle.isNullOrBlank()) {
             Text(
@@ -1579,18 +1645,7 @@ private fun DetailsCrossServerVersionPanel(
 ) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(candidates.size, isSearching) { runCatching { firstFocus.requestFocus() } }
-    Column(
-        modifier
-            .width(356.dp)
-            .fillMaxHeight()
-            .padding(24.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
-            .padding(horizontal = 20.dp, vertical = 22.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    DetailsSidePanelShell(width = 356.dp, modifier = modifier) {
         Text("搜索其它版本", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("一共搜索到 ${candidates.size} 个", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
@@ -1610,12 +1665,12 @@ private fun DetailsCrossServerVersionPanel(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(DetailsCardShape10)
                     .background(if (focused) CineArkGlassHighlightStrong else CineArkGlassHighlight)
                     .border(
                         width = if (focused) 1.dp else 0.dp,
                         color = if (focused) CineArkGlassBorderStrong else Color.Transparent,
-                        shape = RoundedCornerShape(10.dp),
+                        shape = DetailsCardShape10,
                     )
                     .focusRequester(firstFocus)
                     .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -1650,11 +1705,15 @@ private fun CrossServerCandidateRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DetailsCardShape10)
             .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -1700,18 +1759,7 @@ private fun DetailsEpisodeMenuSidePanel(
         delay(32)
         runCatching { firstFocus.requestFocus() }
     }
-    Column(
-        modifier
-            .width(320.dp)
-            .fillMaxHeight()
-            .padding(24.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
-            .padding(horizontal = 18.dp, vertical = 22.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    DetailsSidePanelShell(width = 320.dp, horizontalPadding = 18.dp, modifier = modifier) {
         Text(
             text = epTitle,
             style = MaterialTheme.typography.titleLarge,
@@ -1759,11 +1807,15 @@ private fun EpisodeMenuRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DetailsCardShape10)
             .background(if (focused) ArkFocusBg else Color.Transparent)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -1809,11 +1861,15 @@ private fun VersionPanelRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(DetailsCardShape10)
             .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1924,7 +1980,8 @@ private fun DetailsCastRow(
                                 .clip(CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            var imgLoaded by remember(member.profileUrl) { mutableStateOf(false) }
+                            val avatarUrl = remember(member.profileUrl) { optimizeCardImageUrl(member.profileUrl, 256) }
+                            var imgLoaded by remember(avatarUrl) { mutableStateOf(false) }
                             if (!imgLoaded) {
                                 Text(
                                     text = member.name.take(1),
@@ -1933,14 +1990,14 @@ private fun DetailsCastRow(
                                     color = CineArkTextDim,
                                 )
                             }
-                            if (member.profileUrl != null) {
+                            if (avatarUrl != null) {
                                 AsyncImage(
-                                    model = member.profileUrl,
+                                    model = avatarUrl,
                                     contentDescription = member.name,
                                     contentScale = ContentScale.Crop,
                                     onSuccess = { success ->
                                         imgLoaded = true
-                                        ImagePaletteExtractor.cacheFromCoilImageAsync(member.profileUrl, success.result.image)
+                                        ImagePaletteExtractor.cacheFromCoilImageAsync(avatarUrl, success.result.image)
                                     },
                                     modifier = Modifier.fillMaxSize().clip(CircleShape),
                                 )
@@ -2022,13 +2079,12 @@ private fun TrailerCard(
 ) {
     var focused by remember { mutableStateOf(false) }
     val density = LocalDensity.current
-    val captionShiftPx by animateFloatAsState(
+    val captionShiftPxState = animateFloatAsState(
         targetValue = if (focused) with(density) { 8.dp.toPx() } else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
+        animationSpec = DetailsCaptionShiftSpring,
         label = "trailerCaptionShift",
     )
-    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-    val thumbUrl = "https://i.ytimg.com/vi/${t.key}/mqdefault.jpg"
+    val thumbUrl = remember(t.key) { "https://i.ytimg.com/vi/${t.key}/mqdefault.jpg" }
     Column(
         Modifier
             .width(262.dp)
@@ -2048,14 +2104,14 @@ private fun TrailerCard(
                 .arkCardFocus(
                     focused = focused,
                     scale = ArkCardMetrics.WideCardScale,
-                    shape = shape,
+                    shape = ArkCardShape,
                     imageUrl = thumbUrl,
                     enableGlow = cardGlowEnabled,
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
-                .background(CardIdleBg, shape)
-                .clip(shape),
+                .background(CardIdleBg, ArkCardShape)
+                .clip(ArkCardShape),
             contentAlignment = Alignment.Center,
         ) {
             AsyncImage(
@@ -2078,7 +2134,7 @@ private fun TrailerCard(
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { translationY = captionShiftPx }
+                .graphicsLayer { translationY = captionShiftPxState.value }
                 .padding(top = 10.dp),
         )
     }

@@ -2083,6 +2083,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 durationMs = durationMs,
                 sourceSetting = s.danmakuSource,
                 customBaseUrl = s.danmakuCustomUrl,
+                seasonNumber = item.parentIndexNumber,
             )
         }
         publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)

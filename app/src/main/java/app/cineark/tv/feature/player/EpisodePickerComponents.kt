@@ -1,13 +1,14 @@
 package app.cineark.tv.feature.player
 
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -48,7 +49,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -70,6 +70,7 @@ import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
+import app.cineark.tv.core.ui.theme.ArkCardShape
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
@@ -88,6 +89,7 @@ import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
+import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.core.ui.theme.tvClickable
 import app.cineark.tv.feature.server.LibraryItem
@@ -114,6 +116,13 @@ private val EpAccentGold = ArkAccentGold
 private val EpCurrentBadgeBg = CineArkPrimary.copy(alpha = 0.90f)
 private val EpGlassBg = CineArkGlassHighlight
 private val EpGlassBorder = CineArkGlassBorder
+private val EpPillShape = RoundedCornerShape(50)
+private val EpBadgeShape = RoundedCornerShape(6.dp)
+private val EpProgressShape = RoundedCornerShape(2.dp)
+private val EpGridCellShape = RoundedCornerShape(10.dp)
+private val EpPreviewShape = RoundedCornerShape(10.dp)
+private val EpFocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
+private val EpCaptionShiftSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f)
 
 /**
  * 详情页与播放页抽屉共用的「多季 + 分段快翻区间 + 剧照/数字网格双视图」选集选择器。
@@ -373,11 +382,19 @@ private fun PickerMiniPill(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = EpFocusScaleSpec,
+        label = "epMiniPillScale",
+    )
     Row(
         modifier = Modifier
-            .scale(if (focused) 1.06f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(EpPillShape)
             .background(
                 when {
                     focused -> ArkFocusBg
@@ -392,7 +409,7 @@ private fun PickerMiniPill(
                     selected -> CineArkGoldLight.copy(alpha = 0.65f)
                     else -> EpGlassBorder
                 },
-                shape = shape,
+                shape = EpPillShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
@@ -400,7 +417,11 @@ private fun PickerMiniPill(
                 focused = f
                 if (f) onFocused?.invoke()
             }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 14.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -431,9 +452,9 @@ private fun EpisodeViewModeToggle(
 ) {
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(EpPillShape)
             .background(CineArkGlassHighlight)
-            .border(1.dp, EpGlassBorder, RoundedCornerShape(50))
+            .border(1.dp, EpGlassBorder, EpPillShape)
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -466,7 +487,7 @@ private fun ModeSegmentButton(
     var focused by remember { mutableStateOf(false) }
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(50))
+            .clip(EpPillShape)
             .background(
                 when {
                     focused -> ArkFocusBg
@@ -476,7 +497,11 @@ private fun ModeSegmentButton(
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -554,12 +579,12 @@ private fun EpisodeCardsStrip(
                 val isCurrent = ep.id == currentItemId
                 var focused by remember { mutableStateOf(false) }
                 val density = LocalDensity.current
-                val captionShiftPx by animateFloatAsState(
+                val captionShiftPxState = animateFloatAsState(
                     targetValue = if (focused && !compactDrawerStyle) with(density) { 6.dp.toPx() } else 0f,
-                    animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
+                    animationSpec = EpCaptionShiftSpring,
                     label = "pickerEpShift",
                 )
-                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
+                val thumbUrl = remember(ep.imageTag) { optimizeCardImageUrl(ep.imageTag, 640) }
                 val run = ep.runTicks ?: 0L
                 val pos = ep.playbackPositionTicks ?: 0L
                 val progress = if (!ep.userDataPlayed && run > 0L && pos > 0L) {
@@ -585,23 +610,23 @@ private fun EpisodeCardsStrip(
                             .arkCardFocus(
                                 focused = focused,
                                 scale = if (compactDrawerStyle) 1.05f else ArkCardMetrics.WideCardScale,
-                                shape = shape,
-                                imageUrl = ep.imageTag,
+                                shape = ArkCardShape,
+                                imageUrl = thumbUrl,
                                 enableGlow = cardGlowEnabled,
                                 enableBreathing = cardBorderBreathingEnabled,
                                 dimmed = rowFocused && !focused && !compactDrawerStyle,
                             )
-                            .background(CardIdleBg, shape)
-                            .clip(shape),
+                            .background(CardIdleBg, ArkCardShape)
+                            .clip(ArkCardShape),
                         contentAlignment = Alignment.Center,
                     ) {
-                        if (!ep.imageTag.isNullOrBlank()) {
+                        if (!thumbUrl.isNullOrBlank()) {
                             AsyncImage(
-                                model = ep.imageTag,
+                                model = thumbUrl,
                                 contentDescription = ep.name,
                                 contentScale = ContentScale.Crop,
                                 onSuccess = { success ->
-                                    ImagePaletteExtractor.cacheFromCoilImageAsync(ep.imageTag, success.result.image)
+                                    ImagePaletteExtractor.cacheFromCoilImageAsync(thumbUrl, success.result.image)
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
@@ -618,7 +643,7 @@ private fun EpisodeCardsStrip(
                                 Modifier
                                     .align(Alignment.TopStart)
                                     .padding(8.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(EpBadgeShape)
                                     .background(EpCurrentBadgeBg)
                                     .padding(horizontal = 8.dp, vertical = 3.dp),
                             ) {
@@ -634,7 +659,7 @@ private fun EpisodeCardsStrip(
                                 Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(8.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(EpBadgeShape)
                                     .background(CineArkGlassFillStrong)
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
@@ -652,7 +677,7 @@ private fun EpisodeCardsStrip(
                                     .fillMaxWidth()
                                     .padding(horizontal = 8.dp, vertical = 7.dp)
                                     .height(3.dp)
-                                    .clip(RoundedCornerShape(2.dp))
+                                    .clip(EpProgressShape)
                                     .background(CineArkOnDark.copy(alpha = 0.32f)),
                             ) {
                                 Box(
@@ -667,7 +692,7 @@ private fun EpisodeCardsStrip(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer { translationY = captionShiftPx }
+                            .graphicsLayer { translationY = captionShiftPxState.value }
                             .padding(top = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -757,13 +782,21 @@ private fun EpisodeNumberGrid(
                         val isPlayed = ep.userDataPlayed
                         var focused by remember { mutableStateOf(false) }
                         val numText = ep.indexNumber?.toString() ?: (absRelIdx + 1).toString()
-                        val shape = RoundedCornerShape(10.dp)
+                        val cellScaleState = animateFloatAsState(
+                            targetValue = if (focused) 1.06f else 1f,
+                            animationSpec = EpFocusScaleSpec,
+                            label = "epGridCellScale",
+                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
-                                .scale(if (focused) 1.06f else 1f)
-                                .clip(shape)
+                                .graphicsLayer {
+                                    val s = cellScaleState.value
+                                    scaleX = s
+                                    scaleY = s
+                                }
+                                .clip(EpGridCellShape)
                                 .background(
                                     when {
                                         focused -> ArkFocusBg
@@ -779,7 +812,7 @@ private fun EpisodeNumberGrid(
                                         isCurrent -> EpAccentGold
                                         else -> CineArkGlassHighlight
                                     },
-                                    shape = shape,
+                                    shape = EpGridCellShape,
                                 )
                                 .then(if (absRelIdx == activeRelIdx) Modifier.focusRequester(currentEpFocus) else Modifier)
                                 .onFocusChanged {
@@ -838,7 +871,7 @@ private fun EpisodeNumberGrid(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(EpPreviewShape)
                     .background(CineArkGlassHighlight)
                     .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),

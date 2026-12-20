@@ -639,8 +639,8 @@ private val INTRO_SOURCE_OPTIONS = listOf(
     "Seekr" to "可选第三方补充源 · 按文件指纹匹配跳过点（默认关闭）",
 )
 private val DANMAKU_SOURCE_OPTIONS = listOf(
-    "B站弹幕" to "B 站公开番剧/影视 XML 弹幕（免登录）",
-    "弹弹play" to "弹弹play 公共/兼容弹幕库（官方限流时自动回退 B 站）",
+    "B站弹幕" to "B 站公开番剧/影视 XML 弹幕（WBI 签名免登录，未命中自动补查腾讯/爱奇艺）",
+    "弹弹play" to "弹弹play 公共/兼容弹幕库（官方限流时自动回退 B 站/腾讯/爱奇艺）",
     "自定义" to "自建弹弹play v2 兼容服务（如 danmu_api）",
     "仅本地" to "读取影片同目录、应用 danmaku 目录或服务端外挂 XML 弹幕",
 )

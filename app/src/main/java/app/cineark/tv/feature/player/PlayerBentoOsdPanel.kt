@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
@@ -9,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -98,6 +98,37 @@ private val BENTO_DM_FONT_STEPS = listOf("小", "标准", "大")
 private val BENTO_DM_SPEED_STEPS = listOf("0.75×", "1×", "1.25×", "1.5×")
 private val BENTO_DM_AREA_STEPS = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
 private val BENTO_SUB_SIZE_STEPS = listOf("小", "标准", "大", "特大")
+private val SPEED_OPTION_ROWS = SPEED_OPTIONS.chunked(2)
+private val BentoPanelShape = RoundedCornerShape(24.dp)
+private val BentoTabBarShape = RoundedCornerShape(15.dp)
+private val BentoTabItemShape = RoundedCornerShape(11.dp)
+private val BentoTileShape = RoundedCornerShape(16.dp)
+private val BentoCardShape14 = RoundedCornerShape(14.dp)
+private val BentoTrackShape = RoundedCornerShape(7.dp)
+private val BentoBadgeShape = RoundedCornerShape(6.dp)
+private val BentoPillShape = RoundedCornerShape(50)
+private val BentoGlassBrush = Brush.verticalGradient(
+    listOf(CineArkSurfaceElevated.copy(alpha = 0.90f), CineArkBg.copy(alpha = 0.95f)),
+)
+private val BentoRimBrush = Brush.verticalGradient(
+    listOf(CineArkGoldLight.copy(alpha = 0.30f), CineArkGlassBorder),
+)
+private val BentoTileActiveFocusBrush = Brush.linearGradient(
+    listOf(CineArkPrimary.copy(alpha = 0.62f), CineArkAccent.copy(alpha = 0.44f)),
+)
+private val BentoTileActiveBrush = Brush.linearGradient(
+    listOf(CineArkPrimary.copy(alpha = 0.42f), CineArkAccent.copy(alpha = 0.26f)),
+)
+private val BentoTileFocusBrush = Brush.linearGradient(
+    listOf(CineArkGlassHighlightStrong, CineArkGlassHighlight),
+)
+private val BentoTileIdleBrush = Brush.linearGradient(
+    listOf(CineArkGlassHighlight, CineArkGlassHighlight),
+)
+private val BentoOpacityFillBrush = Brush.horizontalGradient(
+    listOf(CineArkPrimary, CineArkGoldLight),
+)
+private val BentoScaleSpring = spring<Float>(stiffness = Spring.StiffnessMediumLow)
 
 /** 按步进档位调整弹幕不透明度（夹紧在 20%..100%）。 */
 internal fun stepBentoOpacity(current: Float, delta: Int): Float {
@@ -220,35 +251,24 @@ internal fun PlayerBentoOsdPanel(
         runCatching { tabFocusMap.getValue(activeTab).requestFocus() }
     }
 
-    val glassBrush = remember {
-        Brush.verticalGradient(
-            listOf(CineArkSurfaceElevated.copy(alpha = 0.90f), CineArkBg.copy(alpha = 0.95f)),
-        )
-    }
-    val rimBrush = remember {
-        Brush.verticalGradient(
-            listOf(CineArkGoldLight.copy(alpha = 0.30f), CineArkGlassBorder),
-        )
-    }
-
     Column(
         modifier = modifier
             .padding(end = 26.dp, bottom = 22.dp)
             .width(412.dp)
             .wrapContentHeight()
             .heightIn(max = 560.dp)
-            .clip(RoundedCornerShape(24.dp))
-            .background(glassBrush)
-            .border(1.dp, rimBrush, RoundedCornerShape(24.dp))
+            .clip(BentoPanelShape)
+            .background(BentoGlassBrush)
+            .border(1.dp, BentoRimBrush, BentoPanelShape)
             .padding(16.dp),
     ) {
         // 顶部 4 标签磨砂胶囊栏：字幕 | 音轨 | 弹幕 | 设置
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(15.dp))
+                .clip(BentoTabBarShape)
                 .background(CineArkBg.copy(alpha = 0.33f))
-                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(15.dp))
+                .border(1.dp, CineArkGlassBorder, BentoTabBarShape)
                 .padding(4.dp)
                 .onFocusChanged { tabBarFocused = it.hasFocus }
                 .onPreviewKeyEvent { event ->
@@ -267,7 +287,7 @@ internal fun PlayerBentoOsdPanel(
                     modifier = Modifier
                         .weight(1f)
                         .height(32.dp)
-                        .clip(RoundedCornerShape(11.dp))
+                        .clip(BentoTabItemShape)
                         .background(
                             when {
                                 focused -> CineArkGlassHighlightStrong
@@ -278,7 +298,7 @@ internal fun PlayerBentoOsdPanel(
                         .border(
                             width = if (focused) 1.dp else 0.dp,
                             color = if (focused) CineArkGoldLight else Color.Transparent,
-                            shape = RoundedCornerShape(11.dp),
+                            shape = BentoTabItemShape,
                         )
                         .focusRequester(tabFocusMap.getValue(tab))
                         .onFocusChanged {
@@ -294,7 +314,10 @@ internal fun PlayerBentoOsdPanel(
                                 else -> false
                             }
                         }
-                        .clickable {
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                        ) {
                             onTabChange(tab)
                             runCatching { firstContentFocus.requestFocus() }
                         },
@@ -381,6 +404,7 @@ internal fun PlayerBentoOsdPanel(
                                     durationMs = durMs,
                                     sourceSetting = settings.danmakuSource,
                                     customBaseUrl = settings.danmakuCustomUrl,
+                                    seasonNumber = session.item.parentIndexNumber,
                                 )
                             },
                             modifier = Modifier
@@ -639,7 +663,7 @@ internal fun PlayerBentoOsdPanel(
             activeTab == OsdPanel.PLAYBACK && subRoute == PlaybackSubPanel.SPEED -> {
                 val selectedSpeedIdx = SPEED_OPTIONS.indices.minByOrNull { abs(SPEED_OPTIONS[it] - currentSpeed) } ?: 2
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SPEED_OPTIONS.chunked(2).forEachIndexed { rowIdx, pair ->
+                    SPEED_OPTION_ROWS.forEachIndexed { rowIdx, pair ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -738,9 +762,9 @@ internal fun PlayerBentoOsdPanel(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(BentoCardShape14)
                             .background(CineArkBg.copy(alpha = 0.18f))
-                            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(14.dp))
+                            .border(1.dp, CineArkGlassBorder, BentoCardShape14)
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
@@ -972,17 +996,16 @@ private fun BentoTileContainer(
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (focused) 1.028f else 1f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = BentoScaleSpring,
         label = "bentoScale",
     )
-    val shape = RoundedCornerShape(16.dp)
     val bgBrush = when {
-        active && focused -> Brush.linearGradient(listOf(CineArkPrimary.copy(alpha = 0.62f), CineArkAccent.copy(alpha = 0.44f)))
-        active -> Brush.linearGradient(listOf(CineArkPrimary.copy(alpha = 0.42f), CineArkAccent.copy(alpha = 0.26f)))
-        focused -> Brush.linearGradient(listOf(CineArkGlassHighlightStrong, CineArkGlassHighlight))
-        else -> Brush.linearGradient(listOf(CineArkGlassHighlight, CineArkGlassHighlight))
+        active && focused -> BentoTileActiveFocusBrush
+        active -> BentoTileActiveBrush
+        focused -> BentoTileFocusBrush
+        else -> BentoTileIdleBrush
     }
     val borderColor = when {
         focused -> CineArkOnDark.copy(alpha = 0.92f)
@@ -994,12 +1017,13 @@ private fun BentoTileContainer(
     Box(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
-            .clip(shape)
+            .clip(BentoTileShape)
             .background(bgBrush)
-            .border(borderWidth, borderColor, shape)
+            .border(borderWidth, borderColor, BentoTileShape)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { event ->
@@ -1011,7 +1035,11 @@ private fun BentoTileContainer(
                     else -> false
                 }
             }
-            .clickable(onClick = onClick),
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         content(focused)
     }
@@ -1073,19 +1101,15 @@ private fun BentoOpacitySliderTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(14.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(BentoTrackShape)
                     .background(CineArkGlassHighlightStrong),
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth(frac)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(
-                            Brush.horizontalGradient(
-                                listOf(CineArkPrimary, CineArkGoldLight),
-                            ),
-                        ),
+                        .clip(BentoTrackShape)
+                        .background(BentoOpacityFillBrush),
                 )
             }
         }
@@ -1145,13 +1169,9 @@ private fun BentoStepDots(total: Int, activeIndex: Int) {
     ) {
         repeat(total) { i ->
             val isActive = i == activeIndex
-            val w by animateDpAsState(
-                targetValue = if (isActive) 12.dp else 4.dp,
-                label = "dotWidth",
-            )
             Box(
                 modifier = Modifier
-                    .width(w)
+                    .width(if (isActive) 12.dp else 4.dp)
                     .height(4.dp)
                     .clip(CircleShape)
                     .background(if (isActive) Color.White else CineArkGlassHighlightStrong),
@@ -1231,7 +1251,7 @@ private fun BentoListCard(
             badges.forEach { b ->
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(BentoBadgeShape)
                         .background(CineArkGlassHighlight)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
@@ -1241,7 +1261,7 @@ private fun BentoListCard(
             when {
                 !badgeRight.isNullOrBlank() -> Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(50))
+                        .clip(BentoPillShape)
                         .background(if (selected) ArkFocusBg else CineArkGlassBorder)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {

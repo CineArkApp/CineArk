@@ -5,7 +5,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -335,11 +334,10 @@ fun LibraryScreen(
                         lazyRowItemsIndexed(libraryViews, key = { _, v -> v.id }) { _, view ->
                             val selected = view.id == activeLibraryViewId
                             var focused by remember { mutableStateOf(false) }
-                            val shape = RoundedCornerShape(50)
                             Box(
                                 modifier = Modifier
                                     .height(36.dp)
-                                    .clip(shape)
+                                    .clip(LibraryPillShape)
                                     .background(
                                         when {
                                             focused -> LibraryFocusBg
@@ -354,10 +352,13 @@ fun LibraryScreen(
                                             selected -> CineArkGoldLight.copy(alpha = 0.72f)
                                             else -> CineArkGlassBorder
                                         },
-                                        shape = shape,
+                                        shape = LibraryPillShape,
                                     )
                                     .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                                    .clickable { onSelectLibraryView(view) }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onSelectLibraryView(view) }
                                     .focusable()
                                     .padding(horizontal = 16.dp),
                                 contentAlignment = Alignment.Center,
@@ -543,6 +544,20 @@ private val LibrarySubFg = ArkTextSecondary
 private val LibraryPillBg = TopBarPillBg
 private val LibraryFocusBg = ArkFocusBg
 private val LibraryFocusFg = ArkFocusText
+private val LibraryPillShape = RoundedCornerShape(50)
+private val LibraryPanelShape = RoundedCornerShape(17.dp)
+private val LibraryRowShape = RoundedCornerShape(10.dp)
+private val LIBRARY_STATUS_FILTERS = listOf(
+    LibraryStatusFilter.PLAYED,
+    LibraryStatusFilter.UNPLAYED,
+    LibraryStatusFilter.RESUMABLE,
+    LibraryStatusFilter.FAVORITE,
+)
+private val LIBRARY_TYPE_FILTERS = listOf(ItemType.MOVIE, ItemType.SERIES, ItemType.EPISODE, ItemType.MUSIC)
+private val LIBRARY_PLACEHOLDER_BRUSHES: Map<ItemType, Brush> = ItemType.entries.associateWith { type ->
+    val base = placeholderColor(type)
+    Brush.linearGradient(listOf(base.copy(alpha = 0.55f), base.copy(alpha = 0.18f)))
+}
 
 private fun itemTypeLabel(t: ItemType): String = when (t) {
     ItemType.MOVIE -> "电影"
@@ -640,9 +655,9 @@ private fun LibraryRightPanel(
             .width(304.dp)
             .fillMaxHeight()
             .padding(24.dp)
-            .clip(RoundedCornerShape(17.dp))
+            .clip(LibraryPanelShape)
             .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(17.dp))
+            .border(1.dp, CineArkGlassBorder, LibraryPanelShape)
             .clickable(enabled = false) {}
             .padding(horizontal = 20.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
@@ -668,13 +683,7 @@ private fun LibraryRightPanel(
             }
             LibrarySidePanel.FILTER -> {
                 Text("状态", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
-                val statuses = listOf(
-                    LibraryStatusFilter.PLAYED,
-                    LibraryStatusFilter.UNPLAYED,
-                    LibraryStatusFilter.RESUMABLE,
-                    LibraryStatusFilter.FAVORITE,
-                )
-                statuses.forEachIndexed { idx, st ->
+                LIBRARY_STATUS_FILTERS.forEachIndexed { idx, st ->
                     LibraryPanelRow(
                         label = st.label,
                         checkedBox = statusFilter == st,
@@ -689,7 +698,7 @@ private fun LibraryRightPanel(
                     selected = typeFilter == null,
                     onClick = { onSelectType(null) },
                 )
-                listOf(ItemType.MOVIE, ItemType.SERIES, ItemType.EPISODE, ItemType.MUSIC).forEach { t ->
+                LIBRARY_TYPE_FILTERS.forEach { t ->
                     LibraryPanelRow(
                         label = itemTypeLabel(t),
                         selected = typeFilter == t,
@@ -736,11 +745,15 @@ private fun LibraryPanelRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(LibraryRowShape)
             .background(if (focused) ArkFocusBg else Color.Transparent)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable()
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -789,10 +802,13 @@ private fun LibraryPanelToggleRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(LibraryRowShape)
             .background(if (focused) ArkFocusBg else Color.Transparent)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable { onToggle(!checked) }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { onToggle(!checked) }
             .focusable()
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -836,15 +852,18 @@ private fun LibraryPillButton(
     trailingIcon: (@Composable (Color) -> Unit)? = null,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
     val contentColor = if (focused) LibraryFocusFg else LibraryFg
     Row(
         modifier = modifier
             .height(48.dp)
-            .clip(shape)
+            .clip(LibraryPillShape)
             .background(if (focused) LibraryFocusBg else LibraryPillBg)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable()
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -869,14 +888,17 @@ private fun LibraryIconButton(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .size(48.dp)
-            .clip(shape)
+            .clip(LibraryPillShape)
             .background(if (focused) LibraryFocusBg else LibraryPillBg)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable(),
         contentAlignment = Alignment.Center,
     ) {
@@ -903,17 +925,13 @@ private fun LibraryPosterCard(
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    val placeholderBrush = remember(item.type) {
-        val base = placeholderColor(item.type)
-        Brush.linearGradient(listOf(base.copy(alpha = 0.55f), base.copy(alpha = 0.18f)))
-    }
     ArkMediaCard(
         title = item.cardTitleText(),
         subtitle = item.cardSubtitleText(),
         imageUrl = item.imageTag,
         aspectRatio = 2f / 3f,
         cardWidth = null,
-        placeholderBrush = placeholderBrush,
+        placeholderBrush = LIBRARY_PLACEHOLDER_BRUSHES[item.type],
         optimizeMaxWidth = 400,
         played = item.userDataPlayed,
         unplayedCount = item.unplayedItemCount,

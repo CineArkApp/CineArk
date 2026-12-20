@@ -28,6 +28,7 @@ import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.SubtitleParser
+import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.danmaku.ak.DanmakuContext
 import app.cineark.tv.core.player.db.IntroManualMark
@@ -1036,11 +1037,12 @@ class PlayerController(
         animeName: String,
         episode: Int,
         durationMs: Long,
-        sourceSetting: String = "弹弹play",
+        sourceSetting: String = AppSettingsStore.DEFAULT_DANMAKU_SOURCES,
         customBaseUrl: String = "",
         localDanmakuUrls: List<String> = emptyList(),
         streamUrl: String? = lastSource?.streamUrl,
         itemId: String? = resumeItemId,
+        seasonNumber: Int? = null,
     ) {
         val q = animeName.trim()
         if (q.isBlank()) {
@@ -1070,6 +1072,7 @@ class PlayerController(
                     streamUrl = streamUrl,
                     localDanmakuDir = localDir,
                     itemId = itemId,
+                    seasonNumber = seasonNumber,
                 )
                 DanmakuTimeline(ep.items)
             }

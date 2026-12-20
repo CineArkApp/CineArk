@@ -397,4 +397,102 @@ class PlayerUiLogicTest {
         assertEquals(1_000L, computePlayerTickIntervalMs(isPlaying = false, hasActiveDanmaku = true, hasIntroSegments = true, hasPendingPolicy = false))
         assertEquals(250L, computePlayerTickIntervalMs(isPlaying = false, hasActiveDanmaku = false, hasIntroSegments = false, hasPendingPolicy = true))
     }
+
+    @Test
+    fun skipIntroAndOutroLabelsAndAutoFocusRulesWork() {
+        val op = app.cineark.tv.feature.intro.IntroSegment(
+            kind = app.cineark.tv.feature.intro.IntroKind.OP,
+            startMs = 0L,
+            endMs = 90_000L,
+            source = "server",
+        )
+        val ed = app.cineark.tv.feature.intro.IntroSegment(
+            kind = app.cineark.tv.feature.intro.IntroKind.ED,
+            startMs = 1_200_000L,
+            endMs = 1_320_000L,
+            source = "server",
+        )
+        assertEquals("跳过片头", resolveSkipSegmentLabel(op.kind))
+        assertEquals("跳过片尾", resolveSkipSegmentLabel(ed.kind))
+
+        assertTrue(
+            shouldShowSkipIntroPill(
+                promptSeg = op,
+                introSkipBehavior = "仅提示",
+                skipIntro = true,
+                skipOutro = false,
+                isPaused = false,
+                isBuffering = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                hasModalOverlay = false,
+                showAutoNextCard = false,
+                dismissedKey = null,
+            ),
+        )
+        assertFalse(
+            shouldShowSkipIntroPill(
+                promptSeg = op,
+                introSkipBehavior = "仅提示",
+                skipIntro = true,
+                skipOutro = false,
+                isPaused = false,
+                isBuffering = true,
+                seekPreviewActive = false,
+                osdVisible = false,
+                hasModalOverlay = false,
+                showAutoNextCard = false,
+                dismissedKey = null,
+            ),
+        )
+        assertFalse(
+            shouldShowSkipIntroPill(
+                promptSeg = ed,
+                introSkipBehavior = "仅提示",
+                skipIntro = true,
+                skipOutro = false,
+                isPaused = false,
+                isBuffering = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                hasModalOverlay = false,
+                showAutoNextCard = false,
+                dismissedKey = null,
+            ),
+        )
+        assertFalse(
+            shouldShowSkipIntroPill(
+                promptSeg = op,
+                introSkipBehavior = "仅提示",
+                skipIntro = true,
+                skipOutro = false,
+                isPaused = false,
+                isBuffering = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                hasModalOverlay = false,
+                showAutoNextCard = false,
+                dismissedKey = "OP:0:90000",
+            ),
+        )
+
+        assertEquals(
+            OsdPillTarget.SKIP_INTRO,
+            resolveOsdInitialPillTarget(
+                initialFocusTarget = null,
+                hasActiveIntroPrompt = true,
+                hasEpisodes = true,
+                hasMultipleVersions = true,
+            ),
+        )
+        assertEquals(
+            OsdPillTarget.EPISODES,
+            resolveOsdInitialPillTarget(
+                initialFocusTarget = OsdPillTarget.SKIP_INTRO,
+                hasActiveIntroPrompt = false,
+                hasEpisodes = true,
+                hasMultipleVersions = false,
+            ),
+        )
+    }
 }

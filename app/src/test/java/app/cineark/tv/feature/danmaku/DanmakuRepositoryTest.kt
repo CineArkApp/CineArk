@@ -370,4 +370,97 @@ class DanmakuRepositoryTest {
         assertEquals(listOf("v2弹幕"), ep.items.map { it.text })
         assertTrue(hitUrls.none { "/api/v3/" in it })
     }
+
+    @Test
+    fun wbiSigningGzipDecodeSeasonVariantsAndCnFallbacksWork() = runBlocking {
+        // WBI mixinKey 与签名输出
+        val imgKey = "7cd084941338484aae1ad9425b84077c"
+        val subKey = "4932caff0ff746eab6f01bf08b70ac45"
+        val mixin = DanmakuRepository.computeBilibiliWbiMixinKey(imgKey, subKey)
+        assertEquals(32, mixin.length)
+        assertEquals("ea1db124af3c7062474693fa704f4ff8", mixin)
+        val signed = DanmakuRepository.signBilibiliWbiQuery(
+            params = mapOf("keyword" to "药屋少女", "search_type" to "media_bangumi"),
+            mixinKey = mixin,
+            wtsSec = 1_700_000_000L,
+        )
+        assertTrue(signed.contains("wts=1700000000"))
+        assertTrue(Regex("""&w_rid=[0-9a-f]{32}$""").containsMatchIn(signed))
+
+        // GZIP XML 自动解压
+        val xmlRaw = """<i><d p="1.0,1,25,16777215">GZIP弹幕</d></i>"""
+        val gzipOut = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gzipOut).use { it.write(xmlRaw.toByteArray(Charsets.UTF_8)) }
+        val decoded = DanmakuRepository.decodeXmlResponseBytes(gzipOut.toByteArray(), "gzip")
+        assertEquals(xmlRaw, decoded)
+
+        // 多季检索词
+        val s2Queries = DanmakuRepository.buildSeasonQueryVariants("庆余年", seasonNumber = 2)
+        assertTrue(s2Queries.contains("庆余年第二季"))
+        assertTrue(s2Queries.contains("庆余年 第2季"))
+        assertTrue(s2Queries.contains("庆余年"))
+
+        // 腾讯弹幕 JSON 与爱奇艺 bullet XML 解析
+        val qqItems = DanmakuRepository.parseTencentBarrageSegment(
+            """{"barrage_list":[{"id":"q1","time_offset":"3500","content":"腾讯名场面","content_style":"{\"color\":\"ff0000\",\"position\":2}"}]}""",
+        )
+        assertEquals(1, qqItems.size)
+        assertEquals("腾讯名场面", qqItems[0].text)
+        assertEquals(3500L, qqItems[0].timeMs)
+        assertEquals(DanmakuMode.TOP, qqItems[0].mode)
+        assertEquals(0xFFFF0000.toInt(), qqItems[0].color)
+
+        val iqyItems = DanmakuRepository.parseIqiyiBulletXml(
+            """<danmu><data><entry><list><bulletInfo><contentId>i1</contentId><content>京海名场面</content><showTime>12</showTime><color>00ff00</color><position>2</position></bulletInfo></list></entry></data></danmu>""",
+        )
+        assertEquals(1, iqyItems.size)
+        assertEquals("京海名场面", iqyItems[0].text)
+        assertEquals(12_000L, iqyItems[0].timeMs)
+        assertEquals(DanmakuMode.BOTTOM, iqyItems[0].mode)
+        assertEquals(0xFF00FF00.toInt(), iqyItems[0].color)
+
+        // 端到端：B站与弹弹play 失败时自动回退腾讯 & 爱奇艺；仅本地仍保持 0 HTTP
+        val localHits = mutableListOf<String>()
+        val fallbackHttp = mockHttp { req ->
+            val u = req.url.toString()
+            localHits += u
+            when {
+                u.contains("api.dandanplay.net") -> 403 to "{}"
+                u.contains("api.bilibili.com") || u.contains("comment.bilibili.com") -> 412 to "{}"
+                u.contains("pbaccess.video.qq.com") -> 200 to """
+                    {"data":{"normalList":{"itemList":[{"videoInfo":{"title":"狂飙","episodeSites":[{"episodeInfoList":[{"id":"v1","title":"1"}]}]}}]}}}
+                """.trimIndent()
+                u.contains("dm.video.qq.com/barrage/base/v1") -> 200 to """
+                    {"segment_index":{"0":{"segment_name":"t/v1/0/30000"}}}
+                """.trimIndent()
+                u.contains("dm.video.qq.com/barrage/segment/v1/t/v1/0/30000") -> 200 to """
+                    {"barrage_list":[{"id":"q9","time_offset":"2000","content":"腾讯兜底弹幕"}]}
+                """.trimIndent()
+                u.contains("search.video.iqiyi.com") -> 200 to """
+                    {"data":{"docinfos":[{"albumDocInfo":{"albumTitle":"狂飙","videoinfos":[{"order":1,"itemTitle":"狂飙第1集","tvId":"3493131456125200"}]}}]}}
+                """.trimIndent()
+                u.contains("cmts.iqiyi.com/bullet/52/00/3493131456125200_300_1.z") -> 200 to """
+                    <danmu><bulletInfo><contentId>iq9</contentId><content>爱奇艺兜底弹幕</content><showTime>4</showTime><color>ffffff</color><position>0</position></bulletInfo></danmu>
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val ep = DanmakuRepository(fallbackHttp).fetchForTitle(
+            keyword = "狂飙",
+            episode = 1,
+            durationMs = 2_400_000L,
+            sourceSetting = "B站弹幕,弹弹play",
+        )
+        assertEquals(listOf("腾讯兜底弹幕", "爱奇艺兜底弹幕"), ep.items.map { it.text })
+
+        localHits.clear()
+        val onlyLocal = DanmakuRepository(fallbackHttp).fetchForTitle(
+            keyword = "狂飙",
+            episode = 1,
+            durationMs = 2_400_000L,
+            sourceSetting = "仅本地",
+        )
+        assertTrue(onlyLocal.items.isEmpty())
+        assertTrue("仅本地不应触发任何网络请求", localHits.isEmpty())
+    }
 }
