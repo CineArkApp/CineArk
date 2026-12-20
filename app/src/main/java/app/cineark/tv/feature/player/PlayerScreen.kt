@@ -98,6 +98,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -186,6 +187,12 @@ fun PlayerScreen(
     var statusToastTick by remember { mutableIntStateOf(0) }
     var autoNextCancelledForId by remember(session?.item?.id) { mutableStateOf(false) }
     var dismissedSkipSegmentKey by remember(session?.item?.id) { mutableStateOf<String?>(null) }
+    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(controller, canvasSize) {
+        if (canvasSize.width > 0 && canvasSize.height > 0) {
+            controller?.setCanvasSize(canvasSize.width, canvasSize.height)
+        }
+    }
 
     val doubleBackGuard = remember { DoubleBackExitGuard(2_000L) }
     var exitHintVisible by remember { mutableStateOf(false) }
@@ -500,7 +507,10 @@ fun PlayerScreen(
         modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onSizeChanged { controller?.setCanvasSize(it.width, it.height) }
+            .onSizeChanged {
+                canvasSize = it
+                controller?.setCanvasSize(it.width, it.height)
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -2243,10 +2253,14 @@ private fun DanmakuOverlay(controller: PlayerController) {
         }
     }
     Canvas(Modifier.fillMaxSize()) {
+        val w = size.width.toInt()
+        val h = size.height.toInt()
+        if (w > 0 && h > 0) controller.setCanvasSize(w, h)
         val ops = controller.drawOps
         if (ops.isEmpty()) return@Canvas
         val opacity = controller.opacity
         val nativeCanvas = drawContext.canvas.nativeCanvas
+        var lastTextSize = 0f
         for (i in ops.indices) {
             val op = ops[i]
             val alpha = (android.graphics.Color.alpha(op.color) * opacity).toInt().coerceIn(0, 255)
@@ -2256,7 +2270,11 @@ private fun DanmakuOverlay(controller: PlayerController) {
                 android.graphics.Color.green(op.color),
                 android.graphics.Color.blue(op.color),
             )
-            paint.textSize = op.size
+            if (op.size != lastTextSize) {
+                lastTextSize = op.size
+                paint.textSize = op.size
+                paint.setShadowLayer((op.size * 0.08f).coerceIn(2f, 6f), 2f, 2f, android.graphics.Color.BLACK)
+            }
             nativeCanvas.drawText(op.text, op.x, op.y, paint)
         }
     }

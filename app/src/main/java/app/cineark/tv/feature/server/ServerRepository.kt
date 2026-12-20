@@ -465,16 +465,32 @@ class ServerRepository(
         client(server).setPlayed(itemId, played)
 
     /** 上报开始播放。 */
-    suspend fun reportPlaybackStart(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long = 0L): Boolean =
-        client(server).reportPlaybackStart(itemId, mediaSourceId, positionTicks)
+    suspend fun reportPlaybackStart(
+        server: MediaServer,
+        itemId: String,
+        mediaSourceId: String? = null,
+        positionTicks: Long = 0L,
+        playSessionId: String? = null,
+    ): Boolean = client(server).reportPlaybackStart(itemId, mediaSourceId, positionTicks, playSessionId)
 
     /** 上报定时播放进度。 */
-    suspend fun reportPlaybackProgress(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long, isPaused: Boolean): Boolean =
-        client(server).reportPlaybackProgress(itemId, mediaSourceId, positionTicks, isPaused)
+    suspend fun reportPlaybackProgress(
+        server: MediaServer,
+        itemId: String,
+        mediaSourceId: String? = null,
+        positionTicks: Long,
+        isPaused: Boolean,
+        playSessionId: String? = null,
+    ): Boolean = client(server).reportPlaybackProgress(itemId, mediaSourceId, positionTicks, isPaused, playSessionId)
 
     /** 上报停止播放。 */
-    suspend fun reportPlaybackStopped(server: MediaServer, itemId: String, mediaSourceId: String? = null, positionTicks: Long): Boolean =
-        client(server).reportPlaybackStopped(itemId, mediaSourceId, positionTicks)
+    suspend fun reportPlaybackStopped(
+        server: MediaServer,
+        itemId: String,
+        mediaSourceId: String? = null,
+        positionTicks: Long,
+        playSessionId: String? = null,
+    ): Boolean = client(server).reportPlaybackStopped(itemId, mediaSourceId, positionTicks, playSessionId)
 
     private fun ServerAccount.effectiveDefaultBaseUrl(): String =
         normalizeBaseUrl(defaultBaseUrl).ifBlank { normalizeBaseUrl(baseUrl) }

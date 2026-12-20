@@ -30,6 +30,7 @@ import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.SubtitleParser
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.danmaku.DanmakuRepository
+import app.cineark.tv.feature.danmaku.ak.DanmakuConfig
 import app.cineark.tv.feature.danmaku.ak.DanmakuContext
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.feature.intro.IntroKind
@@ -135,7 +136,9 @@ class PlayerController(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var danmakuJob: Job? = null
-    private val danmakuContext = DanmakuContext()
+    private val danmakuContext = DanmakuContext(
+        DanmakuConfig(fontSize = 42f, scrollSpeed = 226f, speedMultiplier = 1.0f),
+    )
     var drawOps by mutableStateOf(emptyList<DanmakuContext.DrawOp>())
         private set
     var opacity by mutableStateOf(0.85f)
@@ -159,19 +162,25 @@ class PlayerController(
     private var pendingPreferredAudio: PreferredAudioSpec? = null
     private var resumeItemId: String? = null
     private var resumeServerId: String? = null
+    private var knownDurationMs = 0L
+    private var initialResumeMs = 0L
+    private var playbackReadySeen = false
+    private var stoppedReported = false
     private var canvasWidth = 1920
     private var canvasHeight = 1080
     private var lastPosMs = 0L
     private var danmakuPositionMs = 0L
     private var lastReportAtMs = 0L
     private var lastReportedPlaying: Boolean? = null
-    private var onProgressReport: ((positionMs: Long, isPaused: Boolean, stopped: Boolean) -> Unit)? = null
+    private var onProgressReport: ((positionMs: Long, durationMs: Long, isPaused: Boolean, stopped: Boolean, completed: Boolean) -> Unit)? = null
     private var onPlaybackEnded: (() -> Unit)? = null
     private var endedNotified = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
 
     /** 注册服务端进度上报回调（由 MainViewModel 接线至 Sessions/Playing 接口）。 */
-    fun setProgressReporter(cb: (positionMs: Long, isPaused: Boolean, stopped: Boolean) -> Unit) {
+    fun setProgressReporter(
+        cb: (positionMs: Long, durationMs: Long, isPaused: Boolean, stopped: Boolean, completed: Boolean) -> Unit,
+    ) {
         onProgressReport = cb
     }
 
@@ -259,6 +268,10 @@ class PlayerController(
         playbackSpeedState = targetPlaybackSpeed
         activeIntroSegment = null
         tracksRevision += 1
+        lastPosMs = resumeFromMs.coerceAtLeast(0L)
+        initialResumeMs = resumeFromMs.coerceAtLeast(0L)
+        playbackReadySeen = false
+        stoppedReported = false
         lastReportAtMs = android.os.SystemClock.elapsedRealtime()
         lastReportedPlaying = null
         val builder = MediaItem.Builder().setUri(source.streamUrl)
@@ -442,11 +455,37 @@ class PlayerController(
                     override fun onRenderedFirstFrame() {
                         this@PlayerController.isBuffering = false
                         this@PlayerController.playerError = null
+                        this@PlayerController.playbackReadySeen = true
                         refreshMediaStats()
                     }
                     override fun onIsPlayingChanged(playing: Boolean) {
                         this@PlayerController.isPlaying = playing
                         if (playing) startTicker()
+                        if (playbackReadySeen && !stoppedReported && lastReportedPlaying != playing) {
+                            lastReportedPlaying = playing
+                            lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+                            val pos = currentPosition.coerceAtLeast(0L)
+                            val dur = effectiveDurationMs()
+                            lastPosMs = pos
+                            saveProgress(overridePosMs = pos, overrideDurMs = dur)
+                            onProgressReport?.invoke(pos, dur, !playing, false, false)
+                        }
+                    }
+                    override fun onPositionDiscontinuity(
+                        oldPosition: androidx.media3.common.Player.PositionInfo,
+                        newPosition: androidx.media3.common.Player.PositionInfo,
+                        reason: Int,
+                    ) {
+                        if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK &&
+                            playbackReadySeen && !stoppedReported
+                        ) {
+                            val pos = newPosition.positionMs.coerceAtLeast(0L)
+                            val dur = effectiveDurationMs()
+                            lastPosMs = pos
+                            lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+                            saveProgress(overridePosMs = pos, overrideDurMs = dur)
+                            onProgressReport?.invoke(pos, dur, !isPlaying, false, false)
+                        }
                     }
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                         this@PlayerController.playWhenReady = playWhenReady
@@ -472,11 +511,15 @@ class PlayerController(
                         when (playbackState) {
                             androidx.media3.common.Player.STATE_BUFFERING,
                             androidx.media3.common.Player.STATE_IDLE -> if (this@PlayerController.playerError == null) this@PlayerController.isBuffering = true
-                            androidx.media3.common.Player.STATE_READY -> this@PlayerController.isBuffering = false
+                            androidx.media3.common.Player.STATE_READY -> {
+                                this@PlayerController.isBuffering = false
+                                this@PlayerController.playbackReadySeen = true
+                            }
                             androidx.media3.common.Player.STATE_ENDED -> {
                                 this@PlayerController.isBuffering = false
                                 if (!endedNotified) {
                                     endedNotified = true
+                                    flushStoppedReport(completed = true)
                                     onPlaybackEnded?.invoke()
                                 }
                             }
@@ -626,29 +669,67 @@ class PlayerController(
 
     internal fun subtitleMimeType(codec: String): String = resolveSubtitleMimeType(codec)
 
-    /** 记录续播用的 item/server 标识（保存进度时用）。 */
-    fun setResumeIdentity(itemId: String, serverId: String) {
+    private fun effectiveDurationMs(): Long =
+        player?.duration?.takeIf { it > 0L } ?: knownDurationMs.coerceAtLeast(0L)
+
+    /** 记录续播用的 item/server 标识与已知时长（保存进度与完播判定用）。 */
+    fun setResumeIdentity(itemId: String, serverId: String, knownDurationMs: Long = 0L) {
         resumeItemId = itemId
         resumeServerId = serverId
+        this.knownDurationMs = knownDurationMs.coerceAtLeast(0L)
     }
 
     /** 保存当前进度到 PlaybackPositionDao（续播）。 */
-    fun saveProgress() {
+    fun saveProgress(
+        overridePosMs: Long? = null,
+        overrideDurMs: Long? = null,
+        forceWatched: Boolean = false,
+    ) {
         val dao = positionDao ?: return
         val id = resumeItemId ?: return
-        val p = player ?: return
-        val pos = p.currentPosition
-        val dur = p.duration.coerceAtLeast(0)
-        if (pos <= 0L) return
+        val p = player
+        val pos = (overridePosMs ?: p?.currentPosition ?: lastPosMs).coerceAtLeast(0L)
+        val dur = (overrideDurMs?.takeIf { it > 0L } ?: effectiveDurationMs()).coerceAtLeast(0L)
+        val watched = forceWatched || (dur > 0L && pos >= dur * 0.90)
+        if (!watched && pos <= 0L) return
         val entity = app.cineark.tv.core.player.db.PlaybackPosition(
             itemId = id,
             serverId = resumeServerId ?: "",
-            positionMs = pos,
+            positionMs = if (watched) 0L else pos,
             durationMs = dur,
-            watched = dur > 0 && pos >= dur * 0.95,
+            watched = watched,
         )
         // 最后一次保存必须能在播放器释放后完成。
         CoroutineScope(Dispatchers.IO).launch { runCatching { dao.upsert(entity) } }
+    }
+
+    /** 应用退后台或失焦暂停时立即落盘并向服务器补报暂停进度。 */
+    fun flushPausedProgress() {
+        if (stoppedReported || !playbackReadySeen) return
+        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+        val dur = effectiveDurationMs()
+        lastPosMs = pos
+        saveProgress(overridePosMs = pos, overrideDurMs = dur)
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        lastReportedPlaying = false
+        onProgressReport?.invoke(pos, dur, true, false, false)
+    }
+
+    private fun flushStoppedReport(completed: Boolean) {
+        if (stoppedReported) return
+        stoppedReported = true
+        val dur = effectiveDurationMs()
+        val rawPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+        val finalPos = when {
+            completed -> if (dur > 0L) maxOf(rawPos, dur) else maxOf(rawPos, lastPosMs)
+            !playbackReadySeen -> initialResumeMs
+            else -> rawPos
+        }
+        val isCompleted = completed || (playbackReadySeen && dur > 0L && finalPos >= dur * 0.90)
+        if (playbackReadySeen || isCompleted) {
+            saveProgress(overridePosMs = finalPos, overrideDurMs = dur, forceWatched = isCompleted)
+        }
+        onProgressReport?.invoke(finalPos, dur, true, true, isCompleted)
     }
 
     /** 设置叠加画布尺寸（由播放页 onSizeChanged 提供）。 */
@@ -672,26 +753,28 @@ class PlayerController(
         areaLabel: String = "全屏",
     ) {
         val fontSizePx = when (fontSizeLabel) {
-            "小" -> 36f
-            "大" -> 60f
-            else -> 48f
+            "小" -> 34f
+            "大" -> 52f
+            else -> 42f
         }
-        val speedPx = when (speedLabel) {
-            "0.75×", "慢" -> 105f
-            "1.25×", "快" -> 180f
-            "1.5×" -> 220f
-            else -> 140f
+        val speedMultiplier = when (speedLabel) {
+            "0.75×", "慢" -> 0.75f
+            "1.25×", "快" -> 1.25f
+            "1.5×" -> 1.50f
+            else -> 1.0f
         }
+        val speedPx = 226f * speedMultiplier
         val maxLanes = when (areaLabel) {
             "1/4 屏" -> 3
             "半屏" -> 5
-            "3/4 屏" -> 7
-            else -> 10
+            "3/4 屏" -> 8
+            else -> 11
         }
         this.opacity = opacity.coerceIn(0.1f, 1f)
         danmakuContext.config = danmakuContext.config.copy(
             fontSize = fontSizePx,
             scrollSpeed = speedPx,
+            speedMultiplier = speedMultiplier,
             maxLanes = maxLanes,
         )
     }
@@ -987,13 +1070,14 @@ class PlayerController(
                 if (pendingSubtitlePolicy != null) applySubtitlePolicy()
                 if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
                 val now = android.os.SystemClock.elapsedRealtime()
-                val stateChanged = lastReportedPlaying != null && lastReportedPlaying != playing
-                if ((now - lastReportAtMs >= 10_000L && pos > 0L) || stateChanged) {
+                val stateChanged = playbackReadySeen && lastReportedPlaying != null && lastReportedPlaying != playing
+                if (playbackReadySeen && !stoppedReported && ((now - lastReportAtMs >= 10_000L && pos > 0L) || stateChanged)) {
                     lastReportAtMs = now
                     lastReportedPlaying = playing
-                    saveProgress()
-                    onProgressReport?.invoke(pos, !playing, false)
-                } else if (lastReportedPlaying == null && pos > 0L) {
+                    val dur = effectiveDurationMs()
+                    saveProgress(overridePosMs = pos, overrideDurMs = dur)
+                    onProgressReport?.invoke(pos, dur, !playing, false, false)
+                } else if (playbackReadySeen && lastReportedPlaying == null && pos > 0L) {
                     lastReportedPlaying = playing
                 }
             }
@@ -1114,9 +1198,7 @@ class PlayerController(
         introSegments = emptyList()
         activeIntroSegment = null
         handler.removeCallbacks(tickRunnable)
-        val finalPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
-        saveProgress()
-        onProgressReport?.invoke(finalPos, true, true)
+        flushStoppedReport(completed = playbackEnded)
         onProgressReport = null
         onPlaybackEnded = null
         player?.release()

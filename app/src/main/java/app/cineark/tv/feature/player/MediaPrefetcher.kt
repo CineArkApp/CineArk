@@ -37,6 +37,13 @@ class MediaPrefetcher(
         }
     }
 
+    /** 消费并移除缓存播放源，确保 PlaybackInfo 返回的 PlaySessionId 不跨次复用。 */
+    fun consumeSource(serverId: String, itemId: String, mediaSourceId: String?): PlaySource? {
+        val key = cacheKey(serverId, itemId, mediaSourceId)
+        val hit = sourceCache.remove(key) ?: return null
+        return if (nowMs() - hit.storedAtMs <= SOURCE_TTL_MS) hit.source else null
+    }
+
     fun putSource(serverId: String, itemId: String, mediaSourceId: String?, source: PlaySource) {
         if (sourceCache.size >= MAX_CACHED_SOURCES) {
             sourceCache.clear()

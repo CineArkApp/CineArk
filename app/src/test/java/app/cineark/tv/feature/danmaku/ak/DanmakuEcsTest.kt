@@ -124,4 +124,81 @@ class DanmakuEcsTest {
             prev = time
         }
     }
+
+    @Test
+    fun adaptiveRollingCrossesFullScreenPastRaw5sDurationOn1080pAnd4K() {
+        val sampleText = "这条中文弹幕应该完整滑过屏幕直到左侧离开"
+        for ((w, h) in listOf(1920 to 1080, 3840 to 2160)) {
+            val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f))
+            ctx.loadDanmaku(listOf(dm(sampleText, timeMs = 0L, durMs = 5000L, mode = DanmakuMode.ROLLING)))
+            ctx.update(positionMs = 0L, deltaTimeMs = 0L, canvasWidth = w, canvasHeight = h)
+            val startOp = ctx.pendingDrawOps.single()
+            assertEquals("首帧应从画布最右侧入场 ($w×$h)", w.toFloat(), startOp.x, 0.5f)
+
+            // 即使来源标注 durationMs=5000ms，在 6s 和 8s 时弹幕仍未完全离屏，绝不能提前消失。
+            var crossedLeftEdge = false
+            var lastX = startOp.x
+            var stillVisibleAt6s = false
+            var stillVisibleAt8s = false
+            for (t in 200L..18_000L step 200L) {
+                ctx.update(positionMs = t, deltaTimeMs = 200L, canvasWidth = w, canvasHeight = h)
+                val op = ctx.pendingDrawOps.firstOrNull()
+                if (op != null) {
+                    assertTrue("弹幕应持续向左移动 ($w×$h t=$t)", op.x < lastX)
+                    lastX = op.x
+                    if (op.x < 0f) crossedLeftEdge = true
+                    if (t == 6000L) stillVisibleAt6s = true
+                    if (t == 8000L) stillVisibleAt8s = true
+                }
+            }
+            assertTrue("t=6000ms 时弹幕不应因 5s 截断而消失 ($w×$h)", stillVisibleAt6s)
+            assertTrue("t=8000ms 时弹幕不应提前消失 ($w×$h)", stillVisibleAt8s)
+            assertTrue("弹幕必须滑过左边界后再回收 ($w×$h, lastX=$lastX)", crossedLeftEdge)
+            assertTrue("滑出屏幕后应已回收 ($w×$h)", ctx.pendingDrawOps.isEmpty())
+        }
+    }
+
+    @Test
+    fun adaptiveSpeedMultiplierScalesTraversalAndSeekRestoresInFlightRolling() {
+        val text = "速度倍率测试弹幕"
+        val slow = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 0.75f))
+        val fast = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.5f))
+        slow.loadDanmaku(listOf(dm(text, timeMs = 0L, durMs = 5000L)))
+        fast.loadDanmaku(listOf(dm(text, timeMs = 0L, durMs = 5000L)))
+
+        slow.update(positionMs = 4000L, deltaTimeMs = 4000L, canvasWidth = 1920, canvasHeight = 1080)
+        fast.update(positionMs = 4000L, deltaTimeMs = 4000L, canvasWidth = 1920, canvasHeight = 1080)
+        val slowX = slow.pendingDrawOps.single().x
+        val fastX = fast.pendingDrawOps.single().x
+        assertTrue("1.5× 应比 0.75× 走得更靠左: fastX=$fastX slowX=$slowX", fastX < slowX)
+
+        // 直接跳转到 t=6500ms（超出原始 5000ms），0.75× 在屏弹幕必须被恢复且位于屏内偏左位置。
+        val seekCtx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 0.75f))
+        seekCtx.loadDanmaku(listOf(dm(text, timeMs = 0L, durMs = 5000L)))
+        seekCtx.update(positionMs = 6500L, deltaTimeMs = 0L, canvasWidth = 1920, canvasHeight = 1080)
+        val restored = seekCtx.pendingDrawOps.single()
+        assertTrue("跳转至 t=6500ms 应恢复在屏弹幕且 x<1920: x=${restored.x}", restored.x < 1920f && restored.x > -500f)
+    }
+
+    @Test
+    fun adaptiveFixedCommentsAreCenteredAndRespectDuration() {
+        val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f))
+        ctx.loadDanmaku(
+            listOf(
+                dm("顶部固定", timeMs = 1000L, durMs = 4000L, mode = DanmakuMode.TOP),
+                dm("底部固定", timeMs = 1000L, durMs = 4000L, mode = DanmakuMode.BOTTOM),
+            ),
+        )
+        ctx.update(positionMs = 2000L, deltaTimeMs = 1000L, canvasWidth = 1920, canvasHeight = 1080)
+        assertEquals(2, ctx.pendingDrawOps.size)
+        val topOp = ctx.pendingDrawOps.first { it.text == "顶部固定" }
+        val bottomOp = ctx.pendingDrawOps.first { it.text == "底部固定" }
+        val expectedW = estimateDanmakuTextWidth("顶部固定", 42f)
+        assertEquals((1920f - expectedW) / 2f, topOp.x, 1.0f)
+        assertTrue("顶部弹幕应在画面上方", topOp.y < 200f)
+        assertTrue("底部弹幕应在画面下方", bottomOp.y > 900f)
+
+        ctx.update(positionMs = 5100L, deltaTimeMs = 100L, canvasWidth = 1920, canvasHeight = 1080)
+        assertTrue("超过原始 durationMs 的固定弹幕应回收", ctx.pendingDrawOps.isEmpty())
+    }
 }

@@ -219,4 +219,5 @@ data class PlaySource(
     val transcodeReasons: List<String> = emptyList(),
     val mediaSourceId: String? = null,
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
+    val playSessionId: String? = null,
 )

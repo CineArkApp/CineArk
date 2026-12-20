@@ -756,6 +756,11 @@ class MainActivity : ComponentActivity() {
         vm.onWindowFocus(hasFocus)
     }
 
+    override fun onStop() {
+        super.onStop()
+        vm.onActivityStop()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         qrLoginServer.shutdown()

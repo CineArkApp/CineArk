@@ -495,4 +495,73 @@ class PlayerUiLogicTest {
             ),
         )
     }
+
+    @Test
+    fun resolveResumePositionAndMergePreserveAuthoritativeServerUserData() {
+        val dur = 2_400_000L
+        val localInProgress = app.cineark.tv.core.player.db.PlaybackPosition(
+            itemId = "ep1",
+            serverId = "s1",
+            positionMs = 600_000L,
+            durationMs = dur,
+            watched = false,
+        )
+        // 显式指定优先
+        assertEquals(
+            123_000L,
+            MainViewModel.resolveResumePositionMs(123_000L, true, 900_000L, localInProgress, dur),
+        )
+        // 服务器有有效未完播进度时优先使用服务器进度
+        assertEquals(
+            900_000L,
+            MainViewModel.resolveResumePositionMs(null, false, 900_000L, localInProgress, dur),
+        )
+        // 服务器已标记已看且无续播时，绝不复活本地旧进度
+        assertEquals(
+            0L,
+            MainViewModel.resolveResumePositionMs(null, true, 0L, localInProgress, dur),
+        )
+        // 服务器无进度且未看时，回退本地未完播进度
+        assertEquals(
+            600_000L,
+            MainViewModel.resolveResumePositionMs(null, false, 0L, localInProgress, dur),
+        )
+        // >= 90% 的进度视为已完播，不再续播
+        assertEquals(
+            0L,
+            MainViewModel.resolveResumePositionMs(null, false, 2_200_000L, null, dur),
+        )
+        assertEquals(
+            0L,
+            MainViewModel.resolveResumePositionMs(
+                null,
+                false,
+                0L,
+                localInProgress.copy(positionMs = 2_200_000L),
+                dur,
+            ),
+        )
+
+        // 合并完整详情时，fresh.playbackPositionTicks == null 不得被 base 旧续播位置覆盖复活
+        val staleBase = LibraryItem(
+            id = "ep1",
+            name = "第1集",
+            type = ItemType.EPISODE,
+            userDataPlayed = false,
+            playbackPositionTicks = 5_000_000_000L,
+            overview = "旧简介",
+        )
+        val freshWatched = LibraryItem(
+            id = "ep1",
+            name = "第1集",
+            type = ItemType.EPISODE,
+            userDataPlayed = true,
+            playbackPositionTicks = null,
+            overview = null,
+        )
+        val merged = MainViewModel.mergeLibraryItemPreservingExisting(staleBase, freshWatched)
+        assertTrue(merged.userDataPlayed)
+        assertNull(merged.playbackPositionTicks)
+        assertEquals("旧简介", merged.overview)
+    }
 }

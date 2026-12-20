@@ -14,6 +14,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class JellyfinClientTest {
@@ -248,5 +249,37 @@ class JellyfinClientTest {
         assert(capturedUrl.contains("IncludeItemTypes=Series"))
         assert(capturedUrl.contains("ExcludeItemIds=self-1"))
         assertEquals(listOf("rec-2"), list.map { it.id })
+    }
+
+    @Test
+    fun playbackReportingSendsAuthorizationDeviceIdAndSessionPayload() = runBlocking {
+        val capturedAuth = mutableListOf<String>()
+        val capturedBodies = mutableListOf<String>()
+        val server = MediaServer(
+            id = "jf-1",
+            name = "Home JF",
+            baseUrl = "https://jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-jf",
+            userId = "u-1",
+        )
+        val http = mockHttp { req ->
+            capturedAuth += req.header("Authorization").orEmpty()
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            capturedBodies += buf.readUtf8()
+            204 to ""
+        }
+        val client = JellyfinClient(server, http)
+        assertTrue(client.reportPlaybackStart("ep-1", "src-1", 0L, "ps-1"))
+        assertTrue(client.reportPlaybackProgress("ep-1", "src-1", 50_000_000L, isPaused = false, playSessionId = "ps-1"))
+        assertTrue(client.reportPlaybackStopped("ep-1", "src-1", 900_000_000L, "ps-1"))
+
+        assertEquals(3, capturedAuth.size)
+        assertTrue(capturedAuth.all { it.contains("DeviceId=\"cineark-tv\"") && it.contains("Token=\"tok-jf\"") })
+        assertTrue(capturedBodies[0].contains("\"PlaySessionId\":\"ps-1\""))
+        assertTrue(capturedBodies[1].contains("\"EventName\":\"TimeUpdate\""))
+        assertTrue(capturedBodies[2].contains("\"Failed\":false"))
+        assertTrue(capturedBodies[2].contains("\"PositionTicks\":900000000"))
     }
 }

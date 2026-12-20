@@ -32,7 +32,10 @@ import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.update.GithubReleaseUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -42,6 +45,10 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.launch
 
@@ -314,41 +321,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun mergeLibraryItemPreservingExisting(base: LibraryItem, fresh: LibraryItem): LibraryItem =
-        fresh.copy(
-            year = fresh.year ?: base.year,
-            overview = fresh.overview?.takeIf { it.isNotBlank() } ?: base.overview,
-            runTicks = fresh.runTicks ?: base.runTicks,
-            imageTag = fresh.imageTag ?: base.imageTag,
-            parentIndexNumber = fresh.parentIndexNumber ?: base.parentIndexNumber,
-            indexNumber = fresh.indexNumber ?: base.indexNumber,
-            unplayedItemCount = fresh.unplayedItemCount ?: base.unplayedItemCount,
-            playbackPositionTicks = fresh.playbackPositionTicks ?: base.playbackPositionTicks,
-            seriesName = fresh.seriesName?.takeIf { it.isNotBlank() } ?: base.seriesName,
-            status = fresh.status?.takeIf { it.isNotBlank() } ?: base.status,
-            endYear = fresh.endYear ?: base.endYear,
-            officialRating = fresh.officialRating?.takeIf { it.isNotBlank() } ?: base.officialRating,
-            resolution = fresh.resolution ?: base.resolution,
-            videoRange = fresh.videoRange ?: base.videoRange,
-            audioSummary = fresh.audioSummary ?: base.audioSummary,
-            studios = fresh.studios.ifEmpty { base.studios },
-            people = fresh.people.ifEmpty { base.people },
-            castMembers = fresh.castMembers.ifEmpty { base.castMembers },
-            mediaVersions = fresh.mediaVersions.ifEmpty { base.mediaVersions },
-            backdropUrl = fresh.backdropUrl ?: base.backdropUrl,
-            logoUrl = fresh.logoUrl ?: base.logoUrl,
-            genres = fresh.genres.ifEmpty { base.genres },
-            communityRating = fresh.communityRating ?: base.communityRating,
-            criticRating = fresh.criticRating ?: base.criticRating,
-            imdbId = fresh.imdbId ?: base.imdbId,
-            tmdbId = fresh.tmdbId ?: base.tmdbId,
-            tvdbId = fresh.tvdbId ?: base.tvdbId,
-            remoteTrailerUrl = fresh.remoteTrailerUrl ?: base.remoteTrailerUrl,
-            seriesId = fresh.seriesId ?: base.seriesId,
-            seasonId = fresh.seasonId ?: base.seasonId,
-            chapters = fresh.chapters.ifEmpty { base.chapters },
-            doubanId = fresh.doubanId ?: base.doubanId,
-            trickplay = fresh.trickplay.ifEmpty { base.trickplay },
-        )
+        Companion.mergeLibraryItemPreservingExisting(base, fresh)
+    private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val heroMetaCache = java.util.concurrent.ConcurrentHashMap<String, AggregatedMetadata>()
     private val heroTrailerCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
@@ -1899,15 +1873,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         server: MediaServer,
         item: LibraryItem,
         chosenVersion: MediaVersion?,
+        consume: Boolean = false,
     ): PlaySource {
-        mediaPrefetcher.getCachedSource(server.id, item.id, chosenVersion?.id)?.let { return it }
+        val cached = if (consume) {
+            mediaPrefetcher.consumeSource(server.id, item.id, chosenVersion?.id)
+        } else {
+            mediaPrefetcher.getCachedSource(server.id, item.id, chosenVersion?.id)
+        }
+        if (cached != null) return cached
         return graph.serverRepository.playSource(
             server = server,
             itemId = item.id,
             mediaSourceId = chosenVersion?.id,
             externalSubtitles = chosenVersion?.externalSubtitles.orEmpty(),
         ).also { src ->
-            if (settingsStore.state.value.mediaPrefetch) {
+            if (!consume && settingsStore.state.value.mediaPrefetch) {
                 mediaPrefetcher.putSource(server.id, item.id, chosenVersion?.id, src)
             }
         }
@@ -2005,38 +1985,72 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             item.mediaVersions,
             VideoVersionRule.fromSettings(s),
         )
-        val source = resolvePlaySourceCached(server, item, chosenVersion)
+        val source = resolvePlaySourceCached(server, item, chosenVersion, consume = true)
         val durationMs = (item.runTicks ?: 0L) / 10_000L
-        val localResumeMs = runCatching { graph.playbackPositionDao.get(item.id) }.getOrNull()
-            ?.takeIf { it.positionMs > 0 && it.durationMs > 0 && it.positionMs < it.durationMs * 0.95 }
-            ?.positionMs ?: 0L
+        val localPos = runCatching { graph.playbackPositionDao.get(item.id) }.getOrNull()
         currentCoroutineContext().ensureActive()
         val ctrl = PlayerController(getApplication(), danmakuRepo, introRepo, graph.playbackPositionDao)
-        ctrl.setResumeIdentity(item.id, server.id)
+        ctrl.setResumeIdentity(item.id, server.id, durationMs)
         val serverResumeMs = (item.playbackPositionTicks ?: 0L) / 10_000L
-        val validServerResume = if (serverResumeMs > 0L && (durationMs <= 0L || serverResumeMs < durationMs * 0.95)) serverResumeMs else 0L
-        val resumeMs = overrideResumeMs?.coerceAtLeast(0L) ?: maxOf(localResumeMs, validServerResume)
+        val resumeMs = resolveResumePositionMs(
+            overrideResumeMs = overrideResumeMs,
+            serverPlayed = item.userDataPlayed,
+            serverResumeMs = serverResumeMs,
+            localPosition = localPos,
+            durationMs = durationMs,
+        )
 
-        // 接线服务端进度上报（开始 / 定时 10s / 暂停恢复 / 停止）。
-        val srcId = source.mediaSourceId
-        ctrl.setProgressReporter { posMs, isPaused, stopped ->
-            val ticks = (posMs.coerceAtLeast(0L)) * 10_000L
-            viewModelScope.launch {
-                runCatching {
-                    if (stopped) {
-                        graph.serverRepository.reportPlaybackStopped(server, item.id, srcId, ticks)
+        // 接线服务端进度上报（严格串行，独立 IO 作用域保证退出/释放不丢最终 Stopped 与 setPlayed）。
+        val srcId = source.mediaSourceId?.takeIf { it.isNotBlank() }
+            ?: chosenVersion?.id
+            ?: item.mediaVersions.firstOrNull()?.id
+            ?: item.id
+        val playSessionId = source.playSessionId?.takeIf { it.isNotBlank() }
+            ?: UUID.randomUUID().toString().replace("-", "")
+        val reportMutex = Mutex()
+        val sessionStopped = AtomicBoolean(false)
+        ctrl.setProgressReporter { posMs, durMs, isPaused, stopped, completed ->
+            val effectiveDur = if (durMs > 0L) durMs else durationMs
+            val watched = completed || (effectiveDur > 0L && posMs >= effectiveDur * 0.90)
+            val reportMs = if (watched && effectiveDur > 0L) maxOf(posMs, effectiveDur) else posMs.coerceAtLeast(0L)
+            val ticks = reportMs * 10_000L
+            if (stopped) {
+                if (!sessionStopped.compareAndSet(false, true)) return@setProgressReporter
+                updateItemProgressLocally(item, posMs, effectiveDur, watched)
+                playbackReportScope.launch {
+                    reportMutex.withLock {
+                        runCatching {
+                            graph.serverRepository.reportPlaybackStopped(server, item.id, srcId, ticks, playSessionId)
+                        }
+                        if (watched) {
+                            runCatching {
+                                graph.serverRepository.setPlayed(server, item.id, true)
+                            }
+                        }
+                    }
+                    viewModelScope.launch {
                         if (server.id == _uiState.value.activeServer?.id) {
                             refreshResumeFromServer(server)
                         }
-                    } else {
-                        graph.serverRepository.reportPlaybackProgress(server, item.id, srcId, ticks, isPaused)
+                        refreshSeriesEpisodesAfterPlayback(server, item)
+                    }
+                }
+            } else {
+                if (sessionStopped.get()) return@setProgressReporter
+                playbackReportScope.launch {
+                    reportMutex.withLock {
+                        if (!sessionStopped.get()) {
+                            runCatching {
+                                graph.serverRepository.reportPlaybackProgress(server, item.id, srcId, ticks, isPaused, playSessionId)
+                            }
+                        }
                     }
                 }
             }
         }
         // 播放结束：先更新本地已看状态；剧集有下一集且未取消时自动连播，否则通知退出回详情页。
         ctrl.setOnPlaybackEnded {
-            markItemWatchedLocally(item)
+            updateItemProgressLocally(item, durationMs, durationMs, watched = true)
             val (action, nextEp) = resolvePlaybackEndedAction(
                 currentItemId = item.id,
                 episodes = _uiState.value.episodes,
@@ -2065,9 +2079,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         ctrl.setAssFontScaleForLabel(s.subtitleSize)
         loadIntroForController(server, ctrl, item, durationMs, s.introDataSource)
-        viewModelScope.launch {
-            runCatching {
-                graph.serverRepository.reportPlaybackStart(server, item.id, srcId, resumeMs * 10_000L)
+        playbackReportScope.launch {
+            reportMutex.withLock {
+                if (!sessionStopped.get()) {
+                    runCatching {
+                        graph.serverRepository.reportPlaybackStart(server, item.id, srcId, resumeMs * 10_000L, playSessionId)
+                    }
+                }
             }
         }
         val autoSkip = s.introSkipBehavior == "自动跳过"
@@ -2231,18 +2249,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.value = _uiState.value.copy(loading = false)
     }
 
-    /** 播完后即时在本地状态标记已看并清续播进度，使返回详情页时状态立即可见。 */
-    private fun markItemWatchedLocally(item: LibraryItem) {
+    /** 播完或中断停止后即时同步本地状态，返回详情页/选集立即可见准确已看与续播进度。 */
+    private fun updateItemProgressLocally(item: LibraryItem, positionMs: Long, durationMs: Long, watched: Boolean) {
         if (item.type == ItemType.OTHER) return
         val cur = _uiState.value
+        val nextTicks = if (watched || positionMs <= 0L) null else positionMs * 10_000L
         val mark: (LibraryItem) -> LibraryItem = { target ->
-            if (target.id == item.id) target.copy(userDataPlayed = true, playbackPositionTicks = null) else target
+            if (target.id == item.id) {
+                target.copy(
+                    userDataPlayed = watched || target.userDataPlayed,
+                    playbackPositionTicks = nextTicks,
+                    runTicks = target.runTicks ?: durationMs.takeIf { it > 0L }?.let { it * 10_000L },
+                )
+            } else target
+        }
+        val nextResume = if (watched) {
+            cur.resumeItems.filterNot { it.id == item.id }
+        } else {
+            cur.resumeItems.map(mark)
         }
         _uiState.value = cur.copy(
             currentItem = cur.currentItem?.let(mark),
             items = cur.items.map(mark),
             episodes = cur.episodes.map(mark),
             detailsPreviewEpisode = cur.detailsPreviewEpisode?.let(mark),
+            resumeItems = nextResume,
+        )
+    }
+
+    /** 播放上报落定后刷新当前详情页选集列表，确保分集已看/续播进度与服务器一致。 */
+    private suspend fun refreshSeriesEpisodesAfterPlayback(server: MediaServer, item: LibraryItem) {
+        if (item.type != ItemType.EPISODE) return
+        val cur = _uiState.value
+        val targetSeasonId = cur.selectedSeasonId ?: item.seasonId ?: return
+        val matchesCurrentSeries = cur.currentItem?.id == item.seriesId ||
+            cur.currentItem?.seriesId == item.seriesId ||
+            cur.episodes.any { it.id == item.id }
+        if (!matchesCurrentSeries) return
+        val refreshed = runCatching {
+            graph.serverRepository.episodes(server, targetSeasonId, item.seriesId)
+        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
+        val latestState = _uiState.value
+        if (latestState.selectedSeasonId != targetSeasonId) return
+        val updatedPreview = latestState.detailsPreviewEpisode?.let { prev ->
+            refreshed.firstOrNull { it.id == prev.id } ?: prev
+        }
+        _uiState.value = latestState.copy(
+            episodes = refreshed,
+            detailsPreviewEpisode = updatedPreview,
         )
     }
 
@@ -2708,8 +2762,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (windowFocusTracker.onFocusGained()) p.play()
         } else {
             if (windowFocusTracker.onFocusLost(p.playWhenReady)) p.pause()
-            ctrl.saveProgress()
+            ctrl.flushPausedProgress()
         }
+    }
+
+    /** Activity 进入后台时暂停并立即补报当前播放进度。 */
+    fun onActivityStop() {
+        val ctrl = _controller.value ?: return
+        val p = ctrl.player
+        if (p != null && p.playWhenReady) {
+            windowFocusTracker.onFocusLost(true)
+            p.pause()
+        }
+        ctrl.flushPausedProgress()
     }
 
     /** 退出播放页时保存进度并释放 ExoPlayer，避免后台继续出声。 */
@@ -2782,6 +2847,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** 合并单条完整详情时保留缺失静态字段，但始终以 fresh 权威 UserData（已看/续播进度）为准。 */
+        internal fun mergeLibraryItemPreservingExisting(base: LibraryItem, fresh: LibraryItem): LibraryItem =
+            fresh.copy(
+                year = fresh.year ?: base.year,
+                overview = fresh.overview?.takeIf { it.isNotBlank() } ?: base.overview,
+                runTicks = fresh.runTicks ?: base.runTicks,
+                imageTag = fresh.imageTag ?: base.imageTag,
+                parentIndexNumber = fresh.parentIndexNumber ?: base.parentIndexNumber,
+                indexNumber = fresh.indexNumber ?: base.indexNumber,
+                unplayedItemCount = fresh.unplayedItemCount ?: base.unplayedItemCount,
+                seriesName = fresh.seriesName?.takeIf { it.isNotBlank() } ?: base.seriesName,
+                status = fresh.status?.takeIf { it.isNotBlank() } ?: base.status,
+                endYear = fresh.endYear ?: base.endYear,
+                officialRating = fresh.officialRating?.takeIf { it.isNotBlank() } ?: base.officialRating,
+                resolution = fresh.resolution ?: base.resolution,
+                videoRange = fresh.videoRange ?: base.videoRange,
+                audioSummary = fresh.audioSummary ?: base.audioSummary,
+                studios = fresh.studios.ifEmpty { base.studios },
+                people = fresh.people.ifEmpty { base.people },
+                castMembers = fresh.castMembers.ifEmpty { base.castMembers },
+                mediaVersions = fresh.mediaVersions.ifEmpty { base.mediaVersions },
+                backdropUrl = fresh.backdropUrl ?: base.backdropUrl,
+                logoUrl = fresh.logoUrl ?: base.logoUrl,
+                genres = fresh.genres.ifEmpty { base.genres },
+                communityRating = fresh.communityRating ?: base.communityRating,
+                criticRating = fresh.criticRating ?: base.criticRating,
+                imdbId = fresh.imdbId ?: base.imdbId,
+                tmdbId = fresh.tmdbId ?: base.tmdbId,
+                tvdbId = fresh.tvdbId ?: base.tvdbId,
+                remoteTrailerUrl = fresh.remoteTrailerUrl ?: base.remoteTrailerUrl,
+                seriesId = fresh.seriesId ?: base.seriesId,
+                seasonId = fresh.seasonId ?: base.seasonId,
+                chapters = fresh.chapters.ifEmpty { base.chapters },
+                doubanId = fresh.doubanId ?: base.doubanId,
+                trickplay = fresh.trickplay.ifEmpty { base.trickplay },
+            )
+
+        /** 统一续播位置解析：优先服务器未完播进度；服务器已标已看时不复活本地旧进度。 */
+        internal fun resolveResumePositionMs(
+            overrideResumeMs: Long?,
+            serverPlayed: Boolean,
+            serverResumeMs: Long,
+            localPosition: app.cineark.tv.core.player.db.PlaybackPosition?,
+            durationMs: Long,
+        ): Long {
+            if (overrideResumeMs != null) return overrideResumeMs.coerceAtLeast(0L)
+            val validServerResume = if (serverResumeMs > 0L && (durationMs <= 0L || serverResumeMs < durationMs * 0.90)) {
+                serverResumeMs
+            } else 0L
+            if (validServerResume > 0L) return validServerResume
+            if (serverPlayed) return 0L
+            val local = localPosition ?: return 0L
+            if (local.watched || local.positionMs <= 0L) return 0L
+            val effectiveDur = if (durationMs > 0L) durationMs else local.durationMs
+            return if (effectiveDur <= 0L || local.positionMs < effectiveDur * 0.90) local.positionMs else 0L
+        }
+
         /** 相似推荐目标 ID：单集/季统一映射为所属剧集 seriesId，避免向服务端传入 Episode ID 返回空数组。 */
         internal fun resolveSimilarTargetId(item: LibraryItem): String =
             if ((item.type == ItemType.EPISODE || item.type == ItemType.SEASON) && !item.seriesId.isNullOrBlank()) {

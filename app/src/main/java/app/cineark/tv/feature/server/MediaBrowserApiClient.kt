@@ -325,17 +325,91 @@ abstract class MediaBrowserApiClient(
         return toggleUserItemFlag("$apiRoot/Users/$uid/PlayedItems/$itemId?api_key=$token", played)
     }
 
-    /** 上报开始播放（POST /Sessions/Playing）。 */
-    suspend fun reportPlaybackStart(itemId: String, mediaSourceId: String? = null, positionTicks: Long = 0L): Boolean =
-        postPlaybackEvent("$apiRoot/Sessions/Playing", itemId, mediaSourceId, positionTicks, isPaused = false)
+    /** 上报开始播放（POST /Sessions/Playing，失败时回退无状态 PlayingItems 接口）。 */
+    suspend fun reportPlaybackStart(
+        itemId: String,
+        mediaSourceId: String? = null,
+        positionTicks: Long = 0L,
+        playSessionId: String? = null,
+    ): Boolean {
+        val effectiveSourceId = mediaSourceId?.takeIf { it.isNotBlank() } ?: itemId
+        val ok = postPlaybackEvent(
+            url = "$apiRoot/Sessions/Playing$apiKeyQuery",
+            itemId = itemId,
+            mediaSourceId = effectiveSourceId,
+            playSessionId = playSessionId,
+            positionTicks = positionTicks,
+            isPaused = false,
+        )
+        if (ok) return true
+        val uid = userIdOrNull() ?: return false
+        val encSrc = URLEncoder.encode(effectiveSourceId, "UTF-8")
+        val sessionParam = playSessionId?.takeIf { it.isNotBlank() }
+            ?.let { "&PlaySessionId=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val req = mutationBuilder("$apiRoot/Users/$uid/PlayingItems/$itemId?MediaSourceId=$encSrc$sessionParam$apiKeyParam")
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
+    }
 
-    /** 上报播放进度（POST /Sessions/Playing/Progress）。 */
-    suspend fun reportPlaybackProgress(itemId: String, mediaSourceId: String? = null, positionTicks: Long, isPaused: Boolean): Boolean =
-        postPlaybackEvent("$apiRoot/Sessions/Playing/Progress", itemId, mediaSourceId, positionTicks, isPaused = isPaused)
+    /** 上报播放进度（POST /Sessions/Playing/Progress，失败时回退无状态 PlayingItems/Progress 接口）。 */
+    suspend fun reportPlaybackProgress(
+        itemId: String,
+        mediaSourceId: String? = null,
+        positionTicks: Long,
+        isPaused: Boolean,
+        playSessionId: String? = null,
+    ): Boolean {
+        val effectiveSourceId = mediaSourceId?.takeIf { it.isNotBlank() } ?: itemId
+        val safeTicks = positionTicks.coerceAtLeast(0L)
+        val ok = postPlaybackEvent(
+            url = "$apiRoot/Sessions/Playing/Progress$apiKeyQuery",
+            itemId = itemId,
+            mediaSourceId = effectiveSourceId,
+            playSessionId = playSessionId,
+            positionTicks = safeTicks,
+            isPaused = isPaused,
+            eventName = if (isPaused) "Pause" else "TimeUpdate",
+        )
+        if (ok) return true
+        val uid = userIdOrNull() ?: return false
+        val encSrc = URLEncoder.encode(effectiveSourceId, "UTF-8")
+        val sessionParam = playSessionId?.takeIf { it.isNotBlank() }
+            ?.let { "&PlaySessionId=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val req = mutationBuilder("$apiRoot/Users/$uid/PlayingItems/$itemId/Progress?PositionTicks=$safeTicks&IsPaused=$isPaused&MediaSourceId=$encSrc$sessionParam$apiKeyParam")
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
+    }
 
-    /** 上报停止播放（POST /Sessions/Playing/Stopped）。 */
-    suspend fun reportPlaybackStopped(itemId: String, mediaSourceId: String? = null, positionTicks: Long): Boolean =
-        postPlaybackEvent("$apiRoot/Sessions/Playing/Stopped", itemId, mediaSourceId, positionTicks, isPaused = true)
+    /** 上报停止播放（POST /Sessions/Playing/Stopped，失败时回退无状态 DELETE PlayingItems 接口）。 */
+    suspend fun reportPlaybackStopped(
+        itemId: String,
+        mediaSourceId: String? = null,
+        positionTicks: Long,
+        playSessionId: String? = null,
+    ): Boolean {
+        val effectiveSourceId = mediaSourceId?.takeIf { it.isNotBlank() } ?: itemId
+        val safeTicks = positionTicks.coerceAtLeast(0L)
+        val ok = postPlaybackEvent(
+            url = "$apiRoot/Sessions/Playing/Stopped$apiKeyQuery",
+            itemId = itemId,
+            mediaSourceId = effectiveSourceId,
+            playSessionId = playSessionId,
+            positionTicks = safeTicks,
+            isPaused = true,
+            isStopped = true,
+        )
+        if (ok) return true
+        val uid = userIdOrNull() ?: return false
+        val encSrc = URLEncoder.encode(effectiveSourceId, "UTF-8")
+        val sessionParam = playSessionId?.takeIf { it.isNotBlank() }
+            ?.let { "&PlaySessionId=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val req = mutationBuilder("$apiRoot/Users/$uid/PlayingItems/$itemId?PositionTicks=$safeTicks&MediaSourceId=$encSrc$sessionParam$apiKeyParam")
+            .delete()
+            .build()
+        return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
+    }
 
     abstract suspend fun playSource(
         id: String,
@@ -353,18 +427,25 @@ abstract class MediaBrowserApiClient(
         url: String,
         itemId: String,
         mediaSourceId: String?,
+        playSessionId: String?,
         positionTicks: Long,
         isPaused: Boolean,
+        eventName: String? = null,
+        isStopped: Boolean = false,
     ): Boolean {
         val body = buildJsonObject {
             put("ItemId", itemId)
-            if (!mediaSourceId.isNullOrBlank()) put("MediaSourceId", mediaSourceId)
+            put("MediaSourceId", mediaSourceId?.takeIf { it.isNotBlank() } ?: itemId)
+            if (!playSessionId.isNullOrBlank()) put("PlaySessionId", playSessionId)
             put("PositionTicks", positionTicks.coerceAtLeast(0L))
             put("IsPaused", isPaused)
+            put("IsMuted", false)
             put("PlayMethod", "DirectPlay")
             put("CanSeek", true)
+            if (!eventName.isNullOrBlank()) put("EventName", eventName)
+            if (isStopped) put("Failed", false)
         }.toString()
-        val req = authedBuilder(url)
+        val req = mutationBuilder(url)
             .header("Content-Type", "application/json")
             .post(body.toJsonRequestBody())
             .build()

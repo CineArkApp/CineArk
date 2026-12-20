@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.server.jellyfin
 
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.intro.IntroSegment
@@ -53,7 +54,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         authedBuilder(url).header("Authorization", jellyfinAuthHeader())
 
     private fun jellyfinAuthHeader(): String =
-        "MediaBrowser Client=\"CineArk\", Device=\"Android TV\", DeviceId=\"cineark-tv\", Token=\"${token.orEmpty()}\""
+        "MediaBrowser Client=\"CineArk\", Device=\"Android TV\", DeviceId=\"cineark-tv\", Version=\"${BuildConfig.VERSION_NAME}\", Token=\"${token.orEmpty()}\""
 
     suspend fun authenticate(username: String, password: String): AuthResult {
         val body = buildJsonObject {

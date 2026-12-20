@@ -590,4 +590,70 @@ class EmbyClientTest {
         assertTrue(capturedUrl.contains("ExcludeItemIds=self-1"))
         assertEquals(listOf("rec-1"), list.map { it.id })
     }
+
+    @Test
+    fun playbackInfoCapturesPlaySessionIdAndReportingIncludesFieldsAndFallbacks() = runBlocking {
+        val capturedBodies = mutableMapOf<String, String>()
+        val capturedUrls = mutableListOf<String>()
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            capturedUrls += "${req.method} ${req.url}"
+            when {
+                path.endsWith("/Items/ep-9/PlaybackInfo") -> 200 to """
+                    {
+                      "PlaySessionId": "sess-xyz-123",
+                      "MediaSources": [
+                        {
+                          "Id": "src-9",
+                          "Container": "mkv",
+                          "DirectStreamUrl": "/emby/Videos/ep-9/stream?static=true"
+                        }
+                      ]
+                    }
+                """.trimIndent()
+                path.endsWith("/Sessions/Playing") -> {
+                    val buf = okio.Buffer()
+                    req.body?.writeTo(buf)
+                    capturedBodies["start"] = buf.readUtf8()
+                    204 to ""
+                }
+                path.endsWith("/Sessions/Playing/Progress") -> {
+                    val buf = okio.Buffer()
+                    req.body?.writeTo(buf)
+                    capturedBodies["progress"] = buf.readUtf8()
+                    204 to ""
+                }
+                path.endsWith("/Sessions/Playing/Stopped") -> 404 to "{}"
+                path.endsWith("/Users/u-77/PlayingItems/ep-9") && req.method == "DELETE" -> 204 to ""
+                else -> 404 to "{}"
+            }
+        }
+        val client = EmbyClient(server, http)
+        val src = client.playSource("ep-9", "src-9")
+        assertEquals("sess-xyz-123", src.playSessionId)
+
+        assertTrue(client.reportPlaybackStart("ep-9", src.mediaSourceId, 120_000_000L, src.playSessionId))
+        assertTrue(client.reportPlaybackProgress("ep-9", src.mediaSourceId, 240_000_000L, isPaused = true, playSessionId = src.playSessionId))
+        assertTrue(client.reportPlaybackStopped("ep-9", src.mediaSourceId, 600_000_000L, playSessionId = src.playSessionId))
+
+        assertTrue(capturedBodies["start"]!!.contains("\"PlaySessionId\":\"sess-xyz-123\""))
+        assertTrue(capturedBodies["progress"]!!.contains("\"EventName\":\"Pause\""))
+        assertTrue(capturedBodies["progress"]!!.contains("\"PlaySessionId\":\"sess-xyz-123\""))
+        assertTrue(
+            "Stopped 返回 404 时应回退 DELETE PlayingItems",
+            capturedUrls.any { it.startsWith("DELETE https://example.emby.test/emby/Users/u-77/PlayingItems/ep-9?PositionTicks=600000000") && it.contains("PlaySessionId=sess-xyz-123") },
+        )
+        assertTrue(
+            "Sessions/Playing 应携带 api_key",
+            capturedUrls.any { it.startsWith("POST https://example.emby.test/emby/Sessions/Playing?api_key=tok-abc") },
+        )
+    }
 }

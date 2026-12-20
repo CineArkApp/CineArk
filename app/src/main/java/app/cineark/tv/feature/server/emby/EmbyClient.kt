@@ -92,6 +92,7 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
             http.execute(req) { resp ->
                 if (!resp.isSuccessful) return@execute null
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+                val playSessionId = root.str("PlaySessionId").takeIf { it.isNotBlank() }
                 val sources = root["MediaSources"] as? JsonArray ?: return@execute null
                 val src = sources.asSequence()
                     .mapNotNull { it as? JsonObject }
@@ -119,6 +120,7 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
                     directPlay = directUrl.isNotBlank() || protocol.equals("Http", ignoreCase = true),
                     mediaSourceId = chosenId,
                     externalSubtitles = externalSubtitles,
+                    playSessionId = playSessionId,
                 )
             }
         }.getOrNull()
