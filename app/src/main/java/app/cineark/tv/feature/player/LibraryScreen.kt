@@ -931,7 +931,7 @@ private fun LibraryPosterCard(
         imageUrl = item.imageTag,
         aspectRatio = 2f / 3f,
         cardWidth = null,
-        placeholderBrush = LIBRARY_PLACEHOLDER_BRUSHES[item.type],
+        placeholderBrush = LIBRARY_PLACEHOLDER_BRUSHES.getValue(item.type),
         optimizeMaxWidth = 400,
         played = item.userDataPlayed,
         unplayedCount = item.unplayedItemCount,
