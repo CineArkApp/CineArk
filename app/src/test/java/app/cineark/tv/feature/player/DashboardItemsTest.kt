@@ -126,4 +126,15 @@ class DashboardItemsTest {
         assertEquals("恶魔纹章", episode.cardTitleText())
         assertEquals("S1:E1 - 第 1 集", episode.cardSubtitleText())
     }
+
+    @Test
+    fun resolveLibraryViewTypesMapsKnownAndDirectDirectories() {
+        assertEquals(listOf(ItemType.MOVIE), MainViewModel.resolveLibraryViewTypes("movies"))
+        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveLibraryViewTypes("tvshows"))
+        assertEquals(listOf(ItemType.MUSIC), MainViewModel.resolveLibraryViewTypes("music"))
+        assertTrue(MainViewModel.resolveLibraryViewTypes("boxsets").isEmpty())
+        assertTrue(MainViewModel.resolveLibraryViewTypes("homevideos").isEmpty())
+        assertTrue(MainViewModel.resolveLibraryViewTypes("playlists").isEmpty())
+        assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), MainViewModel.resolveLibraryViewTypes(null))
+    }
 }

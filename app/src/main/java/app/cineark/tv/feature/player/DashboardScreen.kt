@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -59,6 +64,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -95,7 +101,9 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
@@ -149,6 +157,7 @@ import app.cineark.tv.core.ui.theme.CineArkSurfaceWarm
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
@@ -161,8 +170,8 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 
-/** Dashboard 顶部标签（顶栏标签：首页 / 收藏）。 */
-enum class DashboardTab { HOME, FAVORITES }
+/** Dashboard 顶部标签（顶栏标签：推荐 / 媒体库 / 收藏）。 */
+enum class DashboardTab { HOME, LIBRARY, FAVORITES }
 
 /** 首页返回焦点目标（精确记录来源分区与条目键，避免跨栏同 ID 串位）。 */
 data class DashboardReturnFocus(
@@ -363,18 +372,27 @@ fun DashboardScreen(
     val contentFocusRequester = remember { FocusRequester() }
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
     var lastTopBarIndex by remember {
-        mutableIntStateOf(if (selectedTab == DashboardTab.FAVORITES) TOPBAR_IDX_FAVORITES else TOPBAR_IDX_HOME)
+        mutableIntStateOf(
+            when (selectedTab) {
+                DashboardTab.LIBRARY -> TOPBAR_IDX_LIBRARY
+                DashboardTab.FAVORITES -> TOPBAR_IDX_FAVORITES
+                DashboardTab.HOME -> TOPBAR_IDX_HOME
+            },
+        )
     }
     val scope = rememberCoroutineScope()
     val contentItems = remember(selectedTab, items, librarySections) {
         dashboardItems(selectedTab, items, librarySections)
     }
-    val hasFocusableContent = contentItems.isNotEmpty() ||
-        (selectedTab == DashboardTab.HOME && (homeCharts.isNotEmpty() || libraryViews.isNotEmpty() || resumeItems.isNotEmpty()))
+    val hasFocusableContent = when (selectedTab) {
+        DashboardTab.LIBRARY -> libraryViews.isNotEmpty()
+        DashboardTab.FAVORITES -> contentItems.isNotEmpty()
+        DashboardTab.HOME -> contentItems.isNotEmpty() || homeCharts.isNotEmpty() || libraryViews.isNotEmpty() || resumeItems.isNotEmpty()
+    }
     var topBarFocused by remember { mutableStateOf(false) }
     var heroFocused by remember { mutableStateOf(false) }
     var returnToHeroSignal by remember { mutableIntStateOf(0) }
-    var focusedBodyImageUrl by remember { mutableStateOf<String?>(null) }
+    val focusedBodyImageUrlFlow = remember { MutableStateFlow<String?>(null) }
     var resumeMenuTarget by remember { mutableStateOf<LibraryItem?>(null) }
     BackHandler(enabled = resumeMenuTarget != null) { resumeMenuTarget = null }
     val internalListState = rememberLazyListState()
@@ -389,7 +407,7 @@ fun DashboardScreen(
         if (returnFocus?.sectionKey != DASHBOARD_RETURN_TOPBAR_SECTION) return@LaunchedEffect
         val idx = returnFocus.itemKey.toIntOrNull()?.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
             ?: returnFocus.fallbackIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
-        if (selectedTab != DashboardTab.FAVORITES &&
+        if (selectedTab == DashboardTab.HOME &&
             (effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 0)
         ) {
             effectiveListState.scrollToItem(0, 0)
@@ -424,7 +442,7 @@ fun DashboardScreen(
     }
     val showAmbientBackdrop by remember(selectedTab, showHero, effectiveListState) {
         derivedStateOf {
-            selectedTab == DashboardTab.FAVORITES ||
+            selectedTab != DashboardTab.HOME ||
                 !showHero ||
                 effectiveListState.firstVisibleItemIndex > 0 ||
                 effectiveListState.firstVisibleItemScrollOffset > 140
@@ -432,29 +450,34 @@ fun DashboardScreen(
     }
     val showTopBar by remember(selectedTab, effectiveListState) {
         derivedStateOf {
-            (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset < 120) ||
-                topBarFocused || selectedTab == DashboardTab.FAVORITES
+            selectedTab != DashboardTab.HOME ||
+                (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset < 120) ||
+                topBarFocused
         }
     }
     val topBarCanFocus by remember(selectedTab, effectiveListState) {
         derivedStateOf {
-            effectiveListState.firstVisibleItemIndex == 0 || topBarFocused || selectedTab == DashboardTab.FAVORITES
+            selectedTab != DashboardTab.HOME || effectiveListState.firstVisibleItemIndex == 0 || topBarFocused
         }
     }
-    val topBarAlpha by animateFloatAsState(
+    val topBarAlphaState = animateFloatAsState(
         targetValue = if (showTopBar) 1f else 0f,
-        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
         label = "dashboardTopBarAlpha",
     )
-    val topBarTranslationY by animateFloatAsState(
+    val topBarTranslationYState = animateFloatAsState(
         targetValue = if (showTopBar) 0f else -110f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "dashboardTopBarTranslateY",
     )
     val returnToTopBar: () -> Unit = {
         scope.launch {
-            if (selectedTab != DashboardTab.FAVORITES) {
-                effectiveListState.animateScrollToItem(0, 0)
+            if (selectedTab == DashboardTab.HOME) {
+                if (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset > 0) {
+                    effectiveListState.animateScrollBy(-effectiveListState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                } else if (effectiveListState.firstVisibleItemIndex > 0) {
+                    effectiveListState.scrollToItem(0, 0)
+                }
             }
             runCatching { topBarRequesters[lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)].requestFocus() }
         }
@@ -490,7 +513,7 @@ fun DashboardScreen(
     ) {
         // 第二屏及以下动态流体环境光晕背景（独立组件，零重组影响内容区）。
         DashboardAmbientBackdrop(
-            focusedImageUrl = focusedBodyImageUrl,
+            focusedImageUrlFlow = focusedBodyImageUrlFlow,
             visible = showAmbientBackdrop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -505,7 +528,7 @@ fun DashboardScreen(
             onHeroFocusChanged = onHeroFocusChanged,
             onHeroFocusStateChanged = { heroFocused = it },
             returnToHeroSignal = returnToHeroSignal,
-            onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrl = url },
+            onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
             hideHomeRecommendations = hideHomeRecommendations,
             homeCharts = if (selectedTab == DashboardTab.HOME) homeCharts else emptyList(),
             onChartWorkClick = onChartWorkClick,
@@ -547,8 +570,8 @@ fun DashboardScreen(
                 .fillMaxWidth()
                 .height(96.dp)
                 .graphicsLayer {
-                    alpha = topBarAlpha
-                    translationY = topBarTranslationY
+                    alpha = topBarAlphaState.value
+                    translationY = topBarTranslationYState.value
                 }
                 .background(
                     Brush.verticalGradient(
@@ -563,19 +586,14 @@ fun DashboardScreen(
         // 悬浮顶栏始终挂载在树内（仅通过透明度/位移平滑收起），确保从 Hero 按上键可随时回到原按钮。
         DashboardTopBar(
             selectedTab = selectedTab,
+            librarySelected = selectedTab == DashboardTab.LIBRARY,
             onTabSelected = { tab ->
                 onReturnFocusConsumed?.invoke()
                 onTabSelected(tab)
             },
             onLibraryClick = {
-                onSaveReturnFocus?.invoke(
-                    DashboardReturnFocus(
-                        DASHBOARD_RETURN_TOPBAR_SECTION,
-                        TOPBAR_IDX_LIBRARY.toString(),
-                        TOPBAR_IDX_LIBRARY,
-                    ),
-                )
-                onOpenLibrary(null, "媒体库")
+                onReturnFocusConsumed?.invoke()
+                onTabSelected(DashboardTab.LIBRARY)
             },
             onSearchClick = {
                 onSaveReturnFocus?.invoke(
@@ -617,8 +635,8 @@ fun DashboardScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 58.dp, vertical = 18.dp)
                 .graphicsLayer {
-                    alpha = topBarAlpha
-                    translationY = topBarTranslationY
+                    alpha = topBarAlphaState.value
+                    translationY = topBarTranslationYState.value
                 }
                 .focusProperties { canFocus = topBarCanFocus },
         )
@@ -1278,10 +1296,11 @@ internal fun shouldDashboardBackReturnToHero(
  */
 @Composable
 private fun DashboardAmbientBackdrop(
-    focusedImageUrl: String?,
+    focusedImageUrlFlow: StateFlow<String?>,
     visible: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val focusedImageUrl by focusedImageUrlFlow.collectAsState()
     val context = LocalContext.current
     var targetAmbient by remember {
         mutableStateOf(Color(ImagePaletteExtractor.DEFAULT_AMBIENT_BACKDROP_ARGB))
@@ -1293,27 +1312,28 @@ private fun DashboardAmbientBackdrop(
         if (cached != null) {
             targetAmbient = ImagePaletteExtractor.deriveAmbientBackdropColor(cached)
         } else {
-            delay(100)
+            delay(160)
             val extracted = ImagePaletteExtractor.extractGlowColor(context, url)
             if (extracted != null) {
                 targetAmbient = ImagePaletteExtractor.deriveAmbientBackdropColor(extracted)
             }
         }
     }
-    val ambientColor by animateColorAsState(
+    val ambientColorState = animateColorAsState(
         targetValue = targetAmbient,
-        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing),
         label = "dashboardAmbientColor",
     )
-    val backdropAlpha by animateFloatAsState(
+    val backdropAlphaState = animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
         label = "dashboardAmbientAlpha",
     )
     Box(
         modifier = modifier.drawBehind {
-            val a = backdropAlpha
+            val a = backdropAlphaState.value
             if (a <= 0.01f) return@drawBehind
+            val ambientColor = ambientColorState.value
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
@@ -1326,32 +1346,12 @@ private fun DashboardAmbientBackdrop(
             drawRect(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0f to CineArkPrimary.copy(alpha = 0.05f * a),
-                        0.60f to Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.50f, 0f),
-                    radius = size.width * 0.65f,
-                ),
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
                         0f to ambientColor.copy(alpha = 0.30f * a),
-                        0.52f to ambientColor.copy(alpha = 0.12f * a),
+                        0.55f to ambientColor.copy(alpha = 0.11f * a),
                         1f to Color.Transparent,
                     ),
-                    center = Offset(size.width * 0.26f, size.height * 0.06f),
-                    radius = size.width * 0.82f,
-                ),
-            )
-            drawRect(
-                brush = Brush.radialGradient(
-                    colorStops = arrayOf(
-                        0f to ambientColor.copy(alpha = 0.14f * a),
-                        1f to Color.Transparent,
-                    ),
-                    center = Offset(size.width * 0.84f, size.height * 0.20f),
-                    radius = size.width * 0.52f,
+                    center = Offset(size.width * 0.28f, size.height * 0.08f),
+                    radius = size.width * 0.85f,
                 ),
             )
         },
@@ -1457,8 +1457,12 @@ private fun DashboardContent(
     }
     LaunchedEffect(heroFocused) {
         onHeroFocusStateChanged(heroFocused)
-        if (heroFocused && (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)) {
-            listState.animateScrollToItem(0, 0)
+        if (heroFocused) {
+            if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+            } else if (listState.firstVisibleItemIndex > 0) {
+                listState.scrollToItem(0, 0)
+            }
         }
     }
     LaunchedEffect(hideHomeRecommendations) {
@@ -1531,9 +1535,31 @@ private fun DashboardContent(
         pivotOffsetDp = if (showHero) 86.dp else 140.dp,
         enabled = { !heroFocusedSync.value },
     )
+    // 媒体库标签：直连 Emby/Jellyfin 服务器返回的全部媒体库目录（/Users/{uid}/Views）。
+    if (tab == DashboardTab.LIBRARY) {
+        DashboardLibraryDirectoriesGrid(
+            views = libraryViews,
+            loading = loading,
+            error = error,
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            entryFocusRequester = contentFocusRequester,
+            returnFocus = returnFocus?.takeIf { it.sectionKey == "library_views" },
+            onViewClick = { idx, view ->
+                onSaveReturnFocus?.invoke(DashboardReturnFocus("library_views", view.id, idx))
+                onLibraryViewClick(view)
+            },
+            onNavigateUpToTopBar = onNavigateUpToTopBar,
+            onCardFocused = onBodyCardFocused,
+            onReturnFocusConsumed = onReturnFocusConsumed,
+            modifier = modifier,
+        )
+        return
+    }
     // 收藏标签：无 Hero、无筛选胶囊，直接按类型分 2:3 竖版海报书架。
     if (tab == DashboardTab.FAVORITES) {
         val favScope = rememberCoroutineScope()
+        var favNavJob by remember { mutableStateOf<Job?>(null) }
         if (items.isEmpty()) {
             LaunchedEffect(returnFocus, loading) {
                 if (!loading && returnFocus != null) {
@@ -1564,19 +1590,29 @@ private fun DashboardContent(
         }
         val navigateToFavSection: (Int) -> Unit = { targetIdx ->
             favSectionEntries.getOrNull(targetIdx)?.let { target ->
-                favScope.launch {
-                    val hState = rowListState(target.sectionKey)
-                    favoritesListState.animateScrollToItem(index = target.columnIndex, scrollOffset = 0)
-                    val req = if (targetIdx == 0) contentFocusRequester else sectionEntryRequester(target.sectionKey)
-                    for (attempt in 0 until 12) {
-                        yield()
+                favNavJob?.cancel()
+                val hState = rowListState(target.sectionKey)
+                val req = if (targetIdx == 0) contentFocusRequester else sectionEntryRequester(target.sectionKey)
+                val rowVisNow = favoritesListState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
+                if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
+                    return@let
+                }
+                favNavJob = favScope.launch {
+                    val lastVis = favoritesListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                    val firstVis = favoritesListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+                    if (target.columnIndex == lastVis + 1 || target.columnIndex == firstVis - 1) {
+                        val goingDown = target.columnIndex > lastVis
+                        favoritesListState.scroll { scrollBy(if (goingDown) 16f else -16f) }
+                    } else {
+                        favoritesListState.scrollToItem(index = target.columnIndex, scrollOffset = 0)
+                    }
+                    yield()
+                    for (attempt in 0 until 8) {
                         val rowVis = favoritesListState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
-                        if (!rowVis || hState.layoutInfo.visibleItemsInfo.isEmpty()) {
-                            delay(24)
-                            continue
+                        if (rowVis && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
+                            break
                         }
-                        if (runCatching { req.requestFocus() }.isSuccess) break
-                        delay(32)
+                        delay(16)
                     }
                 }
             }
@@ -1735,18 +1771,27 @@ private fun DashboardContent(
     }
     val hasBodyRows = firstSectionKey != null
     val coroutineScope = rememberCoroutineScope()
+    var verticalNavJob by remember { mutableStateOf<Job?>(null) }
     val navigateUpToHero: () -> Unit = {
-        coroutineScope.launch {
-            listState.animateScrollToItem(index = 0, scrollOffset = 0)
+        verticalNavJob?.cancel()
+        verticalNavJob = coroutineScope.launch {
+            val heroVis = listState.firstVisibleItemIndex == 0
             val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
+            if (!heroVis) {
+                listState.scrollToItem(index = 0, scrollOffset = 0)
+            }
             if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
                 heroStripListState.scrollToItem(targetIdx)
             }
-            for (attempt in 0 until 5) {
-                yield()
-                val ok = runCatching { contentFocusRequester.requestFocus() }.isSuccess
-                if (ok) break
-                delay(50)
+            yield()
+            if (runCatching { contentFocusRequester.requestFocus() }.isFailure) {
+                for (attempt in 0 until 5) {
+                    delay(20)
+                    if (runCatching { contentFocusRequester.requestFocus() }.isSuccess) break
+                }
+            }
+            if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
             }
         }
     }
@@ -1798,25 +1843,36 @@ private fun DashboardContent(
             if (target.sectionKey == DASHBOARD_RETURN_HERO_SECTION) {
                 navigateUpToHero()
             } else {
-                coroutineScope.launch {
-                    heroFocusedSync.value = false
-                    heroFocused = false
-                    val hState = rowListState(target.sectionKey)
-                    listState.animateScrollToItem(index = target.columnIndex, scrollOffset = 0)
-                    val req = if (!showHero && targetIdx == 0) {
-                        contentFocusRequester
-                    } else {
-                        sectionEntryRequester(target.sectionKey)
-                    }
-                    for (attempt in 0 until 12) {
-                        yield()
-                        val rowVis = listState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
-                        if (!rowVis || hState.layoutInfo.visibleItemsInfo.isEmpty()) {
-                            delay(24)
-                            continue
+                verticalNavJob?.cancel()
+                heroFocusedSync.value = false
+                heroFocused = false
+                val hState = rowListState(target.sectionKey)
+                val req = if (!showHero && targetIdx == 0) {
+                    contentFocusRequester
+                } else {
+                    sectionEntryRequester(target.sectionKey)
+                }
+                val rowVisNow = listState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
+                if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
+                    // 目标行已在视口内：0ms 同步交接焦点，交由 verticalPivotSpec 单次弹簧到位。
+                } else {
+                    verticalNavJob = coroutineScope.launch {
+                        val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+                        val firstVis = listState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
+                        if (target.columnIndex == lastVis + 1 || target.columnIndex == firstVis - 1) {
+                            val goingDown = target.columnIndex > lastVis
+                            listState.scroll { scrollBy(if (goingDown) 16f else -16f) }
+                        } else {
+                            listState.scrollToItem(index = target.columnIndex, scrollOffset = 0)
                         }
-                        if (runCatching { req.requestFocus() }.isSuccess) break
-                        delay(32)
+                        yield()
+                        for (attempt in 0 until 8) {
+                            val rowVis = listState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
+                            if (rowVis && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
+                                break
+                            }
+                            delay(16)
+                        }
                     }
                 }
             }
@@ -2155,6 +2211,214 @@ private fun DashboardContent(
         }
     }
 }
+
+/**
+ * 「媒体库」顶栏标签页：展示服务器 /Users/{uid}/Views 返回的全部媒体库目录（4 列 2:1 卡片网格）。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DashboardLibraryDirectoriesGrid(
+    views: List<MediaLibraryView>,
+    loading: Boolean,
+    error: String?,
+    cardGlowEnabled: Boolean,
+    cardBorderBreathingEnabled: Boolean,
+    entryFocusRequester: FocusRequester,
+    returnFocus: DashboardReturnFocus?,
+    onViewClick: (Int, MediaLibraryView) -> Unit,
+    onNavigateUpToTopBar: () -> Unit,
+    onCardFocused: (String?) -> Unit,
+    onReturnFocusConsumed: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    if (views.isEmpty()) {
+        LaunchedEffect(returnFocus, loading) {
+            if (!loading && returnFocus != null) {
+                onNavigateUpToTopBar()
+                onReturnFocusConsumed?.invoke()
+            }
+        }
+        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text(
+                text = when {
+                    loading -> "正在载入媒体库目录…"
+                    error != null -> "载入失败：$error"
+                    else -> "未检测到可用的媒体库目录"
+                },
+                style = MaterialTheme.typography.bodyLarge,
+                color = ArkTextSecondary,
+            )
+        }
+        return
+    }
+    val gridState = rememberLazyGridState()
+    val returnCardFocus = remember { FocusRequester() }
+    val targetIdx = remember(views, returnFocus) {
+        val pending = returnFocus ?: return@remember -1
+        val exact = views.indexOfFirst { it.id == pending.itemKey }
+        if (exact >= 0) exact else pending.fallbackIndex.coerceIn(0, views.lastIndex)
+    }
+    LaunchedEffect(returnFocus, views.size) {
+        val pending = returnFocus ?: return@LaunchedEffect
+        val idx = targetIdx.coerceIn(0, views.lastIndex)
+        for (attempt in 0 until 12) {
+            yield()
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
+                gridState.scrollToItem(idx)
+                delay(16)
+                continue
+            }
+            if (runCatching { returnCardFocus.requestFocus() }.isSuccess) break
+            delay(28)
+        }
+        if (pending.sectionKey == "library_views") onReturnFocusConsumed?.invoke()
+    }
+    val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
+    var gridFocused by remember { mutableStateOf(false) }
+    CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Fixed(4),
+            contentPadding = PaddingValues(
+                start = ArkCardMetrics.PageMarginHorizontal,
+                end = ArkCardMetrics.PageMarginHorizontal,
+                top = 104.dp,
+                bottom = 64.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(24.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp),
+            modifier = modifier
+                .fillMaxSize()
+                .onFocusChanged { gridFocused = it.hasFocus },
+        ) {
+            gridItemsIndexed(views, key = { _, v -> v.id }) { idx, view ->
+                var focused by remember { mutableStateOf(false) }
+                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
+                val badgeLabel = collectionTypeDisplayLabel(view.collectionType)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .zIndex(if (focused) 1f else 0f)
+                        .optionalFocusRequesters(
+                            if (idx == 0) entryFocusRequester else null,
+                            if (idx == targetIdx) returnCardFocus else null,
+                        )
+                        .onFocusChanged {
+                            focused = it.isFocused || it.hasFocus
+                            if (it.isFocused) onCardFocused(view.imageUrl)
+                        }
+                        .onPreviewKeyEvent { ev ->
+                            if (idx < 4 && ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                onNavigateUpToTopBar()
+                                true
+                            } else false
+                        }
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onViewClick(idx, view) },
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(2f / 1f)
+                            .arkCardFocus(
+                                focused = focused,
+                                scale = ArkCardMetrics.WideCardScale,
+                                shape = shape,
+                                imageUrl = view.imageUrl,
+                                enableGlow = cardGlowEnabled,
+                                enableBreathing = cardBorderBreathingEnabled,
+                                dimmed = gridFocused && !focused,
+                            )
+                            .background(
+                                Brush.linearGradient(listOf(CineArkSurfaceWarm, CineArkSurface)),
+                                shape,
+                            )
+                            .clip(shape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (view.imageUrl.isNullOrBlank()) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(24.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(CineArkBeamBrush),
+                                )
+                                Text(
+                                    text = view.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArkTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        } else {
+                            coil3.compose.AsyncImage(
+                                model = view.imageUrl,
+                                contentDescription = view.name,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                onSuccess = { success ->
+                                    ImagePaletteExtractor.cacheFromCoilImageAsync(view.imageUrl, success.result.image)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
+                        }
+                        if (!badgeLabel.isNullOrBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(8.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(CineArkBg.copy(alpha = 0.78f))
+                                    .border(0.8.dp, CineArkPrimary.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                            ) {
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    color = CineArkGoldLight,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    ArkCardCaption(
+                        title = view.name,
+                        subtitle = badgeLabel,
+                        rowFocused = true,
+                        cardFocused = focused,
+                        twoLines = true,
+                        alwaysShow = true,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun collectionTypeDisplayLabel(collectionType: String?): String? =
+    when (collectionType?.trim()?.lowercase()) {
+        "movies" -> "电影"
+        "tvshows" -> "剧集"
+        "music" -> "音乐"
+        "boxsets" -> "合集"
+        "playlists" -> "播放列表"
+        "homevideos" -> "家庭视频"
+        "books" -> "书籍"
+        "photos" -> "照片"
+        else -> null
+    }
 
 /**
  * 「继续观看」栏目：16:9 卡 392×220px + 底缘 3.5dp 进度条（白/半透灰）
@@ -3499,9 +3763,9 @@ private fun DashboardResumeCard(
     val progress = if (run > 0) (pos.toFloat() / run.toFloat()).coerceIn(0f, 1f) else 0f
     val mainTitle = item.cardTitleText()
     val episodeSub = item.cardSubtitleText()
-    val pillAlpha by animateFloatAsState(
+    val pillAlphaState = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "resumePillAlpha",
     )
     Column(
@@ -3604,7 +3868,7 @@ private fun DashboardResumeCard(
                 Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 8.dp, bottom = 14.dp)
-                    .graphicsLayer { alpha = pillAlpha }
+                    .graphicsLayer { alpha = pillAlphaState.value }
                     .background(CineArkBg.copy(alpha = 0.86f), playPillShape)
                     .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), playPillShape)
                     .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),

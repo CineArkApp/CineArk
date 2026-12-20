@@ -215,4 +215,38 @@ class JellyfinClientTest {
         assertEquals(1, list.size)
         assertEquals("New Movie", list[0].name)
     }
+
+    @Test
+    fun itemsByGenresPassesParamsAndExcludesSelfClientSide() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "srv-1",
+            name = "Home JF",
+            baseUrl = "http://192.168.1.10:8096",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-1",
+            userId = "user-1",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """
+                {
+                  "Items": [
+                    {"Id": "self-1", "Name": "Self", "Type": "Series"},
+                    {"Id": "rec-2", "Name": "Rec B", "Type": "Series"}
+                  ]
+                }
+            """.trimIndent()
+        }
+        val list = JellyfinClient(server, http).itemsByGenres(
+            genres = listOf("动画"),
+            types = listOf(ItemType.SERIES),
+            excludeItemIds = setOf("self-1"),
+            limit = 5,
+        )
+        assert(capturedUrl.contains("Genres="))
+        assert(capturedUrl.contains("IncludeItemTypes=Series"))
+        assert(capturedUrl.contains("ExcludeItemIds=self-1"))
+        assertEquals(listOf("rec-2"), list.map { it.id })
+    }
 }

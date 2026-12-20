@@ -385,4 +385,45 @@ class MainActivityRoutingTest {
         assertEquals(listOf(0, 1, 2, 3, 4, 5), indices)
         assertEquals(app.cineark.tv.feature.player.TOPBAR_ITEM_COUNT, indices.size)
     }
+
+    @Test
+    fun navStateExitPlayerToDetailsHandlesNormalDeepLinkAndNoOp() {
+        // 正常流程：Dashboard -> Details -> Player -> 播完退出回到 Details
+        var nav = MainActivity.NavState()
+            .push(MainActivity.Route.Details, hasServers = true)
+            .push(MainActivity.Route.Player, hasServers = true)
+        nav = nav.exitPlayerToDetails(hasServers = true, hasCurrentItem = true)
+        assertEquals(MainActivity.Route.Details, nav.active(true))
+        assertEquals(listOf(MainActivity.Route.Dashboard), nav.backStack)
+
+        // 深链流程：Dashboard -> Player（有 currentItem）-> 播完落地 Details
+        val deepLinkNav = MainActivity.NavState()
+            .push(MainActivity.Route.Player, hasServers = true)
+            .exitPlayerToDetails(hasServers = true, hasCurrentItem = true)
+        assertEquals(MainActivity.Route.Details, deepLinkNav.active(true))
+        assertEquals(listOf(MainActivity.Route.Dashboard), deepLinkNav.backStack)
+
+        // 深链流程无 currentItem -> 回退 Dashboard
+        val deepLinkEmpty = MainActivity.NavState()
+            .push(MainActivity.Route.Player, hasServers = true)
+            .exitPlayerToDetails(hasServers = true, hasCurrentItem = false)
+        assertEquals(MainActivity.Route.Dashboard, deepLinkEmpty.active(true))
+
+        // 非播放页调用保持不变
+        val stayDetails = nav.exitPlayerToDetails(hasServers = true, hasCurrentItem = true)
+        assertEquals(nav, stayDetails)
+    }
+
+    @Test
+    fun dashboardBackReturnsToHeroFromLibraryTab() {
+        assertTrue(
+            app.cineark.tv.feature.player.shouldDashboardBackReturnToHero(
+                selectedTab = app.cineark.tv.feature.player.DashboardTab.LIBRARY,
+                showHero = true,
+                firstVisibleItemIndex = 0,
+                firstVisibleItemScrollOffset = 0,
+                heroFocused = false,
+            ),
+        )
+    }
 }

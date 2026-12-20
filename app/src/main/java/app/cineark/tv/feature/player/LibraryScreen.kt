@@ -26,6 +26,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed as lazyRowItemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -85,6 +87,9 @@ import app.cineark.tv.core.ui.theme.CineArkControlHover
 import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.CineArkTextDim
@@ -99,6 +104,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaLibraryView
 
 /** 媒体库排序维度（Emby/Jellyfin SortBy API 排序项）。 */
 enum class LibrarySortBy(val label: String, val apiValue: String) {
@@ -211,6 +217,10 @@ fun LibraryScreen(
     onOptionsChanged: ((LibrarySortBy, Boolean, LibraryStatusFilter, ItemType?, Boolean) -> Unit)? = null,
     returnFocusItemId: String? = null,
     onReturnFocusConsumed: (() -> Unit)? = null,
+    libraryViews: List<MediaLibraryView> = emptyList(),
+    activeLibraryViewId: String? = null,
+    onSelectLibraryView: ((MediaLibraryView) -> Unit)? = null,
+    unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val (initialSort, initialDesc) = remember(defaultSortSetting) {
@@ -318,8 +328,65 @@ fun LibraryScreen(
                 onOptionsClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.OPTIONS },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 58.dp, end = 58.dp, top = 34.dp, bottom = 16.dp),
+                    .padding(start = 58.dp, end = 58.dp, top = 34.dp, bottom = if (libraryViews.size > 1 && onSelectLibraryView != null) 10.dp else 16.dp),
             )
+            if (libraryViews.size > 1 && onSelectLibraryView != null) {
+                val tabPivotSpec = rememberArkPivotBringIntoViewSpec(
+                    pivotOffsetDp = 58.dp,
+                    keepWithinBounds = unpinLeftFocus,
+                    boundsPaddingDp = 58.dp,
+                )
+                CompositionLocalProvider(LocalBringIntoViewSpec provides tabPivotSpec) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(horizontal = 58.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .arkHorizontalKeyThrottle(),
+                    ) {
+                        lazyRowItemsIndexed(libraryViews, key = { _, v -> v.id }) { _, view ->
+                            val selected = view.id == activeLibraryViewId
+                            var focused by remember { mutableStateOf(false) }
+                            val shape = RoundedCornerShape(50)
+                            Box(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(shape)
+                                    .background(
+                                        when {
+                                            focused -> LibraryFocusBg
+                                            selected -> CineArkGlassHighlightStrong
+                                            else -> CineArkGlassHighlight
+                                        },
+                                    )
+                                    .border(
+                                        width = 1.dp,
+                                        color = when {
+                                            focused -> Color.White
+                                            selected -> CineArkGoldLight.copy(alpha = 0.72f)
+                                            else -> CineArkGlassBorder
+                                        },
+                                        shape = shape,
+                                    )
+                                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                                    .clickable { onSelectLibraryView(view) }
+                                    .focusable()
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = view.name,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (focused) LibraryFocusFg else if (selected) CineArkGoldLight else LibraryFg,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             when {
                 state.loading && sourceItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = LibraryFg)

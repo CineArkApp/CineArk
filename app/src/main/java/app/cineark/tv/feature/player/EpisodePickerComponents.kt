@@ -134,6 +134,7 @@ fun SegmentedEpisodePicker(
     hintText: String? = null,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
     compactDrawerStyle: Boolean = false,
     initialFocusOnCurrent: Boolean = false,
     initialFocusTrigger: Any? = Unit,
@@ -352,6 +353,7 @@ fun SegmentedEpisodePicker(
                 compactDrawerStyle = compactDrawerStyle,
                 cardGlowEnabled = cardGlowEnabled,
                 cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                unpinLeftFocus = unpinLeftFocus,
                 currentEpFocus = focusTargetForContent,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
@@ -504,6 +506,7 @@ private fun EpisodeCardsStrip(
     compactDrawerStyle: Boolean,
     cardGlowEnabled: Boolean,
     cardBorderBreathingEnabled: Boolean,
+    unpinLeftFocus: Boolean = false,
     currentEpFocus: FocusRequester,
     onSelect: (LibraryItem) -> Unit,
     onLongClick: ((LibraryItem) -> Unit)?,
@@ -513,13 +516,14 @@ private fun EpisodeCardsStrip(
         slice.indexOfFirst { it.id == currentItemId }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(slice.firstOrNull()?.id, currentItemId) {
-        listState.scrollToItem((activeRelIdx - 1).coerceAtLeast(0))
+    LaunchedEffect(slice.firstOrNull()?.id, currentItemId, unpinLeftFocus) {
+        val target = if (unpinLeftFocus) (activeRelIdx - 1).coerceAtLeast(0) else activeRelIdx
+        listState.scrollToItem(target)
     }
     var rowFocused by remember { mutableStateOf(false) }
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
         horizontalPadding,
-        keepWithinBounds = true,
+        keepWithinBounds = unpinLeftFocus,
         boundsPaddingDp = horizontalPadding,
     )
     val cardWidth = if (compactDrawerStyle) 208.dp else 276.dp

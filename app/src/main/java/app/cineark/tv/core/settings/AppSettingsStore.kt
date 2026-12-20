@@ -69,6 +69,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val expTextPrefetch: Boolean = false,
         val expComposeLinkSlot: Boolean = false,
         val expAsyncNetworkReadAhead: Boolean = false,
+        // —— 更新 ——
+        val autoCheckUpdate: Boolean = true,
     )
 
     private val prefs = appCtx.getSharedPreferences("cineark_settings", Context.MODE_PRIVATE)
@@ -139,6 +141,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         expTextPrefetch = prefs.getBoolean(K_EXP_TEXT_PREFETCH, false),
         expComposeLinkSlot = prefs.getBoolean(K_EXP_LINKSLOT, false),
         expAsyncNetworkReadAhead = prefs.getBoolean(K_EXP_ASYNC_READAHEAD, false),
+        autoCheckUpdate = prefs.getBoolean(K_AUTO_CHECK_UPDATE, true),
     )
 
     fun setDanmakuEnabled(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU, v).apply(); _state.value = read() }
@@ -255,6 +258,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     fun setExpTextPrefetch(v: Boolean) { prefs.edit().putBoolean(K_EXP_TEXT_PREFETCH, v).apply(); _state.value = read() }
     fun setExpComposeLinkSlot(v: Boolean) { prefs.edit().putBoolean(K_EXP_LINKSLOT, v).apply(); _state.value = read() }
     fun setExpAsyncNetworkReadAhead(v: Boolean) { prefs.edit().putBoolean(K_EXP_ASYNC_READAHEAD, v).apply(); _state.value = read() }
+    fun setAutoCheckUpdate(v: Boolean) { prefs.edit().putBoolean(K_AUTO_CHECK_UPDATE, v).apply(); _state.value = read() }
 
     /** 恢复备份后从 SharedPreferences 重新同步内存态。 */
     fun reload() {
@@ -314,6 +318,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_EXP_TEXT_PREFETCH = "exp_text_prefetch"
         private const val K_EXP_LINKSLOT = "exp_linkslot"
         private const val K_EXP_ASYNC_READAHEAD = "exp_async_readahead"
+        private const val K_AUTO_CHECK_UPDATE = "auto_check_update"
 
         val ALL_RATING_SOURCES: List<String> = listOf("豆瓣", "IMDb", "TMDB", "烂番茄", "Bangumi", "媒体库")
         const val DEFAULT_RATING_SOURCES: String = "TMDB,Bangumi,媒体库"

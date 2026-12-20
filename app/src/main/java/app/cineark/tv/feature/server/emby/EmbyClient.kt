@@ -95,9 +95,13 @@ class EmbyClient(private val server: MediaServer, private val http: OkHttpClient
         val uid = server.userId?.takeIf { it.isNotBlank() }
         val prefix = if (uid != null) "$base/emby/Users/$uid/Items?" else "$base/emby/Items?"
         val extraHero = if (includeHeroFields) ",Overview,Genres,ProviderIds,RemoteTrailers" else ""
+        val useDirectChildren = types.isEmpty() && parentId != null
         val sb = StringBuilder(prefix)
-            .append("Recursive=true&IncludeItemTypes=").append(types.joinToString(",") { it.apiName() })
-            .append("&StartIndex=").append(startIndex).append("&Limit=").append(limit)
+            .append(if (useDirectChildren) "Recursive=false" else "Recursive=true")
+        if (types.isNotEmpty()) {
+            sb.append("&IncludeItemTypes=").append(types.joinToString(",") { it.apiName() })
+        }
+        sb.append("&StartIndex=").append(startIndex).append("&Limit=").append(limit)
             .append("&SortBy=").append(sortBy).append("&SortOrder=").append(sortOrder)
             // 列表仅拉轻量字段，补上剧集/父级图片 tag、评分与状态/完结年份字段以便卡片角标与年份区间展示。
             .append("&Fields=").append("PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData$extraHero")
@@ -305,8 +309,40 @@ class EmbyClient(private val server: MediaServer, private val http: OkHttpClient
     suspend fun similarItems(itemId: String, limit: Int = 12): List<LibraryItem> {
         val uid = server.userId?.takeIf { it.isNotBlank() }
         val uidPart = uid?.let { "&UserId=$it" }.orEmpty()
-        val url = "$base/emby/Items/$itemId/Similar?Limit=$limit$uidPart&Fields=ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,BackdropImageTags,UserData&api_key=$token"
+        val url = "$base/emby/Items/$itemId/Similar?Limit=$limit$uidPart&Fields=PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData&api_key=$token"
         return parser.list(http, authed(url), 400)
+    }
+
+    /** 按类型或高分/最近入库兜底推荐（用于 /Similar 返回空或未入库条目详情）。 */
+    suspend fun itemsByGenres(
+        genres: List<String>,
+        types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
+        excludeItemIds: Set<String> = emptySet(),
+        limit: Int = 12,
+    ): List<LibraryItem> {
+        val uid = server.userId?.takeIf { it.isNotBlank() }
+        val prefix = if (uid != null) "$base/emby/Users/$uid/Items?" else "$base/emby/Items?"
+        val cleanGenres = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        val requestLimit = limit + excludeItemIds.size.coerceAtMost(4)
+        val sb = StringBuilder(prefix)
+            .append("Recursive=true&SortBy=CommunityRating,DateCreated&SortOrder=Descending")
+            .append("&Limit=").append(requestLimit)
+        if (types.isNotEmpty()) {
+            sb.append("&IncludeItemTypes=").append(types.joinToString(",") { it.apiName() })
+        }
+        if (cleanGenres.isNotEmpty()) {
+            val encoded = java.net.URLEncoder.encode(cleanGenres.joinToString("|"), "UTF-8")
+            sb.append("&Genres=").append(encoded)
+        }
+        if (excludeItemIds.isNotEmpty()) {
+            val encoded = java.net.URLEncoder.encode(excludeItemIds.joinToString(","), "UTF-8")
+            sb.append("&ExcludeItemIds=").append(encoded)
+        }
+        sb.append("&Fields=PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData&api_key=$token")
+        return parser.list(http, authed(sb.toString()), 400)
+            .filterNot { it.id in excludeItemIds }
+            .distinctBy { it.id }
+            .take(limit)
     }
 
     suspend fun playSource(

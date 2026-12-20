@@ -870,6 +870,7 @@ fun PlayerScreen(
                         else -> "↑ 关闭"
                     },
                     compactDrawerStyle = true,
+                    unpinLeftFocus = settings.expUnpinLeftFocus,
                     initialFocusOnCurrent = true,
                     initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
                     onMoveUpOut = closeEpisodeDrawer,

@@ -149,4 +149,23 @@ class DetailsInteractionsTest {
         assertTrue(candidates[0].detailSpec.contains("12.0 GB"))
         assertNotNull(candidates[1].version)
     }
+
+    @Test
+    fun resolveSimilarTargetAndFallbackTypesMapEpisodesToSeries() {
+        val ep = LibraryItem(id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-99")
+        val epNoSeries = LibraryItem(id = "ep-2", name = "单集", type = ItemType.EPISODE, seriesId = null)
+        val season = LibraryItem(id = "sea-1", name = "第1季", type = ItemType.SEASON, seriesId = "ser-99")
+        val movie = LibraryItem(id = "m-1", name = "电影", type = ItemType.MOVIE)
+
+        assertEquals("ser-99", MainViewModel.resolveSimilarTargetId(ep))
+        assertEquals("ep-2", MainViewModel.resolveSimilarTargetId(epNoSeries))
+        assertEquals("ser-99", MainViewModel.resolveSimilarTargetId(season))
+        assertEquals("m-1", MainViewModel.resolveSimilarTargetId(movie))
+
+        assertEquals(listOf(ItemType.MOVIE), MainViewModel.resolveSimilarFallbackTypes(ItemType.MOVIE))
+        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.SERIES))
+        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.EPISODE))
+        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.SEASON))
+        assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(null))
+    }
 }

@@ -264,4 +264,62 @@ class ServerRepositoryTest {
         prefixStatus = 404
         assertEquals(ServerType.JELLYFIN, repo.detectServerType(base))
     }
+
+    @Test
+    fun similarItemsWithFallbackUsesDirectThenGenreThenSameTypeThenBroad() = runBlocking {
+        val server = MediaServer(
+            id = "s1",
+            name = "Emby",
+            baseUrl = "https://emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val calls = mutableListOf<String>()
+        var mode = "genre"
+        val repo = ServerRepository(FakeServerDao(), mockHttp { req ->
+            val url = req.url.toString()
+            calls += url
+            when {
+                url.contains("/Similar") -> 200 to """{"Items":[]}"""
+                mode == "genre" && url.contains("Genres=") ->
+                    200 to """{"Items":[{"Id":"g-1","Name":"同类型A","Type":"Movie"}]}"""
+                mode == "same_type" && !url.contains("Genres=") && url.contains("IncludeItemTypes=Movie") ->
+                    200 to """{"Items":[{"Id":"t-1","Name":"高分电影A","Type":"Movie"}]}"""
+                mode == "broad" && url.contains("IncludeItemTypes=Movie,Series") ->
+                    200 to """{"Items":[{"Id":"b-1","Name":"全库热门A","Type":"Series"}]}"""
+                else -> 200 to """{"Items":[]}"""
+            }
+        })
+
+        val genreHits = repo.similarItemsWithFallback(
+            server = server,
+            itemId = "m-1",
+            genres = listOf("科幻"),
+            types = listOf(ItemType.MOVIE),
+        )
+        assertEquals(listOf("g-1"), genreHits.map { it.id })
+        assertTrue(calls.any { it.contains("/Similar") })
+        assertTrue(calls.any { it.contains("Genres=") })
+
+        calls.clear()
+        mode = "same_type"
+        val sameTypeHits = repo.similarItemsWithFallback(
+            server = server,
+            itemId = "m-1",
+            genres = listOf("冷门"),
+            types = listOf(ItemType.MOVIE),
+        )
+        assertEquals(listOf("t-1"), sameTypeHits.map { it.id })
+
+        calls.clear()
+        mode = "broad"
+        val broadHits = repo.similarItemsWithFallback(
+            server = server,
+            itemId = "m-1",
+            genres = emptyList(),
+            types = listOf(ItemType.MOVIE),
+        )
+        assertEquals(listOf("b-1"), broadHits.map { it.id })
+    }
 }

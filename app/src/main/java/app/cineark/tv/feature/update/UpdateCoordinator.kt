@@ -3,31 +3,117 @@ package app.cineark.tv.feature.update
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.TimeUnit
 
 /**
- * 更新协调器：下载 APK → FileProvider URI 授予 → 触发安装 → 等待回执。
+ * 更新协调器：权限检查 → 流式下载（带进度与 SHA-256 校验）→ 原子落盘 → FileProvider 触发安装。
  * 回执由 core.data.update.UpdateInstallResultReceiver 接收。
  */
 object UpdateCoordinator {
 
-    suspend fun downloadAndInstall(ctx: Context, release: GithubReleaseUpdater.Release) {
-        val apk = withContext(Dispatchers.IO) { download(ctx, release) }
-        install(ctx, apk)
+    enum class UpdateInstallOutcome { LAUNCHED_INSTALLER, PERMISSION_REQUIRED }
+
+    private val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
     }
 
-    private fun download(ctx: Context, release: GithubReleaseUpdater.Release): File {
-        val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
-        val f = File(dir, "cineark-${release.tag}.apk")
-        val req = okhttp3.Request.Builder().url(release.apkUrl).build()
-        okhttp3.OkHttpClient().newCall(req).execute().use { resp ->
-            check(resp.isSuccessful) { "下载失败 HTTP ${resp.code}" }
-            resp.body!!.byteStream().use { input -> f.outputStream().use { input.copyTo(it) } }
+    suspend fun downloadAndInstall(
+        ctx: Context,
+        release: GithubReleaseUpdater.Release,
+        http: OkHttpClient? = null,
+        onProgress: ((Int) -> Unit)? = null,
+    ): UpdateInstallOutcome {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
+            val permIntent = Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:${ctx.packageName}"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(permIntent)
+            return UpdateInstallOutcome.PERMISSION_REQUIRED
         }
-        return f
+        val client = (http ?: downloadClient).newBuilder()
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .build()
+        val apk = withContext(Dispatchers.IO) { download(ctx, release, client, onProgress) }
+        install(ctx, apk)
+        return UpdateInstallOutcome.LAUNCHED_INSTALLER
+    }
+
+    private fun download(
+        ctx: Context,
+        release: GithubReleaseUpdater.Release,
+        client: OkHttpClient,
+        onProgress: ((Int) -> Unit)?,
+    ): File {
+        val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
+        val safeTag = release.tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val target = File(dir, "cineark-$safeTag.apk")
+        val tmp = File(dir, "cineark-$safeTag.apk.tmp")
+        if (tmp.exists()) tmp.delete()
+        val req = Request.Builder()
+            .url(release.apkUrl)
+            .header("Accept", "application/octet-stream")
+            .build()
+        val digest = MessageDigest.getInstance("SHA-256")
+        try {
+            client.newCall(req).execute().use { resp ->
+                check(resp.isSuccessful) { "下载失败 HTTP ${resp.code}" }
+                val body = resp.body ?: error("安装包响应为空")
+                val totalBytes = if (body.contentLength() > 0L) body.contentLength() else release.size
+                var copied = 0L
+                var lastPct = -2
+                body.byteStream().use { input ->
+                    tmp.outputStream().use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            output.write(buf, 0, read)
+                            digest.update(buf, 0, read)
+                            copied += read
+                            if (totalBytes > 0L && onProgress != null) {
+                                val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                if (pct >= lastPct + 2 || pct == 100) {
+                                    lastPct = pct
+                                    onProgress(pct)
+                                }
+                            }
+                        }
+                        output.flush()
+                    }
+                }
+            }
+            val expectedSha = release.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            if (expectedSha != null) {
+                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
+                    tmp.delete()
+                    throw IllegalStateException("安装包完整性校验失败")
+                }
+            }
+            if (target.exists()) target.delete()
+            check(tmp.renameTo(target)) { "保存安装包失败" }
+            return target
+        } catch (t: Throwable) {
+            if (tmp.exists()) tmp.delete()
+            throw t
+        }
     }
 
     private fun install(ctx: Context, apk: File) {
@@ -40,7 +126,6 @@ object UpdateCoordinator {
     }
 
     fun onUpdated(ctx: Context) {
-        // 更新完成：清缓存、提示重启（真实：通知 MainActivity 刷新）。
         ctx.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
     }
 }

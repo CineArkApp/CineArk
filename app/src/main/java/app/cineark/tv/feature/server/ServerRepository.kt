@@ -374,6 +374,52 @@ class ServerRepository(
         ServerType.EMBY -> EmbyClient(server, http).similarItems(itemId, limit)
     }
 
+    /** 按类型或高分/最近入库查询推荐候选（兜底相似推荐）。 */
+    suspend fun itemsByGenres(
+        server: MediaServer,
+        genres: List<String>,
+        types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
+        excludeItemIds: Set<String> = emptySet(),
+        limit: Int = 12,
+    ): List<LibraryItem> = when (server.type) {
+        ServerType.JELLYFIN -> JellyfinClient(server, http).itemsByGenres(genres, types, excludeItemIds, limit)
+        ServerType.EMBY -> EmbyClient(server, http).itemsByGenres(genres, types, excludeItemIds, limit)
+    }
+
+    /** 三级相似推荐：/Similar → 同类型高分/最近入库 → 全类型(电影/剧集)高分/最近入库。 */
+    suspend fun similarItemsWithFallback(
+        server: MediaServer,
+        itemId: String,
+        genres: List<String> = emptyList(),
+        types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
+        excludeIds: Set<String> = setOfNotNull(itemId.takeIf { it.isNotBlank() }),
+        limit: Int = 12,
+    ): List<LibraryItem> {
+        if (itemId.isNotBlank()) {
+            val direct = runCatching { similarItems(server, itemId, limit) }
+                .getOrDefault(emptyList())
+                .filterNot { it.id in excludeIds }
+                .distinctBy { it.id }
+            if (direct.isNotEmpty()) return direct.take(limit)
+        }
+        val cleanGenres = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (cleanGenres.isNotEmpty()) {
+            val byGenre = runCatching { itemsByGenres(server, cleanGenres, types, excludeIds, limit) }
+                .getOrDefault(emptyList())
+            if (byGenre.isNotEmpty()) return byGenre.take(limit)
+        }
+        val sameTypeTop = runCatching { itemsByGenres(server, emptyList(), types, excludeIds, limit) }
+            .getOrDefault(emptyList())
+        if (sameTypeTop.isNotEmpty()) return sameTypeTop.take(limit)
+        val broadTypes = listOf(ItemType.MOVIE, ItemType.SERIES)
+        if (types != broadTypes) {
+            return runCatching { itemsByGenres(server, emptyList(), broadTypes, excludeIds, limit) }
+                .getOrDefault(emptyList())
+                .take(limit)
+        }
+        return emptyList()
+    }
+
     /** 媒体库站内搜索（/Users/{uid}/Items?SearchTerm=...）。 */
     suspend fun search(server: MediaServer, query: String, limit: Int = 30): List<LibraryItem> = when (server.type) {
         ServerType.JELLYFIN -> JellyfinClient(server, http).searchItems(query, limit)

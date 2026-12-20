@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
     private var editingProfileAccount by mutableStateOf<WatchAccount?>(null)
     private var editingRouteAccount by mutableStateOf<WatchAccount?>(null)
     // 从 Dashboard 进入媒体库网格页时携带的初始分类筛选与标题，以及跨页面返回时保留的浏览状态。
+    private var activeLibraryView by mutableStateOf<app.cineark.tv.feature.server.MediaLibraryView?>(null)
     private var libraryFilterType by mutableStateOf<ItemType?>(null)
     private var libraryTitle by mutableStateOf<String?>(null)
     private var dashboardListState = LazyListState()
@@ -167,6 +168,21 @@ class MainActivity : ComponentActivity() {
         navState = next
     }
 
+    private fun exitPlayerOnComplete(
+        hasServers: Boolean,
+        currentItem: app.cineark.tv.feature.server.LibraryItem?,
+    ) {
+        if (navState.active(hasServers) != Route.Player) return
+        val cameFromDetails = navState.backStack.lastOrNull() == Route.Details
+        vm.stopPlayback()
+        val next = navState.exitPlayerToDetails(hasServers, currentItem != null)
+        android.util.Log.i("CineArkNav", "playbackComplete -> ${next.active(hasServers)} depth=${next.backStack.size}")
+        navState = next
+        if (!cameFromDetails && currentItem != null && next.active(hasServers) == Route.Details) {
+            vm.openItemOnServer(null, currentItem, fromCrossServer = false)
+        }
+    }
+
     private fun addAccountRoute(hasServers: Boolean) {
         navigateTo(Route.AddAccount, hasServers)
     }
@@ -241,6 +257,11 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(navTick) {
                     if (navTick > 0) navigateTo(Route.Player, hasServers)
                 }
+                // 播放结束且无下一集自动连播 → 退出播放页回到详情页。
+                val completedTick by vm.playbackCompleted.collectAsState()
+                LaunchedEffect(completedTick) {
+                    if (completedTick > 0) exitPlayerOnComplete(hasServers, vm.uiState.value.currentItem)
+                }
                 if (!state.serversLoaded) {
                     Box(Modifier.fillMaxSize().background(ArkBgDeep))
                 } else when (activeRoute) {
@@ -251,6 +272,7 @@ class MainActivity : ComponentActivity() {
                             dashboardTab = tab
                             dashboardReturnFocus = null
                             if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
+                            if (tab == DashboardTab.LIBRARY) vm.refreshLibraryViewsIfNeeded()
                         },
                         onItemClick = { item ->
                             openDetails(hasServers) { vm.openItem(item) }
@@ -264,6 +286,7 @@ class MainActivity : ComponentActivity() {
                         onAccountClick = { navigateTo(Route.WhoIsWatching, hasServers) },
                         onOpenLibrary = { type, title ->
                             resetLibraryBrowseState()
+                            activeLibraryView = null
                             vm.openLibraryView(null, type)
                             libraryFilterType = type
                             libraryTitle = title
@@ -274,7 +297,7 @@ class MainActivity : ComponentActivity() {
                         heroTrailerUrlFlow = vm.heroTrailerUrl,
                         onHeroFocusChanged = { item -> vm.onHeroItemFocused(item) },
                         hideHomeRecommendations = appSettings.hideHomeRecommendations,
-                        homeCharts = if (dashboardTab == DashboardTab.FAVORITES || !appSettings.homeRankings) {
+                        homeCharts = if (dashboardTab != DashboardTab.HOME || !appSettings.homeRankings) {
                             emptyList()
                         } else {
                             state.homeCharts
@@ -283,7 +306,7 @@ class MainActivity : ComponentActivity() {
                             openDetails(hasServers) { vm.openChartWork(work) }
                         },
                         libraryViews = state.libraryViews,
-                        librarySections = if (dashboardTab == DashboardTab.FAVORITES) emptyList() else state.librarySections,
+                        librarySections = if (dashboardTab != DashboardTab.HOME) emptyList() else state.librarySections,
                         landscapePoster = appSettings.landscapePoster,
                         showCardWatchIndicators = appSettings.showCardWatchIndicators,
                         showCardRatings = appSettings.showCardRatings,
@@ -293,6 +316,7 @@ class MainActivity : ComponentActivity() {
                         unpinLeftFocus = appSettings.expUnpinLeftFocus,
                         onLibraryViewClick = { view ->
                             resetLibraryBrowseState()
+                            activeLibraryView = view
                             libraryFilterType = null
                             libraryTitle = view.name
                             vm.openLibraryView(view)
@@ -304,7 +328,7 @@ class MainActivity : ComponentActivity() {
                         accountAvatarUrl = state.activeServer?.avatarUrl,
                         loading = state.loading,
                         error = state.error,
-                        resumeItems = if (dashboardTab == DashboardTab.FAVORITES) emptyList() else state.resumeItems,
+                        resumeItems = if (dashboardTab != DashboardTab.HOME) emptyList() else state.resumeItems,
                         listState = dashboardListState,
                         favoritesListState = favoritesListState,
                         rowListStates = dashboardRowListStates,
@@ -367,11 +391,14 @@ class MainActivity : ComponentActivity() {
                             resetTo(Route.Dashboard)
                         },
                         onLibraryClick = {
-                            resetLibraryBrowseState()
-                            vm.openLibraryView(null, null)
-                            libraryFilterType = null
-                            libraryTitle = "媒体库"
-                            navigateTo(Route.Library, hasServers)
+                            dashboardTab = DashboardTab.LIBRARY
+                            dashboardReturnFocus = DashboardReturnFocus(
+                                DASHBOARD_RETURN_TOPBAR_SECTION,
+                                TOPBAR_IDX_LIBRARY.toString(),
+                                TOPBAR_IDX_LIBRARY,
+                            )
+                            vm.refreshLibraryViewsIfNeeded()
+                            resetTo(Route.Dashboard)
                         },
                         onSettingsClick = { navigateTo(Route.Settings, hasServers) },
                         onAccountClick = { navigateTo(Route.WhoIsWatching, hasServers) },
@@ -532,6 +559,16 @@ class MainActivity : ComponentActivity() {
                         },
                         returnFocusItemId = libraryReturnFocusItemId,
                         onReturnFocusConsumed = { libraryReturnFocusItemId = null },
+                        libraryViews = state.libraryViews,
+                        activeLibraryViewId = activeLibraryView?.id,
+                        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+                        onSelectLibraryView = { view ->
+                            resetLibraryBrowseState()
+                            activeLibraryView = view
+                            libraryFilterType = null
+                            libraryTitle = view.name
+                            vm.openLibraryView(view)
+                        },
                     )
                     Route.Details -> MediaDetailsScreen(
                         state = state,
@@ -581,7 +618,7 @@ class MainActivity : ComponentActivity() {
                             navigateTo(Route.Player, hasServers)
                         },
                         onSimilarClick = { sim ->
-                            openDetails(hasServers, allowSameRoute = true) { vm.openItem(sim) }
+                            openDetails(hasServers, allowSameRoute = true) { vm.openSimilarItem(sim) }
                         },
                         showCardWatchIndicators = appSettings.showCardWatchIndicators,
                         showCardRatings = appSettings.showCardRatings,
@@ -606,6 +643,7 @@ class MainActivity : ComponentActivity() {
                         showCardRatings = appSettings.showCardRatings,
                         cardGlowEnabled = appSettings.cardGlowEnabled,
                         cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                        unpinLeftFocus = appSettings.expUnpinLeftFocus,
                     )
                     Route.AddAccount -> {
                         val localBackupExists = remember(activeRoute) {
@@ -781,6 +819,19 @@ class MainActivity : ComponentActivity() {
                 Route.Settings, Route.ServerPicker, Route.WhoIsWatching, Route.Dashboard -> Route.Dashboard
             }
             return NavState(current = fallback, backStack = emptyList())
+        }
+
+        /** 播放结束后退出回详情页：已在返回栈顶时直接 pop；深链直达时回落到详情页（若无条目则走默认 pop）。 */
+        fun exitPlayerToDetails(hasServers: Boolean, hasCurrentItem: Boolean): NavState {
+            if (active(hasServers) != Route.Player) return this
+            if (backStack.lastOrNull() == Route.Details) {
+                return pop(hasServers, hasCurrentItem)
+            }
+            return if (hasCurrentItem) {
+                NavState(current = Route.Details, backStack = backStack)
+            } else {
+                pop(hasServers, hasCurrentItem)
+            }
         }
     }
 

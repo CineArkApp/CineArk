@@ -53,4 +53,14 @@ class PlayerBentoOsdTest {
         assertEquals(2.0f, stepPlaybackSpeed(2.0f, +1), 1e-4f)
         assertEquals(1.5f, stepPlaybackSpeed(2.0f, -1), 1e-4f)
     }
+
+    @Test
+    fun resolveBentoStepIndexPreservesZeroAndFallsBackWhenMissing() {
+        val steps = listOf("小", "标准", "大", "特大")
+        assertEquals(0, resolveBentoStepIndex(steps, "小", defaultIndex = 1))
+        assertEquals(1, resolveBentoStepIndex(steps, "标准", defaultIndex = 1))
+        assertEquals(3, resolveBentoStepIndex(steps, "特大", defaultIndex = 1))
+        assertEquals(1, resolveBentoStepIndex(steps, "未知", defaultIndex = 1))
+        assertEquals(3, resolveBentoStepIndex(steps, "未知", defaultIndex = 99))
+    }
 }

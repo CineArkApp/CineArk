@@ -197,10 +197,11 @@ fun MediaDetailsScreen(
     var heroHasFocus by remember { mutableStateOf(false) }
 
     val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = 40.dp,
+        pivotOffsetDp = 24.dp,
         keepWithinBounds = true,
-        boundsPaddingDp = 40.dp,
+        boundsPaddingDp = 24.dp,
     )
+    val unpinLeftFocus = appSettings.expUnpinLeftFocus
     LaunchedEffect(heroHasFocus) {
         if (heroHasFocus && scrollState.value > 0) {
             scrollState.animateScrollTo(0)
@@ -774,6 +775,7 @@ fun MediaDetailsScreen(
                     hintText = if (episodeRowFocused) "长按 OK 更多选项" else null,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                    unpinLeftFocus = unpinLeftFocus,
                     compactDrawerStyle = false,
                     externalEntryFocusRequester = episodeEntryFocus,
                     onMoveUpOut = jumpUpToHeroPlay,
@@ -793,7 +795,8 @@ fun MediaDetailsScreen(
                     onPersonClick = onPersonClick,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    modifier = Modifier.padding(top = 24.dp),
+                    unpinLeftFocus = unpinLeftFocus,
+                    modifier = Modifier.padding(top = 14.dp),
                 )
             }
 
@@ -804,7 +807,8 @@ fun MediaDetailsScreen(
                     onTrailerClick = onTrailerClick,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    modifier = Modifier.padding(top = 24.dp),
+                    unpinLeftFocus = unpinLeftFocus,
+                    modifier = Modifier.padding(top = 14.dp),
                 )
             }
 
@@ -816,11 +820,12 @@ fun MediaDetailsScreen(
                     showCardRatings = showCardRatings,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    modifier = Modifier.padding(top = 26.dp),
+                    unpinLeftFocus = unpinLeftFocus,
+                    modifier = Modifier.padding(top = 10.dp),
                 )
             }
 
-            Spacer(Modifier.height(64.dp))
+            Spacer(Modifier.height(36.dp))
         }
 
         // 右侧「选择视频版本」预选面板（仅更新预选态，回详情页可继续调音轨后再点立即观看）
@@ -1804,12 +1809,13 @@ private fun DetailsCastRow(
     onPersonClick: (CastMember) -> Unit,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
         DetailsSideMargin,
-        keepWithinBounds = true,
+        keepWithinBounds = unpinLeftFocus,
         boundsPaddingDp = DetailsSideMargin,
     )
     Column(modifier.fillMaxWidth()) {
@@ -1824,8 +1830,8 @@ private fun DetailsCastRow(
                 contentPadding = PaddingValues(
                     start = DetailsSideMargin,
                     end = DetailsSideMargin,
-                    top = ArkCardMetrics.RowTopPadding,
-                    bottom = 26.dp,
+                    top = 16.dp,
+                    bottom = 8.dp,
                 ),
                 modifier = Modifier
                     .arkHorizontalKeyThrottle()
@@ -1851,8 +1857,7 @@ private fun DetailsCastRow(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
                                 onClick = { onPersonClick(member) },
-                            )
-                            .padding(bottom = 12.dp),
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
@@ -1900,7 +1905,7 @@ private fun DetailsCastRow(
                             cardFocused = focused,
                             twoLines = true,
                             alwaysShow = true,
-                            subtitleMaxLines = 2,
+                            subtitleMaxLines = 1,
                         )
                     }
                 }
@@ -1917,10 +1922,11 @@ private fun DetailsTrailerRow(
     onTrailerClick: (Trailer) -> Unit = {},
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
-    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ArkSectionTitle(
             title = "预告片与花絮",
             rowFocused = rowFocused,
@@ -1928,7 +1934,7 @@ private fun DetailsTrailerRow(
         )
         val trailerPivotSpec = rememberArkPivotBringIntoViewSpec(
             DetailsSideMargin,
-            keepWithinBounds = true,
+            keepWithinBounds = unpinLeftFocus,
             boundsPaddingDp = DetailsSideMargin,
         )
         CompositionLocalProvider(LocalBringIntoViewSpec provides trailerPivotSpec) {
@@ -1937,8 +1943,8 @@ private fun DetailsTrailerRow(
                 contentPadding = PaddingValues(
                     start = DetailsSideMargin,
                     end = DetailsSideMargin,
-                    top = 18.dp,
-                    bottom = ArkCardMetrics.RowBottomPadding,
+                    top = 16.dp,
+                    bottom = 12.dp,
                 ),
                 modifier = Modifier
                     .arkHorizontalKeyThrottle()
@@ -1976,20 +1982,21 @@ private fun TrailerCard(
     val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     val thumbUrl = "https://i.ytimg.com/vi/${t.key}/mqdefault.jpg"
     Column(
-        Modifier.width(262.dp).zIndex(if (focused) 1f else 0f),
+        Modifier
+            .width(262.dp)
+            .zIndex(if (focused) 1f else 0f)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClick,
-                )
-                .focusable()
                 .arkCardFocus(
                     focused = focused,
                     scale = ArkCardMetrics.WideCardScale,
@@ -2039,12 +2046,13 @@ private fun DetailsSimilarRow(
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
         DetailsSideMargin,
-        keepWithinBounds = true,
+        keepWithinBounds = unpinLeftFocus,
         boundsPaddingDp = DetailsSideMargin,
     )
     Column(modifier.fillMaxWidth()) {
@@ -2059,8 +2067,8 @@ private fun DetailsSimilarRow(
                 contentPadding = PaddingValues(
                     start = DetailsSideMargin,
                     end = DetailsSideMargin,
-                    top = ArkCardMetrics.RowTopPadding,
-                    bottom = ArkCardMetrics.RowBottomPadding,
+                    top = 16.dp,
+                    bottom = 14.dp,
                 ),
                 modifier = Modifier
                     .arkHorizontalKeyThrottle()
@@ -2073,19 +2081,19 @@ private fun DetailsSimilarRow(
                     Column(
                         Modifier
                             .width(ArkCardMetrics.LandscapeWidth)
-                            .zIndex(if (focused) 1f else 0f),
+                            .zIndex(if (focused) 1f else 0f)
+                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = { onClick(sim) },
+                            ),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Box(
                             Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(16f / 9f)
-                                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { onClick(sim) },
-                                )
                                 .arkCardFocus(
                                     focused = focused,
                                     scale = ArkCardMetrics.DefaultCardScale,
@@ -2139,6 +2147,7 @@ private fun DetailsSimilarRow(
                             rowFocused = rowFocused,
                             cardFocused = focused,
                             twoLines = true,
+                            alwaysShow = true,
                         )
                     }
                 }

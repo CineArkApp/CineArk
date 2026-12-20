@@ -104,12 +104,14 @@ class JellyfinClient(private val server: MediaServer, http: OkHttpClient) {
     ): LibraryPage {
         val uid = server.userId?.takeIf { it.isNotBlank() }
         val prefix = if (uid != null) "$base/Users/$uid/Items?" else "$base/Items?"
-        val types = includeItemTypes.joinToString(",") { it.apiName() }
+        val useDirectChildren = includeItemTypes.isEmpty() && parentId != null
         val extraHero = if (includeHeroFields) ",Overview,Genres,ProviderIds,RemoteTrailers" else ""
         val sb = StringBuilder(prefix)
-            .append("Recursive=true")
-            .append("&IncludeItemTypes=").append(types)
-            .append("&StartIndex=").append(startIndex)
+            .append(if (useDirectChildren) "Recursive=false" else "Recursive=true")
+        if (includeItemTypes.isNotEmpty()) {
+            sb.append("&IncludeItemTypes=").append(includeItemTypes.joinToString(",") { it.apiName() })
+        }
+        sb.append("&StartIndex=").append(startIndex)
             .append("&Limit=").append(limit)
             .append("&SortBy=").append(sortBy)
             .append("&SortOrder=").append(sortOrder)
@@ -279,8 +281,40 @@ class JellyfinClient(private val server: MediaServer, http: OkHttpClient) {
     /** 相似影视推荐（GET /Items/{id}/Similar）。 */
     suspend fun similarItems(itemId: String, limit: Int = 12): List<LibraryItem> {
         val uidPart = server.userId?.takeIf { it.isNotBlank() }?.let { "&UserId=$it" }.orEmpty()
-        val url = "$base/Items/$itemId/Similar?Limit=$limit$uidPart&Fields=ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,BackdropImageTags,UserData"
+        val url = "$base/Items/$itemId/Similar?Limit=$limit$uidPart&Fields=PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"
         return parser.list(http, authed(url), 400)
+    }
+
+    /** 按类型或高分/最近入库兜底推荐（用于 /Similar 返回空或未入库条目详情）。 */
+    suspend fun itemsByGenres(
+        genres: List<String>,
+        types: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
+        excludeItemIds: Set<String> = emptySet(),
+        limit: Int = 12,
+    ): List<LibraryItem> {
+        val uid = server.userId?.takeIf { it.isNotBlank() }
+        val prefix = if (uid != null) "$base/Users/$uid/Items?" else "$base/Items?"
+        val cleanGenres = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(3)
+        val requestLimit = limit + excludeItemIds.size.coerceAtMost(4)
+        val sb = StringBuilder(prefix)
+            .append("Recursive=true&SortBy=CommunityRating,DateCreated&SortOrder=Descending")
+            .append("&Limit=").append(requestLimit)
+        if (types.isNotEmpty()) {
+            sb.append("&IncludeItemTypes=").append(types.joinToString(",") { it.apiName() })
+        }
+        if (cleanGenres.isNotEmpty()) {
+            val encoded = java.net.URLEncoder.encode(cleanGenres.joinToString("|"), "UTF-8")
+            sb.append("&Genres=").append(encoded)
+        }
+        if (excludeItemIds.isNotEmpty()) {
+            val encoded = java.net.URLEncoder.encode(excludeItemIds.joinToString(","), "UTF-8")
+            sb.append("&ExcludeItemIds=").append(encoded)
+        }
+        sb.append("&Fields=PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData")
+        return parser.list(http, authed(sb.toString()), 400)
+            .filterNot { it.id in excludeItemIds }
+            .distinctBy { it.id }
+            .take(limit)
     }
 
     internal fun itemUrl(id: String): String {

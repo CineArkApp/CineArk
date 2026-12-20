@@ -410,6 +410,8 @@ fun SettingsScreenV2(
                                 onOpenSearchSource = { openSubPage(SettingsSubPage.SEARCH_SOURCE) },
                             )
                             SettingsCategory.DataAbout -> DataAboutContent(
+                                settings = settings,
+                                store = store,
                                 accent = selected.accent,
                                 railFocus = railTarget,
                                 backupStatus = backupStatus,
@@ -1551,6 +1553,8 @@ private fun LibraryServicesContent(
 
 @Composable
 private fun DataAboutContent(
+    settings: AppSettingsStore.Settings,
+    store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
     backupStatus: String?,
@@ -1672,9 +1676,24 @@ private fun DataAboutContent(
     }
 
     SettingsSectionCard(title = "应用更新与关于", accent = accent) {
+        SettingToggleRow(
+            label = "启动自动检查更新",
+            subtitle = "冷启动后静默检查 GitHub Releases 最新正式版",
+            checked = settings.autoCheckUpdate,
+            accent = accent,
+            leftFocusTarget = railFocus,
+            inspector = SettingInspectorInfo(
+                section = "应用更新与关于",
+                title = "启动自动检查更新",
+                description = "开启后启动时在后台静默检查 CineArkApp/CineArk GitHub Releases 是否有新版本。",
+                valueBadge = if (settings.autoCheckUpdate) "已开启" else "已关闭",
+            ),
+            onInspect = onInspect,
+            onChange = { store?.setAutoCheckUpdate(it) },
+        )
         SettingActionRow(
             label = "检查应用更新",
-            subtitle = updateStatus ?: "检查最新可用版本",
+            subtitle = updateStatus ?: "通过 GitHub Releases 检查 CineArkApp/CineArk 最新版本",
             icon = Icons.Rounded.SystemUpdate,
             statusTag = if (updateStatus.isNullOrBlank()) "检查" else null,
             accent = accent,
@@ -1682,7 +1701,7 @@ private fun DataAboutContent(
             inspector = SettingInspectorInfo(
                 section = "应用更新与关于",
                 title = "检查应用更新",
-                description = "检测是否有新的应用版本可下载安装。",
+                description = "连接 GitHub Releases (CineArkApp/CineArk) 自动匹配当前设备 ABI 并校验 SHA-256 后下载安装。",
                 valueBadge = updateStatus ?: "点击检查",
                 hint = "OK 立即检查",
             ),

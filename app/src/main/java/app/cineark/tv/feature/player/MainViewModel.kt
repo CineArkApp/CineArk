@@ -97,6 +97,7 @@ data class MainUiState(
     val detailsNotice: Pair<Int, String>? = null,
     val externalVideos: List<app.cineark.tv.feature.metadata.providers.ExternalVideoProvider.ExternalVideo> = emptyList(),
     val updateStatus: String? = null,
+    val availableUpdateTag: String? = null,
     val cacheStatus: String? = null,
     val tmdbTestStatus: String? = null,
     val backupStatus: String? = null,
@@ -120,6 +121,23 @@ data class MainUiState(
     val avatarCatalogLoading: Boolean = false,
     val avatarCatalogError: String? = null,
 )
+
+/** 播放结束后的下一步动作：自动连播下一集或退出回到详情页。 */
+internal enum class PlaybackEndedAction { AUTO_PLAY_NEXT, EXIT_TO_DETAILS }
+
+/** 纯函数：根据当前播放条目 ID、同季分集列表及是否取消连播，判定播完动作。 */
+internal fun resolvePlaybackEndedAction(
+    currentItemId: String,
+    episodes: List<LibraryItem>,
+    suppressedItemId: String?,
+): Pair<PlaybackEndedAction, LibraryItem?> {
+    if (suppressedItemId == currentItemId) return PlaybackEndedAction.EXIT_TO_DETAILS to null
+    val idx = episodes.indexOfFirst { it.id == currentItemId }
+    if (idx >= 0 && idx + 1 < episodes.size) {
+        return PlaybackEndedAction.AUTO_PLAY_NEXT to episodes[idx + 1]
+    }
+    return PlaybackEndedAction.EXIT_TO_DETAILS to null
+}
 
 /** 一次播放会话。 */
 data class PlayerSession(
@@ -163,6 +181,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var personJob: Job? = null
     private var detailJob: Job? = null
     private var crossServerVersionJob: Job? = null
+    private var updateJob: Job? = null
     private var detailsNoticeTick = 0
     private var currentHeroFocusId: String? = null
     private var currentDetailServer: MediaServer? = null
@@ -322,6 +341,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _navigateToPlayer = MutableStateFlow(0)
     val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
 
+    /** 一次性事件（播放结束且无下一集可连播时通知退出播放页回到详情页）。 */
+    private val _playbackCompleted = MutableStateFlow(0)
+    val playbackCompleted: StateFlow<Int> = _playbackCompleted.asStateFlow()
+
     init {
         viewModelScope.launch {
             val st = settingsStore.state.value
@@ -374,6 +397,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // 冷启动后台静默刷新首页最新数据（已提前加载过缓存则跳过重复读盘）。
             if (active != null) {
                 loadServerHome(active, skipCacheRead = true)
+            }
+            // 启动后延迟静默检查 GitHub Releases 最新正式版（不抢占首屏网络与带宽）。
+            if (st.autoCheckUpdate && app.cineark.tv.feature.update.GithubReleaseUpdater.isConfigured()) {
+                launch {
+                    delay(4_000)
+                    val rel = runCatching {
+                        app.cineark.tv.feature.update.GithubReleaseUpdater.latestRelease(http = graph.httpClient)
+                    }.getOrNull()
+                    if (rel != null &&
+                        app.cineark.tv.feature.update.GithubReleaseUpdater.isNewerVersion(
+                            rel.tag,
+                            app.cineark.tv.BuildConfig.VERSION_NAME,
+                        ) &&
+                        _uiState.value.updateStatus == null
+                    ) {
+                        _uiState.value = _uiState.value.copy(
+                            updateStatus = "发现新版本 ${rel.tag}（点击下载安装）",
+                            availableUpdateTag = rel.tag,
+                        )
+                    }
+                }
             }
         }
         // 监听设置项变动（隐藏首页推荐、首页推荐过滤、首页影视榜单、TMDB Key、元数据语言）实时联动业务状态。
@@ -1064,6 +1108,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * - `view != null`：打开对应 2:1 媒体库（如动画电影 723 / 外语电影 4079），首屏 100 条秒开 + 滚动分页加载全量。
      * - `view == null`：打开全库或指定类型汇总，同样支持从服务端分页拉取全库（不再受首页 48 条预览限制）。
      */
+    /** 进入「媒体库」标签时若目录尚未拉取则按需补拉服务器全部媒体库视图。 */
+    fun refreshLibraryViewsIfNeeded() {
+        val server = _uiState.value.activeServer ?: return
+        if (_uiState.value.libraryViews.isNotEmpty()) return
+        viewModelScope.launch {
+            val views = runCatching { graph.serverRepository.userViews(server) }.getOrDefault(emptyList())
+            if (views.isNotEmpty() && _uiState.value.activeServer?.id == server.id) {
+                _uiState.value = _uiState.value.copy(libraryViews = views)
+            }
+        }
+    }
+
     fun openLibraryView(
         view: app.cineark.tv.feature.server.MediaLibraryView?,
         typeFilter: app.cineark.tv.feature.server.ItemType? = null,
@@ -1071,12 +1127,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val server = _uiState.value.activeServer ?: return
         val parentId = view?.id
         val types = when {
-            view != null -> when (view.collectionType?.lowercase()) {
-                "movies" -> listOf(app.cineark.tv.feature.server.ItemType.MOVIE)
-                "tvshows" -> listOf(app.cineark.tv.feature.server.ItemType.SERIES)
-                "music" -> listOf(app.cineark.tv.feature.server.ItemType.MUSIC)
-                else -> listOf(app.cineark.tv.feature.server.ItemType.MOVIE, app.cineark.tv.feature.server.ItemType.SERIES)
-            }
+            view != null -> resolveLibraryViewTypes(view.collectionType)
             typeFilter != null -> listOf(typeFilter)
             else -> listOf(app.cineark.tv.feature.server.ItemType.MOVIE, app.cineark.tv.feature.server.ItemType.SERIES)
         }
@@ -1120,7 +1171,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             runCatching {
-                graph.serverRepository.browsePage(
+                val firstPage = graph.serverRepository.browsePage(
                     server = server,
                     parentId = parentId,
                     start = 0,
@@ -1129,6 +1180,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     sortBy = sortByApi,
                     sortOrder = sortOrderApi,
                 )
+                // 非标准目录（如混合/合集/自定义视图）按指定类型查空时，自动回退拉取目录直属子项。
+                if (view != null && types.isNotEmpty() && firstPage.items.isEmpty()) {
+                    val directPage = graph.serverRepository.browsePage(
+                        server = server,
+                        parentId = parentId,
+                        start = 0,
+                        limit = 100,
+                        types = emptyList(),
+                        sortBy = sortByApi,
+                        sortOrder = sortOrderApi,
+                    )
+                    if (directPage.items.isNotEmpty()) {
+                        activeLibraryTypes = emptyList()
+                        directPage
+                    } else firstPage
+                } else firstPage
             }
                 .onSuccess { page ->
                     viewMemoryCache[cacheKey] = page
@@ -1258,6 +1325,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         openItemOnServer(_uiState.value.activeServer, item, fromCrossServer = false)
     }
 
+    /** 从详情页点击「更多类似的」时沿用当前详情页所在服务器，避免跨服 ID 误查主服导致 404。 */
+    fun openSimilarItem(item: LibraryItem) {
+        val srv = detailServer()
+        val isCross = srv != null && srv.id != _uiState.value.activeServer?.id
+        openItemOnServer(srv, item, fromCrossServer = isCross)
+    }
+
     /** 在指定服务器上打开条目详情（支持跨服务器搜索直达播放与收藏）。 */
     fun openItemOnServer(
         targetServer: MediaServer?,
@@ -1292,8 +1366,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val detailDef = async {
                     if (server != null) runCatching { graph.serverRepository.itemDetail(server, item.id) }.getOrNull() else null
                 }
-                val similarDef = async {
-                    if (server != null) runCatching { graph.serverRepository.similarItems(server, item.id, 12) }.getOrDefault(emptyList()) else emptyList()
+                val initialSimilarTargetId = resolveSimilarTargetId(item)
+                val initialSimilarDef = async {
+                    if (server != null) {
+                        runCatching { graph.serverRepository.similarItems(server, initialSimilarTargetId, 12) }
+                            .getOrDefault(emptyList())
+                    } else emptyList()
                 }
                 val favOverrideDef = async {
                     if (isRemoteServer) {
@@ -1329,6 +1407,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (server != null && finalItem.type == ItemType.EPISODE) {
                     launch { ensureEpisodesLoadedForEpisode(server, finalItem) }
+                }
+                // 相似推荐独立异步落地：单集改用 seriesId，空结果按同类型/全库兜底，不被慢速外部元数据请求阻塞。
+                if (server != null) {
+                    launch {
+                        val targetId = resolveSimilarTargetId(finalItem)
+                        val excludeIds = setOfNotNull(finalItem.id, finalItem.seriesId, item.id)
+                        val directHits = if (targetId == initialSimilarTargetId) {
+                            initialSimilarDef.await()
+                        } else {
+                            initialSimilarDef.cancel()
+                            runCatching { graph.serverRepository.similarItems(server, targetId, 12) }
+                                .getOrDefault(emptyList())
+                        }.filterNot { it.id in excludeIds }.distinctBy { it.id }
+                        val similar = if (directHits.isNotEmpty()) {
+                            directHits.take(12)
+                        } else {
+                            graph.serverRepository.similarItemsWithFallback(
+                                server = server,
+                                itemId = "",
+                                genres = finalItem.genres,
+                                types = resolveSimilarFallbackTypes(finalItem.type),
+                                excludeIds = excludeIds,
+                                limit = 12,
+                            )
+                        }
+                        if (_uiState.value.currentItem?.id == item.id) {
+                            _uiState.value = _uiState.value.copy(similarItems = similar)
+                        }
+                    }
+                } else {
+                    initialSimilarDef.cancel()
                 }
                 // 携带精确 ProviderIds/类型/年份/类型标签并发拉取公开免登录多源评分（豆瓣/IMDb/烂番茄/Bangumi/TMDB）。
                 val isTv = finalItem.type == ItemType.SERIES || finalItem.type == ItemType.EPISODE || finalItem.type == ItemType.SEASON
@@ -1389,12 +1498,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                     else -> null
                 }
-                val similar = similarDef.await()
                 if (_uiState.value.currentItem?.id == item.id) {
                     _uiState.value = _uiState.value.copy(
                         currentItemFavoriteOverride = favOverride,
                         metadata = md,
-                        similarItems = similar,
                         loading = false,
                         error = if (md == null && fullItem == null) "未找到匹配元数据（检查 TMDB Key 或片名）" else null,
                     )
@@ -1893,15 +2000,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
-        // 剧集播完自动连播下一集（尊重倒计时卡片的「取消」操作）。
+        // 播放结束：先更新本地已看状态；剧集有下一集且未取消时自动连播，否则通知退出回详情页。
         ctrl.setOnPlaybackEnded {
-            if (autoNextSuppressedItemId == item.id) return@setOnPlaybackEnded
-            val eps = _uiState.value.episodes
-            val idx = eps.indexOfFirst { it.id == item.id }
-            if (idx >= 0 && idx + 1 < eps.size) {
-                val nextEp = eps[idx + 1]
-                _uiState.value = _uiState.value.copy(currentItem = nextEp)
+            markItemWatchedLocally(item)
+            val (action, nextEp) = resolvePlaybackEndedAction(
+                currentItemId = item.id,
+                episodes = _uiState.value.episodes,
+                suppressedItemId = autoNextSuppressedItemId,
+            )
+            if (action == PlaybackEndedAction.AUTO_PLAY_NEXT && nextEp != null) {
+                if (_uiState.value.currentItem?.type == ItemType.EPISODE) {
+                    _uiState.value = _uiState.value.copy(currentItem = nextEp)
+                }
                 play(nextEp)
+            } else {
+                _playbackCompleted.value += 1
             }
         }
 
@@ -2077,6 +2190,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.value = _uiState.value.copy(loading = false)
     }
 
+    /** 播完后即时在本地状态标记已看并清续播进度，使返回详情页时状态立即可见。 */
+    private fun markItemWatchedLocally(item: LibraryItem) {
+        if (item.type == ItemType.OTHER) return
+        val cur = _uiState.value
+        val mark: (LibraryItem) -> LibraryItem = { target ->
+            if (target.id == item.id) target.copy(userDataPlayed = true, playbackPositionTicks = null) else target
+        }
+        _uiState.value = cur.copy(
+            currentItem = cur.currentItem?.let(mark),
+            items = cur.items.map(mark),
+            episodes = cur.episodes.map(mark),
+            detailsPreviewEpisode = cur.detailsPreviewEpisode?.let(mark),
+        )
+    }
+
     /** cineark://open deep link。 */
     fun deepLinkOpen(itemId: String) {
         playbackJob?.cancel()
@@ -2086,6 +2214,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 ?: runCatching { graph.serverRepository.browse(server).firstOrNull { it.id == itemId } }.getOrNull()
                 ?: return@launch
             ensureActive()
+            currentDetailServer = server
+            if (_uiState.value.currentItem?.id != item.id) {
+                _uiState.value = _uiState.value.copy(currentItem = item)
+            }
             startPlayback(server, item)
             _navigateToPlayer.value += 1
         }
@@ -2199,11 +2331,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
                 .onSuccess { md ->
+                    val active = _uiState.value.activeServer
                     _uiState.value = _uiState.value.copy(
                         metadata = md,
                         loading = false,
                         error = if (md == null) "未找到匹配元数据（检查 TMDB Key 或片名）" else null,
                     )
+                    if (active != null) {
+                        val fallbackTypes = when (hit.mediaType) {
+                            "tv" -> listOf(ItemType.SERIES)
+                            "movie" -> listOf(ItemType.MOVIE)
+                            else -> listOf(ItemType.MOVIE, ItemType.SERIES)
+                        }
+                        val sim = graph.serverRepository.similarItemsWithFallback(
+                            server = active,
+                            itemId = "",
+                            genres = md?.genres.orEmpty(),
+                            types = fallbackTypes,
+                            excludeIds = emptySet(),
+                            limit = 12,
+                        )
+                        if (_uiState.value.currentItem == null && _uiState.value.metadata === md) {
+                            _uiState.value = _uiState.value.copy(similarItems = sim)
+                        }
+                    }
                 }
                 .onFailure { e -> _uiState.value = _uiState.value.copy(loading = false, error = e.message) }
         }
@@ -2309,9 +2460,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val favOverride = if (matchedSrv.id != active?.id) {
                         runCatching { graph.serverRepository.favorites(matchedSrv).any { it.id == fullItem.id } }.getOrNull()
                     } else null
-                    val similar = runCatching {
-                        graph.serverRepository.similarItems(matchedSrv, fullItem.id, 12)
-                    }.getOrDefault(emptyList())
+                    val similar = graph.serverRepository.similarItemsWithFallback(
+                        server = matchedSrv,
+                        itemId = resolveSimilarTargetId(fullItem),
+                        genres = fullItem.genres,
+                        types = resolveSimilarFallbackTypes(fullItem.type),
+                        excludeIds = setOfNotNull(fullItem.id, fullItem.seriesId),
+                        limit = 12,
+                    )
                     _uiState.value = _uiState.value.copy(
                         currentItem = fullItem,
                         currentItemFavoriteOverride = favOverride,
@@ -2328,6 +2484,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     loading = false,
                     error = null,
                 )
+                if (matchedPair == null && active != null) {
+                    val chartTypes = if (work.mediaType == ChartMediaType.SERIES) {
+                        listOf(ItemType.SERIES)
+                    } else {
+                        listOf(ItemType.MOVIE)
+                    }
+                    val fallbackSimilar = graph.serverRepository.similarItemsWithFallback(
+                        server = active,
+                        itemId = "",
+                        genres = md.genres,
+                        types = chartTypes,
+                        excludeIds = emptySet(),
+                        limit = 12,
+                    )
+                    if (_uiState.value.currentItem == null && _uiState.value.metadata === md) {
+                        _uiState.value = _uiState.value.copy(similarItems = fallbackSimilar)
+                    }
+                }
             }
         }
     }
@@ -2452,6 +2626,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         playbackJob?.cancel()
         val source = app.cineark.tv.feature.server.PlaySource("ext", url, "mp4", directPlay = true)
         val ctrl = PlayerController(getApplication(), danmakuRepo, introRepo, graph.playbackPositionDao)
+        ctrl.setOnPlaybackEnded { _playbackCompleted.value += 1 }
         ctrl.prepare(source)
         val title = _uiState.value.externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
         publishPlayback(ctrl, LibraryItem("ext", title, app.cineark.tv.feature.server.ItemType.OTHER))
@@ -2480,26 +2655,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _currentSession.value = null
     }
 
-    /** 检查更新：若未配置自有更新通道则直接提示，不发起未配置的外部更新请求。 */
+    /** 检查 GitHub Releases 更新并自动下载安装匹配 ABI 的安装包（含 SHA-256 校验与进度提示）。 */
     fun checkUpdate() {
+        if (updateJob?.isActive == true) return
         val ctx = getApplication<android.app.Application>().applicationContext
-        viewModelScope.launch {
+        updateJob = viewModelScope.launch {
             if (!app.cineark.tv.feature.update.GithubReleaseUpdater.isConfigured()) {
                 _uiState.value = _uiState.value.copy(updateStatus = "暂未配置更新通道")
                 return@launch
             }
-            _uiState.value = _uiState.value.copy(updateStatus = "检查中…")
-            val cur = app.cineark.tv.BuildConfig.VERSION_CODE
-            val rel = runCatching { app.cineark.tv.feature.update.GithubReleaseUpdater.latestRelease() }.getOrNull()
-            val newVc = rel?.tag?.filter { it.isDigit() }?.toIntOrNull()
+            _uiState.value = _uiState.value.copy(updateStatus = "正在检查 GitHub 更新…")
+            val curVersion = app.cineark.tv.BuildConfig.VERSION_NAME
+            val rel = runCatching {
+                app.cineark.tv.feature.update.GithubReleaseUpdater.latestRelease(http = graph.httpClient)
+            }.getOrNull()
             when {
-                rel == null -> _uiState.value = _uiState.value.copy(updateStatus = "检查失败")
-                newVc != null && newVc > cur -> {
-                    _uiState.value = _uiState.value.copy(updateStatus = "发现新版本 ${rel.tag}，开始下载…")
-                    runCatching { app.cineark.tv.feature.update.UpdateCoordinator.downloadAndInstall(ctx, rel) }
-                        .onFailure { _uiState.value = _uiState.value.copy(updateStatus = "更新失败：${it.message}") }
+                rel == null -> _uiState.value = _uiState.value.copy(updateStatus = "检查失败（请检查网络或 GitHub 连通性）")
+                app.cineark.tv.feature.update.GithubReleaseUpdater.isNewerVersion(rel.tag, curVersion) -> {
+                    _uiState.value = _uiState.value.copy(
+                        updateStatus = "发现新版本 ${rel.tag}，正在准备下载…",
+                        availableUpdateTag = rel.tag,
+                    )
+                    runCatching {
+                        app.cineark.tv.feature.update.UpdateCoordinator.downloadAndInstall(
+                            ctx = ctx,
+                            release = rel,
+                            http = graph.httpClient,
+                            onProgress = { pct ->
+                                _uiState.value = _uiState.value.copy(
+                                    updateStatus = "正在下载 ${rel.tag}… $pct%",
+                                )
+                            },
+                        )
+                    }.onSuccess { outcome ->
+                        val msg = when (outcome) {
+                            app.cineark.tv.feature.update.UpdateCoordinator.UpdateInstallOutcome.PERMISSION_REQUIRED ->
+                                "请先允许「安装未知应用」权限后重试下载 ${rel.tag}"
+                            app.cineark.tv.feature.update.UpdateCoordinator.UpdateInstallOutcome.LAUNCHED_INSTALLER ->
+                                "已启动 ${rel.tag} 安装程序"
+                        }
+                        _uiState.value = _uiState.value.copy(updateStatus = msg)
+                    }.onFailure {
+                        _uiState.value = _uiState.value.copy(updateStatus = "更新失败：${it.message}")
+                    }
                 }
-                else -> _uiState.value = _uiState.value.copy(updateStatus = "已是最新版本")
+                else -> _uiState.value = _uiState.value.copy(
+                    updateStatus = "已是最新版本（v$curVersion）",
+                    availableUpdateTag = null,
+                )
             }
         }
     }
@@ -2510,6 +2713,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        /** 相似推荐目标 ID：单集/季统一映射为所属剧集 seriesId，避免向服务端传入 Episode ID 返回空数组。 */
+        internal fun resolveSimilarTargetId(item: LibraryItem): String =
+            if ((item.type == ItemType.EPISODE || item.type == ItemType.SEASON) && !item.seriesId.isNullOrBlank()) {
+                item.seriesId
+            } else {
+                item.id
+            }
+
+        /** 兜底相似推荐查询类型：电影推电影，剧集/单集/季推剧集，其余推电影与剧集。 */
+        internal fun resolveSimilarFallbackTypes(type: ItemType?): List<ItemType> = when (type) {
+            ItemType.MOVIE -> listOf(ItemType.MOVIE)
+            ItemType.SERIES, ItemType.EPISODE, ItemType.SEASON -> listOf(ItemType.SERIES)
+            else -> listOf(ItemType.MOVIE, ItemType.SERIES)
+        }
+
+        /** 将 Emby/Jellyfin 媒体库视图 collectionType 映射为 browsePage 类型筛选；空列表表示直接列举目录子项。 */
+        internal fun resolveLibraryViewTypes(collectionType: String?): List<ItemType> =
+            when (collectionType?.trim()?.lowercase()) {
+                "movies" -> listOf(ItemType.MOVIE)
+                "tvshows" -> listOf(ItemType.SERIES)
+                "music" -> listOf(ItemType.MUSIC)
+                "boxsets", "playlists", "homevideos", "books", "photos" -> emptyList()
+                else -> listOf(ItemType.MOVIE, ItemType.SERIES)
+            }
+
         /** 根据「首页推荐过滤」中勾选的屏蔽媒体库，收集所属条目的 ID 集合。 */
         internal fun computeExcludedViewItemIds(
             sections: List<app.cineark.tv.feature.server.HomeLibrarySection>,

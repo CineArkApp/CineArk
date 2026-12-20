@@ -538,4 +538,56 @@ class EmbyClientTest {
         assertEquals("Continuing", items[1].status)
         assertEquals(2026, items[1].endYear)
     }
+
+    @Test
+    fun browseUrlUsesDirectChildrenWhenTypesEmptyForParentDirectory() {
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val url = EmbyClient(server, mockHttp { 200 to "{}" })
+            .browseUrl(parentId = "box-1", types = emptyList())
+        assertTrue(url.contains("Recursive=false"))
+        assertTrue(!url.contains("IncludeItemTypes="))
+        assertTrue(url.contains("ParentId=box-1"))
+    }
+
+    @Test
+    fun itemsByGenresPassesParamsAndExcludesSelfClientSide() = runBlocking {
+        var capturedUrl = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            200 to """
+                {
+                  "Items": [
+                    {"Id": "self-1", "Name": "自己", "Type": "Movie"},
+                    {"Id": "rec-1", "Name": "推荐A", "Type": "Movie", "ProductionYear": 2024},
+                    {"Id": "rec-1", "Name": "推荐A重复", "Type": "Movie"}
+                  ]
+                }
+            """.trimIndent()
+        }
+        val list = EmbyClient(server, http).itemsByGenres(
+            genres = listOf("科幻", "动作"),
+            types = listOf(ItemType.MOVIE),
+            excludeItemIds = setOf("self-1"),
+            limit = 6,
+        )
+        assertTrue(capturedUrl.contains("Genres="))
+        assertTrue(capturedUrl.contains("IncludeItemTypes=Movie"))
+        assertTrue(capturedUrl.contains("ExcludeItemIds=self-1"))
+        assertEquals(listOf("rec-1"), list.map { it.id })
+    }
 }

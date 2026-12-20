@@ -113,6 +113,12 @@ internal fun stepPlaybackSpeed(current: Float, delta: Int): Float {
     return SPEED_OPTIONS[nextIdx]
 }
 
+/** 解析字符串档位在选项列表中的索引，保留 index 0（如「小」「0.75×」「1/4 屏」），仅在未命中时回退默认值。 */
+internal fun resolveBentoStepIndex(steps: List<String>, current: String, defaultIndex: Int): Int {
+    val idx = steps.indexOf(current)
+    return if (idx >= 0) idx else defaultIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+}
+
 /** 弹幕区域对应的迷你电视图标填充高度比例。 */
 internal fun danmakuAreaFillFraction(area: String): Float = when (area) {
     "1/4 屏" -> 0.25f
@@ -427,7 +433,7 @@ internal fun PlayerBentoOsdPanel(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        val sizeIdx = BENTO_DM_FONT_STEPS.indexOf(settings.danmakuFontSize).coerceAtLeast(1)
+                        val sizeIdx = resolveBentoStepIndex(BENTO_DM_FONT_STEPS, settings.danmakuFontSize, 1)
                         BentoCompactValueTile(
                             title = "字号",
                             value = settings.danmakuFontSize,
@@ -441,7 +447,7 @@ internal fun PlayerBentoOsdPanel(
                             modifier = Modifier.weight(1f),
                         )
 
-                        val speedIdx = BENTO_DM_SPEED_STEPS.indexOf(settings.danmakuSpeed).coerceAtLeast(1)
+                        val speedIdx = resolveBentoStepIndex(BENTO_DM_SPEED_STEPS, settings.danmakuSpeed, 1)
                         BentoCompactValueTile(
                             title = "速度",
                             value = settings.danmakuSpeed,
@@ -455,7 +461,7 @@ internal fun PlayerBentoOsdPanel(
                             modifier = Modifier.weight(1f),
                         )
 
-                        val areaIdx = BENTO_DM_AREA_STEPS.indexOf(settings.danmakuArea).coerceAtLeast(3)
+                        val areaIdx = resolveBentoStepIndex(BENTO_DM_AREA_STEPS, settings.danmakuArea, 3)
                         BentoCompactValueTile(
                             title = "区域",
                             value = danmakuAreaShortLabel(settings.danmakuArea),
@@ -517,7 +523,7 @@ internal fun PlayerBentoOsdPanel(
                     }
 
                     // 底部通栏字幕字号分段磁贴（4K 电视校准）
-                    val subIdx = BENTO_SUB_SIZE_STEPS.indexOf(settings.subtitleSize).coerceAtLeast(1)
+                    val subIdx = resolveBentoStepIndex(BENTO_SUB_SIZE_STEPS, settings.subtitleSize, 1)
                     BentoTileContainer(
                         active = false,
                         onKeyEvent = { event ->
@@ -804,28 +810,11 @@ internal fun PlayerBentoOsdPanel(
                             active = false,
                             focusRequester = firstContentFocus,
                             onMoveUp = focusTab,
-                            onKeyEvent = { event ->
-                                when (event.key) {
-                                    Key.DirectionLeft -> {
-                                        val next = stepPlaybackSpeed(currentSpeed, -1)
-                                        controller.setPlaybackSpeed(next)
-                                        onSpeedChanged(next)
-                                        true
-                                    }
-                                    Key.DirectionRight -> {
-                                        val next = stepPlaybackSpeed(currentSpeed, +1)
-                                        controller.setPlaybackSpeed(next)
-                                        onSpeedChanged(next)
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            },
                             onClick = { onSubRouteChange(PlaybackSubPanel.SPEED) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(74.dp),
-                        ) { focused ->
+                        ) { _ ->
                             Column(
                                 modifier = Modifier
                                     .fillMaxHeight()
@@ -836,7 +825,7 @@ internal fun PlayerBentoOsdPanel(
                                 Column {
                                     Text("倍速", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
                                     Text(
-                                        text = if (focused) "‹ ${formatSpeedLabel(currentSpeed)} ›" else formatSpeedLabel(currentSpeed),
+                                        text = formatSpeedLabel(currentSpeed),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
@@ -951,8 +940,15 @@ internal fun PlayerBentoOsdPanel(
         }
 
         Spacer(Modifier.height(10.dp))
+        val backHint = if (returnToOsd) "返回回控制栏" else "返回收起"
+        val hintText = when {
+            activeTab == OsdPanel.DANMAKU || activeTab == OsdPanel.SUBTITLE ->
+                "↑ 切分类 · 滑条 ←→ 调档 · OK 切换 · $backHint"
+            else ->
+                "↑ 切分类 · 方向键切换 · OK 确认 · $backHint"
+        }
         Text(
-            text = if (returnToOsd) "↑ 切分类 · ←→ 调档 · OK 确认 · 返回回控制栏" else "↑ 切分类 · ←→ 调档 · OK 确认 · 返回收起",
+            text = hintText,
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
             color = CineArkOnDark.copy(alpha = 0.47f),
@@ -1108,19 +1104,6 @@ private fun BentoCompactValueTile(
 ) {
     BentoTileContainer(
         active = false,
-        onKeyEvent = { event ->
-            when (event.key) {
-                Key.DirectionLeft -> {
-                    onStep(-1)
-                    true
-                }
-                Key.DirectionRight -> {
-                    onStep(+1)
-                    true
-                }
-                else -> false
-            }
-        },
         onClick = { onStep(+1) },
         modifier = modifier.height(84.dp),
     ) { _ ->

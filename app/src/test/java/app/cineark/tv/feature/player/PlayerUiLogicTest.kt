@@ -354,4 +354,28 @@ class PlayerUiLogicTest {
         assertTrue(isWikipediaDisambiguation("standard", "Saito may refer to: ..."))
         assertFalse(isWikipediaDisambiguation("standard", "药屋少女的呢喃是一部日本轻小说作品。"))
     }
+
+    @Test
+    fun resolvePlaybackEndedActionHandlesNextLastSuppressedAndMovie() {
+        val ep1 = LibraryItem(id = "e1", name = "第1集", type = ItemType.EPISODE, indexNumber = 1)
+        val ep2 = LibraryItem(id = "e2", name = "第2集", type = ItemType.EPISODE, indexNumber = 2)
+        val eps = listOf(ep1, ep2)
+
+        assertEquals(
+            PlaybackEndedAction.AUTO_PLAY_NEXT to ep2,
+            resolvePlaybackEndedAction("e1", eps, suppressedItemId = null),
+        )
+        assertEquals(
+            PlaybackEndedAction.EXIT_TO_DETAILS to null,
+            resolvePlaybackEndedAction("e2", eps, suppressedItemId = null),
+        )
+        assertEquals(
+            PlaybackEndedAction.EXIT_TO_DETAILS to null,
+            resolvePlaybackEndedAction("e1", eps, suppressedItemId = "e1"),
+        )
+        assertEquals(
+            PlaybackEndedAction.EXIT_TO_DETAILS to null,
+            resolvePlaybackEndedAction("m1", emptyList(), suppressedItemId = null),
+        )
+    }
 }

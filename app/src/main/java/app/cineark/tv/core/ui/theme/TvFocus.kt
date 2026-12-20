@@ -281,7 +281,7 @@ fun Modifier.arkCardFocus(
             if (cached != null) {
                 extractedColor = cached
             } else if (extractedColor == null) {
-                delay(90)
+                delay(120)
                 extractedColor = ImagePaletteExtractor.extractGlowColor(context, imageUrl)
             }
         }
@@ -297,7 +297,7 @@ fun Modifier.arkCardFocus(
         targetValue = if (focused) scale else 1f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = if (focused) 750f else 500f,
+            stiffness = if (focused) 1400f else 900f,
         ),
         label = "arkCardFocusScale",
     )
@@ -308,23 +308,23 @@ fun Modifier.arkCardFocus(
             dimmed -> 0.28f
             else -> 0f
         },
-        animationSpec = if (focused) snap() else tween(durationMillis = 150, easing = FastOutSlowInEasing),
+        animationSpec = if (focused) snap() else tween(durationMillis = 90, easing = FastOutSlowInEasing),
         label = "arkCardDimScrim",
     )
     val glowAlphaState = animateFloatAsState(
         targetValue = if (focused && targetGlow != null) 1f else 0f,
-        animationSpec = tween(durationMillis = if (focused) 85 else 110, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (focused) 65 else 80, easing = FastOutSlowInEasing),
         label = "arkCardGlowAlpha",
     )
     val glowColorState = animateColorAsState(
         targetValue = targetGlow ?: Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB),
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "arkCardGlowColor",
     )
-    // 聚焦白框 0ms 瞬亮（彻底消除高速连切中途“无白框”闪断感），失焦 95ms 柔和退去，停留 550ms 后开启静置呼吸。
+    // 聚焦白框 0ms 瞬亮（彻底消除高速连切中途“无白框”闪断感），失焦 65ms 柔和退去，停留 550ms 后开启静置呼吸。
     val borderPresenceState = animateFloatAsState(
         targetValue = if (focused) 1f else 0f,
-        animationSpec = if (focused) snap() else tween(durationMillis = 95, easing = FastOutSlowInEasing),
+        animationSpec = if (focused) snap() else tween(durationMillis = 65, easing = FastOutSlowInEasing),
         label = "arkCardBorderPresence",
     )
     val breathingFactor = remember { Animatable(1f) }
@@ -720,7 +720,7 @@ fun Modifier.tvClickable(
  */
 internal val ArkPivotScrollAnimationSpec: AnimationSpec<Float> = spring(
     dampingRatio = Spring.DampingRatioNoBouncy,
-    stiffness = 580f,
+    stiffness = 1150f,
 )
 
 /**
@@ -785,24 +785,24 @@ fun ArkSectionTitle(
     rowFocused: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val titleScale by animateFloatAsState(
+    val titleScaleState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else 0.88f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "arkSectionTitleScale",
     )
-    val titleAlpha by animateFloatAsState(
+    val titleAlphaState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else 0.62f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "arkSectionTitleAlpha",
     )
-    val pillarScaleY by animateFloatAsState(
+    val pillarScaleYState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else 0.72f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "arkSectionPillarScale",
     )
-    val pillarAlpha by animateFloatAsState(
+    val pillarAlphaState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else 0.42f,
-        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "arkSectionPillarAlpha",
     )
     Row(
@@ -815,8 +815,8 @@ fun ArkSectionTitle(
                 .width(3.5.dp)
                 .height(18.dp)
                 .graphicsLayer {
-                    scaleY = pillarScaleY
-                    alpha = pillarAlpha
+                    scaleY = pillarScaleYState.value
+                    alpha = pillarAlphaState.value
                 }
                 .clip(RoundedCornerShape(2.dp))
                 .background(
@@ -836,10 +836,10 @@ fun ArkSectionTitle(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.graphicsLayer {
-                scaleX = titleScale
-                scaleY = titleScale
+                scaleX = titleScaleState.value
+                scaleY = titleScaleState.value
                 transformOrigin = TransformOrigin(0f, 0.85f)
-                alpha = titleAlpha
+                alpha = titleAlphaState.value
             },
         )
     }
@@ -957,22 +957,22 @@ fun ArkCardCaption(
     modifier: Modifier = Modifier,
 ) {
     val density = LocalDensity.current
-    val captionAlpha by animateFloatAsState(
+    val captionAlphaState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else if (alwaysShow) 0.86f else 0f,
         animationSpec = tween(
-            durationMillis = if (rowFocused) 260 else 130,
+            durationMillis = if (rowFocused) 120 else 90,
             easing = FastOutSlowInEasing,
         ),
         label = "arkCardCaptionAlpha",
     )
-    val titleAlpha by animateFloatAsState(
+    val titleAlphaState = animateFloatAsState(
         targetValue = if (cardFocused) 1f else 0.56f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "arkCardTitleAlpha",
     )
-    val shiftPx by animateFloatAsState(
+    val shiftPxState = animateFloatAsState(
         targetValue = if (cardFocused) with(density) { 9.dp.toPx() } else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1100f),
         label = "arkCardCaptionShift",
     )
     val minHeight = if (twoLines) {
@@ -983,8 +983,8 @@ fun ArkCardCaption(
             .fillMaxWidth()
             .heightIn(min = minHeight)
             .graphicsLayer {
-                alpha = captionAlpha
-                translationY = shiftPx
+                alpha = captionAlphaState.value
+                translationY = shiftPxState.value
             }
             .padding(top = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -999,7 +999,7 @@ fun ArkCardCaption(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { alpha = titleAlpha },
+                .graphicsLayer { alpha = titleAlphaState.value },
         )
         if (twoLines && !subtitle.isNullOrBlank()) {
             Text(

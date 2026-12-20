@@ -103,6 +103,7 @@ fun PersonDetailsScreen(
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     var showBioOverlay by remember { mutableStateOf(false) }
@@ -279,7 +280,11 @@ fun PersonDetailsScreen(
                     )
                 }
             } else {
-                val personPivotSpec = rememberArkPivotBringIntoViewSpec(58.dp)
+                val personPivotSpec = rememberArkPivotBringIntoViewSpec(
+                    pivotOffsetDp = 58.dp,
+                    keepWithinBounds = unpinLeftFocus,
+                    boundsPaddingDp = 58.dp,
+                )
                 // 电影与剧集主作品横栏
                 if (hasServerWorks) {
                     var worksRowFocused by remember { mutableStateOf(false) }
