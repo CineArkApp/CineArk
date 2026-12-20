@@ -130,7 +130,8 @@ internal class BifIndex private constructor(
                 offsets[i] = off
             }
             val endEntryOff = HEADER_SIZE + count * 8
-            offsets[count] = readIntLE(bytes, endEntryOff).coerceIn(0, bytes.size)
+            val sentinelEnd = readIntLE(bytes, endEntryOff + 4)
+            offsets[count] = if (sentinelEnd > 0) sentinelEnd.coerceIn(0, bytes.size) else bytes.size
             return BifIndex(bytes = bytes, timestampsMs = timestampsMs, offsets = offsets)
         }
 
