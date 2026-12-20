@@ -13,9 +13,7 @@
 
 请优先通过 GitHub Security Advisories 提交私密报告：
 
-- `https://github.com/<owner>/CineArk/security/advisories/new`
-
-> 提示：维护者创建正式仓库后，请将 `<owner>` 替换为实际的 GitHub 用户名或组织名。
+- https://github.com/CineArkApp/CineArk/security/advisories/new
 
 报告时请尽量包含以下信息：
 

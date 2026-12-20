@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/<owner>/CineArk/actions/workflows/ci.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/<owner>/CineArk/ci.yml?branch=main&label=CI" alt="CI" />
+  <a href="https://github.com/CineArkApp/CineArk/actions/workflows/ci.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/CineArkApp/CineArk/ci.yml?branch=main&label=CI" alt="CI" />
   </a>
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL-3.0" />
@@ -112,8 +112,6 @@ chmod +x gradlew
 | `RELEASE_KEY_ALIAS` | 是 | 签名密钥别名 |
 | `RELEASE_KEY_PASSWORD` | 是 | 签名密钥密码 |
 | `TMDB_API_KEY` | 否 | 构建时可选注入的 TMDB API Key |
-
-> 正式创建仓库后，请将 README 与 [SECURITY.md](SECURITY.md) 中的 `<owner>/CineArk` 替换为实际仓库路径。
 
 ## 开源协议与免责声明
 
