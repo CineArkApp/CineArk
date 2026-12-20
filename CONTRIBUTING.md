@@ -6,7 +6,7 @@
 
 - **JDK**: 17（推荐 Eclipse Temurin 17）
 - **Android SDK**: Platform 35、`buildToolsVersion = 35.0.0`
-- **Gradle**: 使用仓库自带 `./gradlew`（Gradle 8.9）
+- **Gradle**: 使用仓库自带 `./gradlew`（Gradle 8.13）
 - **推荐 IDE**: Android Studio Ladybug 或更新版本
 
 ## 常用构建与测试命令
