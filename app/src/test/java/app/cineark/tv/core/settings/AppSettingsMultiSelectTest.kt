@@ -87,5 +87,16 @@ class AppSettingsMultiSelectTest {
         assertEquals("", defaults.homeChartLayouts)
         assertEquals(AppSettingsStore.DEFAULT_RATING_SOURCES, defaults.ratingSources)
         assertEquals(AppSettingsStore.DEFAULT_INTRO_SOURCES, defaults.introDataSource)
+        assertEquals(AppSettingsStore.DEFAULT_DANMAKU_SOURCES, defaults.danmakuSource)
+    }
+
+    @Test
+    fun defaultDanmakuSourcesExcludeThirdPartyScrapersAndSanitizeLegacy() {
+        assertEquals(listOf("弹弹play", "自定义", "仅本地"), AppSettingsStore.ALL_DANMAKU_SOURCES)
+        assertEquals("弹弹play,仅本地", AppSettingsStore.DEFAULT_DANMAKU_SOURCES)
+        assertEquals("弹弹play", AppSettingsStore.sanitizeDanmakuSources("B站弹幕,弹弹play"))
+        assertEquals(AppSettingsStore.DEFAULT_DANMAKU_SOURCES, AppSettingsStore.sanitizeDanmakuSources("B站弹幕"))
+        assertEquals(AppSettingsStore.DEFAULT_DANMAKU_SOURCES, AppSettingsStore.sanitizeDanmakuSources(""))
+        assertEquals("自定义,仅本地", AppSettingsStore.sanitizeDanmakuSources("自定义,仅本地"))
     }
 }

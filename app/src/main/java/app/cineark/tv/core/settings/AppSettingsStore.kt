@@ -103,7 +103,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             if (saved == "TheOtherDB,IntroDB,Seekr") DEFAULT_INTRO_SOURCES else saved
         },
         doubleBackToExitPlayer = prefs.getBoolean(K_DOUBLE_BACK_EXIT_PLAYER, true),
-        danmakuSource = prefs.getString(K_DANMAKU_SOURCE, DEFAULT_DANMAKU_SOURCES) ?: DEFAULT_DANMAKU_SOURCES,
+        danmakuSource = sanitizeDanmakuSources(prefs.getString(K_DANMAKU_SOURCE, DEFAULT_DANMAKU_SOURCES) ?: DEFAULT_DANMAKU_SOURCES),
         danmakuCustomUrl = prefs.getString(K_DANMAKU_CUSTOM_URL, "") ?: "",
         danmakuAutoEnable = prefs.getBoolean(K_DANMAKU_AUTO, true),
         danmakuRememberChoice = prefs.getBoolean(K_DANMAKU_REMEMBER, true),
@@ -164,7 +164,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     fun setIntroSkipBehavior(v: String) { prefs.edit().putString(K_INTRO_BEHAVIOR, v).apply(); _state.value = read() }
     fun setIntroDataSource(v: String) { prefs.edit().putString(K_INTRO_SOURCE, v).apply(); _state.value = read() }
     fun setDoubleBackToExitPlayer(v: Boolean) { prefs.edit().putBoolean(K_DOUBLE_BACK_EXIT_PLAYER, v).apply(); _state.value = read() }
-    fun setDanmakuSource(v: String) { prefs.edit().putString(K_DANMAKU_SOURCE, v).apply(); _state.value = read() }
+    fun setDanmakuSource(v: String) { prefs.edit().putString(K_DANMAKU_SOURCE, sanitizeDanmakuSources(v)).apply(); _state.value = read() }
     fun setDanmakuCustomUrl(v: String) { prefs.edit().putString(K_DANMAKU_CUSTOM_URL, v.trim()).apply(); _state.value = read() }
     fun setDanmakuAutoEnable(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU_AUTO, v).apply(); _state.value = read() }
     fun setDanmakuRememberChoice(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU_REMEMBER, v).apply(); _state.value = read() }
@@ -349,7 +349,20 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             "Seekr",
         )
         const val DEFAULT_INTRO_SOURCES: String = "本地手动,服务器标记,内嵌章节,TheIntroDB,AniSkip"
-        const val DEFAULT_DANMAKU_SOURCES: String = "B站弹幕,弹弹play"
+        val ALL_DANMAKU_SOURCES: List<String> = listOf("弹弹play", "自定义", "仅本地")
+        const val DEFAULT_DANMAKU_SOURCES: String = "弹弹play,仅本地"
+
+        /** 解析用户勾选的有效弹幕源（自动过滤历史已移除的第三方抓取源）。 */
+        fun parseDanmakuSources(raw: String): List<String> =
+            parseTokens(raw).mapNotNull { token ->
+                ALL_DANMAKU_SOURCES.firstOrNull { it.equals(token, ignoreCase = true) }
+            }.distinct()
+
+        /** 清洗并迁移历史弹幕源配置：移除已下线源；若清洗后为空则回落默认值。 */
+        fun sanitizeDanmakuSources(raw: String): String {
+            val valid = parseDanmakuSources(raw)
+            return if (valid.isEmpty()) DEFAULT_DANMAKU_SOURCES else valid.joinToString(",")
+        }
 
         /** 解析用户勾选的评分来源集合（允许为空集，表示全部隐藏）。 */
         fun parseRatingSources(raw: String): Set<String> =

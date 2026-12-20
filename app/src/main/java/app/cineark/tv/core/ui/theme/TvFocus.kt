@@ -767,9 +767,46 @@ internal val ArkPivotScrollAnimationSpec: AnimationSpec<Float> = spring(
 )
 
 /**
+ * 边界保持滚动距离计算（支持非对称前后留白，且在焦点项加留白大于视口时按比例缩放留白防止抖动）。
+ */
+internal fun computeKeepInBoundsScrollDelta(
+    offset: Float,
+    size: Float,
+    containerSize: Float,
+    startPadding: Float,
+    endPadding: Float = startPadding,
+    deadZone: Float = 0f,
+): Float {
+    if (containerSize <= 0f) return 0f
+    val available = (containerSize - size).coerceAtLeast(0f)
+    val totalPad = startPadding + endPadding
+    val effStart: Float
+    val effEnd: Float
+    if (totalPad > available && totalPad > 0f) {
+        val ratio = available / totalPad
+        effStart = startPadding * ratio
+        effEnd = endPadding * ratio
+    } else {
+        effStart = startPadding
+        effEnd = endPadding
+    }
+    val end = offset + size
+    val minStart = effStart
+    val maxEnd = containerSize - effEnd
+    val distance = when {
+        (offset >= minStart && end <= maxEnd) || (offset < minStart && end > maxEnd) -> 0f
+        offset < minStart -> offset - minStart
+        end > maxEnd -> end - maxEnd
+        else -> 0f
+    }
+    return if (abs(distance) <= deadZone) 0f else distance
+}
+
+/**
  * 统一枢轴/边界滚动规格：
  * - 默认固定枢轴：焦点卡前缘平稳对齐至 `pivotOffsetDp`（接近末尾自动限幅；1.5dp 死区防微抖）。
- * - `keepWithinBounds = true`（设置「不固定焦点在左侧」）：焦点卡保持在 `[boundsPaddingDp, containerSize - boundsPaddingDp]` 内。
+ * - `keepWithinBounds = true`（设置「不固定焦点在左侧」或详情页纵向滚动）：
+ *   焦点项保持在 `[boundsPaddingDp, containerSize - endBoundsPaddingDp]` 内（支持非对称前后安全留白）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -777,14 +814,16 @@ fun rememberArkPivotBringIntoViewSpec(
     pivotOffsetDp: Dp = 58.dp,
     keepWithinBounds: Boolean = false,
     boundsPaddingDp: Dp = 58.dp,
+    endBoundsPaddingDp: Dp = boundsPaddingDp,
     enabled: () -> Boolean = { true },
 ): BringIntoViewSpec {
     val density = LocalDensity.current
     val pivotPx = with(density) { pivotOffsetDp.toPx() }
     val boundsPaddingPx = with(density) { boundsPaddingDp.toPx() }
+    val endBoundsPaddingPx = with(density) { endBoundsPaddingDp.toPx() }
     val deadZonePx = with(density) { 1.5.dp.toPx() }
     val currentEnabled by rememberUpdatedState(enabled)
-    return remember(pivotPx, boundsPaddingPx, deadZonePx, keepWithinBounds) {
+    return remember(pivotPx, boundsPaddingPx, endBoundsPaddingPx, deadZonePx, keepWithinBounds) {
         object : BringIntoViewSpec {
             override val scrollAnimationSpec: AnimationSpec<Float> = ArkPivotScrollAnimationSpec
 
@@ -794,24 +833,22 @@ fun rememberArkPivotBringIntoViewSpec(
                 containerSize: Float,
             ): Float {
                 if (!currentEnabled.invoke() || containerSize <= 0f) return 0f
-                val distance = if (keepWithinBounds) {
-                    val end = offset + size
-                    val minStart = boundsPaddingPx
-                    val maxEnd = containerSize - boundsPaddingPx
-                    when {
-                        (offset >= minStart && end <= maxEnd) || (offset < minStart && end > maxEnd) -> 0f
-                        offset < minStart -> offset - minStart
-                        end > maxEnd -> end - maxEnd
-                        else -> 0f
-                    }
-                } else {
-                    val fits = size <= containerSize
-                    var targetPivot = pivotPx
-                    if (fits && (containerSize - targetPivot) < size) {
-                        targetPivot = containerSize - size
-                    }
-                    offset - targetPivot.roundToInt()
+                if (keepWithinBounds) {
+                    return computeKeepInBoundsScrollDelta(
+                        offset = offset,
+                        size = size,
+                        containerSize = containerSize,
+                        startPadding = boundsPaddingPx,
+                        endPadding = endBoundsPaddingPx,
+                        deadZone = deadZonePx,
+                    )
                 }
+                val fits = size <= containerSize
+                var targetPivot = pivotPx
+                if (fits && (containerSize - targetPivot) < size) {
+                    targetPivot = containerSize - size
+                }
+                val distance = offset - targetPivot.roundToInt()
                 return if (abs(distance) <= deadZonePx) 0f else distance
             }
         }

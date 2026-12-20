@@ -167,7 +167,7 @@ private fun defaultInspectorFor(category: SettingsCategory): SettingInspectorInf
     SettingsCategory.Danmaku -> SettingInspectorInfo(
         section = "弹幕体验",
         title = "弹幕源与画面表现",
-        description = "自由组合弹弹play 与自建弹幕源，实时调节透明度、字号、速度与显示区域。",
+        description = "自由组合弹弹play、自建弹弹兼容服务或本地 XML 弹幕，实时调节透明度、字号、速度与显示区域。",
         hint = "→ 进入配置 · 确定直达",
     )
     SettingsCategory.LibraryServices -> SettingInspectorInfo(
@@ -649,9 +649,8 @@ private val INTRO_SOURCE_OPTIONS = listOf(
     "Seekr" to "可选第三方补充源 · 按文件指纹匹配跳过点（默认关闭）",
 )
 private val DANMAKU_SOURCE_OPTIONS = listOf(
-    "B站弹幕" to "B 站公开番剧/影视 XML 弹幕（WBI 签名免登录，未命中自动补查腾讯/爱奇艺）",
-    "弹弹play" to "弹弹play 公共/兼容弹幕库（官方限流时自动回退 B 站/腾讯/爱奇艺）",
-    "自定义" to "自建弹弹play v2 兼容服务（如 danmu_api）",
+    "弹弹play" to "弹弹play 开放平台 API（标准 v2 协议，需自备或配置应用凭据）",
+    "自定义" to "自建弹弹play v2/v3 兼容服务（填写下方根地址后生效）",
     "仅本地" to "读取影片同目录、应用 danmaku 目录或服务端外挂 XML 弹幕",
 )
 private val SUBTITLE_LANG_OPTIONS = listOf(
@@ -1109,12 +1108,12 @@ private fun DanmakuContent(
             description = "在播放页手动开启或关闭弹幕后，下次播放沿用相同状态。",
             onChange = { store?.setDanmakuRememberChoice(it) },
         )
-        val dmCount = AppSettingsStore.parseTokens(s.danmakuSource).size
+        val dmCount = AppSettingsStore.parseDanmakuSources(s.danmakuSource).size
         drill(
             label = "弹幕源与自定义地址",
             summary = formatDanmakuSourceSummary(s.danmakuSource, s.danmakuCustomUrl),
-            badgeText = "$dmCount/4",
-            description = "多选 B 站公开弹幕、弹弹play（v2）、自建兼容服务或本地同目录 XML 弹幕。",
+            badgeText = "$dmCount/${AppSettingsStore.ALL_DANMAKU_SOURCES.size}",
+            description = "多选弹弹play 开放 API、自建弹弹兼容服务或本地同目录 / 服务端外挂 XML 弹幕。",
             hint = "确定进入配置",
             modifier = Modifier.focusRequester(danmakuSourcesFocus),
             onClick = onOpenDanmakuSources,

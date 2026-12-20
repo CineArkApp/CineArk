@@ -230,10 +230,16 @@ fun MediaDetailsScreen(
     var visibleNoticeTick by remember { mutableStateOf(0) }
     var heroHasFocus by remember { mutableStateOf(false) }
 
+    // 非对称纵向安全区：
+    // - 顶部留足 96dp，使从「演职员」回翻到选集剧照卡时上方「第 X 季 · 共 N 集 / 分段胶囊」或栏目标题一步完整露出；
+    // - 底部留足 112dp，使聚焦「更多类似的」或选集剧照卡时下方片名、年份及聚焦下移（~71dp）完整显示不裁切；
+    // - 焦点位于首屏 Hero 时暂停纵向自动顶推，避免与 animateScrollTo(0) 抢滚动。
     val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = 24.dp,
+        pivotOffsetDp = 96.dp,
         keepWithinBounds = true,
-        boundsPaddingDp = 24.dp,
+        boundsPaddingDp = 96.dp,
+        endBoundsPaddingDp = 112.dp,
+        enabled = { !heroHasFocus },
     )
     val unpinLeftFocus = appSettings.expUnpinLeftFocus
     LaunchedEffect(heroHasFocus) {
@@ -334,7 +340,7 @@ fun MediaDetailsScreen(
     }
 
     var episodeSectionTopPx by remember { mutableIntStateOf(0) }
-    val episodeTopPadPx = with(LocalDensity.current) { 24.dp.toPx().roundToInt() }
+    val episodeTopPadPx = with(LocalDensity.current) { 34.dp.toPx().roundToInt() }
     val jumpDownToEpisodes: () -> Unit = {
         coroutineScope.launch {
             if (episodeSectionTopPx > 0) {
@@ -842,7 +848,7 @@ fun MediaDetailsScreen(
                 )
             }
 
-            Spacer(Modifier.height(36.dp))
+            Spacer(Modifier.height(48.dp))
         }
 
         // 右侧「选择视频版本」预选面板（仅更新预选态，回详情页可继续调音轨后再点立即观看）
@@ -2167,7 +2173,7 @@ private fun DetailsSimilarRow(
         horizontalPadding = DetailsSideMargin,
         topPadding = 0.dp,
         rowTopPadding = 16.dp,
-        rowBottomPadding = 14.dp,
+        rowBottomPadding = 16.dp,
         pivotSpec = pivotSpec,
     ) { _, sim, rowFocused, _, _ ->
         ArkMediaCard(

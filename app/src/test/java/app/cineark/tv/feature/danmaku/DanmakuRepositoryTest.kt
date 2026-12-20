@@ -169,7 +169,7 @@ class DanmakuRepositoryTest {
     }
 
     @Test
-    fun parseBilibiliXmlHandlesModesColorsEntitiesAndSorting() {
+    fun parseDanmakuXmlHandlesModesColorsEntitiesAndSorting() {
         val xml = """
             <?xml version="1.0" encoding="UTF-8"?>
             <i>
@@ -180,7 +180,7 @@ class DanmakuRepositoryTest {
             </i>
         """.trimIndent()
 
-        val items = DanmakuRepository.parseBilibiliXml(xml)
+        val items = DanmakuRepository.parseDanmakuXml(xml)
         assertEquals(3, items.size)
         assertEquals(2000L, items[0].timeMs)
         assertEquals(DanmakuMode.TOP, items[0].mode)
@@ -197,6 +197,27 @@ class DanmakuRepositoryTest {
         assertEquals(0xFFFF0000.toInt(), items[2].color)
         assertEquals("userA", items[2].author)
         assertEquals("id2", items[2].id)
+
+        // GZIP 与 raw deflate 自动解压
+        val gzipOut = java.io.ByteArrayOutputStream()
+        java.util.zip.GZIPOutputStream(gzipOut).use { it.write(xml.toByteArray(Charsets.UTF_8)) }
+        assertEquals(xml, DanmakuRepository.decodeXmlResponseBytes(gzipOut.toByteArray(), "gzip"))
+
+        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+        val rawDeflated = try {
+            deflater.setInput(xml.toByteArray(Charsets.UTF_8))
+            deflater.finish()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(256)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+        assertEquals(xml, DanmakuRepository.decodeXmlResponseBytes(rawDeflated, "deflate"))
     }
 
     @Test
@@ -260,70 +281,6 @@ class DanmakuRepositoryTest {
     }
 
     @Test
-    fun fetchFromBilibiliInflatesRawDeflateXmlAndStripsHighlightTags() = runBlocking {
-        val rawXml = """<?xml version="1.0" encoding="UTF-8"?><i><d p="12.34,1,25,16777215,1700000000,0,u1,c1">芙莉莲名场面</d></i>"""
-        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
-        val compressed = try {
-            deflater.setInput(rawXml.toByteArray(Charsets.UTF_8))
-            deflater.finish()
-            val out = java.io.ByteArrayOutputStream()
-            val buf = ByteArray(256)
-            while (!deflater.finished()) {
-                val n = deflater.deflate(buf)
-                if (n > 0) out.write(buf, 0, n)
-            }
-            out.toByteArray()
-        } finally {
-            deflater.end()
-        }
-        val http = OkHttpClient.Builder()
-            .addInterceptor(Interceptor { chain ->
-                val req = chain.request()
-                val url = req.url.toString()
-                when {
-                    url.contains("search_type=media_bangumi") -> Response.Builder()
-                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                        .body(
-                            """
-                            {"code":0,"data":{"result":[
-                              {"season_id":102261,"title":"<em class=\"keyword\">葬送的芙莉莲</em> 中配版","ep_size":28},
-                              {"season_id":46089,"title":"<em class=\"keyword\">葬送的芙莉莲</em>","ep_size":28}
-                            ]}}
-                            """.trimIndent().toResponseBody("application/json".toMediaType()),
-                        ).build()
-                    url.contains("search_type=media_ft") -> Response.Builder()
-                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                        .body("""{"code":0,"data":{"result":[]}}""".toResponseBody("application/json".toMediaType()))
-                        .build()
-                    url.contains("season_id=46089") -> Response.Builder()
-                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                        .body(
-                            """
-                            {"code":0,"result":{"episodes":[
-                              {"title":"1","cid":30806116816},
-                              {"title":"2","cid":30806116817}
-                            ]}}
-                            """.trimIndent().toResponseBody("application/json".toMediaType()),
-                        ).build()
-                    url.contains("comment.bilibili.com/30806116816.xml") -> Response.Builder()
-                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                        .header("Content-Encoding", "deflate")
-                        .body(compressed.toResponseBody("text/xml".toMediaType()))
-                        .build()
-                    else -> Response.Builder()
-                        .request(req).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
-                        .body("".toResponseBody("text/plain".toMediaType())).build()
-                }
-            })
-            .build()
-
-        val items = DanmakuRepository(http).fetchFromBilibili("葬送的芙莉莲", episode = 1)
-        assertEquals(1, items.size)
-        assertEquals("芙莉莲名场面", items[0].text)
-        assertEquals(12340L, items[0].timeMs)
-    }
-
-    @Test
     fun dandanV2SignatureParsingAndCustomFallbackWork() = runBlocking {
         // 标准 Base64 与 SHA256 签名验证
         assertEquals("Zm9vYmFy", DanmakuRepository.encodeBase64("foobar".toByteArray(Charsets.UTF_8)))
@@ -347,14 +304,14 @@ class DanmakuRepositoryTest {
         assertEquals(DanmakuMode.TOP, v2Comments[1].mode)
         assertEquals(0xFF00FF00.toInt(), v2Comments[1].color)
 
-        // 自定义源优先走弹弹play v2
+        // 自定义源优先走弹弹play v2（并支持多季检索变体）
         val hitUrls = mutableListOf<String>()
         val http = mockHttp { req ->
             val u = req.url.toString()
             hitUrls += u
             when {
                 u.startsWith("https://my-dm.test/api/v2/search/episodes") ->
-                    200 to """{"animes":[{"animeId":1,"animeTitle":"测试剧","episodes":[{"episodeId":1001,"episodeTitle":"第1话"}]}]}"""
+                    200 to """{"animes":[{"animeId":1,"animeTitle":"测试剧第二季","episodes":[{"episodeId":1001,"episodeTitle":"第1话"}]}]}"""
                 u.startsWith("https://my-dm.test/api/v2/comment/1001") ->
                     200 to """{"count":1,"comments":[{"cid":99,"p":"2.0,1,16777215,u","m":"v2弹幕"}]}"""
                 else -> 404 to "{}"
@@ -366,101 +323,54 @@ class DanmakuRepositoryTest {
             durationMs = 1_200_000L,
             sourceSetting = "自定义",
             customBaseUrl = "https://my-dm.test",
+            seasonNumber = 2,
         )
         assertEquals(listOf("v2弹幕"), ep.items.map { it.text })
         assertTrue(hitUrls.none { "/api/v3/" in it })
+        assertTrue(
+            "第 2 季应优先使用多季检索词",
+            hitUrls.first().contains(java.net.URLEncoder.encode("测试剧第二季", "UTF-8")),
+        )
     }
 
     @Test
-    fun wbiSigningGzipDecodeSeasonVariantsAndCnFallbacksWork() = runBlocking {
-        // WBI mixinKey 与签名输出
-        val imgKey = "7cd084941338484aae1ad9425b84077c"
-        val subKey = "4932caff0ff746eab6f01bf08b70ac45"
-        val mixin = DanmakuRepository.computeBilibiliWbiMixinKey(imgKey, subKey)
-        assertEquals(32, mixin.length)
-        assertEquals("ea1db124af3c7062474693fa704f4ff8", mixin)
-        val signed = DanmakuRepository.signBilibiliWbiQuery(
-            params = mapOf("keyword" to "药屋少女", "search_type" to "media_bangumi"),
-            mixinKey = mixin,
-            wtsSec = 1_700_000_000L,
-        )
-        assertTrue(signed.contains("wts=1700000000"))
-        assertTrue(Regex("""&w_rid=[0-9a-f]{32}$""").containsMatchIn(signed))
-
-        // GZIP XML 自动解压
-        val xmlRaw = """<i><d p="1.0,1,25,16777215">GZIP弹幕</d></i>"""
-        val gzipOut = java.io.ByteArrayOutputStream()
-        java.util.zip.GZIPOutputStream(gzipOut).use { it.write(xmlRaw.toByteArray(Charsets.UTF_8)) }
-        val decoded = DanmakuRepository.decodeXmlResponseBytes(gzipOut.toByteArray(), "gzip")
-        assertEquals(xmlRaw, decoded)
-
-        // 多季检索词
-        val s2Queries = DanmakuRepository.buildSeasonQueryVariants("庆余年", seasonNumber = 2)
-        assertTrue(s2Queries.contains("庆余年第二季"))
-        assertTrue(s2Queries.contains("庆余年 第2季"))
-        assertTrue(s2Queries.contains("庆余年"))
-
-        // 腾讯弹幕 JSON 与爱奇艺 bullet XML 解析
-        val qqItems = DanmakuRepository.parseTencentBarrageSegment(
-            """{"barrage_list":[{"id":"q1","time_offset":"3500","content":"腾讯名场面","content_style":"{\"color\":\"ff0000\",\"position\":2}"}]}""",
-        )
-        assertEquals(1, qqItems.size)
-        assertEquals("腾讯名场面", qqItems[0].text)
-        assertEquals(3500L, qqItems[0].timeMs)
-        assertEquals(DanmakuMode.TOP, qqItems[0].mode)
-        assertEquals(0xFFFF0000.toInt(), qqItems[0].color)
-
-        val iqyItems = DanmakuRepository.parseIqiyiBulletXml(
-            """<danmu><data><entry><list><bulletInfo><contentId>i1</contentId><content>京海名场面</content><showTime>12</showTime><color>00ff00</color><position>2</position></bulletInfo></list></entry></data></danmu>""",
-        )
-        assertEquals(1, iqyItems.size)
-        assertEquals("京海名场面", iqyItems[0].text)
-        assertEquals(12_000L, iqyItems[0].timeMs)
-        assertEquals(DanmakuMode.BOTTOM, iqyItems[0].mode)
-        assertEquals(0xFF00FF00.toInt(), iqyItems[0].color)
-
-        // 端到端：B站与弹弹play 失败时自动回退腾讯 & 爱奇艺；仅本地仍保持 0 HTTP
-        val localHits = mutableListOf<String>()
-        val fallbackHttp = mockHttp { req ->
-            val u = req.url.toString()
-            localHits += u
-            when {
-                u.contains("api.dandanplay.net") -> 403 to "{}"
-                u.contains("api.bilibili.com") || u.contains("comment.bilibili.com") -> 412 to "{}"
-                u.contains("pbaccess.video.qq.com") -> 200 to """
-                    {"data":{"normalList":{"itemList":[{"videoInfo":{"title":"狂飙","episodeSites":[{"episodeInfoList":[{"id":"v1","title":"1"}]}]}}]}}}
-                """.trimIndent()
-                u.contains("dm.video.qq.com/barrage/base/v1") -> 200 to """
-                    {"segment_index":{"0":{"segment_name":"t/v1/0/30000"}}}
-                """.trimIndent()
-                u.contains("dm.video.qq.com/barrage/segment/v1/t/v1/0/30000") -> 200 to """
-                    {"barrage_list":[{"id":"q9","time_offset":"2000","content":"腾讯兜底弹幕"}]}
-                """.trimIndent()
-                u.contains("search.video.iqiyi.com") -> 200 to """
-                    {"data":{"docinfos":[{"albumDocInfo":{"albumTitle":"狂飙","videoinfos":[{"order":1,"itemTitle":"狂飙第1集","tvId":"3493131456125200"}]}}]}}
-                """.trimIndent()
-                u.contains("cmts.iqiyi.com/bullet/52/00/3493131456125200_300_1.z") -> 200 to """
-                    <danmu><bulletInfo><contentId>iq9</contentId><content>爱奇艺兜底弹幕</content><showTime>4</showTime><color>ffffff</color><position>0</position></bulletInfo></danmu>
-                """.trimIndent()
-                else -> 404 to "{}"
-            }
+    fun legacyRemovedSourceTokensNeverTriggerThirdPartyRequests() = runBlocking {
+        val hitUrls = mutableListOf<String>()
+        val http = mockHttp { req ->
+            hitUrls += req.url.toString()
+            403 to "{}"
         }
-        val ep = DanmakuRepository(fallbackHttp).fetchForTitle(
+        val repo = DanmakuRepository(http)
+
+        // 历史遗留第三方源标识必须被忽略，零网络请求
+        val legacyOnly = repo.fetchForTitle(
             keyword = "狂飙",
             episode = 1,
             durationMs = 2_400_000L,
-            sourceSetting = "B站弹幕,弹弹play",
+            sourceSetting = "B站弹幕",
         )
-        assertEquals(listOf("腾讯兜底弹幕", "爱奇艺兜底弹幕"), ep.items.map { it.text })
+        assertTrue(legacyOnly.items.isEmpty())
+        assertTrue("已移除的第三方源不得发起任何 HTTP 请求：$hitUrls", hitUrls.isEmpty())
 
-        localHits.clear()
-        val onlyLocal = DanmakuRepository(fallbackHttp).fetchForTitle(
+        // 弹弹play 返回 403 时，绝不回退 B站 / 腾讯 / 爱奇艺
+        val dandanFailed = repo.fetchForTitle(
+            keyword = "狂飙",
+            episode = 1,
+            durationMs = 2_400_000L,
+            sourceSetting = "弹弹play",
+        )
+        assertTrue(dandanFailed.items.isEmpty())
+        assertTrue("只允许访问 api.dandanplay.net，实际：$hitUrls", hitUrls.isNotEmpty() && hitUrls.all { it.startsWith("https://api.dandanplay.net") })
+
+        // 仅本地零网络请求
+        hitUrls.clear()
+        val onlyLocal = repo.fetchForTitle(
             keyword = "狂飙",
             episode = 1,
             durationMs = 2_400_000L,
             sourceSetting = "仅本地",
         )
         assertTrue(onlyLocal.items.isEmpty())
-        assertTrue("仅本地不应触发任何网络请求", localHits.isEmpty())
+        assertTrue("仅本地不应触发任何网络请求", hitUrls.isEmpty())
     }
 }

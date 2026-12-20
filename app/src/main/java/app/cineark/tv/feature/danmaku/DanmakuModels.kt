@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.danmaku
 
-/** 弹幕显示模式（对齐 bilibili/dandanplay mode 字段）。 */
+/** 弹幕显示模式（对齐弹弹play / XML 弹幕 mode 字段）。 */
 enum class DanmakuMode(val code: Int) {
     ROLLING(0),   // 滚动
     TOP(1),       // 顶部

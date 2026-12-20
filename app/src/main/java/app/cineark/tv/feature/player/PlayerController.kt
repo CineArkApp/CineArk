@@ -1174,7 +1174,7 @@ class PlayerController(
                     loading = false,
                     count = 0,
                     query = q,
-                    message = "未命中「$q」第 $episode 集弹幕（可切换弹幕源或配置自定义服务）",
+                    message = "未命中「$q」第 $episode 集弹幕（可检查弹弹 API、自定义服务或本地 XML）",
                 )
             }
         }

@@ -59,10 +59,11 @@ class SettingsControlsTest {
         assertEquals("已启用全部 7 项", formatIntroSourceSummary(AppSettingsStore.ALL_INTRO_SOURCES.joinToString(",")))
         assertEquals("已启用 2/7：TheIntroDB、AniSkip", formatIntroSourceSummary("TheIntroDB,AniSkip"))
 
-        assertEquals("0/4 启用", formatDanmakuSourceSummary(""))
-        assertEquals("2/4 启用 · 弹弹play、自定义（未填地址）", formatDanmakuSourceSummary("弹弹play,自定义", ""))
-        assertEquals("2/4 启用 · 弹弹play、自定义", formatDanmakuSourceSummary("弹弹play,自定义", "https://dm.example.com"))
-        assertEquals("2/4 启用 · B站弹幕、弹弹play", formatDanmakuSourceSummary(AppSettingsStore.DEFAULT_DANMAKU_SOURCES, ""))
+        assertEquals("0/3 启用", formatDanmakuSourceSummary(""))
+        assertEquals("2/3 启用 · 弹弹play、自定义（未填地址）", formatDanmakuSourceSummary("弹弹play,自定义", ""))
+        assertEquals("2/3 启用 · 弹弹play、自定义", formatDanmakuSourceSummary("弹弹play,自定义", "https://dm.example.com"))
+        assertEquals("2/3 启用 · 弹弹play、仅本地", formatDanmakuSourceSummary(AppSettingsStore.DEFAULT_DANMAKU_SOURCES, ""))
+        assertEquals("1/3 启用 · 弹弹play", formatDanmakuSourceSummary("B站弹幕,弹弹play", ""))
 
         assertEquals("简体中文", formatMetadataLangLabel("zh"))
         assertEquals("English", formatMetadataLangLabel("en"))
@@ -109,7 +110,7 @@ class SettingsControlsTest {
 
     @Test
     fun isExternalDanmakuTrackDistinguishesXmlDanmakuFromSubtitles() {
-        assertTrue(isExternalDanmakuTrack(ExternalSubtitle(1, null, "B站弹幕", "xml", "https://srv/ep1.xml")))
+        assertTrue(isExternalDanmakuTrack(ExternalSubtitle(1, null, "外挂弹幕", "xml", "https://srv/ep1.xml")))
         assertTrue(isExternalDanmakuTrack(ExternalSubtitle(2, null, "track", "bin", "https://srv/ep1.xml?api_key=x")))
         assertTrue(isExternalDanmakuTrack(ExternalSubtitle(3, null, "Danmaku Track", "txt", "https://srv/dm")))
         assertFalse(isExternalDanmakuTrack(ExternalSubtitle(4, "zh", "简体中文", "srt", "https://srv/sub.srt")))

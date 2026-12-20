@@ -104,4 +104,56 @@ class TvFocusTest {
         assertFalse(tvDeferredContainerUsesLeftRail(TvDeferredInputPhase.EDITING))
         assertFalse(tvDeferredContainerUsesLeftRail(TvDeferredInputPhase.EXITING_EDIT))
     }
+
+    @Test
+    fun asymmetricKeepInBoundsPreservesDetailsHeadersAndBottomCaptions() {
+        // 从演职员向上回翻到选集剧照卡：顶部安全区 96dp，一步滚动 -72dp 把上方 62dp 集数/分段栏完整露出。
+        assertEquals(
+            -72f,
+            computeKeepInBoundsScrollDelta(
+                offset = 24f,
+                size = 155f,
+                containerSize = 540f,
+                startPadding = 96f,
+                endPadding = 112f,
+            ),
+            0.01f,
+        )
+        // 向下翻到「更多类似的」卡片图片：底部安全区 112dp，一步滚动 +88dp 把下方片名与年份完整露出。
+        assertEquals(
+            88f,
+            computeKeepInBoundsScrollDelta(
+                offset = 391f,
+                size = 125f,
+                containerSize = 540f,
+                startPadding = 96f,
+                endPadding = 112f,
+            ),
+            0.01f,
+        )
+        // 已在安全区内 [96, 428] 时不触发多余滚动。
+        assertEquals(
+            0f,
+            computeKeepInBoundsScrollDelta(
+                offset = 120f,
+                size = 155f,
+                containerSize = 540f,
+                startPadding = 96f,
+                endPadding = 112f,
+            ),
+            0.01f,
+        )
+        // 超高元素自动按比例压缩留白，不发生上下抖动。
+        assertEquals(
+            0f,
+            computeKeepInBoundsScrollDelta(
+                offset = 40f,
+                size = 460f,
+                containerSize = 540f,
+                startPadding = 96f,
+                endPadding = 112f,
+            ),
+            5f,
+        )
+    }
 }

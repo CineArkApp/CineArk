@@ -205,13 +205,14 @@ internal fun formatVideoVersionRuleSummary(s: AppSettingsStore.Settings): String
 }
 
 internal fun formatDanmakuSourceSummary(raw: String, customUrl: String = ""): String {
-    val tokens = AppSettingsStore.parseTokens(raw)
+    val total = AppSettingsStore.ALL_DANMAKU_SOURCES.size
+    val tokens = AppSettingsStore.parseDanmakuSources(raw)
     val detail = tokens.joinToString("、")
     val missingCustomUrl = tokens.any { it == "自定义" } && customUrl.isBlank()
     return when {
-        tokens.isEmpty() -> "0/4 启用"
-        missingCustomUrl -> "${tokens.size}/4 启用 · $detail（未填地址）"
-        else -> "${tokens.size}/4 启用 · $detail"
+        tokens.isEmpty() -> "0/$total 启用"
+        missingCustomUrl -> "${tokens.size}/$total 启用 · $detail（未填地址）"
+        else -> "${tokens.size}/$total 启用 · $detail"
     }
 }
 
