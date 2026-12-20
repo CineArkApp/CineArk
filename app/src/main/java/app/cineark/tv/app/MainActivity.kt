@@ -734,7 +734,7 @@ class MainActivity : ComponentActivity() {
                 .ifBlank { fallback }
         }
 
-        /** 重建extractItemId(Intent)：itemId 取 extra "cineark.tv.itemId" 或 data query "itemId"。 */
+        /** 从 Intent 提取 itemId：优先取 extra "cineark.tv.itemId"，其次取 data query 参数 "itemId"。 */
         fun itemId(intent: Intent?): String? {
             if (intent == null) return null
             intent.getStringExtra("cineark.tv.itemId")?.takeIf { it.isNotBlank() }?.let { return it }

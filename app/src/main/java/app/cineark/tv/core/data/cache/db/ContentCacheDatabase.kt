@@ -12,7 +12,7 @@ import androidx.room.Query
 import androidx.room.Room
 
 /**
- * 内容缓存数据库（重写自 core.data.cache.db.ContentCacheDatabase）。
+ * 内容缓存数据库（基于 Room）。
  * 缓存 TMDB / IMDb / 豆瓣 / RT 等元数据响应，减少重复请求。
  */
 @Entity(tableName = "metadata_cache", primaryKeys = ["provider", "key"])

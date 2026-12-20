@@ -14,6 +14,7 @@ The application links against the following open-source libraries via Maven Cent
 | `com.squareup.okhttp3:okhttp` | Apache-2.0 | [square/okhttp](https://github.com/square/okhttp) |
 | `io.coil-kt.coil3:coil-compose`, `coil-network-okhttp` | Apache-2.0 | [coil-kt/coil](https://github.com/coil-kt/coil) |
 | `com.google.zxing:core` | Apache-2.0 | [zxing/zxing](https://github.com/zxing/zxing) — QR code generation |
+| `com.android.tools:desugar_jdk_libs` | GPL-2.0 with Classpath Exception | [google/desugar_jdk_libs](https://github.com/google/desugar_jdk_libs) — Android core library desugaring |
 | `junit:junit` (test only) | EPL-1.0 | [junit-team/junit4](https://github.com/junit-team/junit4) |
 
 > **Trademarks**: Jellyfin, Emby, TMDB, Bangumi, and other third-party names mentioned in this project belong to their respective owners and are used solely to describe API interoperability.

@@ -111,9 +111,9 @@ import kotlinx.coroutines.yield
  * 媒体搜索页。
  *
  * 布局说明：
- * - 全宽输入框 1688×94px（左右安全距 58dp，高 47dp，圆角 10dp）：
- *   失焦 #212326 + #434446 描边；聚焦变亮 #313132 + 2px #9C9C9C 描边；
- *   有输入文字后右侧出现 44×44px（22dp）圆形 #545556 清除 × 按钮。
+ * - 全宽输入框（左右安全距 58dp，高 47dp，圆角 10dp）：
+ *   失焦使用 CineArk 深色控件底与细描边；聚焦提亮并切换为语义焦点描边；
+ *   有输入文字后右侧出现 22dp 圆形清除 × 按钮。
  * - 空态：屏幕正中大号暗灰放大镜 + "搜索电影、剧集..."。
  * - 结果态：按类型分组的横向 2:3 海报书架（每行 6 张 248×372px≈124×186dp + 第 7 张探头，
  *   聚焦行才展开片名）。
@@ -197,7 +197,7 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(top = 110.dp),
         ) {
-            FlowSearchField(
+            ArkSearchField(
                 query = query,
                 focusRequester = focusRequester,
                 onValueChange = setQuery,
@@ -374,7 +374,7 @@ fun SearchScreen(
 
 /** 两段式全宽搜索输入框：浏览态不弹输入法，按确认键进入编辑态并唤起输入法；支持右侧搜索/清除按钮。 */
 @Composable
-private fun FlowSearchField(
+private fun ArkSearchField(
     query: String,
     focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,

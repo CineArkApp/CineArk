@@ -9,7 +9,7 @@ class AccountAvatarTest {
 
     @Test
     fun emojiAndLibraryAvatarRoundTripJson() {
-        val emoji = AccountAvatar.Emoji(character = "🎬", color = 0xFF648CC8L)
+        val emoji = AccountAvatar.Emoji(character = "🎬", color = 0xFFF5A623L)
         val encodedEmoji = AccountAvatarPresets.encodeAvatarOverride(emoji)
         assertEquals(emoji, AccountAvatarPresets.decodeAvatarOverride(encodedEmoji))
 
@@ -41,9 +41,9 @@ class AccountAvatarTest {
 
     @Test
     fun emojiUriRoundTripsAndResolvesEffectiveAvatar() {
-        val uri = AccountAvatarPresets.emojiAvatarUri("🚀", 0xFF4C72AEL)
+        val uri = AccountAvatarPresets.emojiAvatarUri("🚀", 0xFF0EA5E9L)
         val parsed = AccountAvatarPresets.parseEmojiAvatarUri(uri)
-        assertEquals("🚀" to 0xFF4C72AEL.toInt(), parsed)
+        assertEquals("🚀" to 0xFF0EA5E9L.toInt(), parsed)
         assertNull(AccountAvatarPresets.parseEmojiAvatarUri("https://example.com/avatar.png"))
 
         assertEquals(
@@ -52,7 +52,7 @@ class AccountAvatarTest {
         )
         assertEquals(
             uri,
-            AccountAvatarPresets.resolveEffectiveAvatarUrl("https://srv/avatar", AccountAvatar.Emoji("🚀", 0xFF4C72AEL)),
+            AccountAvatarPresets.resolveEffectiveAvatarUrl("https://srv/avatar", AccountAvatar.Emoji("🚀", 0xFF0EA5E9L)),
         )
 
         val tmpDir = java.nio.file.Files.createTempDirectory("avatar_test").toFile()

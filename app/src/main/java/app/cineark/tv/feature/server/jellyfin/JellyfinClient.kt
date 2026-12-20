@@ -312,7 +312,7 @@ class JellyfinClient(private val server: MediaServer, http: OkHttpClient) {
 
     /** 合集内条目（GET /Users/{uid}/Items?ParentId= 已走 browseLibrary(parentId)）。 */
 
-    /** 收藏列表（GET /Users/{uid}/Items/Filters 或 IncludeItemTypes + Filters=Favorites? 现行：/Items?Filters=IsFavorite? 实测用 UserViews 收藏接口）。 */
+    /** 收藏列表（GET /Users/{uid}/Items/Filters 或 IncludeItemTypes + Filters=Favorites? 现行：/Items?Filters=IsFavorite? 使用 UserViews 收藏接口）。 */
     suspend fun favorites(limit: Int = 100): List<LibraryItem> {
         val uid = server.userId ?: return emptyList()
         val url = "$base/Users/$uid/Items?Recursive=true&IncludeItemTypes=Movie,Episode,Series&Limit=$limit&SortBy=SortName&Filters=IsFavorite&Fields=PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeasonId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"

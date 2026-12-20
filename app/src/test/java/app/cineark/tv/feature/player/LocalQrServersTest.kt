@@ -19,6 +19,48 @@ import java.util.zip.GZIPOutputStream
 class LocalQrServersTest {
 
     @Test
+    fun qrLoginServerServesAmberGoldFormAndSavedPage() {
+        val server = QrLoginServer(callbackDispatcher = Dispatchers.Unconfined)
+        try {
+            val latch = CountDownLatch(1)
+            var captured: QrLoginServer.QrLoginResult? = null
+            val url = server.start { res ->
+                captured = res
+                latch.countDown()
+            }
+            assertTrue(url.startsWith("http://"))
+            val localUrl = "http://127.0.0.1:${server.port}/"
+
+            val getConn = URL(localUrl).openConnection() as HttpURLConnection
+            assertEquals(200, getConn.responseCode)
+            val getHtml = getConn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            assertTrue(getHtml.contains("添加账号 — CineArk"))
+            assertTrue(getHtml.contains("#F5A623"))
+            assertTrue(getHtml.contains("#0B0D12"))
+
+            val postBody = "url=http%3A%2F%2F192.168.1.20%3A8096&name=%E6%88%91%E7%9A%84%E5%BD%B1%E5%BA%93&user=alice&pass=secret"
+            val postConn = (URL("${localUrl}submit").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
+            }
+            assertEquals(200, postConn.responseCode)
+            val postHtml = postConn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            assertTrue(postHtml.contains("服务器「我的影库」已保存"))
+            assertTrue(postHtml.contains("#F5A623"))
+            assertTrue(postHtml.contains("#FFD166"))
+            assertTrue(postHtml.contains("#0B0D12"))
+            assertTrue(latch.await(3, TimeUnit.SECONDS))
+            assertEquals("http://192.168.1.20:8096", captured?.serverUrl)
+            assertEquals("我的影库", captured?.serverName)
+            assertEquals("alice", captured?.username)
+            assertEquals("secret", captured?.password)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun qrAddRouteServerServesFormAndDispatchesSubmittedRoute() {
         val server = QrAddRouteServer(callbackDispatcher = Dispatchers.Unconfined)
         try {

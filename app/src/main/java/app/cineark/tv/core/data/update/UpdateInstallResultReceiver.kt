@@ -46,7 +46,7 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         }
     }
 
-    /** PENDING：拉起系统安装器（原 wd4/zk8.a()）。 */
+    /** PENDING：拉起系统应用安装器进行确认安装。 */
     private fun handlePending(context: Context, sessionId: Int, intent: Intent) {
         @Suppress("DEPRECATION")
         val installIntent: Intent? = if (Build.VERSION.SDK_INT >= 33) {

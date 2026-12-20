@@ -49,7 +49,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val crossServerSearch: Boolean = false,
         val strDirectPlay: Boolean = false,
         val mediaPrefetch: Boolean = false,
-        val homeRankings: Boolean = true,
+        val homeRankings: Boolean = false,
         // —— 播放 ——
         val ffmpegAudioDecode: Boolean = false,
         val defaultVideoVersion: String = "自动",
@@ -69,8 +69,6 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val expTextPrefetch: Boolean = false,
         val expComposeLinkSlot: Boolean = false,
         val expAsyncNetworkReadAhead: Boolean = false,
-        // —— 更新 ——
-        val useGiteeUpdate: Boolean = false,
     )
 
     private val prefs = appCtx.getSharedPreferences("cineark_settings", Context.MODE_PRIVATE)
@@ -93,7 +91,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             DEFAULT_INTRO_SOURCES
         } else {
             val saved = prefs.getString(K_INTRO_SOURCE, "") ?: ""
-            // 平滑迁移旧版默认三源到新版全 7 源；空串代表用户主动全关，必须保留。
+            // 平滑迁移旧版默认三源到当前默认 5 源（本地/服务端/章节 + TheIntroDB/AniSkip）；空串代表用户主动全关，必须保留。
             if (saved == "TheOtherDB,IntroDB,Seekr") DEFAULT_INTRO_SOURCES else saved
         },
         doubleBackToExitPlayer = prefs.getBoolean(K_DOUBLE_BACK_EXIT_PLAYER, true),
@@ -123,7 +121,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         crossServerSearch = prefs.getBoolean(K_CROSS_SEARCH, false),
         strDirectPlay = prefs.getBoolean(K_STR_DIRECT, false),
         mediaPrefetch = prefs.getBoolean(K_MEDIA_PREFETCH, false),
-        homeRankings = prefs.getBoolean(K_HOME_RANKINGS, true),
+        homeRankings = prefs.getBoolean(K_HOME_RANKINGS, false),
         ffmpegAudioDecode = prefs.getBoolean(K_FFMPEG_AUDIO, false),
         defaultVideoVersion = prefs.getString(K_DEFAULT_VIDEO_VER, "自动") ?: "自动",
         videoPrefResolution = prefs.getString(K_VIDEO_PREF_RES, "不限") ?: "不限",
@@ -141,7 +139,6 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         expTextPrefetch = prefs.getBoolean(K_EXP_TEXT_PREFETCH, false),
         expComposeLinkSlot = prefs.getBoolean(K_EXP_LINKSLOT, false),
         expAsyncNetworkReadAhead = prefs.getBoolean(K_EXP_ASYNC_READAHEAD, false),
-        useGiteeUpdate = prefs.getBoolean(K_GITEE_UPDATE, false),
     )
 
     fun setDanmakuEnabled(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU, v).apply(); _state.value = read() }
@@ -258,7 +255,6 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     fun setExpTextPrefetch(v: Boolean) { prefs.edit().putBoolean(K_EXP_TEXT_PREFETCH, v).apply(); _state.value = read() }
     fun setExpComposeLinkSlot(v: Boolean) { prefs.edit().putBoolean(K_EXP_LINKSLOT, v).apply(); _state.value = read() }
     fun setExpAsyncNetworkReadAhead(v: Boolean) { prefs.edit().putBoolean(K_EXP_ASYNC_READAHEAD, v).apply(); _state.value = read() }
-    fun setUseGiteeUpdate(v: Boolean) { prefs.edit().putBoolean(K_GITEE_UPDATE, v).apply(); _state.value = read() }
 
     /** 恢复备份后从 SharedPreferences 重新同步内存态。 */
     fun reload() {
@@ -318,10 +314,9 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_EXP_TEXT_PREFETCH = "exp_text_prefetch"
         private const val K_EXP_LINKSLOT = "exp_linkslot"
         private const val K_EXP_ASYNC_READAHEAD = "exp_async_readahead"
-        private const val K_GITEE_UPDATE = "gitee_update"
 
         val ALL_RATING_SOURCES: List<String> = listOf("豆瓣", "IMDb", "TMDB", "烂番茄", "Bangumi", "媒体库")
-        const val DEFAULT_RATING_SOURCES: String = "豆瓣,IMDb,TMDB,烂番茄,Bangumi,媒体库"
+        const val DEFAULT_RATING_SOURCES: String = "TMDB,Bangumi,媒体库"
 
         val ALL_INTRO_SOURCES: List<String> = listOf(
             "本地手动",
@@ -332,7 +327,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             "TheOtherDB",
             "Seekr",
         )
-        const val DEFAULT_INTRO_SOURCES: String = "本地手动,服务器标记,内嵌章节,TheIntroDB,AniSkip,TheOtherDB,Seekr"
+        const val DEFAULT_INTRO_SOURCES: String = "本地手动,服务器标记,内嵌章节,TheIntroDB,AniSkip"
 
         /** 解析用户勾选的评分来源集合（允许为空集，表示全部隐藏）。 */
         fun parseRatingSources(raw: String): Set<String> =

@@ -202,7 +202,7 @@ class ServerRepositoryTest {
             serverId = "s1",
             displayName = "客厅电视",
             username = "小王",
-            avatarOverride = AccountAvatar.Emoji("🎬", 0xFF648CC8L),
+            avatarOverride = AccountAvatar.Emoji("🎬", 0xFFF5A623L),
             updateAvatar = true,
         )
         assertEquals("客厅电视", withEmoji?.name)

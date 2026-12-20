@@ -83,7 +83,7 @@ class TmdbProvider(
         }.getOrNull()
     }
 
-    /** 搜索候选列表（重写，供搜索页使用）：movie + tv 双源合并，按 mediaType 分组标记。 */
+    /** 搜索候选列表（供搜索页使用）：movie + tv 双源合并，按 mediaType 分组标记。 */
     suspend fun searchMovies(query: String): List<SearchHit> {
         if (currentKey().isEmpty()) return wikipediaSearch(query)
         return coroutineScope {

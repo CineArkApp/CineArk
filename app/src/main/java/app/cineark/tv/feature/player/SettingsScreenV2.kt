@@ -6,6 +6,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CleaningServices
+import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Palette
@@ -54,6 +56,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -76,12 +79,15 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -92,8 +98,10 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.feature.server.MediaLibraryView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
 import kotlin.math.abs
 
@@ -123,6 +131,7 @@ private enum class SettingsSubPage(val title: String, val subtitle: String) {
     PREFERRED_SUBTITLES("首选字幕版本", "多选字幕优先级或保持自动匹配"),
     INTRO_SOURCES("片头片尾数据来源", "多选聚合跳过时间轴数据库"),
     DANMAKU_SOURCES("弹幕源与地址", "可同时开启公共库与自建源"),
+    OPEN_SOURCE_LICENSES("开源许可与声明", "GNU GPL v3.0 与第三方开源组件致谢"),
 }
 
 private fun defaultInspectorFor(category: SettingsCategory): SettingInspectorInfo = when (category) {
@@ -246,7 +255,7 @@ fun SettingsScreenV2(
             section = selected.label,
             title = page.title,
             description = page.subtitle,
-            hint = "OK 勾选 · 返回回到上级",
+            hint = if (page == SettingsSubPage.OPEN_SOURCE_LICENSES) "↑↓ 滚动阅读 · 返回回到上级" else "OK 勾选 · 返回回到上级",
         )
     }
 
@@ -330,7 +339,14 @@ fun SettingsScreenV2(
                         .padding(end = 2.dp, bottom = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (subPage != null) {
+                    if (subPage == SettingsSubPage.OPEN_SOURCE_LICENSES) {
+                        OpenSourceLicensesSubPage(
+                            category = selected,
+                            scrollState = middleScrollState,
+                            onInspect = { inspector = it },
+                            onBackToParent = { activeSubPage = null },
+                        )
+                    } else if (subPage != null) {
                         SettingsMultiSelectSubPage(
                             subPage = subPage,
                             category = selected,
@@ -400,6 +416,8 @@ fun SettingsScreenV2(
                                 localBackupExists = localBackupExists,
                                 cacheStatus = cacheStatus,
                                 updateStatus = updateStatus,
+                                licensesFocus = subParentFocusRequesters.getValue(SettingsSubPage.OPEN_SOURCE_LICENSES),
+                                onOpenLicenses = { openSubPage(SettingsSubPage.OPEN_SOURCE_LICENSES) },
                                 onQrDownloadBackup = {
                                     if (onProvideExportSnapshot != null) {
                                         activeBackupQrMode = BackupQrMode.EXPORT
@@ -811,7 +829,7 @@ private fun DisplayVisualContent(
             inspector = SettingInspectorInfo(
                 section = "海报与焦点质感",
                 title = "评分来源",
-                description = "手动勾选详情页与 Hero 展示的评分来源，未勾选的来源不拉取也不显示（不影响卡片角标）。",
+                description = "默认启用 TMDB、Bangumi 与媒体库评分；豆瓣、IMDb、烂番茄为可选第三方源（未勾选不发起网络请求）。不影响卡片角标。",
                 valueBadge = formatRatingSourcesSummary(s.ratingSources),
                 hint = "OK 进入多选设置",
             ),
@@ -1167,7 +1185,7 @@ private fun ControlsSkipContent(
             inspector = SettingInspectorInfo(
                 section = "片头片尾自动跳过",
                 title = "片头片尾数据来源",
-                description = "聚合本地手动、Emby/Jellyfin 服务端标记、内嵌章节/ASS 样式及免登录公网源。",
+                description = "默认启用本地手动、服务器标记、内嵌章节、TheIntroDB 与 AniSkip；TheOtherDB 与 Seekr 为可选补充源，按需勾选开启。",
                 valueBadge = formatIntroSourceSummary(s.introDataSource),
                 hint = "OK 进入多选设置",
             ),
@@ -1395,14 +1413,14 @@ private fun LibraryServicesContent(
         )
         SettingToggleRow(
             label = "首页影视榜单",
-            subtitle = "展示热门电影、剧集与高分榜单入口",
+            subtitle = "默认关闭；开启后请求 TMDB / 豆瓣公开榜单接口",
             checked = s.homeRankings,
             accent = accent,
             leftFocusTarget = railFocus,
             inspector = SettingInspectorInfo(
                 section = "媒体库与搜索",
                 title = "首页影视榜单",
-                description = "控制首页是否呈现外部影视榜单发现区。",
+                description = "默认关闭以减少不必要的外部网络请求；手动开启后将在首页呈现来自 TMDB / 豆瓣公开接口的热门电影、剧集与高分榜单发现区。",
                 valueBadge = if (s.homeRankings) "显示" else "隐藏",
             ),
             onInspect = onInspect,
@@ -1539,6 +1557,8 @@ private fun DataAboutContent(
     localBackupExists: Boolean,
     cacheStatus: String?,
     updateStatus: String?,
+    licensesFocus: FocusRequester,
+    onOpenLicenses: () -> Unit,
     onQrDownloadBackup: () -> Unit,
     onQrRestoreBackup: () -> Unit,
     onExportBackup: () -> Unit,
@@ -1669,10 +1689,29 @@ private fun DataAboutContent(
             onInspect = onInspect,
             onClick = onCheckUpdate,
         )
+        SettingActionRow(
+            label = "开源许可与声明",
+            subtitle = "GNU GPL v3.0 与第三方开源组件致谢",
+            icon = Icons.Rounded.Description,
+            statusTag = "GPL-3.0",
+            accent = accent,
+            leftFocusTarget = railFocus,
+            modifier = Modifier.focusRequester(licensesFocus),
+            inspector = SettingInspectorInfo(
+                section = "应用更新与关于",
+                title = "开源许可与声明",
+                description = "查看 CineArk 所采用的 GNU GPL v3.0 开源协议，以及 Media3、FFmpeg、libass、Compose 等第三方开源组件声明。",
+                valueBadge = "GPL-3.0",
+                hint = "OK 查看完整声明",
+            ),
+            onInspect = onInspect,
+            onClick = onOpenLicenses,
+        )
         SettingInfoStrip(
             items = listOf(
                 "当前版本" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
                 "项目标识" to BuildConfig.APPLICATION_ID,
+                "开源协议" to "GPL-3.0",
             ),
         )
     }
@@ -1866,14 +1905,14 @@ private fun SettingsMultiSelectSubPage(
 
     when (subPage) {
         SettingsSubPage.RATING_SOURCES -> {
-            SettingsSectionCard(title = "评分来源（选哪个显示哪个，多选全显）", accent = accent) {
+            SettingsSectionCard(title = "评分来源（默认启用 TMDB / Bangumi / 媒体库，其余按需开启）", accent = accent) {
                 val all = listOf(
-                    "豆瓣" to "公开免登录，覆盖华语剧集/电影/动画",
-                    "IMDb" to "公开免登录，覆盖全球影视与剧集",
-                    "TMDB" to if (s.tmdbApiKey.isNotBlank()) "已配置 API Key，可拉取 TMDb 评分" else "需在「媒体库与服务」配置 TMDB Key",
-                    "烂番茄" to "公开免登录，影评新鲜度百分比",
-                    "Bangumi" to "公开免登录，仅对动画/番剧匹配",
-                    "媒体库" to "Emby / Jellyfin 服务端自带社区评分与影评率",
+                    "豆瓣" to "可选第三方源 · 公开免登录，覆盖华语剧集/电影/动画（默认关闭）",
+                    "IMDb" to "可选第三方源 · 公开免登录，覆盖全球影视与剧集（默认关闭）",
+                    "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认启用 · 已配置 API Key，可拉取 TMDb 评分" else "默认启用 · 需在「媒体库与服务」配置 TMDB Key",
+                    "烂番茄" to "可选第三方源 · 公开免登录，影评新鲜度百分比（默认关闭）",
+                    "Bangumi" to "默认启用 · 公开免登录，仅对动画/番剧匹配",
+                    "媒体库" to "默认启用 · Emby / Jellyfin 服务端自带社区评分与影评率",
                 )
                 val selected = AppSettingsStore.parseRatingSources(s.ratingSources)
                 all.forEachIndexed { idx, (name, desc) ->
@@ -2033,15 +2072,15 @@ private fun SettingsMultiSelectSubPage(
             }
         }
         SettingsSubPage.INTRO_SOURCES -> {
-            SettingsSectionCard(title = "片头片尾时间轴源（可多选，按优先级合并）", accent = accent) {
+            SettingsSectionCard(title = "片头片尾时间轴源（默认启用前 5 项，其余按需开启）", accent = accent) {
                 val all = listOf(
-                    "本地手动" to "播放页手动标记（国产剧按季自动沿用，最高优先级）",
-                    "服务器标记" to "Emby MarkerType / Jellyfin MediaSegments 音频指纹",
-                    "内嵌章节" to "MKV/MP4 章节名及 ASS 歌词 OP/ED 样式自动识别",
-                    "TheIntroDB" to "公开免登录众包库（欧美剧 / 电影 OP/ED/前情/预告）",
-                    "AniSkip" to "公开免登录番剧跳过库（自动经 AniList 换算 MAL ID）",
-                    "TheOtherDB" to "社区时间轴数据库补充源",
-                    "Seekr" to "按文件指纹匹配的精确跳过点",
+                    "本地手动" to "默认启用 · 播放页手动标记（国产剧按季自动沿用，最高优先级）",
+                    "服务器标记" to "默认启用 · Emby MarkerType / Jellyfin MediaSegments 音频指纹",
+                    "内嵌章节" to "默认启用 · MKV/MP4 章节名及 ASS 歌词 OP/ED 样式自动识别",
+                    "TheIntroDB" to "默认启用 · 公开免登录众包库（欧美剧 / 电影 OP/ED/前情/预告）",
+                    "AniSkip" to "默认启用 · 公开免登录番剧跳过库（自动经 AniList 换算 MAL ID）",
+                    "TheOtherDB" to "可选社区补充源 · 第三方时间轴数据库（默认关闭）",
+                    "Seekr" to "可选第三方补充源 · 按文件指纹匹配跳过点（默认关闭）",
                 )
                 val selected = AppSettingsStore.parseTokens(s.introDataSource)
                 all.forEachIndexed { idx, (name, desc) ->
@@ -2416,6 +2455,7 @@ private fun SettingsMultiSelectSubPage(
                 }
             }
         }
+        SettingsSubPage.OPEN_SOURCE_LICENSES -> Unit
     }
 
     SettingsSectionCard(title = "导航", accent = accent) {
@@ -2428,6 +2468,177 @@ private fun SettingsMultiSelectSubPage(
                 section = subPage.title,
                 title = "返回上级",
                 description = "修改已实时保存，返回后焦点会自动定位回原入口行。",
+                hint = "OK 返回 · 或按遥控器返回键",
+            ),
+            onInspect = onInspect,
+            onClick = onBackToParent,
+        )
+    }
+}
+
+@Composable
+private fun OpenSourceLicensesSubPage(
+    category: SettingsCategory,
+    scrollState: ScrollState,
+    onInspect: (SettingInspectorInfo) -> Unit,
+    onBackToParent: () -> Unit,
+) {
+    val accent = category.accent
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val readerFocus = remember { FocusRequester() }
+    var readerFocused by remember { mutableStateOf(false) }
+
+    val noticeText by produceState(initialValue = "正在读取开源许可声明…", context) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                context.assets.open("licenses/THIRD_PARTY_NOTICES.txt")
+                    .bufferedReader(Charsets.UTF_8)
+                    .use { it.readText() }
+                    .trim()
+            }.getOrElse {
+                """
+                CineArk · 影舟
+                开源协议：GNU General Public License v3.0 (GPL-3.0)
+
+                核心第三方组件：
+                - AndroidX Media3 / ExoPlayer (Apache License 2.0)
+                - org.jellyfin.media3:media3-ffmpeg-decoder (GPL-3.0)
+                - libass / ass-media / ass-kt (MIT / ISC / LGPL-2.1+ / FTL)
+                - Jetpack Compose / Kotlin / Room / OkHttp / Coil / ZXing (Apache License 2.0)
+                - com.android.tools:desugar_jdk_libs (GPL-2.0 with Classpath Exception)
+
+                无法读取本地 THIRD_PARTY_NOTICES.txt，请参阅代码仓库根目录 LICENSE 与 THIRD_PARTY_LICENSES.md。
+                """.trimIndent()
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        runCatching { readerFocus.requestFocus() }
+    }
+
+    val atBottom = scrollState.maxValue == 0 || scrollState.value >= scrollState.maxValue
+
+    SettingsSectionCard(title = "开源协议与版本信息", accent = accent) {
+        SettingInfoStrip(
+            items = listOf(
+                "应用名称" to "CineArk · 影舟",
+                "当前版本" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                "项目标识" to BuildConfig.APPLICATION_ID,
+                "开源协议" to "GNU GPL v3.0",
+            ),
+        )
+    }
+
+    SettingsSectionCard(title = "完整许可与第三方组件声明", accent = accent) {
+        val readerShape = RoundedCornerShape(12.dp)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(readerShape)
+                .background(CineArkBg)
+                .border(
+                    width = if (readerFocused) 1.5.dp else 1.dp,
+                    color = if (readerFocused) accent.copy(alpha = 0.85f) else SettingsDeckPalette.CardBorder,
+                    shape = readerShape,
+                )
+                .focusRequester(readerFocus)
+                .onFocusChanged {
+                    readerFocused = it.isFocused
+                    if (it.isFocused) {
+                        onInspect(
+                            SettingInspectorInfo(
+                                section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
+                                title = "第三方开源组件声明",
+                                description = "使用遥控器 ↑ / ↓ 滚动阅读完整 GPL-3.0 与第三方开源组件致谢，滚至底部后按 ↓ 可切换至返回按钮。",
+                                valueBadge = "GPL-3.0",
+                                hint = "↑↓ 滚动阅读 · 返回回到上级",
+                            ),
+                        )
+                    }
+                }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.key) {
+                        Key.DirectionDown -> {
+                            if (scrollState.value < scrollState.maxValue) {
+                                scope.launch {
+                                    scrollState.animateScrollTo((scrollState.value + 180).coerceAtMost(scrollState.maxValue))
+                                }
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        Key.DirectionUp -> {
+                            if (scrollState.value > 0) {
+                                scope.launch {
+                                    scrollState.animateScrollTo((scrollState.value - 180).coerceAtLeast(0))
+                                }
+                            }
+                            true
+                        }
+                        Key.PageDown -> {
+                            scope.launch {
+                                scrollState.animateScrollTo((scrollState.value + 360).coerceAtMost(scrollState.maxValue))
+                            }
+                            true
+                        }
+                        Key.PageUp -> {
+                            scope.launch {
+                                scrollState.animateScrollTo((scrollState.value - 360).coerceAtLeast(0))
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .focusable()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (atBottom) "已滚动至底部 · 按 ↓ 返回上级" else "↑↓ 滚动正文 · 到底后按 ↓ 切换至返回按钮",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (readerFocused) accent else SettingsDeckPalette.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(1.dp)
+                    .background(CineArkGlassHighlight),
+            )
+            Text(
+                text = noticeText,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
+                ),
+                color = SettingsDeckPalette.TextSecondary,
+            )
+        }
+    }
+
+    SettingsSectionCard(title = "导航", accent = accent) {
+        SettingActionRow(
+            label = "返回上级分类",
+            subtitle = "按遥控器返回键亦可直接回到「${category.label}」",
+            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+            accent = accent,
+            inspector = SettingInspectorInfo(
+                section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
+                title = "返回上级",
+                description = "返回「${category.label}」，焦点会自动定位回「开源许可与声明」入口行。",
                 hint = "OK 返回 · 或按遥控器返回键",
             ),
             onInspect = onInspect,

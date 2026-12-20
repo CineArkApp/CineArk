@@ -14,7 +14,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 /**
- * 账号数据库（重写自 core.auth.store.db.AuthDatabase，extends Lqu6=RoomDatabase）。
+ * 账号数据库（基于 Room）。
  * 存已登录的 Jellyfin / Emby 服务器账号与令牌。
  */
 enum class ServerType { JELLYFIN, EMBY }

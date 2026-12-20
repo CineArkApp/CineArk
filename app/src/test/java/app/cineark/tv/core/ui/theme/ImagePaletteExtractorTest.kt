@@ -48,7 +48,7 @@ class ImagePaletteExtractorTest {
 
     @Test
     fun emojiUriPeekReturnsVibrantGlowImmediately() {
-        val color = ImagePaletteExtractor.peekCachedColor("cineark-emoji://avatar?character=%F0%9F%98%8E&color=${0xFF648CC8L}")
+        val color = ImagePaletteExtractor.peekCachedColor("cineark-emoji://avatar?character=%F0%9F%98%8E&color=${0xFFF5A623L}")
         assertNotNull(color)
         assertNull(ImagePaletteExtractor.peekCachedColor(null))
         assertNull(ImagePaletteExtractor.peekCachedColor(""))

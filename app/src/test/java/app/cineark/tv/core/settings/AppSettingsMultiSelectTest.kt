@@ -1,6 +1,8 @@
 package app.cineark.tv.core.settings
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AppSettingsMultiSelectTest {
@@ -37,5 +39,52 @@ class AppSettingsMultiSelectTest {
         assertEquals(true to false, AppSettingsStore.parseSearchTargets("媒体库"))
         assertEquals(false to true, AppSettingsStore.parseSearchTargets("TMDB"))
         assertEquals(true to true, AppSettingsStore.parseSearchTargets(""))
+    }
+
+    @Test
+    fun defaultRatingSourcesFollowCompliancePolicy() {
+        assertEquals("TMDB,Bangumi,媒体库", AppSettingsStore.DEFAULT_RATING_SOURCES)
+        assertEquals(
+            setOf("TMDB", "Bangumi", "媒体库"),
+            AppSettingsStore.parseRatingSources(AppSettingsStore.DEFAULT_RATING_SOURCES),
+        )
+        listOf("豆瓣", "IMDb", "烂番茄").forEach { optIn ->
+            assertTrue("$optIn should remain selectable", optIn in AppSettingsStore.ALL_RATING_SOURCES)
+            val updated = AppSettingsStore.toggleToken(
+                raw = AppSettingsStore.DEFAULT_RATING_SOURCES,
+                token = optIn,
+                orderedPool = AppSettingsStore.ALL_RATING_SOURCES,
+            )
+            assertTrue(optIn in AppSettingsStore.parseRatingSources(updated))
+        }
+    }
+
+    @Test
+    fun defaultIntroSourcesFollowCompliancePolicy() {
+        assertEquals(
+            "本地手动,服务器标记,内嵌章节,TheIntroDB,AniSkip",
+            AppSettingsStore.DEFAULT_INTRO_SOURCES,
+        )
+        assertEquals(
+            listOf("本地手动", "服务器标记", "内嵌章节", "TheIntroDB", "AniSkip"),
+            AppSettingsStore.parseTokens(AppSettingsStore.DEFAULT_INTRO_SOURCES),
+        )
+        listOf("TheOtherDB", "Seekr").forEach { optIn ->
+            assertTrue("$optIn should remain selectable", optIn in AppSettingsStore.ALL_INTRO_SOURCES)
+            val updated = AppSettingsStore.toggleToken(
+                raw = AppSettingsStore.DEFAULT_INTRO_SOURCES,
+                token = optIn,
+                orderedPool = AppSettingsStore.ALL_INTRO_SOURCES,
+            )
+            assertTrue(optIn in AppSettingsStore.parseTokens(updated))
+        }
+    }
+
+    @Test
+    fun settingsDefaultsMatchCompliancePolicy() {
+        val defaults = AppSettingsStore.Settings()
+        assertFalse(defaults.homeRankings)
+        assertEquals(AppSettingsStore.DEFAULT_RATING_SOURCES, defaults.ratingSources)
+        assertEquals(AppSettingsStore.DEFAULT_INTRO_SOURCES, defaults.introDataSource)
     }
 }

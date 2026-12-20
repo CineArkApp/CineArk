@@ -6,6 +6,7 @@ import android.graphics.Color
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,7 +34,10 @@ import java.util.concurrent.Executors
  * 壳实现：同一机制，表单字段 name/url/user/pass；成功后回调主线程 [QrLoginResult]。
  * 无新增依赖（zxing:core 仅生成 Bitmap，不引 UI 库）。
  */
-class QrLoginServer(private val context: Context) {
+class QrLoginServer(
+    @Suppress("unused") private val context: Context? = null,
+    private val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main,
+) {
 
     data class QrLoginResult(val serverUrl: String, val username: String, val password: String, val serverName: String)
 
@@ -130,7 +134,7 @@ class QrLoginServer(private val context: Context) {
                         user.isEmpty() -> respondHtml(out, 200, formPage("请输入用户名。", url, name))
                         else -> {
                             respondHtml(out, 200, savedPage(name, url))
-                            scope.launch(Dispatchers.Main) {
+                            scope.launch(callbackDispatcher) {
                                 onResult(QrLoginResult(url, user, pass, name))
                             }
                         }
@@ -231,7 +235,7 @@ class QrLoginServer(private val context: Context) {
           <div class="card">
             <div class="ok-icon">✓</div>
             <h1>已保存</h1>
-            <p class="sub">线路「${esc(name)}」已保存：<br><span class="url">${esc(url)}</span></p>
+            <p class="sub">服务器「${esc(name)}」已保存：<br><span class="url">${esc(url)}</span></p>
             <p class="sub">电视正在登录，可以关闭此页面了。</p>
           </div>
         </body>

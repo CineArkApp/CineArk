@@ -431,6 +431,7 @@ fun LibraryScreen(
         }
         GlobalHintText(
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 24.dp),
+            text = "长按 OK 打开媒体库选项",
         )
 
         // 右侧 280dp 悬空面板（筛选 / 排序 / 媒体库选项）。

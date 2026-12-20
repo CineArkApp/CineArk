@@ -2,6 +2,7 @@ package app.cineark.tv.feature.metadata
 
 import app.cineark.tv.core.data.cache.db.MetadataCache
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
+import app.cineark.tv.core.settings.AppSettingsStore
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -218,6 +219,7 @@ class MetadataRepositoryTest {
             year = 2023,
             isTv = true,
             genres = listOf("动画", "剧情"),
+            enabledRatingSources = AppSettingsStore.ALL_RATING_SOURCES.toSet(),
         )
         assertNotNull(md)
         assertEquals(8.3, md!!.ratings.douban!!, 1e-6)
@@ -296,5 +298,47 @@ class MetadataRepositoryTest {
         assertTrue(urls.any { "/3/search/tv" in it })
         assertTrue(urls.any { "/3/tv/95396" in it })
         assertEquals(8.4, md?.ratings?.tmdb ?: 0.0, 1e-6)
+    }
+
+    @Test
+    fun defaultRatingSourcesSkipOptInProvidersAcrossEntryPoints() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val urls = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            urls += u
+            when {
+                "/3/search/movie" in u -> 200 to """{"results":[{"id":157336,"title":"Interstellar","release_date":"2014-11-05"}]}"""
+                "/3/movie/157336" in u -> 200 to """
+                    {"id":157336,"title":"Interstellar","release_date":"2014-11-05","vote_average":8.4,"genres":[{"name":"Sci-Fi"}]}
+                """.trimIndent()
+                "/3/tv/1399" in u -> 200 to """
+                    {"id":1399,"name":"Game of Thrones","first_air_date":"2011-04-17","vote_average":8.4,"genres":[{"name":"Drama"}]}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "k" })
+
+        assertNotNull(repo.fetch("Interstellar", 2014))
+        assertNotNull(repo.fetchByTmdbId(1399L, isTv = true, fallbackTitle = "Game of Thrones", year = 2011))
+        assertNotNull(
+            repo.fetchHit(
+                app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit(
+                    id = 157336L,
+                    title = "Interstellar",
+                    year = 2014,
+                    tmdbRating = 8.4,
+                    posterUrl = null,
+                    overview = null,
+                    mediaType = "movie",
+                ),
+            ),
+        )
+
+        val joined = urls.joinToString("\n")
+        assertTrue("Unexpected Douban request:\n$joined", urls.none { "douban.com" in it })
+        assertTrue("Unexpected IMDb request:\n$joined", urls.none { "imdb.com" in it })
+        assertTrue("Unexpected Rotten Tomatoes request:\n$joined", urls.none { "rottentomatoes.com" in it })
     }
 }

@@ -10,14 +10,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.app.MainActivity
 import androidx.lifecycle.lifecycleScope
@@ -57,6 +60,8 @@ class RecoveryActivity : ComponentActivity() {
 
 @Composable
 private fun RecoveryScreen(onRetry: () -> Unit) {
+    val retryFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier.fillMaxSize().padding(32.dp),
@@ -67,7 +72,10 @@ private fun RecoveryScreen(onRetry: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Text("本地缓存可能已损坏，可清理后重试。", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(24.dp))
-            Button(onClick = onRetry) { Text("清理缓存并重试") }
+            Button(
+                onClick = onRetry,
+                modifier = Modifier.focusRequester(retryFocus),
+            ) { Text("清理缓存并重试") }
         }
     }
 }

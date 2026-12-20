@@ -2,6 +2,7 @@ package app.cineark.tv.feature.metadata
 
 import app.cineark.tv.core.data.cache.db.MetadataCache
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
+import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.metadata.providers.BangumiProvider
 import app.cineark.tv.feature.metadata.providers.DoubanProvider
 import app.cineark.tv.feature.metadata.providers.ImdbProvider
@@ -18,8 +19,8 @@ import okhttp3.OkHttpClient
 /**
  * 元数据仓库：多源聚合 + Room 缓存（ContentCacheDatabase）。
  * - 主信息：TMDB（有 Key 时）→ Wikipedia 摘要兜底（无 Key 时）。
- * - 公开免登录评分（无论是否配置 TMDB Key 都会并发拉取）：
- *   IMDb（Suggest + api.graphql.imdb.com）· 豆瓣（rexxar）· 烂番茄（slug JSON-LD）· Bangumi（番剧）。
+ * - 评分来源按 `enabledRatingSources` 并发拉取（默认遵循 `AppSettingsStore.DEFAULT_RATING_SOURCES`）：
+ *   默认开启 TMDB / Bangumi / 媒体库；IMDb / 豆瓣 / 烂番茄为可选源，按需开启后拉取。
  */
 class MetadataRepository(
     private val cache: MetadataCacheDao,
@@ -61,7 +62,7 @@ class MetadataRepository(
         doubanId: String? = null,
         genres: List<String> = emptyList(),
         originalTitle: String? = null,
-        enabledRatingSources: Set<String>? = null,
+        enabledRatingSources: Set<String>? = DEFAULT_ENABLED_RATING_SOURCES,
     ): AggregatedMetadata? {
         val cleanTitle = title.trim()
         if (cleanTitle.isEmpty()) return null
@@ -116,9 +117,17 @@ class MetadataRepository(
         return merged
     }
 
-    /** 按名称/年份聚合；命中缓存直接返回（无 TMDB Key 时依然拉取公开免登录评分）。 */
-    suspend fun fetch(title: String, year: Int?): AggregatedMetadata? =
-        fetchForItem(title = title, year = year, isTv = null)
+    /** 按名称/年份聚合；命中缓存直接返回（评分来源默认遵循 `AppSettingsStore.DEFAULT_RATING_SOURCES`）。 */
+    suspend fun fetch(
+        title: String,
+        year: Int?,
+        enabledRatingSources: Set<String>? = DEFAULT_ENABLED_RATING_SOURCES,
+    ): AggregatedMetadata? = fetchForItem(
+        title = title,
+        year = year,
+        isTv = null,
+        enabledRatingSources = enabledRatingSources,
+    )
 
     /** 按 TMDB ID 与类型精确拉取详情（供公共榜单与剧集搜索直达）。 */
     suspend fun fetchByTmdbId(
@@ -129,6 +138,7 @@ class MetadataRepository(
         imdbId: String? = null,
         doubanId: String? = null,
         genres: List<String> = emptyList(),
+        enabledRatingSources: Set<String>? = DEFAULT_ENABLED_RATING_SOURCES,
     ): AggregatedMetadata? = fetchForItem(
         title = fallbackTitle,
         year = year,
@@ -137,6 +147,7 @@ class MetadataRepository(
         tmdbId = tmdbId,
         doubanId = doubanId,
         genres = genres,
+        enabledRatingSources = enabledRatingSources,
     )
 
     private suspend fun enrichWithPublicRatings(
@@ -234,14 +245,28 @@ class MetadataRepository(
     }
 
     /** 搜索结果直开详情（搜索页命中 → 详情页）：优先精确 TMDB ID，miss 走标题/Wikipedia+公开评分兜底。 */
-    suspend fun fetchHit(hit: TmdbProvider.SearchHit): AggregatedMetadata? {
+    suspend fun fetchHit(
+        hit: TmdbProvider.SearchHit,
+        enabledRatingSources: Set<String>? = DEFAULT_ENABLED_RATING_SOURCES,
+    ): AggregatedMetadata? {
         if (hit.mediaType == "wiki") {
-            return fetchForItem(title = hit.title, year = hit.year, isTv = null)
+            return fetchForItem(
+                title = hit.title,
+                year = hit.year,
+                isTv = null,
+                enabledRatingSources = enabledRatingSources,
+            )
         }
         if (hit.id > 0L) {
-            return fetchByTmdbId(hit.id, hit.mediaType == "tv", hit.title, hit.year)
+            return fetchByTmdbId(
+                tmdbId = hit.id,
+                isTv = hit.mediaType == "tv",
+                fallbackTitle = hit.title,
+                year = hit.year,
+                enabledRatingSources = enabledRatingSources,
+            )
         }
-        return fetch(hit.title, hit.year)
+        return fetch(hit.title, hit.year, enabledRatingSources = enabledRatingSources)
     }
 
     /** 拉取演员/导演详情与代表作（TMDB 兜底）。 */
@@ -277,5 +302,7 @@ class MetadataRepository(
 
     companion object {
         internal const val CACHE_PROVIDER_V2 = "meta_v2"
+        internal val DEFAULT_ENABLED_RATING_SOURCES: Set<String> =
+            AppSettingsStore.parseRatingSources(AppSettingsStore.DEFAULT_RATING_SOURCES)
     }
 }

@@ -97,7 +97,10 @@ data class WatchAccount(
 
 /** 右下角 CineArk 遥控键位提示胶囊。 */
 @Composable
-fun GlobalHintText(modifier: Modifier = Modifier.padding(24.dp)) {
+fun GlobalHintText(
+    modifier: Modifier = Modifier.padding(24.dp),
+    text: String = "长按 OK 打开更多选项",
+) {
     val shape = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
@@ -107,7 +110,7 @@ fun GlobalHintText(modifier: Modifier = Modifier.padding(24.dp)) {
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
-            text = "OK 进入  ·  长按 OK 管理账号",
+            text = text,
             style = MaterialTheme.typography.labelMedium,
             color = WhoHintColor,
         )
@@ -229,7 +232,10 @@ fun WhoIsWatchingScreen(
                 )
             }
         }
-        GlobalHintText(Modifier.align(Alignment.BottomEnd))
+        GlobalHintText(
+            modifier = Modifier.align(Alignment.BottomEnd),
+            text = "OK 进入  ·  长按 OK 管理账号",
+        )
     }
 }
 

@@ -18,7 +18,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 
 /**
- * 播放进度数据库（重写自 core.player.db.PlaybackStateDatabase）。
+ * 播放进度数据库（基于 Room）。
  * 记录每个 item 的续播位置与已读状态，以及用户手动标记的片头片尾时间段（支持按季记忆）。
  */
 @Entity(tableName = "playback_position")

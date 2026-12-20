@@ -109,11 +109,15 @@ class VideoVersionAndSubtitleTest {
 
     @Test
     fun ratingSourceHelpersFormatAndParseAccurately() {
-        assertEquals(6, AppSettingsStore.parseRatingSources(AppSettingsStore.DEFAULT_RATING_SOURCES).size)
+        assertEquals(
+            setOf("TMDB", "Bangumi", "媒体库"),
+            AppSettingsStore.parseRatingSources(AppSettingsStore.DEFAULT_RATING_SOURCES),
+        )
         assertTrue(AppSettingsStore.parseRatingSources("").isEmpty())
         assertEquals("已全部关闭", formatRatingSourcesSummary(""))
         assertEquals("豆瓣 · IMDb", formatRatingSourcesSummary("IMDb,豆瓣"))
-        assertEquals("全部 6 项", formatRatingSourcesSummary(AppSettingsStore.DEFAULT_RATING_SOURCES))
+        assertEquals("TMDB · Bangumi · 媒体库", formatRatingSourcesSummary(AppSettingsStore.DEFAULT_RATING_SOURCES))
+        assertEquals("全部 6 项", formatRatingSourcesSummary(AppSettingsStore.ALL_RATING_SOURCES.joinToString(",")))
 
         val s = AppSettingsStore.Settings(
             defaultVideoVersion = "自定义",

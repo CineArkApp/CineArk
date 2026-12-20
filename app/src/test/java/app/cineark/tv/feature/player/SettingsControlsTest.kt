@@ -53,7 +53,8 @@ class SettingsControlsTest {
         assertEquals("多选 2 项：简体中文 · 英文", formatSubtitlePrefSummary("简体中文,英文"))
 
         assertEquals("已全部关闭", formatIntroSourceSummary(""))
-        assertEquals("已启用全部 7 项", formatIntroSourceSummary(AppSettingsStore.DEFAULT_INTRO_SOURCES))
+        assertEquals("已启用 5/7：本地手动、服务器标记、内嵌章节…", formatIntroSourceSummary(AppSettingsStore.DEFAULT_INTRO_SOURCES))
+        assertEquals("已启用全部 7 项", formatIntroSourceSummary(AppSettingsStore.ALL_INTRO_SOURCES.joinToString(",")))
         assertEquals("已启用 2/7：TheIntroDB、AniSkip", formatIntroSourceSummary("TheIntroDB,AniSkip"))
 
         assertEquals("0/3 启用", formatDanmakuSourceSummary(""))

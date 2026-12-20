@@ -346,7 +346,7 @@ private fun AccountMenuCapsule(
  * 编辑显示资料双栏浮层：
  * - 顶栏：左「编辑显示资料」；右「恢复默认」+「保存」。
  * - 左栏：圆形头像预览 + 实时昵称/服务器名；选中 Emoji 模式时下方展示 12 色「背景颜色」选择器。
- * - 竖线 `#232324` 分隔。
+ * - 竖线分隔。
  * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」三段胶囊（默认 / Emoji / 图标库）+ 对应选择列表。
  */
 @Composable
@@ -523,7 +523,7 @@ fun AccountEditProfileOverlay(
                         }
                     }
                 }
-                // 垂直分割线 #232324
+                // 垂直分割线
                 Box(
                     Modifier
                         .width(1.dp)
@@ -1325,7 +1325,10 @@ fun AccountServerRouteOverlay(
                 )
             }
         }
-        GlobalHintText(Modifier.align(Alignment.BottomEnd))
+        GlobalHintText(
+            modifier = Modifier.align(Alignment.BottomEnd),
+            text = "长按 OK 编辑或删除线路",
+        )
 
         // 长按自定义线路子菜单（编辑 / 删除）
         val targetRoute = actionRouteTarget
