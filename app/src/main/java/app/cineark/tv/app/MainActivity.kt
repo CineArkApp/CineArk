@@ -585,6 +585,7 @@ class MainActivity : ComponentActivity() {
                         onPlayExternal = { url -> vm.playExternal(url); navigateTo(Route.Player, hasServers) },
                         onToggleFavorite = { vm.toggleFavorite() },
                         onTogglePlayed = { vm.togglePlayed() },
+                        onConsumeNotice = { tick -> vm.consumeDetailsNotice(tick) },
                         onPlayVersion = { ver ->
                             vm.play(state.currentItem ?: return@MediaDetailsScreen, ver)
                             navigateTo(Route.Player, hasServers)

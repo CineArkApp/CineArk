@@ -45,6 +45,8 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
     var pendingDrawOps: List<DrawOp> = emptyList()
         private set
 
+    val hasDanmaku: Boolean get() = timeline.items.isNotEmpty()
+
     fun loadDanmaku(items: List<Danmaku>) {
         if (items.isNotEmpty()) replace(DanmakuTimeline(timeline.items + items))
     }

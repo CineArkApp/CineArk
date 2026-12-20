@@ -42,15 +42,18 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import androidx.compose.runtime.Immutable
 import kotlinx.coroutines.launch
 
 /** 跨服务器搜索分组结果（携带所属服务器以便跨服直开详情与播放）。 */
+@Immutable
 data class CrossServerSearchGroup(
     val server: MediaServer,
     val items: List<LibraryItem>,
 )
 
 /** 详情页「搜索其它版本」候选条目（跨服务器同源匹配结果）。 */
+@Immutable
 data class CrossServerVersionCandidate(
     val key: String,
     val server: MediaServer,
@@ -63,6 +66,7 @@ data class CrossServerVersionCandidate(
 )
 
 /** 演员/演职员详情页状态。 */
+@Immutable
 data class PersonDetailsState(
     val member: CastMember,
     val biography: String? = null,
@@ -77,6 +81,7 @@ data class PersonDetailsState(
 )
 
 /** 主界面状态。 */
+@Immutable
 data class MainUiState(
     val servers: List<MediaServer> = emptyList(),
     val serversLoaded: Boolean = false,
@@ -144,6 +149,7 @@ internal fun resolvePlaybackEndedAction(
 }
 
 /** 一次播放会话。 */
+@Immutable
 data class PlayerSession(
     val item: LibraryItem,
     val activeVersionId: String? = null,
@@ -964,6 +970,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _uiState.value = _uiState.value.copy(detailsNotice = detailsNoticeTick to message)
     }
 
+    /** 消费已展示的详情页一次性提示，防止切入其它剧集详情页时重复弹出。 */
+    fun consumeDetailsNotice(tick: Int) {
+        if (_uiState.value.detailsNotice?.first == tick) {
+            _uiState.value = _uiState.value.copy(detailsNotice = null)
+        }
+    }
+
     /** 收藏/取消收藏任意条目（详情页主体或选集长按菜单）；同步服务器并刷新状态。 */
     fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) {
         val server = detailServer() ?: return
@@ -997,9 +1010,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { graph.serverRepository.favorites(server) }
                         .onSuccess { fav -> _uiState.value = _uiState.value.copy(favorites = fav) }
                 }
-                emitDetailsNotice(if (nextFav) "已加入收藏" else "已取消收藏")
+                if (shouldEmitDetailsNoticeForItem(item, _uiState.value.currentItem)) {
+                    emitDetailsNotice(if (nextFav) "已加入收藏" else "已取消收藏")
+                }
             } else {
-                emitDetailsNotice("收藏操作失败，请稍后重试")
+                if (shouldEmitDetailsNoticeForItem(item, _uiState.value.currentItem)) {
+                    emitDetailsNotice("收藏操作失败，请稍后重试")
+                }
             }
             onResult(ok)
         }
@@ -1362,6 +1379,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             episodes = emptyList(),
             selectedSeasonId = null,
             detailsPreviewEpisode = null,
+            detailsNotice = null,
             externalVideos = emptyList(),
             crossServerVersions = emptyList(),
             crossServerSearching = false,
@@ -1573,9 +1591,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (server.id == _uiState.value.activeServer?.id) {
                     refreshResumeFromServer(server)
                 }
-                emitDetailsNotice(if (nextPlayed) "已标记为已观看" else "已标记为未观看")
+                if (shouldEmitDetailsNoticeForItem(item, _uiState.value.currentItem)) {
+                    emitDetailsNotice(if (nextPlayed) "已标记为已观看" else "已标记为未观看")
+                }
             } else {
-                emitDetailsNotice("更新观看状态失败")
+                if (shouldEmitDetailsNoticeForItem(item, _uiState.value.currentItem)) {
+                    emitDetailsNotice("更新观看状态失败")
+                }
             }
             onResult(ok)
         }
@@ -2344,6 +2366,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 seasons = emptyList(),
                 episodes = emptyList(),
                 selectedSeasonId = null,
+                detailsNotice = null,
                 externalVideos = emptyList(),
                 loading = true,
             )
@@ -2438,6 +2461,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             episodes = emptyList(),
             selectedSeasonId = null,
             detailsPreviewEpisode = null,
+            detailsNotice = null,
             externalVideos = emptyList(),
             crossServerVersions = emptyList(),
             crossServerSearching = false,
@@ -2770,6 +2794,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ItemType.MOVIE -> listOf(ItemType.MOVIE)
             ItemType.SERIES, ItemType.EPISODE, ItemType.SEASON -> listOf(ItemType.SERIES)
             else -> listOf(ItemType.MOVIE, ItemType.SERIES)
+        }
+
+        /** 仅当异步操作的目标条目仍属于当前详情页时才弹提示，避免切页后晚回包误弹。 */
+        internal fun shouldEmitDetailsNoticeForItem(
+            targetItem: LibraryItem,
+            currentItem: LibraryItem?,
+        ): Boolean {
+            val cur = currentItem ?: return false
+            if (cur.id == targetItem.id) return true
+            if (!targetItem.seriesId.isNullOrBlank() && cur.id == targetItem.seriesId) return true
+            if (!targetItem.seriesId.isNullOrBlank() && cur.seriesId == targetItem.seriesId) return true
+            return false
         }
 
         /** 将 Emby/Jellyfin 媒体库视图 collectionType 映射为 browsePage 类型筛选；空列表表示直接列举目录子项。 */

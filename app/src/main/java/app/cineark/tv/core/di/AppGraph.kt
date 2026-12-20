@@ -24,7 +24,13 @@ class AppGraph(private val ctx: Context) {
 
     /** 共享 OkHttpClient：统一 User-Agent、豆瓣图片 Referer 防盗链与连接复用，供 API 与 Coil 图片加载共用。 */
     val httpClient: OkHttpClient by lazy {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        }
         OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES))
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)

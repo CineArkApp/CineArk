@@ -76,7 +76,6 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -1372,22 +1371,6 @@ internal fun dashboardItems(
     if (tab != DashboardTab.HOME || items.isNotEmpty() || sections.isEmpty()) return items
     return sections.asSequence().flatMap { it.items.asSequence() }.take(12).toList()
 }
-
-/**
- * Apple TV 风格「卡片动、焦点不动」枢轴滚动规格（委托至统一无抖动实现 rememberArkPivotBringIntoViewSpec）。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun rememberFixedPivotBringIntoViewSpec(
-    pivotOffsetDp: androidx.compose.ui.unit.Dp,
-    keepWithinBounds: Boolean = false,
-    enabled: () -> Boolean = { true },
-): BringIntoViewSpec = rememberArkPivotBringIntoViewSpec(
-    pivotOffsetDp = pivotOffsetDp,
-    keepWithinBounds = keepWithinBounds,
-    boundsPaddingDp = pivotOffsetDp,
-    enabled = enabled,
-)
 
 /** 内容区：hero 大图 + 按 ItemType 分组的横版海报行 + 底部紫药丸；空列表显示占位。 */
 @OptIn(ExperimentalFoundationApi::class)
@@ -2750,9 +2733,16 @@ private fun DashboardChartRow(
                         }
                         if (imgUrl != null) {
                             if (effectiveIsLandscape && portraitInLandscape) {
-                                // 横版卡无真横图（如豆瓣缺剧照或返回竖图）时，采用模糊暗化背景 + 居中完整竖海报兜底。
+                                // 横版卡无真横图（如豆瓣缺剧照或返回竖图）时，以 64×96 极小底图放大 + 暗遮罩兜底，避免实时 GPU blur。
+                                val ctx = LocalContext.current
+                                val softBgModel = remember(imgUrl) {
+                                    coil3.request.ImageRequest.Builder(ctx)
+                                        .data(imgUrl)
+                                        .size(64, 96)
+                                        .build()
+                                }
                                 coil3.compose.AsyncImage(
-                                    model = imgUrl,
+                                    model = softBgModel,
                                     contentDescription = null,
                                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                                     modifier = Modifier
@@ -2760,21 +2750,12 @@ private fun DashboardChartRow(
                                         .graphicsLayer {
                                             scaleX = 1.18f
                                             scaleY = 1.18f
-                                        }
-                                        .then(
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                                Modifier.blur(18.dp)
-                                            } else Modifier,
-                                        ),
+                                        },
                                 )
                                 Box(
                                     Modifier
                                         .fillMaxSize()
-                                        .background(
-                                            Color(0xFF0A0D16).copy(
-                                                alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.56f else 0.78f,
-                                            ),
-                                        ),
+                                        .background(Color(0xFF0A0D16).copy(alpha = 0.68f)),
                                 )
                                 coil3.compose.AsyncImage(
                                     model = imgUrl,

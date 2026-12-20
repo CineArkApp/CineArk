@@ -316,26 +316,42 @@ fun PlayerScreen(
     }
 
     val player = controller?.player
-    val liveProgress by produceState(initialValue = 0L to 0L, player) {
-        if (player == null) return@produceState
-        while (true) {
-            value = player.currentPosition.coerceAtLeast(0L) to player.duration.coerceAtLeast(0L)
-            delay(400)
-        }
-    }
-    val livePosMs = liveProgress.first
-    val liveDurMs = liveProgress.second
-
     val promptSeg = controller?.activeIntroSegment
     val promptSegKey = promptSeg?.let { "${it.kind}:${it.startMs}:${it.endMs}" }
     val offerSkip = promptSeg != null && settings.introSkipBehavior == "仅提示" &&
         !isPaused && seekPreviewMs == null && panel == null && !episodeDrawerVisible && !hasError &&
         ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
             (promptSeg.kind == IntroKind.ED && settings.skipOutro))
-    val remainMs = if (liveDurMs > 0L) (liveDurMs - livePosMs).coerceAtLeast(0L) else 0L
-    val showAutoNextCard = nextEpisode != null && !autoNextCancelledForId &&
-        liveDurMs > 60_000L && remainMs in 1_000L..15_000L &&
-        !osdVisible && !hasModalOverlay && !isPaused && seekPreviewMs == null
+    // 仅在有下一集且处于净播放态时检测末尾 15s；常规播放期间值恒为 null，零整页重组。
+    val autoNextCountdownSec by produceState<Int?>(
+        initialValue = null,
+        player,
+        nextEpisode?.id,
+        autoNextCancelledForId,
+        isPaused,
+        osdVisible,
+        hasModalOverlay,
+        seekPreviewMs,
+    ) {
+        if (player == null || nextEpisode == null || autoNextCancelledForId ||
+            isPaused || osdVisible || hasModalOverlay || seekPreviewMs != null
+        ) {
+            value = null
+            return@produceState
+        }
+        while (true) {
+            val dur = player.duration.coerceAtLeast(0L)
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val rem = if (dur > 60_000L) (dur - pos).coerceAtLeast(0L) else 0L
+            value = if (dur > 60_000L && rem in 1_000L..15_000L) {
+                ((rem + 999L) / 1000L).toInt().coerceIn(1, 15)
+            } else {
+                null
+            }
+            delay(if (value != null) 500L else 1_000L)
+        }
+    }
+    val showAutoNextCard = autoNextCountdownSec != null && nextEpisode != null
     val showSkipPill = offerSkip && !osdVisible && !showAutoNextCard && promptSegKey != dismissedSkipSegmentKey
 
     val videoFocusRequester = remember { FocusRequester() }
@@ -680,8 +696,8 @@ fun PlayerScreen(
                 }
                 MinimalPauseBar(
                     title = displayTitle,
-                    positionMs = livePosMs,
-                    durationMs = liveDurMs,
+                    positionMs = player?.currentPosition?.coerceAtLeast(0L) ?: 0L,
+                    durationMs = player?.duration?.coerceAtLeast(0L) ?: 0L,
                     modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
@@ -806,7 +822,7 @@ fun PlayerScreen(
         if (showAutoNextCard && nextEpisode != null) {
             NextEpisodeCountdownCard(
                 nextEpisode = nextEpisode,
-                countdownSec = ((remainMs + 999L) / 1000L).toInt().coerceIn(1, 15),
+                countdownSec = autoNextCountdownSec ?: 15,
                 onPlayNow = { onSelectEpisode(nextEpisode) },
                 onCancel = {
                     autoNextCancelledForId = true
@@ -915,6 +931,13 @@ fun PlayerScreen(
         // 方案 C：右下角 Bento 磨砂磁贴浮窗（字幕 | 音轨 | 弹幕 | 设置）
         val panelKind = panel
         if (panelKind != null && controller != null) {
+            val panelProgress by produceState(initialValue = 0L to 0L, player) {
+                if (player == null) return@produceState
+                while (true) {
+                    value = player.currentPosition.coerceAtLeast(0L) to player.duration.coerceAtLeast(0L)
+                    delay(500)
+                }
+            }
             PlayerBentoOsdPanel(
                 activeTab = panelKind,
                 onTabChange = { next ->
@@ -953,8 +976,8 @@ fun PlayerScreen(
                     osdRestoreFocusTarget = null
                     onSwitchVersion(ver)
                 },
-                livePosMs = livePosMs,
-                liveDurMs = liveDurMs,
+                livePosMs = panelProgress.first,
+                liveDurMs = panelProgress.second,
                 onMarkIntroStart = { pos, dur ->
                     onMarkIntroStart(session.item, pos, dur)
                     statusToast = if (session.item.seriesId != null) {

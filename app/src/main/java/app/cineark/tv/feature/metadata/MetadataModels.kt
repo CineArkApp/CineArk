@@ -1,8 +1,10 @@
 package app.cineark.tv.feature.metadata
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 /** 聚合元数据（多源合并结果）。 */
+@Immutable
 @Serializable
 data class AggregatedMetadata(
     val title: String,
@@ -19,6 +21,7 @@ data class AggregatedMetadata(
 )
 
 /** 演职员（TMDB credits.cast 或服务器 People 摘要）。 */
+@Immutable
 @Serializable
 data class CastMember(
     val name: String,
@@ -29,6 +32,7 @@ data class CastMember(
 )
 
 /** 预告片/花絮（TMDB videos.results 摘要）。 */
+@Immutable
 @Serializable
 data class Trailer(
     val name: String,
@@ -37,6 +41,7 @@ data class Trailer(
     val publishedAt: String? = null,
 )
 
+@Immutable
 @Serializable
 data class Ratings(
     val tmdb: Double? = null,          // /10
@@ -46,6 +51,7 @@ data class Ratings(
     val bangumi: Double? = null,       // /10
 )
 
+@Immutable
 @Serializable
 data class ExternalIds(
     val tmdb: String? = null,

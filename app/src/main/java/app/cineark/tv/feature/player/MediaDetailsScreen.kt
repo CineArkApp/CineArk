@@ -171,6 +171,7 @@ fun MediaDetailsScreen(
     onPlayCrossServerCandidate: (CrossServerVersionCandidate) -> Unit = {},
     onSimilarClick: (LibraryItem) -> Unit = {},
     onTrailerClick: (Trailer) -> Unit = {},
+    onConsumeNotice: (Int) -> Unit = {},
     appSettings: AppSettingsStore.Settings = AppSettingsStore.Settings(),
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -194,6 +195,7 @@ fun MediaDetailsScreen(
     var episodeRowFocused by remember { mutableStateOf(false) }
     var backdropGlowColor by remember { mutableStateOf<Color?>(null) }
     var visibleNotice by remember { mutableStateOf<String?>(null) }
+    var visibleNoticeTick by remember { mutableStateOf(0) }
     var heroHasFocus by remember { mutableStateOf(false) }
 
     val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
@@ -239,10 +241,16 @@ fun MediaDetailsScreen(
     val hasMultiAudio = availableAudioTracks.size > 1
 
     LaunchedEffect(state.detailsNotice?.first) {
-        val notice = state.detailsNotice?.second ?: return@LaunchedEffect
-        visibleNotice = notice
-        delay(2200)
-        visibleNotice = null
+        val current = state.detailsNotice ?: return@LaunchedEffect
+        visibleNotice = current.second
+        visibleNoticeTick += 1
+        onConsumeNotice(current.first)
+    }
+    LaunchedEffect(visibleNoticeTick) {
+        if (visibleNotice != null) {
+            delay(2200)
+            visibleNotice = null
+        }
     }
 
     val activeMenuEpisode = menuEpisode?.let { ep ->
@@ -563,22 +571,15 @@ fun MediaDetailsScreen(
                         )
                     }
 
-                    // 静态极简细描边毛玻璃规格胶囊（仅展示未被下方交互胶囊替代且真实存在的字段，绝不写死 1080p/SDR）
-                    val staticSpecs = buildList {
-                        if (!hasMultiVersion) {
-                            (activeVersion?.resolution ?: mediaOwner?.resolution ?: item?.resolution)
-                                ?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
-                            (activeVersion?.videoRange ?: mediaOwner?.videoRange ?: item?.videoRange)
-                                ?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
-                        }
-                        if (!hasMultiAudio) {
-                            (activeVersion?.audioSummary ?: mediaOwner?.audioSummary ?: item?.audioSummary)
-                                ?.replace("|", "")
-                                ?.replace(Regex("\\s+"), " ")
-                                ?.trim()
-                                ?.takeIf { it.isNotEmpty() }
-                                ?.let(::add)
-                        }
+                    // 始终完整展示当前生效版本与音轨的规格胶囊（切换版本/音轨后实时同步更新）
+                    val staticSpecs = remember(activeVersion, activeAudio, mediaOwner, item, hasMultiVersion) {
+                        buildDetailsSpecBadges(
+                            activeVersion = activeVersion,
+                            activeAudio = activeAudio,
+                            mediaOwner = mediaOwner,
+                            item = item,
+                            hasMultiVersion = hasMultiVersion,
+                        )
                     }
                     if (staticSpecs.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
@@ -971,6 +972,53 @@ fun MediaDetailsScreen(
         }
     }
     }
+}
+
+/**
+ * 构建详情页上方规格徽章列表（始终完整展示分辨率 / 动态范围 / 音频，并随当前选中版本与音轨同步更新）。
+ */
+internal fun buildDetailsSpecBadges(
+    activeVersion: MediaVersion?,
+    activeAudio: MediaAudioTrack?,
+    mediaOwner: LibraryItem?,
+    item: LibraryItem?,
+    hasMultiVersion: Boolean = false,
+): List<String> = buildList {
+    val resolution = (
+        if (activeVersion != null && hasMultiVersion) activeVersion.resolution
+        else activeVersion?.resolution ?: mediaOwner?.resolution ?: item?.resolution
+        )?.trim()?.takeIf { it.isNotEmpty() }
+    val videoRange = (
+        if (activeVersion != null && hasMultiVersion) activeVersion.videoRange
+        else activeVersion?.videoRange ?: mediaOwner?.videoRange ?: item?.videoRange
+        )?.trim()?.takeIf { it.isNotEmpty() }
+    val activeAudioSpec = activeAudio?.let { track ->
+        val ch = track.channelLayout?.trim()?.takeIf { it.isNotEmpty() }
+            ?: track.channels?.let { c ->
+                when (c) {
+                    1 -> "1.0"
+                    2 -> "2.0"
+                    6 -> "5.1"
+                    8 -> "7.1"
+                    else -> "${c}ch"
+                }
+            }
+        listOfNotNull(track.codec?.trim()?.takeIf { it.isNotEmpty() }, ch)
+            .joinToString(" ")
+            .takeIf { it.isNotBlank() }
+    }
+    val audioSummary = (
+        activeAudioSpec
+            ?: if (activeVersion != null && hasMultiVersion) activeVersion.audioSummary
+            else activeVersion?.audioSummary ?: mediaOwner?.audioSummary ?: item?.audioSummary
+        )?.replace("|", "")
+        ?.replace(Regex("\\s+"), " ")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+    resolution?.let(::add)
+    videoRange?.let(::add)
+    audioSummary?.let(::add)
 }
 
 internal data class RatingBadgeModel(

@@ -4,9 +4,11 @@ import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.feature.metadata.CastMember
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 /** 一个已配置/已发现的媒体服务器。 */
+@Immutable
 data class MediaServer(
     val id: String,
     val name: String,
@@ -24,6 +26,7 @@ data class MediaServer(
 )
 
 /** 从服务器同步的账号资料（User.Name / ServerName / PrimaryImageTag）。 */
+@Immutable
 data class RemoteAccountProfile(
     val username: String? = null,
     val serverName: String? = null,
@@ -31,6 +34,7 @@ data class RemoteAccountProfile(
 )
 
 /** 媒体库视图入口（Emby/Jellyfin /Users/{uid}/Views）。 */
+@Immutable
 @Serializable
 data class MediaLibraryView(
     val id: String,
@@ -40,6 +44,7 @@ data class MediaLibraryView(
 )
 
 /** 首页按媒体库分类拉取的横向栏目（如 动画电影 / 华语电影 / 国产剧 / 日番...）。 */
+@Immutable
 @Serializable
 data class HomeLibrarySection(
     val view: MediaLibraryView,
@@ -47,6 +52,7 @@ data class HomeLibrarySection(
 )
 
 /** 服务端外挂字幕轨道（来自 MediaSources[].MediaStreams[Type=Subtitle, IsExternal=true]）。 */
+@Immutable
 @Serializable
 data class ExternalSubtitle(
     val index: Int,
@@ -57,6 +63,7 @@ data class ExternalSubtitle(
 )
 
 /** 同一视频版本的音轨摘要（来自 MediaSources[].MediaStreams[Type=Audio]，供详情页起播前预选音轨）。 */
+@Immutable
 @Serializable
 data class MediaAudioTrack(
     val streamIndex: Int,
@@ -70,6 +77,7 @@ data class MediaAudioTrack(
 )
 
 /** 同一影视条目的多版本/码率源（对齐 Emby/Jellyfin MediaSourceInfo，供「选择版本并播放」面板）。 */
+@Immutable
 @Serializable
 data class MediaVersion(
     val id: String,
@@ -88,6 +96,7 @@ data class MediaVersion(
 )
 
 /** 媒体章节 / 服务端标记（Emby MarkerType 或 MKV/MP4 内嵌章节）。 */
+@Immutable
 @Serializable
 data class MediaChapter(
     val name: String = "",
@@ -97,6 +106,7 @@ data class MediaChapter(
 )
 
 /** Jellyfin 10.9+ Trickplay 雪碧图预览规格。 */
+@Immutable
 @Serializable
 data class TrickplayInfo(
     val width: Int,
@@ -108,6 +118,7 @@ data class TrickplayInfo(
 )
 
 /** 库条目（电影/剧集/混合），对齐 Jellyfin BaseItemDto 子集。 */
+@Immutable
 @Serializable
 data class LibraryItem(
     val id: String,
@@ -177,6 +188,7 @@ data class LibraryItem(
 }
 
 /** 服务端人物详情（GET /Users/{uid}/Items/{personId}）。 */
+@Immutable
 data class PersonServerInfo(
     val id: String,
     val name: String,
@@ -191,12 +203,14 @@ data class PersonServerInfo(
 enum class ItemType { MOVIE, EPISODE, SEASON, SERIES, MUSIC, OTHER }
 
 /** 分页媒体库响应（含服务端真实总数 TotalRecordCount，用于滚动分页加载全部媒体）。 */
+@Immutable
 data class LibraryPage(
     val items: List<LibraryItem>,
     val totalCount: Int,
 )
 
 /** 播放源（解析后的流地址，含可选版本 ID 与外挂字幕列表）。 */
+@Immutable
 data class PlaySource(
     val itemId: String,
     val streamUrl: String,

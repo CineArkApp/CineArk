@@ -26,9 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -262,134 +260,90 @@ fun SearchScreen(
                         )
                     }
                 }
-                else -> Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // 优先展示服务器站内搜索结果（支持跨服务器分组，点击直达对应服务器详情并可直接播放）。
-                    var firstRowAssigned = false
-                    if (state.crossServerSearchGroups.isNotEmpty()) {
-                        val showServerPrefix = state.crossServerSearchGroups.size > 1 ||
-                            state.crossServerSearchGroups.firstOrNull()?.server?.id != state.activeServer?.id
-                        state.crossServerSearchGroups.forEach { group ->
-                            val prefix = if (showServerPrefix) "${group.server.name} · " else ""
-                            val srvMovies = group.items.filter { it.type == ItemType.MOVIE }
-                            val srvShows = group.items.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
-                            val srvOthers = group.items.filterNot {
-                                it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE
-                            }
-                            if (srvMovies.isNotEmpty()) {
-                                SearchLibraryBookshelfRow(
-                                    title = "${prefix}电影",
-                                    items = srvMovies,
-                                    onPick = { item -> onPickCrossServerItem(group.server, item) },
-                                    showCardWatchIndicators = showCardWatchIndicators,
-                                    showCardRatings = showCardRatings,
-                                    cardGlowEnabled = cardGlowEnabled,
-                                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                    unpinLeftFocus = unpinLeftFocus,
-                                    firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                                )
-                            }
-                            if (srvShows.isNotEmpty()) {
-                                SearchLibraryBookshelfRow(
-                                    title = "${prefix}剧集",
-                                    items = srvShows,
-                                    onPick = { item -> onPickCrossServerItem(group.server, item) },
-                                    showCardWatchIndicators = showCardWatchIndicators,
-                                    showCardRatings = showCardRatings,
-                                    cardGlowEnabled = cardGlowEnabled,
-                                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                    unpinLeftFocus = unpinLeftFocus,
-                                    firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                                )
-                            }
-                            if (srvOthers.isNotEmpty()) {
-                                SearchLibraryBookshelfRow(
-                                    title = if (showServerPrefix) "${group.server.name} · 其他" else "媒体库其他",
-                                    items = srvOthers,
-                                    onPick = { item -> onPickCrossServerItem(group.server, item) },
-                                    showCardWatchIndicators = showCardWatchIndicators,
-                                    showCardRatings = showCardRatings,
-                                    cardGlowEnabled = cardGlowEnabled,
-                                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                    unpinLeftFocus = unpinLeftFocus,
-                                    firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                                )
+                else -> {
+                    val showServerPrefix = state.crossServerSearchGroups.size > 1 ||
+                        state.crossServerSearchGroups.firstOrNull()?.server?.id != state.activeServer?.id
+                    val librarySections = remember(state.crossServerSearchGroups, state.serverSearchResults, showServerPrefix) {
+                        buildList {
+                            if (state.crossServerSearchGroups.isNotEmpty()) {
+                                state.crossServerSearchGroups.forEach { group ->
+                                    val prefix = if (showServerPrefix) "${group.server.name} · " else ""
+                                    val movies = group.items.filter { it.type == ItemType.MOVIE }
+                                    val shows = group.items.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
+                                    val others = group.items.filterNot {
+                                        it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE
+                                    }
+                                    if (movies.isNotEmpty()) {
+                                        add(SearchPosterRowModel("srv_${group.server.id}_movie", "${prefix}电影", movies.map { it.toSearchCardModel(group.server) }))
+                                    }
+                                    if (shows.isNotEmpty()) {
+                                        add(SearchPosterRowModel("srv_${group.server.id}_show", "${prefix}剧集", shows.map { it.toSearchCardModel(group.server) }))
+                                    }
+                                    if (others.isNotEmpty()) {
+                                        val label = if (showServerPrefix) "${group.server.name} · 其他" else "媒体库其他"
+                                        add(SearchPosterRowModel("srv_${group.server.id}_other", label, others.map { it.toSearchCardModel(group.server) }))
+                                    }
+                                }
+                            } else {
+                                val movies = state.serverSearchResults.filter { it.type == ItemType.MOVIE }
+                                val shows = state.serverSearchResults.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
+                                val others = state.serverSearchResults.filterNot {
+                                    it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE
+                                }
+                                if (movies.isNotEmpty()) {
+                                    add(SearchPosterRowModel("local_movie", "电影", movies.map { it.toSearchCardModel(null) }))
+                                }
+                                if (shows.isNotEmpty()) {
+                                    add(SearchPosterRowModel("local_show", "剧集", shows.map { it.toSearchCardModel(null) }))
+                                }
+                                if (others.isNotEmpty()) {
+                                    add(SearchPosterRowModel("local_other", "媒体库其他", others.map { it.toSearchCardModel(null) }))
+                                }
                             }
                         }
-                    } else {
-                        val srvMovies = state.serverSearchResults.filter { it.type == ItemType.MOVIE }
-                        val srvShows = state.serverSearchResults.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
-                        val srvOthers = state.serverSearchResults.filterNot { it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
-                        if (srvMovies.isNotEmpty()) {
-                            SearchLibraryBookshelfRow(
-                                title = "电影",
-                                items = srvMovies,
-                                onPick = onPickLibraryItem,
+                    }
+                    val externalSections = remember(state.searchResults, state.serverSearchResults.isNotEmpty()) {
+                        buildList {
+                            val hasLib = state.serverSearchResults.isNotEmpty()
+                            val movies = state.searchResults.filter { it.mediaType != "tv" }
+                            val tvs = state.searchResults.filter { it.mediaType == "tv" }
+                            if (movies.isNotEmpty()) {
+                                add(SearchPosterRowModel("ext_movie", if (hasLib) "外部推荐 · 电影" else "电影", movies.map { it.toSearchCardModel() }))
+                            }
+                            if (tvs.isNotEmpty()) {
+                                add(SearchPosterRowModel("ext_tv", if (hasLib) "外部推荐 · 剧集" else "剧集", tvs.map { it.toSearchCardModel() }))
+                            }
+                        }
+                    }
+                    val allRows = librarySections + externalSections
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(bottom = 32.dp),
+                    ) {
+                        itemsIndexed(allRows, key = { _, row -> row.key }) { rowIdx, row ->
+                            SearchPosterBookshelfRow(
+                                title = row.title,
+                                cards = row.cards,
+                                onCardClick = { card ->
+                                    when {
+                                        card.libraryItem != null && card.server != null ->
+                                            onPickCrossServerItem(card.server, card.libraryItem)
+                                        card.libraryItem != null ->
+                                            onPickLibraryItem(card.libraryItem)
+                                        card.searchHit != null ->
+                                            onPick(card.searchHit)
+                                    }
+                                },
                                 showCardWatchIndicators = showCardWatchIndicators,
                                 showCardRatings = showCardRatings,
                                 cardGlowEnabled = cardGlowEnabled,
                                 cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                                 unpinLeftFocus = unpinLeftFocus,
-                                firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                            )
-                        }
-                        if (srvShows.isNotEmpty()) {
-                            SearchLibraryBookshelfRow(
-                                title = "剧集",
-                                items = srvShows,
-                                onPick = onPickLibraryItem,
-                                showCardWatchIndicators = showCardWatchIndicators,
-                                showCardRatings = showCardRatings,
-                                cardGlowEnabled = cardGlowEnabled,
-                                cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                unpinLeftFocus = unpinLeftFocus,
-                                firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                            )
-                        }
-                        if (srvOthers.isNotEmpty()) {
-                            SearchLibraryBookshelfRow(
-                                title = "媒体库其他",
-                                items = srvOthers,
-                                onPick = onPickLibraryItem,
-                                showCardWatchIndicators = showCardWatchIndicators,
-                                showCardRatings = showCardRatings,
-                                cardGlowEnabled = cardGlowEnabled,
-                                cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                unpinLeftFocus = unpinLeftFocus,
-                                firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
+                                firstCardFocus = if (rowIdx == 0) firstResultFocus else null,
                             )
                         }
                     }
-                    // 外部刮削结果（TMDB / 维基兜底）。
-                    val movies = state.searchResults.filter { it.mediaType != "tv" }
-                    val tvs = state.searchResults.filter { it.mediaType == "tv" }
-                    if (movies.isNotEmpty()) {
-                        SearchBookshelfRow(
-                            title = if (state.serverSearchResults.isNotEmpty()) "外部推荐 · 电影" else "电影",
-                            hits = movies,
-                            onPick = onPick,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            unpinLeftFocus = unpinLeftFocus,
-                            firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                        )
-                    }
-                    if (tvs.isNotEmpty()) {
-                        SearchBookshelfRow(
-                            title = if (state.serverSearchResults.isNotEmpty()) "外部推荐 · 剧集" else "剧集",
-                            hits = tvs,
-                            onPick = onPick,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            unpinLeftFocus = unpinLeftFocus,
-                            firstCardFocus = if (!firstRowAssigned) { firstRowAssigned = true; firstResultFocus } else null,
-                        )
-                    }
-                    Spacer(Modifier.height(32.dp))
                 }
             }
         }
@@ -666,13 +620,56 @@ private fun SearchEmptyState() {
     }
 }
 
-/** 服务器站内搜索 2:3 海报书架行（点击直达详情并可直接播放，固定高度防抖动）。 */
+private data class SearchPosterCardModel(
+    val key: String,
+    val title: String,
+    val subtitle: String?,
+    val imageUrl: String?,
+    val rating: Double?,
+    val played: Boolean = false,
+    val unplayedCount: Int? = null,
+    val showWatchBadge: Boolean = false,
+    val server: MediaServer? = null,
+    val libraryItem: LibraryItem? = null,
+    val searchHit: TmdbProvider.SearchHit? = null,
+)
+
+private data class SearchPosterRowModel(
+    val key: String,
+    val title: String,
+    val cards: List<SearchPosterCardModel>,
+)
+
+private fun LibraryItem.toSearchCardModel(server: MediaServer?): SearchPosterCardModel = SearchPosterCardModel(
+    key = "${server?.id ?: "local"}:$id",
+    title = cardTitleText(),
+    subtitle = cardSubtitleText(),
+    imageUrl = imageTag,
+    rating = communityRating,
+    played = userDataPlayed,
+    unplayedCount = unplayedItemCount,
+    showWatchBadge = true,
+    server = server,
+    libraryItem = this,
+)
+
+private fun TmdbProvider.SearchHit.toSearchCardModel(): SearchPosterCardModel = SearchPosterCardModel(
+    key = "ext:$mediaType:$id:$title",
+    title = title,
+    subtitle = year?.toString(),
+    imageUrl = posterUrl,
+    rating = tmdbRating,
+    showWatchBadge = false,
+    searchHit = this,
+)
+
+/** 统一懒加载 2:3 搜索海报书架行（合并站内与外部推荐渲染，支持左枢轴固定焦点）。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SearchLibraryBookshelfRow(
+private fun SearchPosterBookshelfRow(
     title: String,
-    items: List<LibraryItem>,
-    onPick: (LibraryItem) -> Unit,
+    cards: List<SearchPosterCardModel>,
+    onCardClick: (SearchPosterCardModel) -> Unit,
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
@@ -698,167 +695,24 @@ private fun SearchLibraryBookshelfRow(
             boundsPaddingDp = 58.dp,
         )
         CompositionLocalProvider(LocalBringIntoViewSpec provides searchPivot) {
-            Row(
+            LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.PortraitSpacing),
+                contentPadding = PaddingValues(
+                    start = ArkCardMetrics.PageMarginHorizontal,
+                    end = ArkCardMetrics.PageMarginHorizontal,
+                    top = ArkCardMetrics.RowTopPadding,
+                    bottom = ArkCardMetrics.RowBottomPadding,
+                ),
                 modifier = Modifier
                     .arkHorizontalKeyThrottle()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(
-                        start = ArkCardMetrics.PageMarginHorizontal,
-                        end = ArkCardMetrics.PageMarginHorizontal,
-                        top = ArkCardMetrics.RowTopPadding,
-                        bottom = ArkCardMetrics.RowBottomPadding,
-                    )
                     .onFocusChanged { rowFocused = it.hasFocus },
             ) {
-                items.forEachIndexed { idx, item ->
-                    var focused by remember { mutableStateOf(false) }
-                    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                    Column(
-                        modifier = Modifier
-                            .width(ArkCardMetrics.PortraitWidth)
-                            .zIndex(if (focused) 1f else 0f),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(2f / 3f)
-                                .then(if (idx == 0 && firstCardFocus != null) Modifier.focusRequester(firstCardFocus) else Modifier)
-                                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { onPick(item) },
-                                )
-                                .arkCardFocus(
-                                    focused = focused,
-                                    scale = ArkCardMetrics.DefaultCardScale,
-                                    shape = shape,
-                                    imageUrl = item.imageTag,
-                                    enableGlow = cardGlowEnabled,
-                                    enableBreathing = cardBorderBreathingEnabled,
-                                    dimmed = rowFocused && !focused,
-                                )
-                                .background(CardIdleBg, shape)
-                                .clip(shape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            var imgLoaded by remember(item.imageTag) { mutableStateOf(false) }
-                            if (!imgLoaded) {
-                                Text(
-                                    text = item.name.take(1),
-                                    style = MaterialTheme.typography.displaySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (focused) CineArkGoldLight else CineArkTextDim,
-                                    textAlign = TextAlign.Center,
-                                )
-                            }
-                            if (!item.imageTag.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = item.imageTag,
-                                    contentDescription = item.name,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    onSuccess = { success ->
-                                        imgLoaded = true
-                                        ImagePaletteExtractor.cacheFromCoilImageAsync(item.imageTag, success.result.image)
-                                    },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            if (showCardWatchIndicators || showCardRatings) {
-                                Box(
-                                    Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .fillMaxHeight(0.36f)
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.48f)),
-                                            ),
-                                        ),
-                                )
-                            }
-                            if (showCardWatchIndicators) {
-                                ArkCardWatchBadge(
-                                    played = item.userDataPlayed,
-                                    unplayedCount = item.unplayedItemCount,
-                                    modifier = Modifier.align(Alignment.TopEnd),
-                                )
-                            }
-                            if (showCardRatings) {
-                                ArkCardRatingText(
-                                    rating = item.communityRating,
-                                    modifier = Modifier.align(Alignment.BottomEnd),
-                                )
-                            }
-                        }
-                        ArkCardCaption(
-                            title = item.cardTitleText(),
-                            subtitle = item.cardSubtitleText(),
-                            rowFocused = rowFocused,
-                            cardFocused = focused,
-                            twoLines = true,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * 按类型分组的 2:3 海报书架行（固定高度防抖动）：
- * 卡宽 124dp（248px）、2:3 比例、圆角 12dp、间距 20dp。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SearchBookshelfRow(
-    title: String,
-    hits: List<TmdbProvider.SearchHit>,
-    onPick: (TmdbProvider.SearchHit) -> Unit,
-    showCardRatings: Boolean = true,
-    cardGlowEnabled: Boolean = true,
-    cardBorderBreathingEnabled: Boolean = true,
-    unpinLeftFocus: Boolean = false,
-    firstCardFocus: FocusRequester? = null,
-    modifier: Modifier = Modifier,
-) {
-    var rowFocused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp),
-    ) {
-        ArkSectionTitle(
-            title = title,
-            rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = 58.dp),
-        )
-        val searchPivot = rememberArkPivotBringIntoViewSpec(
-            pivotOffsetDp = 58.dp,
-            keepWithinBounds = unpinLeftFocus,
-            boundsPaddingDp = 58.dp,
-        )
-        CompositionLocalProvider(LocalBringIntoViewSpec provides searchPivot) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.PortraitSpacing),
-                modifier = Modifier
-                    .arkHorizontalKeyThrottle()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(
-                        start = ArkCardMetrics.PageMarginHorizontal,
-                        end = ArkCardMetrics.PageMarginHorizontal,
-                        top = ArkCardMetrics.RowTopPadding,
-                        bottom = ArkCardMetrics.RowBottomPadding,
-                    )
-                    .onFocusChanged { rowFocused = it.hasFocus },
-            ) {
-                hits.forEachIndexed { idx, hit ->
-                    SearchPosterCard(
-                        hit = hit,
-                        onClick = { onPick(hit) },
+                itemsIndexed(cards, key = { _, card -> card.key }) { idx, card ->
+                    SearchPosterCardItem(
+                        card = card,
+                        onClick = { onCardClick(card) },
                         rowFocused = rowFocused,
+                        showCardWatchIndicators = showCardWatchIndicators,
                         showCardRatings = showCardRatings,
                         cardGlowEnabled = cardGlowEnabled,
                         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
@@ -870,12 +724,13 @@ private fun SearchBookshelfRow(
     }
 }
 
-/** 2:3 竖版海报卡（124×186dp，圆角 12dp）：聚焦=1.08 放大 + 外描边环 + 光晕。 */
+/** 2:3 竖版海报卡：聚焦=缩放 + 外描边环 + 光晕，懒加载与统一角标。 */
 @Composable
-private fun SearchPosterCard(
-    hit: TmdbProvider.SearchHit,
+private fun SearchPosterCardItem(
+    card: SearchPosterCardModel,
     onClick: () -> Unit,
     rowFocused: Boolean = false,
+    showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
@@ -905,7 +760,7 @@ private fun SearchPosterCard(
                     focused = focused,
                     scale = ArkCardMetrics.DefaultCardScale,
                     shape = shape,
-                    imageUrl = hit.posterUrl,
+                    imageUrl = card.imageUrl,
                     enableGlow = cardGlowEnabled,
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
@@ -914,34 +769,35 @@ private fun SearchPosterCard(
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
-            var imgLoaded by remember(hit.posterUrl) { mutableStateOf(false) }
+            var imgLoaded by remember(card.imageUrl) { mutableStateOf(false) }
             if (!imgLoaded) {
                 Text(
-                    text = hit.title.take(1),
+                    text = card.title.take(1),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
                     color = if (focused) CineArkGoldLight else CineArkTextDim,
                     textAlign = TextAlign.Center,
                 )
             }
-            if (hit.posterUrl != null) {
+            if (!card.imageUrl.isNullOrBlank()) {
                 AsyncImage(
-                    model = hit.posterUrl,
-                    contentDescription = hit.title,
+                    model = card.imageUrl,
+                    contentDescription = card.title,
                     contentScale = androidx.compose.ui.layout.ContentScale.Crop,
                     onSuccess = { success ->
                         imgLoaded = true
-                        ImagePaletteExtractor.cacheFromCoilImageAsync(hit.posterUrl, success.result.image)
+                        ImagePaletteExtractor.cacheFromCoilImageAsync(card.imageUrl, success.result.image)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
             }
-            if (showCardRatings) {
+            val showWatch = card.showWatchBadge && showCardWatchIndicators
+            if (showWatch || showCardRatings) {
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
-                        .fillMaxHeight(0.34f)
+                        .fillMaxHeight(0.36f)
                         .background(
                             Brush.verticalGradient(
                                 listOf(Color.Transparent, CineArkBg.copy(alpha = 0.48f)),
@@ -949,16 +805,23 @@ private fun SearchPosterCard(
                         ),
                 )
             }
+            if (showWatch) {
+                ArkCardWatchBadge(
+                    played = card.played,
+                    unplayedCount = card.unplayedCount,
+                    modifier = Modifier.align(Alignment.TopEnd),
+                )
+            }
             if (showCardRatings) {
                 ArkCardRatingText(
-                    rating = hit.tmdbRating,
+                    rating = card.rating,
                     modifier = Modifier.align(Alignment.BottomEnd),
                 )
             }
         }
         ArkCardCaption(
-            title = hit.title,
-            subtitle = hit.year?.toString(),
+            title = card.title,
+            subtitle = card.subtitle,
             rowFocused = rowFocused,
             cardFocused = focused,
             twoLines = true,

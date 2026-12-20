@@ -5,11 +5,13 @@ import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.LibraryItemParser
+import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -167,5 +169,85 @@ class DetailsInteractionsTest {
         assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.EPISODE))
         assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.SEASON))
         assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(null))
+    }
+
+    @Test
+    fun shouldEmitDetailsNoticeForItemMatchesCurrentOrSameSeriesOnly() {
+        val series = LibraryItem(id = "ser-1", name = "剧集A", type = ItemType.SERIES)
+        val otherSeries = LibraryItem(id = "ser-2", name = "剧集B", type = ItemType.SERIES)
+        val epOfSeries1 = LibraryItem(id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1")
+        val ep2OfSeries1 = LibraryItem(id = "ep-2", name = "第2集", type = ItemType.EPISODE, seriesId = "ser-1")
+
+        assertTrue(MainViewModel.shouldEmitDetailsNoticeForItem(series, series))
+        assertTrue(MainViewModel.shouldEmitDetailsNoticeForItem(epOfSeries1, series))
+        assertTrue(MainViewModel.shouldEmitDetailsNoticeForItem(epOfSeries1, ep2OfSeries1))
+        assertFalse(MainViewModel.shouldEmitDetailsNoticeForItem(series, otherSeries))
+        assertFalse(MainViewModel.shouldEmitDetailsNoticeForItem(epOfSeries1, otherSeries))
+        assertFalse(MainViewModel.shouldEmitDetailsNoticeForItem(series, null))
+    }
+
+    @Test
+    fun buildDetailsSpecBadgesShowsFullSpecsAndSyncsVersionAndAudioSwitches() {
+        val trueHd = MediaAudioTrack(
+            streamIndex = 1,
+            audioOrderIndex = 0,
+            codec = "TrueHD",
+            channelLayout = "7.1",
+            channels = 8,
+            isDefault = true,
+        )
+        val ddPlus = MediaAudioTrack(
+            streamIndex = 2,
+            audioOrderIndex = 1,
+            codec = "DD+",
+            channelLayout = null,
+            channels = 6,
+            isDefault = false,
+        )
+        val ver4k = MediaVersion(
+            id = "v4k",
+            name = "4K HDR",
+            resolution = "4K",
+            videoRange = "DV",
+            audioSummary = "TrueHD 7.1",
+            audioTracks = listOf(trueHd, ddPlus),
+        )
+        val ver1080 = MediaVersion(
+            id = "v1080",
+            name = "1080p",
+            resolution = "1080p",
+            videoRange = null,
+            audioSummary = "DD+ 2.0",
+        )
+        val item = LibraryItem(
+            id = "m1",
+            name = "示例影片",
+            type = ItemType.MOVIE,
+            resolution = "4K",
+            videoRange = "DV",
+            audioSummary = "TrueHD | 7.1",
+            mediaVersions = listOf(ver4k, ver1080),
+        )
+
+        // 多版本 + 多音轨下依然完整展示三项规格
+        assertEquals(
+            listOf("4K", "DV", "TrueHD 7.1"),
+            buildDetailsSpecBadges(ver4k, trueHd, item, item, hasMultiVersion = true),
+        )
+        // 切换音轨后音频徽章实时同步（channels=6 自动映射为 5.1）
+        assertEquals(
+            listOf("4K", "DV", "DD+ 5.1"),
+            buildDetailsSpecBadges(ver4k, ddPlus, item, item, hasMultiVersion = true),
+        )
+        // 切换到无 videoRange 的 1080p 版本后不串用旧 4K 版本的 DV
+        assertEquals(
+            listOf("1080p", "DD+ 2.0"),
+            buildDetailsSpecBadges(ver1080, null, item, item, hasMultiVersion = true),
+        )
+        // 无 activeVersion 时回退到 mediaOwner / item 字段
+        assertEquals(
+            listOf("4K", "DV", "TrueHD 7.1"),
+            buildDetailsSpecBadges(null, null, null, item, hasMultiVersion = false),
+        )
     }
 }

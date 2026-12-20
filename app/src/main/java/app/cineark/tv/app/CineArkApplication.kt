@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.CrashHandler
 import app.cineark.tv.core.crash.StartupGuard
 import app.cineark.tv.core.di.AppGraph
@@ -43,16 +44,20 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
                     .maxSizeBytes(128L * 1024L * 1024L)
                     .build()
             }
-            .logger(object : Logger {
-                override var minLevel: Logger.Level = Logger.Level.Warn
-                override fun log(tag: String, level: Logger.Level, message: String?, throwable: Throwable?) {
-                    if (level == Logger.Level.Error) {
-                        Log.e("CineArkCoil", "$tag: $message", throwable)
-                    } else if (level == Logger.Level.Warn) {
-                        Log.w("CineArkCoil", "$tag: $message", throwable)
-                    }
+            .apply {
+                if (BuildConfig.DEBUG) {
+                    logger(object : Logger {
+                        override var minLevel: Logger.Level = Logger.Level.Warn
+                        override fun log(tag: String, level: Logger.Level, message: String?, throwable: Throwable?) {
+                            if (level == Logger.Level.Error) {
+                                Log.e("CineArkCoil", "$tag: $message", throwable)
+                            } else if (level == Logger.Level.Warn) {
+                                Log.w("CineArkCoil", "$tag: $message", throwable)
+                            }
+                        }
+                    })
                 }
-            })
+            }
             .build()
 
     val graph: AppGraph by lazy { AppGraph(this) }

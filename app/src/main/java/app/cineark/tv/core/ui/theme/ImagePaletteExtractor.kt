@@ -116,13 +116,20 @@ object ImagePaletteExtractor {
         return extractGlowColorFromPixels(pixels)
     }
 
-    /** 纯 Kotlin 主色提取算法（支持 JVM 单元测试）。 */
+    /** 纯 Kotlin 主色提取算法（原生开放寻址哈希表，零装箱分配，支持 JVM 单元测试）。 */
     fun extractGlowColorFromPixels(pixels: IntArray): Int {
         if (pixels.isEmpty()) return FALLBACK_GLOW_ARGB
-        val counts = HashMap<Int, Int>()
-        val sumR = HashMap<Int, Long>()
-        val sumG = HashMap<Int, Long>()
-        val sumB = HashMap<Int, Long>()
+        var cap = 64
+        val maxCap = 16_384
+        val targetCap = (pixels.size * 2).coerceAtMost(maxCap)
+        while (cap < targetCap) cap = cap shl 1
+        val mask = cap - 1
+        val keys = IntArray(cap) { -1 }
+        val counts = IntArray(cap)
+        val sumR = LongArray(cap)
+        val sumG = LongArray(cap)
+        val sumB = LongArray(cap)
+        var nonEmpty = 0
 
         for (argb in pixels) {
             val a = (argb ushr 24) and 0xFF
@@ -131,22 +138,40 @@ object ImagePaletteExtractor {
             val g = (argb ushr 8) and 0xFF
             val b = argb and 0xFF
             val key = ((r shr 3) shl 10) or ((g shr 3) shl 5) or (b shr 3)
-            counts[key] = (counts[key] ?: 0) + 1
-            sumR[key] = (sumR[key] ?: 0L) + r
-            sumG[key] = (sumG[key] ?: 0L) + g
-            sumB[key] = (sumB[key] ?: 0L) + b
+            var idx = (key * 0x9E3779B1.toInt()) and mask
+            while (true) {
+                val existing = keys[idx]
+                if (existing == key) {
+                    counts[idx]++
+                    sumR[idx] += r.toLong()
+                    sumG[idx] += g.toLong()
+                    sumB[idx] += b.toLong()
+                    break
+                }
+                if (existing == -1) {
+                    keys[idx] = key
+                    counts[idx] = 1
+                    sumR[idx] = r.toLong()
+                    sumG[idx] = g.toLong()
+                    sumB[idx] = b.toLong()
+                    nonEmpty++
+                    break
+                }
+                idx = (idx + 1) and mask
+            }
         }
-        if (counts.isEmpty()) return FALLBACK_GLOW_ARGB
+        if (nonEmpty == 0) return FALLBACK_GLOW_ARGB
 
         var bestScore = Float.MAX_VALUE
         var bestH = 0f
         var bestS = 0f
         val hsv = FloatArray(3)
-        for ((key, count) in counts) {
+        for (i in 0 until cap) {
+            val count = counts[i]
             if (count <= 0) continue
-            val avgR = (sumR.getValue(key) / count).toInt().coerceIn(0, 255)
-            val avgG = (sumG.getValue(key) / count).toInt().coerceIn(0, 255)
-            val avgB = (sumB.getValue(key) / count).toInt().coerceIn(0, 255)
+            val avgR = (sumR[i] / count).toInt().coerceIn(0, 255)
+            val avgG = (sumG[i] / count).toInt().coerceIn(0, 255)
+            val avgB = (sumB[i] / count).toInt().coerceIn(0, 255)
             rgbToHsv(avgR, avgG, avgB, hsv)
             val score = hypot(0.67f - hsv[1], 1.0f - hsv[2]) / count.toFloat()
             if (score < bestScore) {

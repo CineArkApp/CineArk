@@ -56,7 +56,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -207,18 +206,6 @@ private object CardAmbientGlowCache {
     }
 }
 
-/**
- * 焦点原语 1：按钮 / 列表行 / 圆形工具键 / Tab 胶囊。
- * 聚焦=瓷白高对比底 + 深曜石文字 + 轻缩放（行 1.05 / 圆钮 1.10），无外框。
- */
-@Composable
-fun Modifier.arkFocusable(
-    focused: Boolean,
-    scale: Float = 1.05f,
-): Modifier = this
-    .scale(if (focused) scale else 1f)
-    .onFocusChanged { }
-
 /** 按钮反白配方底色：聚焦浅白，未聚焦给定的深灰。 */
 fun focusFillBg(focused: Boolean, idle: Color): Color = if (focused) FocusFillBg else idle
 
@@ -275,14 +262,16 @@ fun Modifier.arkCardFocus(
     var extractedColor by remember(imageUrl) {
         mutableStateOf(ImagePaletteExtractor.peekCachedColor(imageUrl))
     }
-    LaunchedEffect(focused, imageUrl, glowColor, enableGlow) {
-        if (enableGlow && glowColor == null && focused && !imageUrl.isNullOrBlank()) {
-            val cached = ImagePaletteExtractor.peekCachedColor(imageUrl)
-            if (cached != null) {
-                extractedColor = cached
-            } else if (extractedColor == null) {
-                delay(120)
-                extractedColor = ImagePaletteExtractor.extractGlowColor(context, imageUrl)
+    if (enableGlow && glowColor == null) {
+        LaunchedEffect(focused, imageUrl) {
+            if (focused && !imageUrl.isNullOrBlank()) {
+                val cached = ImagePaletteExtractor.peekCachedColor(imageUrl)
+                if (cached != null) {
+                    extractedColor = cached
+                } else if (extractedColor == null) {
+                    delay(120)
+                    extractedColor = ImagePaletteExtractor.extractGlowColor(context, imageUrl)
+                }
             }
         }
     }
@@ -293,97 +282,46 @@ fun Modifier.arkCardFocus(
         !imageUrl.isNullOrBlank() -> Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB)
         else -> null
     }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) scale else 1f,
+    // 合并 5 路补间动画为单路弹簧进度：聚焦 0ms 瞬亮边框，缩放与光晕同源零重组驱动。
+    val focusProgress = animateFloatAsState(
+        targetValue = if (focused) 1f else 0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioNoBouncy,
             stiffness = if (focused) 1400f else 900f,
         ),
-        label = "arkCardFocusScale",
+        label = "arkCardFocusProgress",
     )
-    // 聚焦即刻移除暗遮罩，避免长按快速切卡时新落焦卡片先暗数帧；失焦保持柔和压暗。
-    val scrimAlphaState = animateFloatAsState(
-        targetValue = when {
-            focused -> 0f
-            dimmed -> 0.28f
-            else -> 0f
-        },
-        animationSpec = if (focused) snap() else tween(durationMillis = 90, easing = FastOutSlowInEasing),
-        label = "arkCardDimScrim",
-    )
-    val glowAlphaState = animateFloatAsState(
-        targetValue = if (focused && targetGlow != null) 1f else 0f,
-        animationSpec = tween(durationMillis = if (focused) 65 else 80, easing = FastOutSlowInEasing),
-        label = "arkCardGlowAlpha",
-    )
-    val glowColorState = animateColorAsState(
-        targetValue = targetGlow ?: Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB),
-        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-        label = "arkCardGlowColor",
-    )
-    // 聚焦白框 0ms 瞬亮（彻底消除高速连切中途“无白框”闪断感），失焦 65ms 柔和退去，停留 550ms 后开启静置呼吸。
-    val borderPresenceState = animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
-        animationSpec = if (focused) snap() else tween(durationMillis = 65, easing = FastOutSlowInEasing),
-        label = "arkCardBorderPresence",
-    )
-    val breathingFactor = remember { Animatable(1f) }
-    LaunchedEffect(focused, enableBreathing) {
-        if (focused && enableBreathing) {
-            breathingFactor.snapTo(1f)
-            delay(550)
-            breathingFactor.animateTo(
-                targetValue = 0.78f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-            )
-        } else {
-            breathingFactor.snapTo(1f)
+    val breathingFactor = if (enableBreathing) remember { Animatable(1f) } else null
+    if (breathingFactor != null) {
+        LaunchedEffect(focused) {
+            if (focused) {
+                breathingFactor.snapTo(1f)
+                delay(550)
+                breathingFactor.animateTo(
+                    targetValue = 0.78f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse,
+                    ),
+                )
+            } else {
+                breathingFactor.snapTo(1f)
+            }
         }
     }
+    val isFocusedState = rememberUpdatedState(focused)
+    val isDimmedState = rememberUpdatedState(dimmed)
+    val targetGlowState = rememberUpdatedState(targetGlow)
     return this
         .graphicsLayer {
-            scaleX = scaleState.value
-            scaleY = scaleState.value
+            val s = 1f + (scale - 1f) * focusProgress.value
+            scaleX = s
+            scaleY = s
         }
-        // 光晕与呼吸描边分层绘制：单次 drawBitmap 替代 drawBitmapMesh，且呼吸动画不触发光晕层重绘。
+        // 单层 drawWithCache + 光晕位图/Paint 懒初始化：未获焦过的卡片零光晕内存与缓存开销。
         .drawWithCache {
             val outline = shape.createOutline(size, layoutDirection, this@drawWithCache)
             val spreadPx = 28.dp.toPx()
-            val cornerPx = when (outline) {
-                is Outline.Rounded -> {
-                    val rr = outline.roundRect
-                    min(
-                        min(rr.topLeftCornerRadius.x, rr.topLeftCornerRadius.y),
-                        min(size.width, size.height) / 2f,
-                    ).coerceAtLeast(2f)
-                }
-                else -> 12.dp.toPx().coerceAtMost(min(size.width, size.height) / 2f)
-            }
-            val glowBmp = CardAmbientGlowCache.getOrCreate(cornerPx, spreadPx)
-            val dstRect = RectF(-spreadPx, -spreadPx, size.width + spreadPx, size.height + spreadPx)
-            val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-            var lastTint = 0
-            onDrawBehind {
-                val glowAlpha = glowAlphaState.value
-                if (glowAlpha > 0.01f && !glowBmp.isRecycled) {
-                    val base = glowColorState.value
-                    val tintArgb = base.copy(alpha = (base.alpha * 0.84f * glowAlpha).coerceIn(0f, 0.92f)).toArgb()
-                    if (tintArgb != lastTint) {
-                        glowPaint.color = tintArgb
-                        glowPaint.colorFilter = PorterDuffColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
-                        lastTint = tintArgb
-                    }
-                    drawIntoCanvas { canvas ->
-                        canvas.nativeCanvas.drawBitmap(glowBmp, null, dstRect, glowPaint)
-                    }
-                }
-            }
-        }
-        .drawWithCache {
-            val outline = shape.createOutline(size, layoutDirection, this@drawWithCache)
             val ringPx = ringWidth.toPx()
             val gapPx = gapWidth.toPx()
             val moatOutset = gapPx * 0.5f
@@ -417,11 +355,33 @@ fun Modifier.arkCardFocus(
                 startY = 0f,
                 endY = size.height,
             )
+            var glowBmp: Bitmap? = null
+            var glowPaint: Paint? = null
+            var dstRect: RectF? = null
+            var lastTint = 0
             onDrawWithContent {
+                val p = focusProgress.value
+                val baseGlow = targetGlowState.value
+                if (baseGlow != null && p > 0.01f) {
+                    val bmp = glowBmp ?: CardAmbientGlowCache.getOrCreate(cornerPx, spreadPx).also { glowBmp = it }
+                    if (!bmp.isRecycled) {
+                        val paint = glowPaint ?: Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).also { glowPaint = it }
+                        val rect = dstRect ?: RectF(-spreadPx, -spreadPx, size.width + spreadPx, size.height + spreadPx).also { dstRect = it }
+                        val tintArgb = baseGlow.copy(alpha = (baseGlow.alpha * 0.84f * p).coerceIn(0f, 0.92f)).toArgb()
+                        if (tintArgb != lastTint) {
+                            paint.color = tintArgb
+                            paint.colorFilter = PorterDuffColorFilter(tintArgb, PorterDuff.Mode.SRC_IN)
+                            lastTint = tintArgb
+                        }
+                        drawIntoCanvas { canvas ->
+                            canvas.nativeCanvas.drawBitmap(bmp, null, rect, paint)
+                        }
+                    }
+                }
                 drawContent()
-                val scrimAlpha = scrimAlphaState.value
-                if (scrimAlpha > 0.01f) {
-                    val scrimColor = Color.Black.copy(alpha = scrimAlpha)
+                val curFocused = isFocusedState.value
+                if (!curFocused && isDimmedState.value) {
+                    val scrimColor = Color.Black.copy(alpha = 0.28f)
                     if (isCircle) {
                         drawCircle(
                             color = scrimColor,
@@ -436,7 +396,7 @@ fun Modifier.arkCardFocus(
                         )
                     }
                 }
-                val bAlpha = borderPresenceState.value * breathingFactor.value
+                val bAlpha = (if (curFocused) 1f else p) * (breathingFactor?.value ?: 1f)
                 if (bAlpha > 0.01f) {
                     val moatColor = CardFocusGap.copy(alpha = 0.90f * bAlpha)
                     val clampedAlpha = bAlpha.coerceIn(0f, 1f)
@@ -1378,37 +1338,5 @@ fun TvTextField(
                 )
             }
         }
-    }
-}
-
-/** 电视端整行可聚焦的开关行：遥控器移到整行即高亮，按确认键直接切换。 */
-@Composable
-fun TvToggleRow(
-    label: String,
-    value: Boolean,
-    onChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(if (focused) TvCardFocusedBg else TvCardBg)
-            .border(if (focused) 3.dp else 1.dp, if (focused) TvFocusAccent else TvCardBorder, shape)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable { onChange(!value) }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
-            color = ArkTextPrimary,
-        )
-        Switch(checked = value, onCheckedChange = onChange)
     }
 }

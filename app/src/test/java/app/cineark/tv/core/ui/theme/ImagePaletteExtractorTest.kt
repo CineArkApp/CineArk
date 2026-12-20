@@ -73,4 +73,21 @@ class ImagePaletteExtractorTest {
             ImagePaletteExtractor.deriveAmbientBackdropArgb(0xFF707070.toInt()),
         )
     }
+
+    @Test
+    fun extractGlowColorHandlesLargeSampleGridWithDominantColor() {
+        // 48x48 = 2304 像素：大面积深琥珀橙 + 少量灰白噪点，验证无装箱开放寻址哈希表稳定命中主色相。
+        val pixels = IntArray(48 * 48) { idx ->
+            when {
+                idx % 7 == 0 -> 0xFF909090.toInt()
+                idx % 11 == 0 -> 0xFF202020.toInt()
+                else -> 0xFF1E88E5.toInt()
+            }
+        }
+        val glow = ImagePaletteExtractor.extractGlowColorFromPixels(pixels)
+        val r = (glow ushr 16) and 0xFF
+        val g = (glow ushr 8) and 0xFF
+        val b = glow and 0xFF
+        assertTrue("应命中蓝色主色相: r=$r g=$g b=$b", b > r && b > g)
+    }
 }

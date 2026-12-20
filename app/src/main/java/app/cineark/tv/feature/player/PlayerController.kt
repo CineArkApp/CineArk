@@ -52,7 +52,22 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** 纯函数：根据播放状态、弹幕命中与待生效策略动态调整播放器主线程轮询间隔（空闲时降频 >90%）。 */
+internal fun computePlayerTickIntervalMs(
+    isPlaying: Boolean,
+    hasActiveDanmaku: Boolean,
+    hasIntroSegments: Boolean,
+    hasPendingPolicy: Boolean,
+): Long = when {
+    !isPlaying -> if (hasPendingPolicy) 250L else 1_000L
+    hasActiveDanmaku -> 40L
+    hasPendingPolicy -> 150L
+    hasIntroSegments -> 500L
+    else -> 1_000L
+}
+
 /** 播放中实时媒体信息（供左上角播放信息 HUD 与 OSD 技术徽章展示）。 */
+@androidx.compose.runtime.Immutable
 data class PlayerMediaStats(
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
@@ -68,6 +83,7 @@ data class PlayerMediaStats(
 )
 
 /** 弹幕拉取状态与命中条数。 */
+@androidx.compose.runtime.Immutable
 data class DanmakuLoadState(
     val loading: Boolean = false,
     val count: Int = 0,
@@ -429,6 +445,7 @@ class PlayerController(
                     }
                     override fun onIsPlayingChanged(playing: Boolean) {
                         this@PlayerController.isPlaying = playing
+                        if (playing) startTicker()
                     }
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                         this@PlayerController.playWhenReady = playWhenReady
@@ -956,15 +973,19 @@ class PlayerController(
     private val tickRunnable = object : Runnable {
         override fun run() {
             val p = player
+            val playing = p?.isPlaying == true
+            val activeDanmaku = danmakuEnabled && danmakuContext.hasDanmaku
+            val hasPending = pendingSubtitlePolicy != null || pendingPreferredAudio != null
             if (p != null) {
                 val pos = p.currentPosition
                 val delta = (pos - lastPosMs).coerceAtLeast(0)
                 lastPosMs = pos
-                onFrame(pos, delta, canvasWidth, canvasHeight)
+                if (playing || activeDanmaku || introMap?.segments?.isNotEmpty() == true) {
+                    onFrame(pos, delta, canvasWidth, canvasHeight)
+                }
                 if (pendingSubtitlePolicy != null) applySubtitlePolicy()
                 if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
                 val now = android.os.SystemClock.elapsedRealtime()
-                val playing = p.isPlaying
                 val stateChanged = lastReportedPlaying != null && lastReportedPlaying != playing
                 if ((now - lastReportAtMs >= 10_000L && pos > 0L) || stateChanged) {
                     lastReportAtMs = now
@@ -975,16 +996,24 @@ class PlayerController(
                     lastReportedPlaying = playing
                 }
             }
-            handler.postDelayed(this, 40)
+            val nextDelay = computePlayerTickIntervalMs(
+                isPlaying = playing,
+                hasActiveDanmaku = activeDanmaku,
+                hasIntroSegments = introMap?.segments?.isNotEmpty() == true,
+                hasPendingPolicy = hasPending,
+            )
+            handler.postDelayed(this, nextDelay)
         }
     }
 
     /** 播放器帧回调：驱动弹幕布局 与 intro 跳过。 */
     fun onFrame(positionMs: Long, deltaMs: Long, width: Int, height: Int) {
-        if (danmakuEnabled) {
+        if (danmakuEnabled && danmakuContext.hasDanmaku) {
             danmakuContext.update(positionMs, deltaMs, width, height)
             danmakuPositionMs = positionMs
             drawOps = danmakuContext.pendingDrawOps
+        } else if (drawOps.isNotEmpty()) {
+            drawOps = emptyList()
         }
         val im = introMap
         val inSeg = im?.segments?.firstOrNull { seg ->
@@ -1046,6 +1075,7 @@ class PlayerController(
             }
             if (timeline.items.isNotEmpty()) {
                 danmakuContext.replace(timeline)
+                if (player != null) startTicker()
                 danmakuState = DanmakuLoadState(
                     loading = false,
                     count = timeline.items.size,
@@ -1066,7 +1096,10 @@ class PlayerController(
     fun setDanmakuEnabled(enabled: Boolean) {
         danmakuEnabled = enabled
         if (!enabled) drawOps = emptyList()
-        else lastPosMs = danmakuPositionMs
+        else {
+            lastPosMs = danmakuPositionMs
+            if (player != null) startTicker()
+        }
     }
 
     /** 弹幕当前开关状态（OSD 弹幕面板 Switch 用）。 */

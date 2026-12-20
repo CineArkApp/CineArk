@@ -1,5 +1,6 @@
 package app.cineark.tv.core.data.home
 
+import androidx.compose.runtime.Immutable
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -26,6 +27,7 @@ enum class HomeChart(
 }
 
 /** 公共榜单单条影视作品。 */
+@Immutable
 @Serializable
 data class ChartWork(
     val source: ChartSource,
@@ -155,6 +157,7 @@ object HomeChartLayoutPolicy {
 }
 
 /** 首页公共榜单单行数据模型。 */
+@Immutable
 @Serializable
 data class HomeChartRow(
     val key: String,

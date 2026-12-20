@@ -387,4 +387,14 @@ class PlayerUiLogicTest {
         assertEquals(3_000L, resolveSeekAutoCommitDelayMs(3))
         assertEquals(5_000L, resolveSeekAutoCommitDelayMs(5))
     }
+
+    @Test
+    fun computePlayerTickIntervalMsAdaptsToPlaybackAndDanmakuState() {
+        assertEquals(40L, computePlayerTickIntervalMs(isPlaying = true, hasActiveDanmaku = true, hasIntroSegments = true, hasPendingPolicy = false))
+        assertEquals(150L, computePlayerTickIntervalMs(isPlaying = true, hasActiveDanmaku = false, hasIntroSegments = true, hasPendingPolicy = true))
+        assertEquals(500L, computePlayerTickIntervalMs(isPlaying = true, hasActiveDanmaku = false, hasIntroSegments = true, hasPendingPolicy = false))
+        assertEquals(1_000L, computePlayerTickIntervalMs(isPlaying = true, hasActiveDanmaku = false, hasIntroSegments = false, hasPendingPolicy = false))
+        assertEquals(1_000L, computePlayerTickIntervalMs(isPlaying = false, hasActiveDanmaku = true, hasIntroSegments = true, hasPendingPolicy = false))
+        assertEquals(250L, computePlayerTickIntervalMs(isPlaying = false, hasActiveDanmaku = false, hasIntroSegments = false, hasPendingPolicy = true))
+    }
 }

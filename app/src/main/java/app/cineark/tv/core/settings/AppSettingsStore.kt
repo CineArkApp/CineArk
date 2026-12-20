@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class AppSettingsStore private constructor(private val appCtx: Context) {
 
+    @androidx.compose.runtime.Immutable
     data class Settings(
         val danmakuEnabled: Boolean = true,
         val danmakuOpacity: Float = 1.0f,
