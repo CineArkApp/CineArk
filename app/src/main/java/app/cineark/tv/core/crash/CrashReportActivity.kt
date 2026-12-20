@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import app.cineark.tv.core.ui.theme.CineArkTheme
 import java.io.File
 
 /**
@@ -28,11 +29,7 @@ class CrashReportActivity : ComponentActivity() {
         val crashPath = intent.getStringExtra(CrashHandler.EXTRA_CRASH_FILE)
         val content = crashPath?.let { runCatching { File(it).readText() }.getOrNull() }
             ?: "未找到崩溃文件（" + (crashPath ?: "无路径") + "）"
-        setContent { CrashReportScreen(content) }
-    }
-
-    companion object {
-        @JvmField val I: Int = 0
+        setContent { CineArkTheme { CrashReportScreen(content) } }
     }
 }
 

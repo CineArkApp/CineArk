@@ -12,14 +12,13 @@ import java.io.StringWriter
 /**
  * 全局未捕获异常处理器。
  *
- * 真实流程：
- *   uncaughtException -> b(th) 落盘 filesDir/crashes/latest.json（kotlinx a31 序列化：
- *   应用版本、系统版本、设备信息、堆栈与内存快照）
- *   -> Intent(CrashReportActivity) flags=268468224(NEW_TASK|CLEAR_TASK)
+ * 工作流程：
+ *   uncaughtException -> 落盘 filesDir/crashes/latest.json（应用版本、系统版本、设备信息、堆栈与根因）
+ *   -> Intent(CrashReportActivity) flags=NEW_TASK|CLEAR_TASK
  *      + putExtra("app.cineark.tv.core.crash.CRASH_FILE_PATH", path)
  *   -> startActivity -> Process.killProcess(myPid)。
  *
- * CrashReportActivity 在 :crash 进程（manifest process=":crash"）。
+ * CrashReportActivity 运行于独立 `:crash` 进程。
  */
 object CrashHandler {
 
@@ -38,12 +37,12 @@ object CrashHandler {
         }
     }
 
-    /** 落盘 crashes/latest.json，返回绝对路径（原 b(Throwable)）。 */
+    /** 落盘 crashes/latest.json，返回绝对路径。 */
     private fun writeCrashReport(ctx: Context, thread: Thread, e: Throwable): String? {
         val dir = File(ctx.filesDir, "crashes").apply { mkdirs() }
         val file = File(dir, "latest.json")
         val sw = StringWriter().also { e.printStackTrace(PrintWriter(it)) }
-        // 根因：沿 cause 链下钻到非 OOM 末端（原 b() 的 while 循环）。
+        // 沿 cause 链查找最深层根因。
         var root = e
         while (true) {
             val c = root.cause ?: break

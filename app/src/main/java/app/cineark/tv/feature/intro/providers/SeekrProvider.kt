@@ -17,7 +17,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * Seekr 跳过服务（重写）。端点：api.seekr.tv。
+ * Seekr 跳过服务，端点：api.seekr.tv。
  *  crowdsourced OP/ED/ recap 跳过点，按 hash/时长匹配。
  */
 class SeekrProvider(private val http: OkHttpClient) {

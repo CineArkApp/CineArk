@@ -24,7 +24,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * TMDB 元数据（重写）。端点：
+ * TMDB 元数据提供器，端点：
  *   搜索  api.themoviedb.org/3/search/{movie|tv}?query=&year=/first_air_date_year=&language=&api_key=
  *   详情  api.themoviedb.org/3/movie/{id}?append_to_response=credits,videos,external_ids
  *   图片  image.tmdb.org/t/p/{size}/{path}

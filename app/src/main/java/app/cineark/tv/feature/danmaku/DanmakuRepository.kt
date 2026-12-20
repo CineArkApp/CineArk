@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 import app.cineark.tv.core.data.net.execute
 
 /**
- * 弹幕仓库（重写）。源：dandanplay（api.dandanplay.net）。
+ * 弹幕仓库，对接 dandanplay（api.dandanplay.net）。
  *   搜索  GET /api/v3/search/animetitle?keyword=
  *   剧集  GET /api/v3/episodeInfo?aniname=&episodenums=
  *   弹幕  GET /api/v3/danmuInfo?aniname=&episodenums=&duration=&commentEventId=

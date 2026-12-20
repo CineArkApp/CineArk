@@ -129,7 +129,7 @@ data class PlayerSession(
 )
 
 /**
- * 主 ViewModel（重写）。被 MainActivity 持有，串联 服务器→元数据→intro→播放→弹幕。
+ * 主 ViewModel：由 MainActivity 持有，串联服务器、元数据、片头跳过、播放与弹幕状态。
  */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 

@@ -22,20 +22,20 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.app.MainActivity
 import androidx.lifecycle.lifecycleScope
 import app.cineark.tv.core.data.cache.db.ContentCacheDatabase
+import app.cineark.tv.core.ui.theme.CineArkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * 恢复页（exported=false, excludeFromRecents, noHistory）。
- * 重建 core.crash.RecoveryActivity（extends av0=Compose 基类）：onCreate -> bv0.a(this, va7.f) = Compose 恢复屏。
+ * 连续启动异常时展示的恢复界面（exported=false, excludeFromRecents, noHistory）。
  * 恢复动作：清理可重建的 content_cache，复位恢复计数，重启 MainActivity。
  */
 class RecoveryActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { RecoveryScreen(onRetry = { retry() }) }
+        setContent { CineArkTheme { RecoveryScreen(onRetry = { retry() }) } }
     }
 
     /** 清理可重建缓存 + 复位守卫 + 回主界面。 */

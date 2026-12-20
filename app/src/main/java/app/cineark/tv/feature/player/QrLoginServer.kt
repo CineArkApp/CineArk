@@ -173,17 +173,17 @@ class QrLoginServer(private val context: Context) {
               <style>
                 *{box-sizing:border-box;}
                 body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-                     background:#0e0e0f;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
-                .card{width:100%;max-width:400px;padding:32px 24px;}
+                     background:#0B0D12;color:#F4F6FA;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:20px;}
+                .card{width:100%;max-width:420px;padding:28px 24px;background:#151821;border:1px solid #262B3A;border-radius:18px;}
                 h1{font-size:22px;margin:0 0 8px;}
-                .sub{color:#9a9a9e;font-size:14px;line-height:1.5;margin:0 0 24px;}
-                label{display:block;font-size:12px;color:#6c6c70;margin-bottom:6px;}
-                input{width:100%;padding:14px 16px;font-size:16px;background:#1c1c1e;border:1px solid #2e2e30;
-                      border-radius:12px;color:#fff;outline:none;margin-bottom:16px;}
-                input:focus{border-color:#6c6c70;}
+                .sub{color:#9AA3B2;font-size:14px;line-height:1.5;margin:0 0 24px;}
+                label{display:block;font-size:12px;color:#9AA3B2;margin-bottom:6px;}
+                input{width:100%;padding:14px 16px;font-size:16px;background:#0B0D12;border:1px solid #2B303E;
+                      border-radius:12px;color:#F4F6FA;outline:none;margin-bottom:16px;}
+                input:focus{border-color:#F5A623;}
                 button{width:100%;padding:14px;font-size:16px;font-weight:600;margin-top:4px;
-                       background:#fff;color:#0e0e0f;border:none;border-radius:12px;cursor:pointer;}
-                .err{color:#cf6679;font-size:13px;margin:-8px 0 12px;}
+                       background:#F5A623;color:#0B0D12;border:none;border-radius:12px;cursor:pointer;}
+                .err{color:#F87171;font-size:13px;margin:-8px 0 12px;}
               </style>
             </head>
             <body>
@@ -219,12 +219,12 @@ class QrLoginServer(private val context: Context) {
           <style>
             *{box-sizing:border-box;}
             body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;
-                 background:#0e0e0f;color:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
-            .card{width:100%;max-width:400px;padding:32px 24px;text-align:center;}
-            .ok-icon{font-size:48px;margin-bottom:16px;}
+                 background:#0B0D12;color:#F4F6FA;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:20px;}
+            .card{width:100%;max-width:420px;padding:32px 24px;text-align:center;background:#151821;border:1px solid #262B3A;border-radius:18px;}
+            .ok-icon{font-size:48px;margin-bottom:16px;color:#F5A623;}
             h1{font-size:22px;margin:0 0 8px;}
-            .sub{color:#9a9a9e;font-size:14px;line-height:1.5;}
-            .url{color:#fff;word-break:break-all;font-size:14px;}
+            .sub{color:#9AA3B2;font-size:14px;line-height:1.5;}
+            .url{color:#FFD166;word-break:break-all;font-size:14px;}
           </style>
         </head>
         <body>

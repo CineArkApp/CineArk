@@ -13,7 +13,7 @@ class CineArkThemePaletteTest {
         assertEquals(CineArkPrimary, TvSelectedBg)
         assertEquals(CineArkPrimary, CardFocusRing)
         assertEquals(CineArkPrimary, ArkAccentGold)
-        assertEquals(CineArkPrimary, AccentBlue)
+        assertEquals(CineArkPrimary, ArkAccentPrimary)
 
         assertEquals(CineArkBg, ArkBgDeep)
         assertEquals(CineArkBg, CardFocusGap)

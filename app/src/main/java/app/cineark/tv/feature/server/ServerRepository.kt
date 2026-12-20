@@ -17,7 +17,7 @@ import okhttp3.Request
 import java.io.File
 
 /**
- * 服务器仓库（重写）：账号持久化 + Jellyfin/Emby 客户端分发。
+ * 服务器仓库：账号持久化与 Jellyfin / Emby 客户端分发。
  */
 class ServerRepository(
     private val dao: ServerAccountDao,

@@ -165,8 +165,8 @@ val PanelBg = CineArkSurface
 val SettingsCanvasBg = CineArkCanvasElevated
 /** 顶栏胶囊底。 */
 val TopBarPillBg = CineArkControlIdle
-/** 强调色（兼容别名：Switch 轨道 / 头像描边环）。 */
-val AccentBlue = CineArkPrimary
+/** 品牌强调色（Switch 轨道 / 头像描边环）。 */
+val ArkAccentPrimary = CineArkPrimary
 /** 弱灰字。 */
 val WeakGrey = CineArkTextDim
 
@@ -209,7 +209,7 @@ private object CardAmbientGlowCache {
 
 /**
  * 焦点原语 1：按钮 / 列表行 / 圆形工具键 / Tab 胶囊。
- * 聚焦=实心浅灰白 #E3E3E3 + 深炭黑内容 + 缩放（行 1.05 / 圆钮 1.10），无彩色外框。
+ * 聚焦=瓷白高对比底 + 深曜石文字 + 轻缩放（行 1.05 / 圆钮 1.10），无外框。
  */
 @Composable
 fun Modifier.arkFocusable(

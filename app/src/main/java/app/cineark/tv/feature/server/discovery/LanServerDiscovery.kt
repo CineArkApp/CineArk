@@ -16,7 +16,7 @@ import java.net.DatagramSocket
 import java.net.InetAddress
 
 /**
- * 局域网服务器发现（重写）。
+ * 局域网服务器发现服务。
  * - Jellyfin：UDP 广播 "Who is JellyfinServer?" 到 7359，回包含 Name/Address/Id。
  * - Emby：SSDP（UDP 1900）M-SEARCH，匹配 Emby 的 Server/Device 头。
  */

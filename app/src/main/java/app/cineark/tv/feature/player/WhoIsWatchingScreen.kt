@@ -3,6 +3,7 @@ package app.cineark.tv.feature.player
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
@@ -40,11 +42,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -56,7 +61,10 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
@@ -87,15 +95,23 @@ data class WatchAccount(
     val selectedRouteUrl: String? = null,
 )
 
-/** 右下角全局小字提示（提示："长按确认键打开更多选项"）。 */
+/** 右下角 CineArk 遥控键位提示胶囊。 */
 @Composable
 fun GlobalHintText(modifier: Modifier = Modifier.padding(24.dp)) {
-    Text(
-        text = "长按确认键打开更多选项",
-        style = MaterialTheme.typography.bodySmall,
-        color = WhoHintColor,
-        modifier = modifier,
-    )
+    val shape = RoundedCornerShape(percent = 50)
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(CineArkGlassFill, shape)
+            .border(1.dp, CineArkBorderSubtle, shape)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = "OK 进入  ·  长按 OK 管理账号",
+            style = MaterialTheme.typography.labelMedium,
+            color = WhoHintColor,
+        )
+    }
 }
 
 /** 账号选择页：居中大标题 + 账号卡行 + 添加账号 + 全局提示。 */
@@ -154,7 +170,30 @@ fun WhoIsWatchingScreen(
                 .padding(horizontal = 48.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(72.dp))
+            Spacer(Modifier.height(44.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_cineark_mark),
+                    contentDescription = "CineArk",
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(7.dp)),
+                )
+                Text(
+                    text = "CINEARK",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 12.5.sp,
+                        letterSpacing = 1.8.sp,
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = CineArkGoldLight,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
             Text(
                 text = "谁在看？",
                 style = MaterialTheme.typography.headlineLarge,

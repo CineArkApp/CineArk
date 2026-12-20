@@ -16,7 +16,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
- * TheOtherDB 播放数据（重写）。端点：playback.theotherdb.org/api。
+ * TheOtherDB 播放数据服务，端点：playback.theotherdb.org/api。
  * 提供 OP/ED 时间戳与播放进度元数据（与 IntroDB 互补）。
  */
 class TheOtherDbProvider(private val http: OkHttpClient) {

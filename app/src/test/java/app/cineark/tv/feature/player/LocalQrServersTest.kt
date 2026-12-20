@@ -36,6 +36,8 @@ class LocalQrServersTest {
             val getHtml = getConn.inputStream.bufferedReader().readText()
             assertTrue(getHtml.contains("编辑线路"))
             assertTrue(getHtml.contains("https://old.example.com"))
+            assertTrue(getHtml.contains("#F5A623"))
+            assertTrue(getHtml.contains("#0B0D12"))
 
             val badConn = (URL("${localUrl}submit").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"

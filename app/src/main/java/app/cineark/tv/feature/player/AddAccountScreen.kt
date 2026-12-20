@@ -53,11 +53,13 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.cineark.tv.R
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
@@ -70,6 +72,7 @@ import app.cineark.tv.core.ui.theme.CardIdleBg
 import app.cineark.tv.core.ui.theme.CineArkBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkControlHover
 import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.TvCardBorder
@@ -81,9 +84,9 @@ import app.cineark.tv.core.ui.theme.TvCardBorder
  *   标题「添加账号」；左栏「用手机扫码登录」+ 二维码 + 底部「恢复备份」；
  *   右栏手动表单：服务器地址 / 用户名 / 密码 +「连接并登录」。
  *   包含服务器地址、用户名、密码输入区与局域网扫码登录入口。
- *   login_password_field / login_submit_button —— 这里用 testTag 沿用同一命名。
+ *   login_password_field / login_submit_button —— 通过 testTag 标记关键输入与提交控件。
  *
- * 与壳工程业务对接：仍走 ServerRepository.addServer + login（Jellyfin/Emby）。
+ * 业务对接：调用 ServerRepository.addServer + login（Jellyfin / Emby）。
  * 局域网二维码由本地 HTTP 登录服务实时生成。
  */
 @Composable
@@ -140,18 +143,41 @@ fun AddAccountScreen(
         horizontalArrangement = Arrangement.spacedBy(64.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        // 左栏：扫码登录（固定位置，二维码 196dp）。
+        // 左栏：CineArk 品牌标识 + 扫码登录（固定位置，二维码 196dp）。
         Column(
             modifier = Modifier.width(248.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_cineark_mark),
+                    contentDescription = "CineArk",
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+                Text(
+                    text = "CINEARK",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 12.sp,
+                        letterSpacing = 1.6.sp,
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = CineArkGoldLight,
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
             Text(
                 "添加账号",
                 style = MaterialTheme.typography.displaySmall.copy(fontSize = 38.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = ArkTextPrimary,
             )
-            Spacer(Modifier.height(26.dp))
+            Spacer(Modifier.height(18.dp))
             Text("用手机扫码登录", style = MaterialTheme.typography.titleMedium, color = ArkTextPrimary)
             Spacer(Modifier.height(8.dp))
             Text(
@@ -173,7 +199,7 @@ fun AddAccountScreen(
                 .padding(top = 62.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            FlowField(
+            ArkInputField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
                 placeholder = "服务器地址（例: 192.168.1.100:8096）",
@@ -183,7 +209,7 @@ fun AddAccountScreen(
                 nextFocusRequester = userFocus,
                 tag = "login_server_field",
             )
-            FlowField(
+            ArkInputField(
                 value = user,
                 onValueChange = { user = it },
                 placeholder = "用户名",
@@ -193,7 +219,7 @@ fun AddAccountScreen(
                 nextFocusRequester = passFocus,
                 tag = "login_username_field",
             )
-            FlowField(
+            ArkInputField(
                 value = pass,
                 onValueChange = { pass = it },
                 placeholder = "密码",
@@ -267,7 +293,7 @@ fun AddAccountScreen(
  * - 编辑态（按确认键/点击后）：切入 BasicTextField 并主动唤起输入法；按返回/上下键/完成退出并隐藏键盘。
  */
 @Composable
-private fun FlowField(
+private fun ArkInputField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,

@@ -8,7 +8,7 @@ import android.os.Build
 import app.cineark.tv.feature.update.UpdateCoordinator
 
 /**
- * 装包会话回执（重建 core.data.update.UpdateInstallResultReceiver）。
+ * PackageInstaller 装包会话结果广播接收器。
  *
  * 双重身份：
  *   1. 清单注册 PACKAGE_REPLACED / MY_PACKAGE_REPLACED（scheme=package）——应用被替换时回调。

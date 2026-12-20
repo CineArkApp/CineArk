@@ -9,7 +9,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * 更新协调器（重写）：下载 APK → FileProvider URI 授予 → 触发安装 → 等回执。
+ * 更新协调器：下载 APK → FileProvider URI 授予 → 触发安装 → 等待回执。
  * 回执由 core.data.update.UpdateInstallResultReceiver 接收。
  */
 object UpdateCoordinator {

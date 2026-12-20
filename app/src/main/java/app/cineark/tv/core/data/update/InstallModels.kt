@@ -1,32 +1,30 @@
 package app.cineark.tv.core.data.update
 
 /**
- * 装包会话结果模型（重建混淆 fs8 / cz2 / cs8 / as8 / bs8 / wr8）。
- *
- * 对照 UpdateInstallResultReceiver.onReceive 实测：
- *   STATUS == -1            -> PENDING（待决：去开系统安装器）  原 fs8.p
- *   STATUS == 0             -> SUCCESS（成功）                 原 fs8.q
- *   STATUS == 其它(默认 1)  -> FAILURE（失败）                 原 fs8.r
+ * APK 安装会话结果模型，映射 PackageInstaller 回调状态：
+ *   STATUS == -1 -> PENDING（待拉起系统安装器）
+ *   STATUS == 0  -> SUCCESS（安装成功）
+ *   其他值       -> FAILURE（安装失败）
  */
 enum class InstallStatus { PENDING, SUCCESS, FAILURE }
 
-/** 会话回调（重建 cz2，b(InstallResult)）。 */
+/** 安装会话回调接口。 */
 interface SessionCallback {
     fun onResult(result: InstallResult)
 }
 
-/** 会话结果（重建 cs8.a=成功 / as8.a=安装器已拉起 / bs8=失败）。 */
+/** 安装会话结果。 */
 sealed class InstallResult {
-    /** 安装成功（原 cs8.a）。 */
+    /** 安装成功。 */
     object Success : InstallResult()
 
-    /** 系统安装器已拉起、待用户确认（原 as8.a）。 */
+    /** 系统安装器已拉起，等待用户确认。 */
     object InstallerLaunched : InstallResult()
 
-    /** 失败（原 bs8(message, fatal)）。fatal=连 abandonSession 都失败。 */
+    /** 安装失败；fatal=true 表示会话无法清理或系统安装器不可用。 */
     data class Failure(val message: String, val fatal: Boolean = false) : InstallResult()
 }
 
-/** 安装器启动结果（重建 wr8：LAUNCHED=成功 p / BLOCKED=ActivityNotFound|Security q）。 */
+/** 拉起系统安装器的结果。 */
 enum class InstallerLaunchResult { LAUNCHED, BLOCKED }
 

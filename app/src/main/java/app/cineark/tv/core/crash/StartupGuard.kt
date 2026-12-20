@@ -8,7 +8,7 @@ import java.io.File
 /**
  * 启动守卫与连续崩溃恢复状态管理。
  *
- * 机制（对照 CineArkApplication.attachBaseContext 实测）：
+ * 机制：
  *   filesDir/startup_guard/pid 三行： pid / version / count
  *   启动时读取：
  *     status=="recovery" 且 version==BuildConfig.VERSION_NAME -> count=2（强制恢复模式）
@@ -59,7 +59,7 @@ object StartupGuard {
         }
     }
 
-    /** 读 pid 守卫文件，计算恢复计数（对照 attachBaseContext 逻辑）。 */
+    /** 读 pid 守卫文件，计算恢复计数。 */
     fun read(ctx: Context): Int {
         val f = pidFile(ctx)
         if (!f.exists()) return 0

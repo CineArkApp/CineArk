@@ -8,7 +8,7 @@ import org.json.JSONObject
 import app.cineark.tv.core.data.net.execute
 
 /**
- * 外部视频（重写）：豆瓣预告片 + IMDb 播放源。对齐 core.data.externalvideo DTO：
+ * 外部视频提供器：豆瓣预告片与 IMDb 播放源。
  *   豆瓣预告片  GET  m.douban.com/movie/subject/{id}/trailers   → trailers[].video_url
  *   IMDb 播放   POST caching.graphql.imdb.com/graphql  {video.playbackURLs}
  * 只解析出可播 URL + 标题，不下载（播放器直接吃 URL）。

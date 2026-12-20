@@ -30,7 +30,7 @@ import app.cineark.tv.core.ui.theme.TvTextField
 import app.cineark.tv.feature.server.MediaServer
 
 /**
- * 登录页（重写）：对已发现/已存但未登录的服务器输入用户名/密码登录。
+ * 登录页：对已发现或已存但未登录的服务器输入用户名与密码登录。
  * 发现到的服务器没有 token，必须先登录才能拉库——直接 openServer 会鉴权失败。
  */
 @Composable

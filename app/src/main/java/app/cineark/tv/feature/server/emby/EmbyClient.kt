@@ -28,7 +28,7 @@ import app.cineark.tv.core.data.net.execute
 import okhttp3.MediaType.Companion.toMediaType
 
 /**
- * Emby 客户端（重写）。Emby API：
+ * Emby 客户端，对接 Emby REST API：
  *   POST /Users/AuthenticateByName  {Username,Pw}  → AccessToken（header X-Emby-Token）
  *   GET  /emby/Items?Recursive&IncludeItemTypes=...
  *   GET  /emby/Items/{id}

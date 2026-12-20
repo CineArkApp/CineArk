@@ -29,9 +29,8 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
- * Jellyfin 客户端（重写）。对齐 org.jellyfin.sdk.model.api.* 模型：
- * AuthenticateUserByName / AuthenticationResult / BaseItemDto(+QueryResult) /
- * DeviceProfile / ItemFields / ItemSortBy / ImageType / IsoType / ExternalUrl。
+ * Jellyfin 客户端，对接 Jellyfin REST API：
+ * 用户鉴权、媒体库查询、条目详情、播放流与进度上报。
  *
  * 鉴权：POST /Users/AuthenticateByName {Username,Pw} → AuthenticationResult.AccessToken。
  * 后续请求带 header `X-Emby-Token` 或 `?api_key=`。

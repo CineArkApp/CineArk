@@ -283,7 +283,7 @@ fun AccountMenuOverlay(
     }
 }
 
-/** 胶囊按钮：高 56dp（112px），未聚焦 #2F2F30 白字；聚焦 1.05 实心 #E3E3E3 黑字。 */
+/** 胶囊按钮：高 56dp，未聚焦使用深曜石抬升底，聚焦放大 1.05 并切换高对比反白态。 */
 @Composable
 private fun AccountMenuCapsule(
     text: String,

@@ -771,7 +771,7 @@ private fun LibraryPanelToggleRow(
     }
 }
 
-/** 药丸按钮（高 48dp，底 #2A2D2F，圆角全圆）：聚焦白底深字。 */
+/** 药丸按钮（高 48dp，全圆角）：聚焦高对比反白。 */
 @Composable
 private fun LibraryPillButton(
     text: String,
@@ -807,7 +807,7 @@ private fun LibraryPillButton(
     }
 }
 
-/** 圆形图标按钮（库选项，48×48dp，底 #2A2D2F）：聚焦白底深字。 */
+/** 圆形图标按钮（库选项，48×48dp）：聚焦高对比反白。 */
 @Composable
 private fun LibraryIconButton(
     onClick: () -> Unit,

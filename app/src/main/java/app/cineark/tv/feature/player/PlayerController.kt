@@ -76,7 +76,7 @@ data class DanmakuLoadState(
 )
 
 /**
- * 播放控制器（重写）：Media3 ExoPlayer + FFmpeg 音频软解 + libass ASS 字幕 + 弹幕叠加 + 片头片尾自动跳过。
+ * 播放控制器：Media3 ExoPlayer + FFmpeg 音频软解 + libass ASS 字幕 + 弹幕叠加 + 片头片尾自动跳过。
  * 整合 server（流地址）/ danmaku（弹幕）/ intro（跳过区间）三大特性。
  */
 class PlayerController(
