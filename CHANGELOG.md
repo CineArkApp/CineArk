@@ -6,6 +6,23 @@
 
 - 持续完善实机 Android TV 遥控器体验、外部字幕兼容与社区文档。
 
+## [0.1.3] - 2026-12-20
+
+### 新增与增强
+
+- **多源公开弹幕匹配增强**：B 站公开弹幕接入真实 `buvid3`/`buvid4` 与 WBI 签名检索（防 412/-352）、GZIP/deflate 解压、预告过滤及 `list.so` 兜底；新增免鉴权腾讯视频与爱奇艺公开弹幕兜底及多季检索匹配。
+- **首页每日推荐榜单来源标签**：在每日推荐分类标题旁展示数据来源小字标注。
+- **详情页音视频规格完整显示与联动**：规格胶囊始终完整展示，切换版本或音轨后自动同步更新。
+
+### 修复与性能优化
+
+- **跳过片头/片尾交互优化**：胶囊文案精简为「跳过片头」「跳过片尾」，可跳过时自动将遥控器焦点移至按钮，并修复离开片段后的状态重置。
+- **修复剧集收藏提示误触发**：解决进入剧集详情页时误弹「已添加到收藏」提示的问题。
+- **全应用 TV 界面渲染深度优化**：
+  - 消除全代码库组合期 `by animate*AsState` 60fps 逐帧重组与布局期 `.scale()` 缩放，统一迁移至 GPU `graphicsLayer` 与绘制期 `drawBehind` 环境光晕；
+  - 修复设置预览页 `PosterCardPreview` 无限呼吸动画导致 60fps 连续重组与画笔分配的问题，改为按开关门控并在绘制期读取；
+  - 全面静态化高频页面（`AccountMenuOverlay`、`DashboardScreen`、`PlayerScreen`、`PlayerBentoOsdPanel`、`MediaDetailsScreen`、`EpisodePickerComponents`、`LibraryScreen`、`PersonDetailsScreen`、`WhoIsWatchingScreen`、`SearchScreen`、`SettingsScreenV2`、`SettingsPreviewPane`、`SettingsControls`、`AddAccountScreen`、`BackupQrOverlay`、`TvFocus`）中的圆角形状、渐变画笔与阴影对象，移除 TV 端无用的 Material 涟漪分配，并补齐头像与剧照的按需降采样。
+
 ## [0.1.2] - 2026-12-20
 
 ### 新增

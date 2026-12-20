@@ -7,7 +7,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +35,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -79,6 +79,9 @@ private val WhoIdleBg = ArkBtnUnfocused
 private val WhoFocusBg = ArkFocusBg
 private val WhoFocusText = ArkFocusText
 private val WhoDefaultGlow = CineArkPalette.Ambient.DefaultGlow
+private val WhoBgBrush = Brush.verticalGradient(colors = listOf(CineArkCanvasElevated, WhoBg))
+private val WhoLogoShape = RoundedCornerShape(7.dp)
+private val GlobalHintShape = RoundedCornerShape(percent = 50)
 
 /** 观看账号（含头像、用户名、服务器名与多线路）。 */
 data class WatchAccount(
@@ -101,12 +104,11 @@ fun GlobalHintText(
     modifier: Modifier = Modifier.padding(24.dp),
     text: String = "长按确定打开更多选项",
 ) {
-    val shape = RoundedCornerShape(percent = 50)
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(CineArkGlassFill, shape)
-            .border(1.dp, CineArkBorderSubtle, shape)
+            .clip(GlobalHintShape)
+            .background(CineArkGlassFill, GlobalHintShape)
+            .border(1.dp, CineArkBorderSubtle, GlobalHintShape)
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(
@@ -141,7 +143,7 @@ fun WhoIsWatchingScreen(
             WhoDefaultGlow
         }
     }
-    val animatedAmbient by animateColorAsState(
+    val animatedAmbientState = animateColorAsState(
         targetValue = ambientColor,
         animationSpec = tween(durationMillis = 500),
         label = "whoAmbient",
@@ -150,22 +152,20 @@ fun WhoIsWatchingScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(CineArkCanvasElevated, WhoBg),
-                ),
-            ),
+            .background(WhoBgBrush),
     ) {
         // 跟随聚焦账号头像主色的顶部柔和环境光晕。
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(animatedAmbient.copy(alpha = 0.16f), Color.Transparent),
-                        radius = 960f,
-                    ),
-                ),
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(animatedAmbientState.value.copy(alpha = 0.16f), Color.Transparent),
+                            radius = 960f,
+                        ),
+                    )
+                },
         )
         Column(
             modifier = Modifier
@@ -183,7 +183,7 @@ fun WhoIsWatchingScreen(
                     contentDescription = "CineArk",
                     modifier = Modifier
                         .size(26.dp)
-                        .clip(RoundedCornerShape(7.dp)),
+                        .clip(WhoLogoShape),
                 )
                 Text(
                     text = "CINEARK",

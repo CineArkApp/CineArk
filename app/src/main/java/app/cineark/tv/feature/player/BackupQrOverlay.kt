@@ -1,11 +1,15 @@
 package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,12 +37,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -60,6 +64,14 @@ import app.cineark.tv.core.ui.theme.PanelBg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val BackupDialogShape = RoundedCornerShape(24.dp)
+private val BackupQrBoxShape = RoundedCornerShape(14.dp)
+private val BackupPillShape = RoundedCornerShape(percent = 50)
+private val BackupFocusScaleSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 700f,
+)
 
 enum class BackupQrMode { EXPORT, RESTORE }
 
@@ -182,9 +194,9 @@ fun BackupQrOverlay(
         Column(
             modifier = Modifier
                 .width(520.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(BackupDialogShape)
                 .background(PanelBg)
-                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(24.dp))
+                .border(1.dp, CineArkGlassBorder, BackupDialogShape)
                 .padding(horizontal = 36.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -229,7 +241,7 @@ fun BackupQrOverlay(
                     Box(
                         Modifier
                             .size(196.dp)
-                            .clip(RoundedCornerShape(14.dp))
+                            .clip(BackupQrBoxShape)
                             .background(Color.White)
                             .padding(12.dp),
                         contentAlignment = Alignment.Center,
@@ -374,12 +386,20 @@ private fun BackupQrPill(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = BackupFocusScaleSpec,
+        label = "backupPillScale",
+    )
     Box(
         Modifier
             .height(44.dp)
-            .scale(if (focused) 1.05f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(BackupPillShape)
             .background(
                 when {
                     focused -> ArkFocusBg
@@ -389,7 +409,11 @@ private fun BackupQrPill(
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable()
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,

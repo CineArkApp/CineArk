@@ -1,6 +1,9 @@
 package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
 
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -8,7 +11,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,8 +24,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,7 +43,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,22 +52,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -80,13 +74,11 @@ import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
-import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkControlHover
 import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkError
-import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
@@ -96,6 +88,13 @@ import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
+
+private val SearchFieldShape = RoundedCornerShape(10.dp)
+private val SearchPillShape = RoundedCornerShape(50)
+private val SearchFocusScaleSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 700f,
+)
 
 /**
  * 媒体搜索页。
@@ -306,7 +305,7 @@ fun SearchScreen(
                             }
                         }
                     }
-                    val allRows = librarySections + externalSections
+                    val allRows = remember(librarySections, externalSections) { librarySections + externalSections }
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -383,12 +382,11 @@ private fun ArkSearchField(
     }
 
     val highlighted = editing || containerFocused
-    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier
             .fillMaxWidth()
             .height(47.dp)
-            .clip(shape)
+            .clip(SearchFieldShape)
             .background(if (highlighted) CineArkControlHover else CineArkControlIdle)
             .border(
                 width = if (highlighted) 2.dp else 1.dp,
@@ -397,7 +395,7 @@ private fun ArkSearchField(
                     containerFocused -> ArkFocusBg
                     else -> CineArkBorderStrong
                 },
-                shape = shape,
+                shape = SearchFieldShape,
             )
             .padding(start = 16.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -433,7 +431,11 @@ private fun ArkSearchField(
                         }
                     } else false
                 }
-                .clickable(enabled = !editing) { editing = true }
+                .clickable(
+                    enabled = !editing,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { editing = true }
                 .focusable(enabled = !editing),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -525,12 +527,21 @@ private fun ArkSearchField(
         }
         if (query.isNotEmpty()) {
             var searchBtnFocused by remember { mutableStateOf(false) }
+            val searchBtnScaleState = animateFloatAsState(
+                targetValue = if (searchBtnFocused) 1.06f else 1f,
+                animationSpec = SearchFocusScaleSpec,
+                label = "searchBtnScale",
+            )
             Box(
                 Modifier
                     .padding(start = 6.dp)
                     .height(30.dp)
-                    .scale(if (searchBtnFocused) 1.06f else 1f)
-                    .clip(RoundedCornerShape(50))
+                    .graphicsLayer {
+                        val s = searchBtnScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
+                    .clip(SearchPillShape)
                     .background(if (searchBtnFocused) ArkFocusBg else CineArkControlHover)
                     .onFocusChanged { searchBtnFocused = it.isFocused || it.hasFocus }
                     .onPreviewKeyEvent { ev ->
@@ -542,10 +553,14 @@ private fun ArkSearchField(
                             }
                         } else false
                     }
-                    .clickable(onClick = {
-                        keyboardController?.hide()
-                        onSearch()
-                    })
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {
+                            keyboardController?.hide()
+                            onSearch()
+                        },
+                    )
                     .focusable()
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
@@ -558,11 +573,20 @@ private fun ArkSearchField(
                 )
             }
             var clearFocused by remember { mutableStateOf(false) }
+            val clearScaleState = animateFloatAsState(
+                targetValue = if (clearFocused) 1.10f else 1f,
+                animationSpec = SearchFocusScaleSpec,
+                label = "searchClearScale",
+            )
             Box(
                 Modifier
                     .padding(horizontal = 6.dp)
                     .size(30.dp)
-                    .scale(if (clearFocused) 1.10f else 1f)
+                    .graphicsLayer {
+                        val s = clearScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    }
                     .clip(CircleShape)
                     .background(if (clearFocused) ArkFocusBg else CineArkBorderStrong)
                     .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
@@ -575,7 +599,11 @@ private fun ArkSearchField(
                             }
                         } else false
                     }
-                    .clickable(onClick = onClear)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onClear,
+                    )
                     .focusable(),
                 contentAlignment = Alignment.Center,
             ) {

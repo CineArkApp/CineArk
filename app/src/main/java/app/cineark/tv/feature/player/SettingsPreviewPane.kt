@@ -3,9 +3,7 @@ package app.cineark.tv.feature.player
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -29,14 +27,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -56,6 +59,57 @@ import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.CineArkSuccess
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 
+private val PreviewCardShape16 = RoundedCornerShape(16.dp)
+private val PreviewStageShape12 = RoundedCornerShape(12.dp)
+private val PreviewFrameShape10 = RoundedCornerShape(10.dp)
+private val PreviewPillShape9 = RoundedCornerShape(9.dp)
+private val PreviewInnerShape8 = RoundedCornerShape(8.dp)
+private val PreviewTagShape7 = RoundedCornerShape(7.dp)
+private val PreviewChipShape6 = RoundedCornerShape(6.dp)
+private val PreviewBadgeShape5 = RoundedCornerShape(5.dp)
+private val PreviewMiniShape4 = RoundedCornerShape(4.dp)
+private val PreviewBarShape3 = RoundedCornerShape(3.dp)
+
+private val PreviewBorderBrush = Brush.linearGradient(
+    colors = listOf(CineArkGoldLight, CardFocusRing, CineArkAccent),
+)
+private val PreviewPosterBrush = Brush.linearGradient(
+    colors = listOf(
+        CineArkPalette.PreviewStage.PosterTop,
+        CineArkPalette.PreviewStage.PosterMid,
+        CineArkPalette.PreviewStage.PosterBottom,
+    ),
+)
+private val PreviewUnwatchedBadgeBrush = Brush.horizontalGradient(
+    colors = listOf(CineArkGoldLight, CineArkPrimary),
+)
+private val PreviewSubtitleBgBrush = Brush.verticalGradient(
+    colors = listOf(
+        CineArkPalette.PreviewStage.BackdropTop,
+        CineArkPalette.PreviewStage.BackdropMid,
+        CineArkPalette.PreviewStage.BackdropBottom,
+    ),
+)
+private val PreviewTimelineBgBrush = Brush.verticalGradient(
+    colors = listOf(
+        CineArkPalette.PreviewStage.TimelineTop,
+        CineArkPalette.PreviewStage.TimelineMid,
+        CineArkBg,
+    ),
+)
+private val PreviewDanmakuBgBrush = Brush.verticalGradient(
+    colors = listOf(
+        CineArkPalette.PreviewStage.DanmakuTop,
+        CineArkPalette.PreviewStage.DanmakuMid,
+        CineArkBg,
+    ),
+)
+private val PreviewSubtitleShadow = Shadow(
+    color = Color.Black,
+    offset = Offset(0f, 1.5f),
+    blurRadius = 3f,
+)
+
 /** 右侧实时视觉预览 + 聚焦设置项说明舞台（纯展示，不可聚焦）。 */
 @Composable
 internal fun SettingsRightStage(
@@ -69,7 +123,7 @@ internal fun SettingsRightStage(
     localBackupExists: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val stageTint by animateColorAsState(
+    val stageTintState = animateColorAsState(
         targetValue = category.accent.copy(alpha = 0.16f),
         animationSpec = tween(260),
         label = "previewStageTint",
@@ -82,13 +136,15 @@ internal fun SettingsRightStage(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(stageTint, SettingsDeckPalette.StageBg, SettingsDeckPalette.StageBg),
-                    ),
-                )
-                .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(16.dp))
+                .clip(PreviewCardShape16)
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(stageTintState.value, SettingsDeckPalette.StageBg, SettingsDeckPalette.StageBg),
+                        ),
+                    )
+                }
+                .border(1.dp, SettingsDeckPalette.CardBorder, PreviewCardShape16)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -130,16 +186,16 @@ internal fun SettingsRightStage(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(16.dp))
+                .clip(PreviewCardShape16)
                 .background(SettingsDeckPalette.CardBg)
-                .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(16.dp))
+                .border(1.dp, SettingsDeckPalette.CardBorder, PreviewCardShape16)
                 .padding(14.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(PreviewChipShape6)
                         .background(category.accent.copy(alpha = 0.14f))
                         .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
@@ -181,7 +237,7 @@ internal fun SettingsRightStage(
                         )
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
+                                .clip(PreviewChipShape6)
                                 .background(SettingsDeckPalette.ChipBg)
                                 .padding(horizontal = 7.dp, vertical = 2.dp),
                         ) {
@@ -222,34 +278,37 @@ private fun PosterCardPreview(
     settings: AppSettingsStore.Settings,
     accent: Color,
 ) {
-    val cardWidth by animateDpAsState(
-        targetValue = if (settings.landscapePoster) 158.dp else 86.dp,
-        animationSpec = tween(220),
-        label = "previewPosterW",
-    )
-    val cardHeight by animateDpAsState(
-        targetValue = if (settings.landscapePoster) 89.dp else 120.dp,
-        animationSpec = tween(220),
-        label = "previewPosterH",
-    )
-    val breathingTransition = rememberInfiniteTransition(label = "previewBorderBreath")
-    val breathAlpha by breathingTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = 0.58f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "previewBorderAlpha",
-    )
-    val ringAlpha = if (settings.cardBorderBreathingEnabled) breathAlpha else 1.0f
+    val cardWidth = if (settings.landscapePoster) 158.dp else 86.dp
+    val cardHeight = if (settings.landscapePoster) 89.dp else 120.dp
+    val breathAlphaState: State<Float>? = if (settings.cardBorderBreathingEnabled) {
+        rememberInfiniteTransition(label = "previewBorderBreath").animateFloat(
+            initialValue = 1.0f,
+            targetValue = 0.58f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "previewBorderAlpha",
+        )
+    } else {
+        null
+    }
+    val glowBrush = remember(accent) {
+        Brush.radialGradient(
+            colors = listOf(
+                accent.copy(alpha = 0.42f),
+                CineArkPalette.PreviewStage.AmbientSecondary.copy(alpha = 0.14f),
+                Color.Transparent,
+            ),
+        )
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(142.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(PreviewStageShape12)
                 .background(CineArkBg),
             contentAlignment = Alignment.Center,
         ) {
@@ -257,42 +316,28 @@ private fun PosterCardPreview(
                 Box(
                     modifier = Modifier
                         .size(width = cardWidth + 52.dp, height = cardHeight + 48.dp)
-                        .background(
-                            Brush.radialGradient(
-                                colors = listOf(
-                                    accent.copy(alpha = 0.42f),
-                                    CineArkPalette.PreviewStage.AmbientSecondary.copy(alpha = 0.14f),
-                                    Color.Transparent,
-                                ),
-                            ),
-                        ),
+                        .background(glowBrush),
                 )
             }
             Box(
                 modifier = Modifier
                     .size(width = cardWidth + 5.dp, height = cardHeight + 5.dp)
-                    .border(
-                        width = 2.dp,
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                CineArkGoldLight.copy(alpha = ringAlpha),
-                                CardFocusRing.copy(alpha = ringAlpha),
-                                CineArkAccent.copy(alpha = ringAlpha),
-                            ),
-                        ),
-                        shape = RoundedCornerShape(11.dp),
-                    )
+                    .drawBehind {
+                        val strokePx = 2.dp.toPx()
+                        val halfStroke = strokePx / 2f
+                        val radiusPx = 11.dp.toPx()
+                        drawRoundRect(
+                            brush = PreviewBorderBrush,
+                            topLeft = Offset(halfStroke, halfStroke),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = strokePx),
+                            alpha = breathAlphaState?.value ?: 1.0f,
+                        )
+                    }
                     .padding(3.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(
-                                CineArkPalette.PreviewStage.PosterTop,
-                                CineArkPalette.PreviewStage.PosterMid,
-                                CineArkPalette.PreviewStage.PosterBottom,
-                            ),
-                        ),
-                    ),
+                    .clip(PreviewInnerShape8)
+                    .background(PreviewPosterBrush),
             ) {
                 // 底部片名微缩信息（仅副标题避让右下角评分，保证主标题完整显示）
                 Column(
@@ -320,8 +365,8 @@ private fun PosterCardPreview(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
                             .padding(5.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Brush.horizontalGradient(listOf(CineArkGoldLight, CineArkPrimary)))
+                            .clip(PreviewBadgeShape5)
+                            .background(PreviewUnwatchedBadgeBrush)
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {
                         Text(
@@ -337,9 +382,9 @@ private fun PosterCardPreview(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(5.dp)
-                            .clip(RoundedCornerShape(4.dp))
+                            .clip(PreviewMiniShape4)
                             .background(CineArkBg.copy(alpha = 0.82f))
-                            .border(0.6.dp, CineArkPrimary.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
+                            .border(0.6.dp, CineArkPrimary.copy(alpha = 0.45f), PreviewMiniShape4)
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {
                         Text(
@@ -375,27 +420,19 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
         "特大" -> 20.sp
         else -> 14.sp
     }
-    val bottomPad by animateDpAsState(
-        targetValue = when (settings.subtitlePosition) {
-            "底部" -> 8.dp
-            "偏高" -> 34.dp
-            else -> 18.dp
-        },
-        animationSpec = tween(180),
-        label = "previewSubPos",
-    )
+    val bottomPad = when (settings.subtitlePosition) {
+        "底部" -> 8.dp
+        "偏高" -> 34.dp
+        else -> 18.dp
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(CineArkPalette.PreviewStage.BackdropTop, CineArkPalette.PreviewStage.BackdropMid, CineArkPalette.PreviewStage.BackdropBottom),
-                    ),
-                )
-                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(10.dp)),
+                .clip(PreviewFrameShape10)
+                .background(PreviewSubtitleBgBrush)
+                .border(1.dp, CineArkGlassBorder, PreviewFrameShape10),
         ) {
             // 极简电影黑边暗示
             Box(
@@ -417,7 +454,7 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = bottomPad, start = 8.dp, end = 8.dp)
-                        .clip(RoundedCornerShape(4.dp))
+                        .clip(PreviewMiniShape4)
                         .background(CineArkBg.copy(alpha = 0.45f))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
@@ -427,11 +464,7 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                         fontWeight = FontWeight.Medium,
                         color = subColor,
                         style = MaterialTheme.typography.bodySmall.copy(
-                            shadow = Shadow(
-                                color = Color.Black,
-                                offset = Offset(0f, 1.5f),
-                                blurRadius = 3f,
-                            ),
+                            shadow = PreviewSubtitleShadow,
                         ),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -441,7 +474,7 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(PreviewTagShape7)
                         .background(CineArkBg.copy(alpha = 0.45f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
@@ -471,13 +504,9 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(CineArkPalette.PreviewStage.TimelineTop, CineArkPalette.PreviewStage.TimelineMid, CineArkBg),
-                    ),
-                )
-                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(10.dp))
+                .clip(PreviewFrameShape10)
+                .background(PreviewTimelineBgBrush)
+                .border(1.dp, CineArkGlassBorder, PreviewFrameShape10)
                 .padding(10.dp),
         ) {
             Column(
@@ -487,9 +516,9 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
             ) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(PreviewInnerShape8)
                         .background(CineArkScrimMedium)
-                        .border(1.dp, CineArkGlassBorder, RoundedCornerShape(8.dp))
+                        .border(1.dp, CineArkGlassBorder, PreviewInnerShape8)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -536,7 +565,7 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp))
+                        .clip(PreviewBarShape3)
                         .background(CineArkGlassHighlight),
                 ) {
                     // 已播放进度
@@ -583,16 +612,12 @@ private fun DanmakuCanvasPreview(
     settings: AppSettingsStore.Settings,
     accent: Color,
 ) {
-    val areaFraction by animateFloatAsState(
-        targetValue = when (settings.danmakuArea) {
-            "1/4 屏" -> 0.25f
-            "半屏" -> 0.50f
-            "3/4 屏" -> 0.75f
-            else -> 1.0f
-        },
-        animationSpec = tween(200),
-        label = "previewDanmakuArea",
-    )
+    val areaFraction = when (settings.danmakuArea) {
+        "1/4 屏" -> 0.25f
+        "半屏" -> 0.50f
+        "3/4 屏" -> 0.75f
+        else -> 1.0f
+    }
     val fontSize = when (settings.danmakuFontSize) {
         "小" -> 8.5.sp
         "大" -> 12.5.sp
@@ -605,13 +630,9 @@ private fun DanmakuCanvasPreview(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(CineArkPalette.PreviewStage.DanmakuTop, CineArkPalette.PreviewStage.DanmakuMid, CineArkBg),
-                    ),
-                )
-                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(10.dp)),
+                .clip(PreviewFrameShape10)
+                .background(PreviewDanmakuBgBrush)
+                .border(1.dp, CineArkGlassBorder, PreviewFrameShape10),
         ) {
             // 活跃弹幕区域蒙层与底界线
             Box(
@@ -672,7 +693,7 @@ private fun DanmakuCanvasPreview(
                 Box(
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(PreviewTagShape7)
                         .background(CineArkScrimMedium)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
@@ -712,7 +733,7 @@ private fun LibraryTelemetryPreview(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(PreviewTagShape7)
                     .background(accent.copy(alpha = 0.12f))
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
@@ -762,7 +783,7 @@ private fun DataHealthPreview(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
+                .clip(PreviewPillShape9)
                 .background(CineArkGlassBorder)
                 .padding(horizontal = 9.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -847,7 +868,7 @@ private fun PreviewMiniChip(
 ) {
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
+            .clip(PreviewTagShape7)
             .background(CineArkGlassBorder)
             .padding(horizontal = 7.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,

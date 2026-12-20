@@ -2,11 +2,8 @@ package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,14 +12,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -45,45 +40,40 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
-import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
-import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
-import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.LibraryItem
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+
+private val PersonBioShape = RoundedCornerShape(8.dp)
 
 /**
  * 演职员详情页：
@@ -121,7 +111,7 @@ fun PersonDetailsScreen(
             ImagePaletteExtractor.extractGlowColor(context, url)?.let { ambientColor = it }
         }
     }
-    val animatedAmbient by animateColorAsState(
+    val animatedAmbientState = animateColorAsState(
         targetValue = ambientColor,
         animationSpec = tween(durationMillis = 480),
         label = "personAmbient",
@@ -141,12 +131,14 @@ fun PersonDetailsScreen(
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(animatedAmbient.copy(alpha = 0.20f), Color.Transparent),
-                        radius = 1100f,
-                    ),
-                ),
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(animatedAmbientState.value.copy(alpha = 0.20f), Color.Transparent),
+                            radius = 1100f,
+                        ),
+                    )
+                },
         )
         if (personState == null || member == null) {
             Text(
@@ -158,6 +150,9 @@ fun PersonDetailsScreen(
             return@Box
         }
 
+        val avatarModel = remember(member.profileUrl) {
+            optimizeCardImageUrl(member.profileUrl, 256)
+        }
         val subtitleMeta = remember(personState.birthDate, personState.deathDate, personState.birthPlace) {
             buildList {
                 val bDate = personState.birthDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
@@ -219,10 +214,13 @@ fun PersonDetailsScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth(0.86f)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(PersonBioShape)
                                 .background(if (bioFocused) CineArkGlassHighlightStrong else Color.Transparent)
                                 .onFocusChanged { bioFocused = it.isFocused || it.hasFocus }
-                                .clickable { showBioOverlay = true }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { showBioOverlay = true }
                                 .focusable()
                                 .padding(horizontal = if (bioFocused) 8.dp else 0.dp, vertical = 4.dp),
                         )
@@ -236,9 +234,9 @@ fun PersonDetailsScreen(
                         .background(CineArkGlassHighlight),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (!member.profileUrl.isNullOrBlank()) {
+                    if (!avatarModel.isNullOrBlank()) {
                         AsyncImage(
-                            model = member.profileUrl,
+                            model = avatarModel,
                             contentDescription = member.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize(),
@@ -446,9 +444,9 @@ fun PersonDetailsScreen(
                             color = CineArkTextBody,
                         )
                     }
-                    if (!member.profileUrl.isNullOrBlank()) {
+                    if (!avatarModel.isNullOrBlank()) {
                         AsyncImage(
-                            model = member.profileUrl,
+                            model = avatarModel,
                             contentDescription = member.name,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier

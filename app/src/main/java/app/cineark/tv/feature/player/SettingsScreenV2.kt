@@ -276,7 +276,7 @@ fun SettingsScreenV2(
         )
     }
 
-    val ambientTint by animateColorAsState(
+    val ambientTintState = animateColorAsState(
         targetValue = selected.accent.copy(alpha = 0.14f),
         animationSpec = tween(280),
         label = "settingsAmbientTint",
@@ -288,14 +288,20 @@ fun SettingsScreenV2(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(SettingsDeckPalette.CanvasBg)
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(ambientTint, Color.Transparent),
-                    radius = 900f,
-                ),
-            ),
+            .background(SettingsDeckPalette.CanvasBg),
     ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.radialGradient(
+                            colors = listOf(ambientTintState.value, Color.Transparent),
+                            radius = 900f,
+                        ),
+                    )
+                },
+        )
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -512,9 +518,9 @@ private fun SettingsDeckHeader(
         modifier = Modifier
             .fillMaxWidth()
             .height(44.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(SettingsHeaderShape)
             .background(SettingsDeckPalette.HeaderGlassBg)
-            .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, SettingsDeckPalette.CardBorder, SettingsHeaderShape)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -526,7 +532,7 @@ private fun SettingsDeckHeader(
             Box(
                 modifier = Modifier
                     .size(28.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(SettingsIconBoxShape)
                     .background(selected.accent.copy(alpha = 0.18f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -564,7 +570,7 @@ private fun SettingsDeckHeader(
             if (contextLabel.isNotBlank()) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(StatusBannerShape)
                         .background(CineArkGlassHighlight)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -587,7 +593,7 @@ private fun SettingsDeckHeader(
             }
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(StatusBannerShape)
                     .background(CineArkGlassHighlight)
                     .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
@@ -608,6 +614,10 @@ private fun SettingsDeckHeader(
 
 private val RailItemShape = RoundedCornerShape(13.dp)
 private val StatusBannerShape = RoundedCornerShape(8.dp)
+private val SettingsHeaderShape = RoundedCornerShape(14.dp)
+private val SettingsIconBoxShape = RoundedCornerShape(9.dp)
+private val RailIndicatorShape = RoundedCornerShape(2.dp)
+private val LicenseReaderShape = RoundedCornerShape(12.dp)
 
 private val STARTUP_PAGE_OPTIONS = listOf("首页推荐", "谁在看", "收藏")
 private val METADATA_LANG_OPTIONS = listOf("zh", "en", "ja")
@@ -736,7 +746,7 @@ private fun CategoryRailItem(
                     .align(Alignment.CenterStart)
                     .width(3.dp)
                     .height(22.dp)
-                    .clip(RoundedCornerShape(2.dp))
+                    .clip(RailIndicatorShape)
                     .background(category.accent),
             )
         }
@@ -750,7 +760,7 @@ private fun CategoryRailItem(
             Box(
                 modifier = Modifier
                     .size(30.dp)
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(SettingsIconBoxShape)
                     .background(
                         when {
                             showFocused -> SettingsDeckPalette.ChipFocusBg
@@ -1880,16 +1890,15 @@ private fun OpenSourceLicensesSubPage(
     }
 
     SettingsSectionCard(title = "完整许可与第三方组件声明", accent = accent) {
-        val readerShape = RoundedCornerShape(12.dp)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(readerShape)
+                .clip(LicenseReaderShape)
                 .background(CineArkBg)
                 .border(
                     width = if (readerFocused) 1.5.dp else 1.dp,
                     color = if (readerFocused) accent.copy(alpha = 0.85f) else SettingsDeckPalette.CardBorder,
-                    shape = readerShape,
+                    shape = LicenseReaderShape,
                 )
                 .focusRequester(readerFocus)
                 .onFocusChanged {

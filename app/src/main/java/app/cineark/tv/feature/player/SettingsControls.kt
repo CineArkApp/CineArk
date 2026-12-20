@@ -2,7 +2,6 @@ package app.cineark.tv.feature.player
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -715,15 +714,10 @@ internal fun <T> SettingStepperRow(
                 ) {
                     options.indices.forEach { i ->
                         val active = i == curIdx
-                        val dotWidthState = animateDpAsState(
-                            targetValue = if (active) 10.dp else 4.dp,
-                            animationSpec = tween(140),
-                            label = "stepperDotWidth",
-                        )
                         Box(
                             modifier = Modifier
                                 .height(3.dp)
-                                .width(dotWidthState.value)
+                                .width(if (active) 10.dp else 4.dp)
                                 .clip(SettingDotShape)
                                 .background(
                                     when {
@@ -1013,9 +1007,9 @@ internal fun SettingInfoStrip(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(SettingCompactBtnShape)
             .background(CineArkBg)
-            .border(1.dp, CineArkBorderSubtle.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
+            .border(1.dp, CineArkBorderSubtle.copy(alpha = 0.55f), SettingCompactBtnShape)
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {

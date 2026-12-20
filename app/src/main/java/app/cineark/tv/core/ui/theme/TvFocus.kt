@@ -74,7 +74,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -1081,6 +1080,14 @@ fun ArkCardCaption(
     }
 }
 
+private val TvFocusButtonShape = RoundedCornerShape(10.dp)
+private val TvFocusActionPillShape = RoundedCornerShape(8.dp)
+private val TvFocusCardShape = RoundedCornerShape(12.dp)
+private val TvFocusControlScaleSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 700f,
+)
+
 /** 电视端高对比度主/次按钮：遥控器聚焦时切亮青底 + 白粗框 + 轻微放大。 */
 @Composable
 fun TvButton(
@@ -1091,7 +1098,11 @@ fun TvButton(
     secondary: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(10.dp)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.03f else 1f,
+        animationSpec = TvFocusControlScaleSpec,
+        label = "tvBtnScale",
+    )
     val bg = when {
         !enabled -> CineArkSurfaceDisabled
         focused -> TvFocusAccent
@@ -1112,7 +1123,7 @@ fun TvButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = shape,
+        shape = TvFocusButtonShape,
         border = border,
         colors = ButtonDefaults.buttonColors(
             containerColor = bg,
@@ -1122,7 +1133,11 @@ fun TvButton(
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         modifier = modifier
-            .scale(if (focused) 1.03f else 1f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .onFocusChanged { focused = it.isFocused },
     ) {
         Text(text, fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium)
@@ -1138,7 +1153,11 @@ fun TvActionPill(
     selected: Boolean = false,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(8.dp)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = TvFocusControlScaleSpec,
+        label = "tvPillScale",
+    )
     val bg = when {
         focused -> TvFocusAccent
         selected -> TvSelectedBg
@@ -1152,12 +1171,20 @@ fun TvActionPill(
     }
     Box(
         modifier = modifier
-            .scale(if (focused) 1.06f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(TvFocusActionPillShape)
             .background(bg)
-            .border(if (focused) 3.dp else 1.dp, borderColor, shape)
+            .border(if (focused) 3.dp else 1.dp, borderColor, TvFocusActionPillShape)
             .onFocusChanged { focused = it.isFocused }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1178,17 +1205,25 @@ fun TvCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.02f else 1f,
+        animationSpec = TvFocusControlScaleSpec,
+        label = "tvCardScale",
+    )
     Card(
         onClick = onClick,
-        shape = shape,
+        shape = TvFocusCardShape,
         colors = CardDefaults.cardColors(
             containerColor = if (focused) TvCardFocusedBg else TvCardBg,
             contentColor = ArkTextPrimary,
         ),
         border = BorderStroke(if (focused) 3.dp else 1.dp, if (focused) TvFocusAccent else TvCardBorder),
         modifier = modifier
-            .scale(if (focused) 1.02f else 1f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .onFocusChanged { focused = it.isFocused || it.hasFocus },
         content = content,
     )

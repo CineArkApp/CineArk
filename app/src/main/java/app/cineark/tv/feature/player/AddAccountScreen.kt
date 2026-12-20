@@ -1,12 +1,16 @@
 package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -76,6 +80,15 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.TvCardBorder
+
+private val AddAccountLogoShape = RoundedCornerShape(6.dp)
+private val AddAccountFieldShape = RoundedCornerShape(12.dp)
+private val AddAccountPillShape = RoundedCornerShape(percent = 50)
+private val AddAccountQrShape = RoundedCornerShape(8.dp)
+private val AddAccountScaleSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 700f,
+)
 
 /**
  * 添加账号页。
@@ -157,7 +170,7 @@ fun AddAccountScreen(
                     contentDescription = "CineArk",
                     modifier = Modifier
                         .size(22.dp)
-                        .clip(RoundedCornerShape(6.dp)),
+                        .clip(AddAccountLogoShape),
                 )
                 Text(
                     text = "CINEARK",
@@ -339,12 +352,11 @@ private fun ArkInputField(
         }
     }
 
-    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier
             .fillMaxWidth()
             .height(58.dp)
-            .clip(shape)
+            .clip(AddAccountFieldShape)
             .background(if (editing || containerFocused) CineArkControlHover else CineArkControlIdle)
             .border(
                 width = if (editing || containerFocused) 2.dp else 1.dp,
@@ -353,7 +365,7 @@ private fun ArkInputField(
                     containerFocused -> ArkFocusBg
                     else -> CineArkBorderStrong
                 },
-                shape = shape,
+                shape = AddAccountFieldShape,
             )
             .focusRequester(containerFocus)
             .onFocusChanged { containerFocused = it.isFocused }
@@ -365,7 +377,11 @@ private fun ArkInputField(
                     true
                 } else false
             }
-            .clickable(enabled = !editing) { editing = true }
+            .clickable(
+                enabled = !editing,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+            ) { editing = true }
             .focusable(enabled = !editing)
             .padding(start = 22.dp, end = 18.dp)
             .then(if (tag != null) Modifier.testTag(tag) else Modifier),
@@ -461,17 +477,21 @@ private fun AddAccountSubmitButton(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused && enabled) 1.05f else 1f,
+        animationSpec = AddAccountScaleSpec,
+        label = "addAccountSubmitScale",
+    )
     Box(
         modifier
             .width(137.dp)
             .height(48.dp)
             .graphicsLayer {
-                val s = if (focused && enabled) 1.05f else 1f
+                val s = scaleState.value
                 scaleX = s
                 scaleY = s
             }
-            .clip(shape)
+            .clip(AddAccountPillShape)
             .background(
                 when {
                     !enabled -> CineArkSurfaceDisabled
@@ -480,7 +500,12 @@ private fun AddAccountSubmitButton(
                 },
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable(),
         contentAlignment = Alignment.Center,
     ) {
@@ -497,20 +522,28 @@ private fun AddAccountSubmitButton(
 @Composable
 private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = AddAccountScaleSpec,
+        label = "addAccountGhostScale",
+    )
     Box(
         Modifier
             .height(48.dp)
             .graphicsLayer {
-                val s = if (focused) 1.05f else 1f
+                val s = scaleState.value
                 scaleX = s
                 scaleY = s
             }
-            .clip(shape)
+            .clip(AddAccountPillShape)
             .background(if (focused) ArkFocusBg else Color.Transparent)
-            .border(1.dp, if (focused) Color.Transparent else CineArkBorderStrong, shape)
+            .border(1.dp, if (focused) Color.Transparent else CineArkBorderStrong, AddAccountPillShape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable()
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
@@ -526,7 +559,6 @@ private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
 /** 二维码图：有 URL 时渲染真实二维码（zxing），无则显示占位块。 */
 @Composable
 private fun QrCodeImage(content: String?, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(8.dp)
     val bitmap by produceState<android.graphics.Bitmap?>(null, content) {
         value = null
         if (!content.isNullOrBlank()) value = withContext(Dispatchers.Default) {
@@ -537,8 +569,8 @@ private fun QrCodeImage(content: String?, modifier: Modifier = Modifier) {
     }
     Box(
         modifier = modifier
-            .background(Color.White, shape)
-            .border(1.dp, TvCardBorder, shape),
+            .background(Color.White, AddAccountQrShape)
+            .border(1.dp, TvCardBorder, AddAccountQrShape),
         contentAlignment = Alignment.Center,
     ) {
         val code = bitmap
