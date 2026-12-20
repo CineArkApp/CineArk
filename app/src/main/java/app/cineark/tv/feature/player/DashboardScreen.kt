@@ -128,11 +128,12 @@ import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardRatingText
-import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
+import app.cineark.tv.core.ui.theme.ArkCardShape
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
-import app.cineark.tv.core.ui.theme.ArkSectionTitle
+import app.cineark.tv.core.ui.theme.ArkMediaBookshelfRow
+import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
@@ -155,14 +156,16 @@ import app.cineark.tv.core.ui.theme.CineArkSuccess
 import app.cineark.tv.core.ui.theme.CineArkSurface
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkSurfaceWarm
+import app.cineark.tv.core.ui.theme.CineArkCardBackdropBrush
+import app.cineark.tv.core.ui.theme.CineArkCardBottomVignette
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
+import app.cineark.tv.core.ui.theme.optionalFocusRequesters
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
-import app.cineark.tv.core.ui.theme.tvClickable
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartRow
@@ -276,49 +279,22 @@ internal fun resolveDashboardReturnTarget(
     )
 }
 
-private fun Modifier.optionalFocusRequesters(
-    first: FocusRequester?,
-    second: FocusRequester?,
-): Modifier = this
-    .then(if (first != null) Modifier.focusRequester(first) else Modifier)
-    .then(if (second != null && second !== first) Modifier.focusRequester(second) else Modifier)
-
 // —— Dashboard 语义色板别名 ——
 private val DashboardBg = ArkBgDeep
 private val DashboardHeroGradientTop = ArkAccentGold
 private val DashboardHeroGradientBottom = ArkBgDeep
 private val DashboardCardBg = CardIdleBg
 private val DashboardHintColor = ArkHintGrey
-private val CineArkCardBackdropBrush = Brush.verticalGradient(
-    listOf(CineArkSurfaceElevated, CineArkSurface),
-)
 private val CineArkGoldBrush = Brush.horizontalGradient(
     listOf(CineArkGoldLight, CineArkPrimary),
 )
 private val CineArkBeamBrush = Brush.horizontalGradient(
     listOf(CineArkGoldLight, CineArkPrimary, CineArkAccent),
 )
-
-/** 卡片底部暗渐层压暗：保障角标、评分与继续观看进度条在亮色剧照上清晰锐利。 */
-@Composable
-private fun CineArkCardBottomVignette(
-    modifier: Modifier = Modifier,
-    strong: Boolean = false,
-) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .fillMaxHeight(if (strong) 0.46f else 0.36f)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color.Transparent,
-                        CineArkBg.copy(alpha = if (strong) 0.84f else 0.50f),
-                    ),
-                ),
-            ),
-    )
-}
+private val DashboardLibraryTileBrush = Brush.linearGradient(
+    listOf(CineArkSurfaceWarm, CineArkSurface),
+)
+private val ResumePillShape = RoundedCornerShape(percent = 50)
 
 /**
  * Dashboard 首屏。
@@ -1276,16 +1252,9 @@ private fun DashboardLiveClock(modifier: Modifier = Modifier) {
     )
 }
 
-private val CARD_MAX_WIDTH_REGEX = Regex("""([?&]maxWidth=)(\d+)""")
-
-/** 缩略图 / 卡片封面 URL 降采样，避免 222dp 小卡解码 1920px 全尺寸大图；全屏 Hero Backdrop 保持原图。 */
-internal fun optimizeCardImageUrl(url: String?, maxWidth: Int = 640): String? {
-    if (url.isNullOrBlank()) return url
-    val match = CARD_MAX_WIDTH_REGEX.find(url) ?: return url
-    val current = match.groupValues[2].toIntOrNull() ?: return url
-    if (current <= maxWidth) return url
-    return url.replaceRange(match.range, "${match.groupValues[1]}$maxWidth")
-}
+/** 缩略图 / 卡片封面 URL 降采样（委托至主题库统一实现）。 */
+internal fun optimizeCardImageUrl(url: String?, maxWidth: Int = 640): String? =
+    app.cineark.tv.core.ui.theme.optimizeCardImageUrl(url, maxWidth)
 
 /** 首页二段式返回键判断：不在第一屏每日推荐（或未聚焦 Hero）时第 1 次返回先回 Hero，第 2 次才退桌面。 */
 internal fun shouldDashboardBackReturnToHero(
@@ -2140,44 +2109,24 @@ private fun DashboardContent(
                         onLibraryViewClick(sec.view)
                     }
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        if (landscapePoster) {
-                            DashboardSectionRow(
-                                modifier = rowMod,
-                                listState = rowListState(sectionKey),
-                                firstCardFocusRequester = cardReq,
-                                returnFocusTargetIndex = targetIdx,
-                                returnCardFocusRequester = returnCardFocusRequester,
-                                title = sec.view.name,
-                                items = sec.items,
-                                showCardWatchIndicators = showCardWatchIndicators,
-                                showCardRatings = showCardRatings,
-                                cardGlowEnabled = cardGlowEnabled,
-                                cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                onItemClick = onSecItemClick,
-                                onViewAll = onSecViewAll,
-                                onCardFocused = onBodyCardFocused,
-                                sourceLabel = librarySourceLabel,
-                            )
-                        } else {
-                            // 默认：服务端各媒体库分类采用 2:3 竖版海报行（可在设置中切换「横版海报」）。
-                            DashboardPortraitSectionRow(
-                                modifier = rowMod,
-                                listState = rowListState(sectionKey),
-                                firstCardFocusRequester = cardReq,
-                                returnFocusTargetIndex = targetIdx,
-                                returnCardFocusRequester = returnCardFocusRequester,
-                                title = sec.view.name,
-                                items = sec.items,
-                                showCardWatchIndicators = showCardWatchIndicators,
-                                showCardRatings = showCardRatings,
-                                cardGlowEnabled = cardGlowEnabled,
-                                cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                                onItemClick = onSecItemClick,
-                                onViewAll = onSecViewAll,
-                                onCardFocused = onBodyCardFocused,
-                                sourceLabel = librarySourceLabel,
-                            )
-                        }
+                        DashboardLibraryBookshelfRow(
+                            modifier = rowMod,
+                            listState = rowListState(sectionKey),
+                            firstCardFocusRequester = cardReq,
+                            returnFocusTargetIndex = targetIdx,
+                            returnCardFocusRequester = returnCardFocusRequester,
+                            title = sec.view.name,
+                            items = sec.items,
+                            isPortrait = !landscapePoster,
+                            showCardWatchIndicators = showCardWatchIndicators,
+                            showCardRatings = showCardRatings,
+                            cardGlowEnabled = cardGlowEnabled,
+                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                            onItemClick = onSecItemClick,
+                            onViewAll = onSecViewAll,
+                            onCardFocused = onBodyCardFocused,
+                            sourceLabel = librarySourceLabel,
+                        )
                     }
                 }
             } else if (orderedTypes.isNotEmpty()) {
@@ -2186,7 +2135,7 @@ private fun DashboardContent(
                     val sectionKey = "type_${type.name}"
                     val groupItems = groups[type] ?: emptyList()
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        DashboardSectionRow(
+                        DashboardLibraryBookshelfRow(
                             modifier = bodyRowNavModifier(sectionKey, topPadding = true),
                             listState = rowListState(sectionKey),
                             firstCardFocusRequester = bodyRowFocusRequester(sectionKey),
@@ -2194,6 +2143,7 @@ private fun DashboardContent(
                             returnCardFocusRequester = returnCardFocusRequester,
                             title = label,
                             items = groupItems,
+                            isPortrait = false,
                             showCardWatchIndicators = showCardWatchIndicators,
                             showCardRatings = showCardRatings,
                             cardGlowEnabled = cardGlowEnabled,
@@ -2449,49 +2399,30 @@ private fun DashboardResumeRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    var rowFocused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-    ) {
-        ArkSectionTitle(
-            title = "继续观看",
+    ArkMediaBookshelfRow(
+        title = "继续观看",
+        items = items,
+        itemKey = { it.id },
+        modifier = modifier,
+        spacing = ArkCardMetrics.LandscapeSpacing,
+        listState = listState,
+        firstCardFocusRequester = firstCardFocusRequester,
+        returnFocusTargetIndex = returnFocusTargetIndex,
+        returnCardFocusRequester = returnCardFocusRequester,
+    ) { idx, item, rowFocused, entryReq, returnReq ->
+        DashboardResumeCard(
+            item = item,
             rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
+            showCardWatchIndicators = showCardWatchIndicators,
+            showCardRatings = showCardRatings,
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            onClick = { onItemClick(idx, item) },
+            onLongClick = { onItemLongPress(item) },
+            onCardFocused = onCardFocused,
+            cardFocusRequester = entryReq,
+            secondaryFocusRequester = returnReq,
         )
-        val entryFocusIdx = remember(listState, items.size) {
-            derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
-        }.value
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
-            contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = ArkCardMetrics.RowTopPadding,
-                bottom = ArkCardMetrics.RowBottomPadding,
-            ),
-            modifier = Modifier
-                .arkHorizontalKeyThrottle()
-                .onFocusChanged { rowFocused = it.hasFocus },
-        ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-                DashboardResumeCard(
-                    item = item,
-                    rowFocused = rowFocused,
-                    showCardWatchIndicators = showCardWatchIndicators,
-                    showCardRatings = showCardRatings,
-                    cardGlowEnabled = cardGlowEnabled,
-                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    onClick = { onItemClick(idx, item) },
-                    onLongClick = { onItemLongPress(item) },
-                    onCardFocused = onCardFocused,
-                    cardFocusRequester = if (idx == entryFocusIdx) firstCardFocusRequester else null,
-                    secondaryFocusRequester = if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
-                )
-            }
-        }
     }
 }
 
@@ -2512,128 +2443,102 @@ private fun DashboardLibrariesRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    var rowFocused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-    ) {
-        ArkSectionTitle(
-            title = "媒体库",
-            rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
-        )
-        val entryFocusIdx = remember(listState, views.size) {
-            derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (views.size - 1).coerceAtLeast(0)) }
-        }.value
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
-            contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = ArkCardMetrics.RowTopPadding,
-                bottom = ArkCardMetrics.RowBottomPadding,
-            ),
-            modifier = Modifier
-                .arkHorizontalKeyThrottle()
-                .onFocusChanged { rowFocused = it.hasFocus },
+    ArkMediaBookshelfRow(
+        title = "媒体库",
+        items = views,
+        itemKey = { it.id },
+        modifier = modifier,
+        spacing = ArkCardMetrics.LandscapeSpacing,
+        listState = listState,
+        firstCardFocusRequester = firstCardFocusRequester,
+        returnFocusTargetIndex = returnFocusTargetIndex,
+        returnCardFocusRequester = returnCardFocusRequester,
+    ) { idx, view, rowFocused, entryReq, returnReq ->
+        var focused by remember { mutableStateOf(false) }
+        Column(
+            Modifier
+                .width(ArkCardMetrics.LandscapeWidth)
+                .zIndex(if (focused) 1f else 0f),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            itemsIndexed(views, key = { _, it -> it.id }) { idx, view ->
-                var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                Column(
-                    Modifier
-                        .width(ArkCardMetrics.LandscapeWidth)
-                        .zIndex(if (focused) 1f else 0f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(2f / 1f)
-                            .optionalFocusRequesters(
-                                if (idx == entryFocusIdx) firstCardFocusRequester else null,
-                                if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
-                            )
-                            .onFocusChanged {
-                                focused = it.isFocused || it.hasFocus
-                                if (it.isFocused) onCardFocused(view.imageUrl)
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onViewClick(idx, view) },
-                            )
-                            .arkCardFocus(
-                                focused = focused,
-                                scale = ArkCardMetrics.DefaultCardScale,
-                                shape = shape,
-                                imageUrl = view.imageUrl,
-                                enableGlow = cardGlowEnabled,
-                                enableBreathing = cardBorderBreathingEnabled,
-                                dimmed = rowFocused && !focused,
-                            )
-                            .background(
-                                Brush.linearGradient(listOf(CineArkSurfaceWarm, CineArkSurface)),
-                                shape,
-                            )
-                            .clip(shape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (view.imageUrl.isNullOrBlank()) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(22.dp)
-                                        .height(2.5.dp)
-                                        .clip(RoundedCornerShape(percent = 50))
-                                        .background(CineArkBeamBrush),
-                                )
-                                Text(
-                                    text = view.name,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = ArkTextPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        } else {
-                            coil3.compose.AsyncImage(
-                                model = view.imageUrl,
-                                contentDescription = view.name,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                onSuccess = { success ->
-                                    ImagePaletteExtractor.cacheFromCoilImageAsync(view.imageUrl, success.result.image)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
-                            if (focused) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomCenter)
-                                        .fillMaxWidth()
-                                        .height(2.dp)
-                                        .background(CineArkPrimary.copy(alpha = 0.75f)),
-                                )
-                            }
-                        }
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(2f / 1f)
+                    .optionalFocusRequesters(entryReq, returnReq)
+                    .onFocusChanged {
+                        focused = it.isFocused || it.hasFocus
+                        if (it.isFocused) onCardFocused(view.imageUrl)
                     }
-                    ArkCardCaption(
-                        title = view.name,
-                        subtitle = null,
-                        rowFocused = rowFocused,
-                        cardFocused = focused,
-                        twoLines = false,
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onViewClick(idx, view) },
                     )
+                    .arkCardFocus(
+                        focused = focused,
+                        scale = ArkCardMetrics.DefaultCardScale,
+                        shape = ArkCardShape,
+                        imageUrl = view.imageUrl,
+                        enableGlow = cardGlowEnabled,
+                        enableBreathing = cardBorderBreathingEnabled,
+                        dimmed = rowFocused && !focused,
+                    )
+                    .background(DashboardLibraryTileBrush, ArkCardShape)
+                    .clip(ArkCardShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (view.imageUrl.isNullOrBlank()) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(2.5.dp)
+                                .clip(ResumePillShape)
+                                .background(CineArkBeamBrush),
+                        )
+                        Text(
+                            text = view.name,
+                            style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = ArkTextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    coil3.compose.AsyncImage(
+                        model = view.imageUrl,
+                        contentDescription = view.name,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        onSuccess = { success ->
+                            ImagePaletteExtractor.cacheFromCoilImageAsync(view.imageUrl, success.result.image)
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
+                    if (focused) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(CineArkPrimary.copy(alpha = 0.75f)),
+                        )
+                    }
                 }
             }
+            ArkCardCaption(
+                title = view.name,
+                subtitle = null,
+                rowFocused = rowFocused,
+                cardFocused = focused,
+                twoLines = false,
+            )
         }
     }
 }
@@ -2658,183 +2563,57 @@ private fun DashboardChartRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    var rowFocused by remember { mutableStateOf(false) }
     val cardWidth = if (effectiveIsLandscape) ArkCardMetrics.LandscapeWidth else ArkCardMetrics.PortraitWidth
     val cardSpacing = if (effectiveIsLandscape) ArkCardMetrics.LandscapeSpacing else ArkCardMetrics.PortraitSpacing
     val aspectRatio = if (effectiveIsLandscape) 16f / 9f else 2f / 3f
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-    ) {
-        ArkSectionTitle(
-            title = chart.title,
-            rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
-            sourceLabel = formatChartSourceLabel(chart),
-        )
-        val entryFocusIdx = remember(listState, chart.works.size) {
-            derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (chart.works.size - 1).coerceAtLeast(0)) }
-        }.value
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(cardSpacing),
-            contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = ArkCardMetrics.RowTopPadding,
-                bottom = ArkCardMetrics.RowBottomPadding,
-            ),
-            modifier = Modifier
-                .arkHorizontalKeyThrottle()
-                .onFocusChanged { rowFocused = it.hasFocus },
-        ) {
-            itemsIndexed(chart.works, key = { _, w -> w.id }) { idx, work ->
-                var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                val imgUrl = if (effectiveIsLandscape) {
-                    work.backdropUrl ?: work.posterUrl
-                } else {
-                    work.posterUrl ?: work.backdropUrl
-                }
-                var portraitInLandscape by remember(imgUrl, effectiveIsLandscape, work.backdropUrl) {
-                    mutableStateOf(effectiveIsLandscape && work.backdropUrl.isNullOrBlank())
-                }
-                Column(
-                    Modifier
-                        .width(cardWidth)
-                        .zIndex(if (focused) 1f else 0f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(aspectRatio)
-                            .optionalFocusRequesters(
-                                if (idx == entryFocusIdx) firstCardFocusRequester else null,
-                                if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
-                            )
-                            .onFocusChanged {
-                                focused = it.isFocused || it.hasFocus
-                                if (it.isFocused) onCardFocused(imgUrl)
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onWorkClick(idx, work) },
-                            )
-                            .arkCardFocus(
-                                focused = focused,
-                                scale = ArkCardMetrics.DefaultCardScale,
-                                shape = shape,
-                                imageUrl = imgUrl,
-                                enableGlow = cardGlowEnabled,
-                                enableBreathing = cardBorderBreathingEnabled,
-                                dimmed = rowFocused && !focused,
-                            )
-                            .background(CineArkCardBackdropBrush, shape)
-                            .clip(shape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        var imgLoaded by remember(imgUrl) { mutableStateOf(false) }
-                        if (!imgLoaded) {
-                            Text(
-                                text = work.title.take(1),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (focused) CineArkGoldLight else CineArkTextDim,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        if (imgUrl != null) {
-                            if (effectiveIsLandscape && portraitInLandscape) {
-                                // 横版卡无真横图（如豆瓣缺剧照或返回竖图）时，以 64×96 极小底图放大 + 暗遮罩兜底，避免实时 GPU blur。
-                                val ctx = LocalContext.current
-                                val softBgModel = remember(imgUrl) {
-                                    coil3.request.ImageRequest.Builder(ctx)
-                                        .data(imgUrl)
-                                        .size(64, 96)
-                                        .build()
-                                }
-                                coil3.compose.AsyncImage(
-                                    model = softBgModel,
-                                    contentDescription = null,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = 1.18f
-                                            scaleY = 1.18f
-                                        },
-                                )
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .background(Color(0xFF0A0D16).copy(alpha = 0.68f)),
-                                )
-                                coil3.compose.AsyncImage(
-                                    model = imgUrl,
-                                    contentDescription = work.title,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    onSuccess = { success ->
-                                        imgLoaded = true
-                                        ImagePaletteExtractor.cacheFromCoilImageAsync(imgUrl, success.result.image)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .padding(vertical = 6.dp)
-                                        .aspectRatio(2f / 3f)
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp)),
-                                )
-                            } else {
-                                coil3.compose.AsyncImage(
-                                    model = imgUrl,
-                                    contentDescription = work.title,
-                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                    onSuccess = { success ->
-                                        imgLoaded = true
-                                        if (effectiveIsLandscape &&
-                                            success.result.image.width > 0 &&
-                                            success.result.image.height > success.result.image.width
-                                        ) {
-                                            portraitInLandscape = true
-                                        }
-                                        ImagePaletteExtractor.cacheFromCoilImageAsync(imgUrl, success.result.image)
-                                    },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                        if (showCardRatings) {
-                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
-                            ArkCardRatingText(
-                                rating = work.rating,
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                            )
-                        }
-                    }
-                    ArkCardCaption(
-                        title = work.title,
-                        subtitle = work.year?.toString(),
-                        rowFocused = rowFocused,
-                        cardFocused = focused,
-                        twoLines = true,
-                    )
-                }
-            }
+    ArkMediaBookshelfRow(
+        title = chart.title,
+        items = chart.works,
+        itemKey = { it.id },
+        modifier = modifier,
+        sourceLabel = formatChartSourceLabel(chart),
+        spacing = cardSpacing,
+        listState = listState,
+        firstCardFocusRequester = firstCardFocusRequester,
+        returnFocusTargetIndex = returnFocusTargetIndex,
+        returnCardFocusRequester = returnCardFocusRequester,
+    ) { idx, work, rowFocused, entryReq, returnReq ->
+        val imgUrl = if (effectiveIsLandscape) {
+            work.backdropUrl ?: work.posterUrl
+        } else {
+            work.posterUrl ?: work.backdropUrl
         }
+        ArkMediaCard(
+            title = work.title,
+            subtitle = work.year?.toString(),
+            imageUrl = imgUrl,
+            aspectRatio = aspectRatio,
+            cardWidth = cardWidth,
+            enablePortraitInLandscapeFallback = effectiveIsLandscape,
+            initialPortraitInLandscape = effectiveIsLandscape && work.backdropUrl.isNullOrBlank(),
+            rating = work.rating,
+            showWatchIndicators = false,
+            showRatings = showCardRatings,
+            showBottomVignette = showCardRatings,
+            rowFocused = rowFocused,
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            cardFocusRequester = entryReq,
+            secondaryFocusRequester = returnReq,
+            onFocused = onCardFocused,
+            onClick = { onWorkClick(idx, work) },
+        )
     }
 }
 
 /**
- * 动态聚焦横向栏目（16:9 横版海报墙，对齐 pasted-image-1.png 1 & 2）：
- * 固定高度防重排抖动；非聚焦行标题缩小淡出片名，聚焦行平滑放大标题并淡入片名+年份。
+ * 统一首页媒体库分类横栏（同时支持 16:9 横版与 2:3 竖版，并附带尾部「查看全部」卡）。
  */
 @Composable
-private fun DashboardSectionRow(
+private fun DashboardLibraryBookshelfRow(
     title: String,
     items: List<LibraryItem>,
+    isPortrait: Boolean,
     onItemClick: (Int, LibraryItem) -> Unit,
     onViewAll: () -> Unit = {},
     onCardFocused: (String?) -> Unit = {},
@@ -2849,213 +2628,55 @@ private fun DashboardSectionRow(
     sourceLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    var rowFocused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-    ) {
-        ArkSectionTitle(
-            title = title,
+    val cardWidth = if (isPortrait) ArkCardMetrics.PortraitWidth else ArkCardMetrics.LandscapeWidth
+    val cardSpacing = if (isPortrait) ArkCardMetrics.PortraitSpacing else ArkCardMetrics.LandscapeSpacing
+    val aspectRatio = if (isPortrait) 2f / 3f else 16f / 9f
+    val maxWidth = if (isPortrait) 400 else 640
+    ArkMediaBookshelfRow(
+        title = title,
+        items = items,
+        itemKey = { it.id },
+        modifier = modifier,
+        sourceLabel = sourceLabel,
+        spacing = cardSpacing,
+        listState = listState,
+        firstCardFocusRequester = firstCardFocusRequester,
+        returnFocusTargetIndex = returnFocusTargetIndex,
+        returnCardFocusRequester = returnCardFocusRequester,
+        trailingItemKey = if (isPortrait) "view_all_portrait_$title" else "view_all_$title",
+        trailingItem = { rowFocused, returnReq ->
+            DashboardViewAllCard(
+                categoryName = title,
+                isPortrait = isPortrait,
+                rowFocused = rowFocused,
+                cardGlowEnabled = cardGlowEnabled,
+                cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                cardFocusRequester = returnReq,
+                onClick = onViewAll,
+            )
+        },
+    ) { idx, item, rowFocused, entryReq, returnReq ->
+        ArkMediaCard(
+            title = item.cardTitleText(),
+            subtitle = item.cardSubtitleText(),
+            imageUrl = if (isPortrait) (item.imageTag ?: item.backdropUrl) else (item.backdropUrl ?: item.imageTag),
+            aspectRatio = aspectRatio,
+            cardWidth = cardWidth,
+            placeholderText = item.name.take(1),
+            optimizeMaxWidth = maxWidth,
+            played = item.userDataPlayed,
+            unplayedCount = item.unplayedItemCount,
+            rating = item.communityRating,
+            showWatchIndicators = showCardWatchIndicators,
+            showRatings = showCardRatings,
             rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
-            sourceLabel = sourceLabel,
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            cardFocusRequester = entryReq,
+            secondaryFocusRequester = returnReq,
+            onFocused = onCardFocused,
+            onClick = { onItemClick(idx, item) },
         )
-        val entryFocusIdx = remember(listState, items.size) {
-            derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
-        }.value
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
-            contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = ArkCardMetrics.RowTopPadding,
-                bottom = ArkCardMetrics.RowBottomPadding,
-            ),
-            modifier = Modifier
-                .arkHorizontalKeyThrottle()
-                .onFocusChanged { rowFocused = it.hasFocus },
-        ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-                DashboardPosterCard(
-                    item = item,
-                    onClick = { onItemClick(idx, item) },
-                    onCardFocused = onCardFocused,
-                    rowFocused = rowFocused,
-                    showCardWatchIndicators = showCardWatchIndicators,
-                    showCardRatings = showCardRatings,
-                    cardGlowEnabled = cardGlowEnabled,
-                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    cardFocusRequester = if (idx == entryFocusIdx) firstCardFocusRequester else null,
-                    secondaryFocusRequester = if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
-                )
-            }
-            item(key = "view_all_$title") {
-                DashboardViewAllCard(
-                    categoryName = title,
-                    isPortrait = false,
-                    rowFocused = rowFocused,
-                    cardGlowEnabled = cardGlowEnabled,
-                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    cardFocusRequester = if (returnFocusTargetIndex == items.size) returnCardFocusRequester else null,
-                    onClick = onViewAll,
-                )
-            }
-        }
-    }
-}
-
-/**
- * 2:3 竖版海报横栏（默认样式）：
- * 卡宽 124dp（248×372px），6 张完整 + 第 7 张探头；固定高度防抖动，支持角标与评分显示。
- */
-@Composable
-private fun DashboardPortraitSectionRow(
-    title: String,
-    items: List<LibraryItem>,
-    onItemClick: (Int, LibraryItem) -> Unit,
-    onViewAll: () -> Unit = {},
-    onCardFocused: (String?) -> Unit = {},
-    showCardWatchIndicators: Boolean = true,
-    showCardRatings: Boolean = true,
-    cardGlowEnabled: Boolean = true,
-    cardBorderBreathingEnabled: Boolean = true,
-    listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
-    firstCardFocusRequester: FocusRequester? = null,
-    returnFocusTargetIndex: Int? = null,
-    returnCardFocusRequester: FocusRequester? = null,
-    sourceLabel: String? = null,
-    modifier: Modifier = Modifier,
-) {
-    var rowFocused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-    ) {
-        ArkSectionTitle(
-            title = title,
-            rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
-            sourceLabel = sourceLabel,
-        )
-        val entryFocusIdx = remember(listState, items.size) {
-            derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
-        }.value
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.PortraitSpacing),
-            contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = ArkCardMetrics.RowTopPadding,
-                bottom = ArkCardMetrics.RowBottomPadding,
-            ),
-            modifier = Modifier
-                .arkHorizontalKeyThrottle()
-                .onFocusChanged { rowFocused = it.hasFocus },
-        ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-                var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                val posterUrl = item.imageTag ?: item.backdropUrl
-                Column(
-                    Modifier
-                        .width(ArkCardMetrics.PortraitWidth)
-                        .zIndex(if (focused) 1f else 0f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(2f / 3f)
-                            .optionalFocusRequesters(
-                                if (idx == entryFocusIdx) firstCardFocusRequester else null,
-                                if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
-                            )
-                            .onFocusChanged {
-                                focused = it.isFocused || it.hasFocus
-                                if (it.isFocused) onCardFocused(posterUrl)
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onItemClick(idx, item) },
-                            )
-                            .arkCardFocus(
-                                focused = focused,
-                                scale = ArkCardMetrics.DefaultCardScale,
-                                shape = shape,
-                                imageUrl = posterUrl,
-                                enableGlow = cardGlowEnabled,
-                                enableBreathing = cardBorderBreathingEnabled,
-                                dimmed = rowFocused && !focused,
-                            )
-                            .background(CineArkCardBackdropBrush, shape)
-                            .clip(shape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        var imgLoaded by remember(posterUrl) { mutableStateOf(false) }
-                        if (!imgLoaded) {
-                            Text(
-                                text = item.name.take(1),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (focused) CineArkGoldLight else CineArkTextDim,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        if (posterUrl != null) {
-                            coil3.compose.AsyncImage(
-                                model = posterUrl,
-                                contentDescription = item.name,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                onSuccess = { success ->
-                                    imgLoaded = true
-                                    ImagePaletteExtractor.cacheFromCoilImageAsync(posterUrl, success.result.image)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        if (showCardWatchIndicators || showCardRatings) {
-                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
-                        }
-                        if (showCardWatchIndicators) {
-                            ArkCardWatchBadge(
-                                played = item.userDataPlayed,
-                                unplayedCount = item.unplayedItemCount,
-                                modifier = Modifier.align(Alignment.TopEnd),
-                            )
-                        }
-                        if (showCardRatings) {
-                            ArkCardRatingText(
-                                rating = item.communityRating,
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                            )
-                        }
-                    }
-                    ArkCardCaption(
-                        title = item.cardTitleText(),
-                        subtitle = item.cardSubtitleText(),
-                        rowFocused = rowFocused,
-                        cardFocused = focused,
-                        twoLines = true,
-                    )
-                }
-            }
-            item(key = "view_all_portrait_$title") {
-                DashboardViewAllCard(
-                    categoryName = title,
-                    isPortrait = true,
-                    rowFocused = rowFocused,
-                    cardGlowEnabled = cardGlowEnabled,
-                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    cardFocusRequester = if (returnFocusTargetIndex == items.size) returnCardFocusRequester else null,
-                    onClick = onViewAll,
-                )
-            }
-        }
     }
 }
 
@@ -3689,122 +3310,38 @@ private fun FavoritesPosterRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    var rowFocused by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-    ) {
-        ArkSectionTitle(
-            title = title,
+    ArkMediaBookshelfRow(
+        title = title,
+        items = items,
+        itemKey = { it.id },
+        modifier = modifier,
+        spacing = ArkCardMetrics.PortraitSpacing,
+        listState = listState,
+        firstCardFocusRequester = firstCardFocusRequester,
+        returnFocusTargetIndex = returnFocusTargetIndex,
+        returnCardFocusRequester = returnCardFocusRequester,
+    ) { idx, item, rowFocused, entryReq, returnReq ->
+        ArkMediaCard(
+            title = item.cardTitleText(),
+            subtitle = item.cardSubtitleText(),
+            imageUrl = item.imageTag ?: item.backdropUrl,
+            aspectRatio = 2f / 3f,
+            cardWidth = ArkCardMetrics.PortraitWidth,
+            placeholderText = item.name.take(1),
+            optimizeMaxWidth = 400,
+            played = item.userDataPlayed,
+            unplayedCount = item.unplayedItemCount,
+            rating = item.communityRating,
+            showWatchIndicators = showCardWatchIndicators,
+            showRatings = showCardRatings,
             rowFocused = rowFocused,
-            modifier = Modifier.padding(horizontal = ArkCardMetrics.PageMarginHorizontal),
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            cardFocusRequester = entryReq,
+            secondaryFocusRequester = returnReq,
+            onFocused = onCardFocused,
+            onClick = { onItemClick(idx, item) },
         )
-        val entryFocusIdx = remember(listState, items.size) {
-            derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
-        }.value
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.PortraitSpacing),
-            contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = ArkCardMetrics.RowTopPadding,
-                bottom = ArkCardMetrics.RowBottomPadding,
-            ),
-            modifier = Modifier
-                .arkHorizontalKeyThrottle()
-                .onFocusChanged { rowFocused = it.hasFocus },
-        ) {
-            itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
-                var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                val posterUrl = item.imageTag ?: item.backdropUrl
-                Column(
-                    Modifier
-                        .width(ArkCardMetrics.PortraitWidth)
-                        .zIndex(if (focused) 1f else 0f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(2f / 3f)
-                            .optionalFocusRequesters(
-                                if (idx == entryFocusIdx) firstCardFocusRequester else null,
-                                if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
-                            )
-                            .onFocusChanged {
-                                focused = it.isFocused || it.hasFocus
-                                if (it.isFocused) onCardFocused(posterUrl)
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onItemClick(idx, item) },
-                            )
-                            .arkCardFocus(
-                                focused = focused,
-                                scale = ArkCardMetrics.DefaultCardScale,
-                                shape = shape,
-                                imageUrl = posterUrl,
-                                enableGlow = cardGlowEnabled,
-                                enableBreathing = cardBorderBreathingEnabled,
-                                dimmed = rowFocused && !focused,
-                            )
-                            .background(CineArkCardBackdropBrush, shape)
-                            .clip(shape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        var imgLoaded by remember(posterUrl) { mutableStateOf(false) }
-                        if (!imgLoaded) {
-                            Text(
-                                text = item.name.take(1),
-                                style = MaterialTheme.typography.displaySmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (focused) CineArkGoldLight else CineArkTextDim,
-                                textAlign = TextAlign.Center,
-                            )
-                        }
-                        if (posterUrl != null) {
-                            coil3.compose.AsyncImage(
-                                model = posterUrl,
-                                contentDescription = item.name,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                onSuccess = { success ->
-                                    imgLoaded = true
-                                    ImagePaletteExtractor.cacheFromCoilImageAsync(posterUrl, success.result.image)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                        if (showCardWatchIndicators || showCardRatings) {
-                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
-                        }
-                        if (showCardWatchIndicators) {
-                            ArkCardWatchBadge(
-                                played = item.userDataPlayed,
-                                unplayedCount = item.unplayedItemCount,
-                                modifier = Modifier.align(Alignment.TopEnd),
-                            )
-                        }
-                        if (showCardRatings) {
-                            ArkCardRatingText(
-                                rating = item.communityRating,
-                                modifier = Modifier.align(Alignment.BottomEnd),
-                            )
-                        }
-                    }
-                    ArkCardCaption(
-                        title = item.cardTitleText(),
-                        subtitle = item.cardSubtitleText(),
-                        rowFocused = rowFocused,
-                        cardFocused = focused,
-                        twoLines = true,
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -3836,250 +3373,85 @@ private fun DashboardResumeCard(
     secondaryFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-    val thumbUrl = optimizeCardImageUrl(item.backdropUrl ?: item.imageTag, 640)
     val run = item.runTicks ?: 0L
     val pos = item.playbackPositionTicks ?: 0L
     val progress = if (run > 0) (pos.toFloat() / run.toFloat()).coerceIn(0f, 1f) else 0f
     val mainTitle = item.cardTitleText()
     val episodeSub = item.cardSubtitleText()
-    val pillAlphaState = animateFloatAsState(
-        targetValue = if (focused) 1f else 0f,
-        animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-        label = "resumePillAlpha",
-    )
-    Column(
-        modifier = modifier
-            .width(ArkCardMetrics.LandscapeWidth)
-            .zIndex(if (focused) 1f else 0f),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .optionalFocusRequesters(cardFocusRequester, secondaryFocusRequester)
-                .onFocusChanged {
-                    focused = it.isFocused || it.hasFocus
-                    if (it.isFocused) onCardFocused(thumbUrl)
-                }
-                .tvClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                    onLongClickLabel = "继续观看选项",
-                )
-                .arkCardFocus(
-                    focused = focused,
-                    scale = ArkCardMetrics.DefaultCardScale,
-                    shape = shape,
-                    imageUrl = thumbUrl,
-                    enableGlow = cardGlowEnabled,
-                    enableBreathing = cardBorderBreathingEnabled,
-                    dimmed = rowFocused && !focused,
-                )
-                .background(CineArkCardBackdropBrush, shape)
-                .clip(shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            var imgLoaded by remember(thumbUrl) { mutableStateOf(false) }
-            if (!imgLoaded) {
-                Text(
-                    text = mainTitle.take(1),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (focused) CineArkGoldLight else CineArkTextDim,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (thumbUrl != null) {
-                coil3.compose.AsyncImage(
-                    model = thumbUrl,
-                    contentDescription = mainTitle,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    onSuccess = { success ->
-                        imgLoaded = true
-                        ImagePaletteExtractor.cacheFromCoilImageAsync(thumbUrl, success.result.image)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            CineArkCardBottomVignette(
-                modifier = Modifier.align(Alignment.BottomCenter),
-                strong = true,
-            )
-            if (showCardWatchIndicators) {
-                ArkCardWatchBadge(
-                    played = item.userDataPlayed,
-                    unplayedCount = item.unplayedItemCount,
-                    modifier = Modifier.align(Alignment.TopEnd),
-                )
-            }
-            if (showCardRatings) {
-                ArkCardRatingText(
-                    rating = item.communityRating,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(bottom = if (progress > 0f) 10.dp else 0.dp),
-                )
-            }
-            // 底缘进度条（CineArk 放映机琥珀金→珊瑚橙渐变进度 3.5dp）。
-            if (progress > 0f) {
+    ArkMediaCard(
+        title = mainTitle,
+        subtitle = episodeSub,
+        imageUrl = item.backdropUrl ?: item.imageTag,
+        aspectRatio = 16f / 9f,
+        cardWidth = ArkCardMetrics.LandscapeWidth,
+        placeholderText = mainTitle.take(1),
+        optimizeMaxWidth = 640,
+        played = item.userDataPlayed,
+        unplayedCount = item.unplayedItemCount,
+        rating = item.communityRating,
+        showWatchIndicators = showCardWatchIndicators,
+        showRatings = showCardRatings,
+        showBottomVignette = true,
+        strongVignette = true,
+        ratingBottomPadding = if (progress > 0f) 10.dp else 0.dp,
+        rowFocused = rowFocused,
+        cardGlowEnabled = cardGlowEnabled,
+        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+        cardFocusRequester = cardFocusRequester,
+        secondaryFocusRequester = secondaryFocusRequester,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onLongClickLabel = "继续观看选项",
+        onFocused = onCardFocused,
+        modifier = modifier,
+    ) { focused ->
+        val pillAlphaState = animateFloatAsState(
+            targetValue = if (focused) 1f else 0f,
+            animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
+            label = "resumePillAlpha",
+        )
+        if (progress > 0f) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .height(3.5.dp)
+                    .clip(ResumePillShape)
+                    .background(CineArkOnDark.copy(alpha = 0.24f)),
+            ) {
                 Box(
                     Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
+                        .fillMaxWidth(progress)
                         .height(3.5.dp)
-                        .clip(RoundedCornerShape(percent = 50))
-                        .background(CineArkOnDark.copy(alpha = 0.24f)),
-                ) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(progress)
-                            .height(3.5.dp)
-                            .clip(RoundedCornerShape(percent = 50))
-                            .background(CineArkBeamBrush),
-                    )
-                }
-            }
-            // 聚焦卡左下「继续播放」磨砂曜石金边胶囊（平滑淡入淡出，不增减节点）。
-            val playPillShape = RoundedCornerShape(percent = 50)
-            Row(
-                Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 8.dp, bottom = 14.dp)
-                    .graphicsLayer { alpha = pillAlphaState.value }
-                    .background(CineArkBg.copy(alpha = 0.86f), playPillShape)
-                    .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), playPillShape)
-                    .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = CineArkGoldLight,
-                    modifier = Modifier.size(13.dp),
-                )
-                Text(
-                    text = "继续播放",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ArkTextPrimary,
+                        .clip(ResumePillShape)
+                        .background(CineArkBeamBrush),
                 )
             }
         }
-        ArkCardCaption(
-            title = mainTitle,
-            subtitle = episodeSub,
-            rowFocused = rowFocused,
-            cardFocused = focused,
-            twoLines = true,
-        )
-    }
-}
-
-/**
- * 横版海报卡片（16:9，196×110dp，圆角 12dp）：
- * - 右上：观看状态角标（已完成 ✓ / 未看集数 80 / 15）；右下：社区评分（7.6 / 8.0 / 5.0 / 4.0）
- * - 下方固定槽：行聚焦时平滑淡入居中片名 + 年份（聚焦卡略下移避让外框）
- */
-@Composable
-private fun DashboardPosterCard(
-    item: LibraryItem,
-    onClick: () -> Unit,
-    onCardFocused: (String?) -> Unit = {},
-    rowFocused: Boolean = false,
-    showCardWatchIndicators: Boolean = true,
-    showCardRatings: Boolean = true,
-    cardGlowEnabled: Boolean = true,
-    cardBorderBreathingEnabled: Boolean = true,
-    cardFocusRequester: FocusRequester? = null,
-    secondaryFocusRequester: FocusRequester? = null,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-    val thumbUrl = optimizeCardImageUrl(item.backdropUrl ?: item.imageTag, 640)
-    Column(
-        modifier = modifier
-            .width(ArkCardMetrics.LandscapeWidth)
-            .zIndex(if (focused) 1f else 0f),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
+        Row(
             Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .optionalFocusRequesters(cardFocusRequester, secondaryFocusRequester)
-                .onFocusChanged {
-                    focused = it.isFocused || it.hasFocus
-                    if (it.isFocused) onCardFocused(thumbUrl)
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClick,
-                )
-                .arkCardFocus(
-                    focused = focused,
-                    scale = ArkCardMetrics.DefaultCardScale,
-                    shape = shape,
-                    imageUrl = thumbUrl,
-                    enableGlow = cardGlowEnabled,
-                    enableBreathing = cardBorderBreathingEnabled,
-                    dimmed = rowFocused && !focused,
-                )
-                .background(CineArkCardBackdropBrush, shape)
-                .clip(shape),
-            contentAlignment = Alignment.Center,
+                .align(Alignment.BottomStart)
+                .padding(start = 8.dp, bottom = 14.dp)
+                .graphicsLayer { alpha = pillAlphaState.value }
+                .background(CineArkBg.copy(alpha = 0.86f), ResumePillShape)
+                .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), ResumePillShape)
+                .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            var imgLoaded by remember(thumbUrl) { mutableStateOf(false) }
-            if (!imgLoaded) {
-                Text(
-                    text = item.name.take(1),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                    color = if (focused) CineArkGoldLight else CineArkTextDim,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (thumbUrl != null) {
-                coil3.compose.AsyncImage(
-                    model = thumbUrl,
-                    contentDescription = item.name,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    onSuccess = { success ->
-                        imgLoaded = true
-                        ImagePaletteExtractor.cacheFromCoilImageAsync(thumbUrl, success.result.image)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (showCardWatchIndicators || showCardRatings) {
-                CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
-            }
-            if (showCardWatchIndicators) {
-                ArkCardWatchBadge(
-                    played = item.userDataPlayed,
-                    unplayedCount = item.unplayedItemCount,
-                    modifier = Modifier.align(Alignment.TopEnd),
-                )
-            }
-            if (showCardRatings) {
-                ArkCardRatingText(
-                    rating = item.communityRating,
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                )
-            }
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = null,
+                tint = CineArkGoldLight,
+                modifier = Modifier.size(13.dp),
+            )
+            Text(
+                text = "继续播放",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary,
+            )
         }
-        ArkCardCaption(
-            title = item.cardTitleText(),
-            subtitle = item.cardSubtitleText(),
-            rowFocused = rowFocused,
-            cardFocused = focused,
-            twoLines = true,
-        )
     }
 }

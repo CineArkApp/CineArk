@@ -67,6 +67,26 @@ class TvViewportScaleTest {
     }
 
     @Test
+    fun `theme optimizeCardImageUrl handles portrait landscape null blank and plain urls`() {
+        val bigBackdrop = "http://nas:8096/Items/1/Images/Backdrop/0?maxWidth=1920&quality=85"
+        assertEquals(
+            "http://nas:8096/Items/1/Images/Backdrop/0?maxWidth=640&quality=85",
+            app.cineark.tv.core.ui.theme.optimizeCardImageUrl(bigBackdrop, 640),
+        )
+        val bigPoster = "http://nas:8096/Items/1/Images/Primary?tag=t&maxWidth=1000&quality=80"
+        assertEquals(
+            "http://nas:8096/Items/1/Images/Primary?tag=t&maxWidth=400&quality=80",
+            app.cineark.tv.core.ui.theme.optimizeCardImageUrl(bigPoster, 400),
+        )
+        val smallPoster = "http://nas:8096/Items/1/Images/Primary?maxWidth=300"
+        assertEquals(smallPoster, app.cineark.tv.core.ui.theme.optimizeCardImageUrl(smallPoster, 400))
+        assertEquals(null, app.cineark.tv.core.ui.theme.optimizeCardImageUrl(null, 400))
+        assertEquals("", app.cineark.tv.core.ui.theme.optimizeCardImageUrl("", 400))
+        val plain = "https://image.tmdb.org/t/p/w342/poster.jpg"
+        assertEquals(plain, app.cineark.tv.core.ui.theme.optimizeCardImageUrl(plain, 400))
+    }
+
+    @Test
     fun `dpad repeat throttler lets taps pass and paces long press repeats`() {
         val throttler = DpadRepeatThrottler(repeatIntervalMs = 115L)
         val rightKey = 22

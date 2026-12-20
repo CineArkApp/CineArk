@@ -93,10 +93,10 @@ import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
-import app.cineark.tv.core.ui.theme.ArkCardRatingText
-import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkMediaBookshelfRow
+import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkSectionTitle
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
@@ -2097,109 +2097,42 @@ private fun DetailsSimilarRow(
     unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    var rowFocused by remember { mutableStateOf(false) }
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
         DetailsSideMargin,
         keepWithinBounds = unpinLeftFocus,
         boundsPaddingDp = DetailsSideMargin,
     )
-    Column(modifier.fillMaxWidth()) {
-        ArkSectionTitle(
-            title = "更多类似的",
+    ArkMediaBookshelfRow(
+        title = "更多类似的",
+        items = items,
+        itemKey = { it.id },
+        modifier = modifier,
+        spacing = ArkCardMetrics.LandscapeSpacing,
+        horizontalPadding = DetailsSideMargin,
+        topPadding = 0.dp,
+        rowTopPadding = 16.dp,
+        rowBottomPadding = 14.dp,
+        pivotSpec = pivotSpec,
+    ) { _, sim, rowFocused, _, _ ->
+        ArkMediaCard(
+            title = sim.cardTitleText(),
+            subtitle = sim.cardSubtitleText(),
+            imageUrl = sim.backdropUrl ?: sim.imageTag,
+            aspectRatio = 16f / 9f,
+            cardWidth = ArkCardMetrics.LandscapeWidth,
+            placeholderColor = CardIdleBg,
+            optimizeMaxWidth = 640,
+            played = sim.userDataPlayed,
+            unplayedCount = sim.unplayedItemCount,
+            rating = sim.communityRating,
+            showWatchIndicators = showCardWatchIndicators,
+            showRatings = showCardRatings,
+            showBottomVignette = false,
             rowFocused = rowFocused,
-            modifier = Modifier.padding(start = DetailsSideMargin),
+            alwaysShowCaption = true,
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            onClick = { onClick(sim) },
         )
-        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
-                contentPadding = PaddingValues(
-                    start = DetailsSideMargin,
-                    end = DetailsSideMargin,
-                    top = 16.dp,
-                    bottom = 14.dp,
-                ),
-                modifier = Modifier
-                    .arkHorizontalKeyThrottle()
-                    .onFocusChanged { rowFocused = it.hasFocus },
-            ) {
-                items(items, key = { it.id }) { sim ->
-                    var focused by remember { mutableStateOf(false) }
-                    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                    val thumbUrl = sim.backdropUrl ?: sim.imageTag
-                    Column(
-                        Modifier
-                            .width(ArkCardMetrics.LandscapeWidth)
-                            .zIndex(if (focused) 1f else 0f)
-                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onClick(sim) },
-                            ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .arkCardFocus(
-                                    focused = focused,
-                                    scale = ArkCardMetrics.DefaultCardScale,
-                                    shape = shape,
-                                    imageUrl = thumbUrl,
-                                    enableGlow = cardGlowEnabled,
-                                    enableBreathing = cardBorderBreathingEnabled,
-                                    dimmed = rowFocused && !focused,
-                                )
-                                .background(CardIdleBg, shape)
-                                .clip(shape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            var imgLoaded by remember(thumbUrl) { mutableStateOf(false) }
-                            if (!imgLoaded) {
-                                Text(
-                                    text = sim.name.take(1),
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = ArkTextSecondary,
-                                )
-                            }
-                            if (!thumbUrl.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = thumbUrl,
-                                    contentDescription = sim.name,
-                                    contentScale = ContentScale.Crop,
-                                    onSuccess = { success ->
-                                        imgLoaded = true
-                                        ImagePaletteExtractor.cacheFromCoilImageAsync(thumbUrl, success.result.image)
-                                    },
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            if (showCardWatchIndicators) {
-                                ArkCardWatchBadge(
-                                    played = sim.userDataPlayed,
-                                    unplayedCount = sim.unplayedItemCount,
-                                    modifier = Modifier.align(Alignment.TopEnd),
-                                )
-                            }
-                            if (showCardRatings) {
-                                ArkCardRatingText(
-                                    rating = sim.communityRating,
-                                    modifier = Modifier.align(Alignment.BottomEnd),
-                                )
-                            }
-                        }
-                        ArkCardCaption(
-                            title = sim.cardTitleText(),
-                            subtitle = sim.cardSubtitleText(),
-                            rowFocused = rowFocused,
-                            cardFocused = focused,
-                            twoLines = true,
-                            alwaysShow = true,
-                        )
-                    }
-                }
-            }
-        }
     }
 }

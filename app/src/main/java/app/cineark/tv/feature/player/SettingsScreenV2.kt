@@ -65,6 +65,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -605,6 +606,72 @@ private fun SettingsDeckHeader(
     }
 }
 
+private val RailItemShape = RoundedCornerShape(13.dp)
+private val StatusBannerShape = RoundedCornerShape(8.dp)
+
+private val STARTUP_PAGE_OPTIONS = listOf("首页推荐", "谁在看", "收藏")
+private val METADATA_LANG_OPTIONS = listOf("zh", "en", "ja")
+private val SUBTITLE_SIZE_OPTIONS = listOf("小", "标准", "大", "特大")
+private val SUBTITLE_POS_OPTIONS = listOf("底部", "标准", "偏高")
+private val SUBTITLE_COLOR_OPTIONS = listOf("白色", "黄色", "浅灰")
+private val SEEK_STEP_OPTIONS = listOf(10_000L, 15_000L, 30_000L, 60_000L)
+private val SEEK_DELAY_OPTIONS = listOf(0, 1, 3, 5, 8)
+private val INTRO_BEHAVIOR_OPTIONS = listOf("自动跳过", "仅提示", "关闭")
+private val DANMAKU_OPACITY_OPTIONS = listOf(0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
+private val DANMAKU_FONT_OPTIONS = listOf("小", "标准", "大")
+private val DANMAKU_SPEED_OPTIONS = listOf("0.75×", "1×", "1.25×", "1.5×")
+private val DANMAKU_AREA_OPTIONS = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
+private val LIBRARY_SORT_OPTIONS = listOf("添加日期", "名称", "年份", "时长")
+private val SEARCH_SOURCE_POOL = listOf("媒体库", "TMDB")
+private val VIDEO_VERSION_PRESETS = listOf(
+    "影院发烧" to "优先 4K · DV · 无损源码 7.1 · 最高码率",
+    "均衡高画质" to "优先 4K · 杜比 5.1 · 码率 ≤30 Mbps",
+    "电视兼容优先" to "避开 DV · 兼容音轨 5.1 · ≤30 Mbps",
+    "流畅省流" to "封顶 1080p · SDR · 兼容音轨 · ≤8 Mbps",
+)
+private val INTRO_SOURCE_OPTIONS = listOf(
+    "本地手动" to "默认启用 · 播放页手动标记（国产剧按季自动沿用，最高优先级）",
+    "服务器标记" to "默认启用 · Emby MarkerType / Jellyfin MediaSegments 音频指纹",
+    "内嵌章节" to "默认启用 · MKV/MP4 章节名及 ASS 歌词 OP/ED 样式自动识别",
+    "TheIntroDB" to "默认启用 · 公开免登录众包库（欧美剧 / 电影 OP/ED/前情/预告）",
+    "AniSkip" to "默认启用 · 公开免登录番剧跳过库（自动经 AniList 换算 MAL ID）",
+    "TheOtherDB" to "可选社区补充源 · 第三方时间轴数据库（默认关闭）",
+    "Seekr" to "可选第三方补充源 · 按文件指纹匹配跳过点（默认关闭）",
+)
+private val DANMAKU_SOURCE_OPTIONS = listOf(
+    "B站弹幕" to "B 站公开番剧/影视 XML 弹幕（免登录）",
+    "弹弹play" to "弹弹play 公共/兼容弹幕库（官方限流时自动回退 B 站）",
+    "自定义" to "自建弹弹play v2 兼容服务（如 danmu_api）",
+    "仅本地" to "读取影片同目录、应用 danmaku 目录或服务端外挂 XML 弹幕",
+)
+private val SUBTITLE_LANG_OPTIONS = listOf(
+    "简体中文" to "优先匹配简中 / CHS 字幕轨",
+    "双语" to "优先匹配简英 / 繁英双语字幕",
+    "繁体中文" to "优先匹配繁中 / CHT / Big5 字幕轨",
+    "英文" to "优先匹配 English 字幕轨",
+)
+private val HOME_REC_COMMON_EXCLUDES = listOf("恐怖", "惊悚", "动画", "纪录片", "儿童", "R", "TV-MA", "PG-13")
+
+@Composable
+private fun SettingsStatusBanner(text: String, accent: Color) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp)
+            .clip(StatusBannerShape)
+            .background(accent.copy(alpha = 0.12f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = accent,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
 @Composable
 private fun CategoryRailItem(
     category: SettingsCategory,
@@ -616,12 +683,12 @@ private fun CategoryRailItem(
 ) {
     var focused by remember { mutableStateOf(false) }
     val showFocused = focused && enabled && selected
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (showFocused) 1.025f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
         label = "railItemScale",
     )
-    val bg by animateColorAsState(
+    val bgState = animateColorAsState(
         targetValue = when {
             showFocused -> SettingsDeckPalette.RowFocusBg
             selected -> CineArkSurfaceElevated
@@ -630,17 +697,17 @@ private fun CategoryRailItem(
         animationSpec = tween(130),
         label = "railItemBg",
     )
-    val shape = RoundedCornerShape(13.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
             .alpha(if (enabled) 1f else 0.45f)
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
-            .clip(shape)
-            .background(bg)
+            .clip(RailItemShape)
+            .drawBehind { drawRect(bgState.value) }
             .border(
                 width = 1.dp,
                 color = when {
@@ -648,7 +715,7 @@ private fun CategoryRailItem(
                     selected -> category.accent.copy(alpha = 0.36f)
                     else -> Color.Transparent
                 },
-                shape = shape,
+                shape = RailItemShape,
             )
             .focusProperties { canFocus = enabled }
             .onFocusChanged {
@@ -739,187 +806,104 @@ private fun DisplayVisualContent(
     onOpenRecFilter: () -> Unit,
     onOpenRatingSources: () -> Unit,
 ) {
-    SettingsSectionCard(title = "启动与首页", accent = accent) {
-        val startupOptions = listOf("首页推荐", "谁在看", "收藏")
-        SettingStepperRow(
+    SettingsSectionCard("启动与首页", accent, onInspect, railFocus) {
+        stepper(
             label = "启动页面",
-            options = startupOptions,
+            options = STARTUP_PAGE_OPTIONS,
             current = s.startupPage,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "启动与首页",
-                title = "启动页面",
-                description = "控制 CineArk 启动并加载账号后的默认首屏入口。",
-                valueBadge = s.startupPage,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "控制 CineArk 启动并加载账号后的默认首屏入口。",
             onSelect = { store?.setStartupPage(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "隐藏首页推荐",
             subtitle = "关闭顶部每日推荐与猜你喜欢栏",
             checked = s.hideHomeRecommendations,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "启动与首页",
-                title = "隐藏首页推荐",
-                description = "开启后首页直接聚焦媒体库与继续观看，界面更克制紧凑。",
-                valueBadge = if (s.hideHomeRecommendations) "已隐藏" else "显示",
-            ),
-            onInspect = onInspect,
+            description = "开启后首页直接聚焦媒体库与继续观看，界面更克制紧凑。",
+            onBadge = "已隐藏",
+            offBadge = "显示",
             onChange = { store?.setHideHomeRecommendations(it) },
         )
-        SettingDrillRow(
+        drill(
             label = "首页推荐过滤",
             summary = formatHomeRecSummary(s.homeRecFilter),
             badgeText = "筛选",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "按内容类型（电影/剧集）、指定媒体库或分级标签屏蔽不希望出现的推荐条目。",
+            hint = "确定进入多选筛选",
             modifier = Modifier.focusRequester(recFilterFocus),
-            inspector = SettingInspectorInfo(
-                section = "启动与首页",
-                title = "首页推荐过滤",
-                description = "按内容类型（电影/剧集）、指定媒体库或分级标签屏蔽不希望出现的推荐条目。",
-                valueBadge = formatHomeRecSummary(s.homeRecFilter),
-                hint = "确定进入多选筛选",
-            ),
-            onInspect = onInspect,
             onClick = onOpenRecFilter,
         )
     }
 
-    SettingsSectionCard(title = "海报与焦点质感", accent = accent) {
-        SettingToggleRow(
+    SettingsSectionCard("海报与焦点质感", accent, onInspect, railFocus) {
+        toggle(
             label = "横版海报",
             subtitle = "在支持的媒体行切换为 16:9 横图卡片",
             checked = s.landscapePoster,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "横版海报",
-                description = "在宽屏电视上展示更多剧照构图；关闭则采用经典 2:3 竖版海报。",
-                valueBadge = if (s.landscapePoster) "16:9 横版" else "2:3 竖版",
-            ),
-            onInspect = onInspect,
+            description = "在宽屏电视上展示更多剧照构图；关闭则采用经典 2:3 竖版海报。",
+            onBadge = "16:9 横版",
+            offBadge = "2:3 竖版",
             onChange = { store?.setLandscapePoster(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "观看状态角标",
             subtitle = "在右上角显示已看/未看集数角标",
             checked = s.showCardWatchIndicators,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "观看状态角标",
-                description = "快速识别尚未看完的剧集集数与已完成标记。",
-                valueBadge = if (s.showCardWatchIndicators) "显示" else "隐藏",
-            ),
-            onInspect = onInspect,
+            description = "快速识别尚未看完的剧集集数与已完成标记。",
+            onBadge = "显示",
+            offBadge = "隐藏",
             onChange = { store?.setShowCardWatchIndicators(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "卡片评分角标",
             subtitle = "在右下角显示媒体库/榜单自带评分",
             checked = s.showCardRatings,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "卡片评分角标",
-                description = "浏览海报墙时在右下角显示评分：媒体库卡片取服务器自带社区评分，公共榜单与搜索结果取原站评分，不受下方「评分来源」多选影响。",
-                valueBadge = if (s.showCardRatings) "显示" else "隐藏",
-            ),
-            onInspect = onInspect,
+            description = "浏览海报墙时在右下角显示评分：媒体库卡片取服务器自带社区评分，公共榜单与搜索结果取原站评分，不受下方「评分来源」多选影响。",
+            onBadge = "显示",
+            offBadge = "隐藏",
             onChange = { store?.setShowCardRatings(it) },
         )
         val enabledRatingCount = AppSettingsStore.parseRatingSources(s.ratingSources).size
-        SettingDrillRow(
+        drill(
             label = "评分来源",
             summary = formatRatingSourcesSummary(s.ratingSources),
             badgeText = "$enabledRatingCount/${AppSettingsStore.ALL_RATING_SOURCES.size}",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "默认启用 TMDB、Bangumi 与媒体库评分；豆瓣、IMDb、烂番茄为可选第三方源（未勾选不发起网络请求）。不影响卡片角标。",
             modifier = Modifier.focusRequester(ratingSourcesFocus),
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "评分来源",
-                description = "默认启用 TMDB、Bangumi 与媒体库评分；豆瓣、IMDb、烂番茄为可选第三方源（未勾选不发起网络请求）。不影响卡片角标。",
-                valueBadge = formatRatingSourcesSummary(s.ratingSources),
-                hint = "确定进入多选设置",
-            ),
-            onInspect = onInspect,
             onClick = onOpenRatingSources,
         )
-        SettingToggleRow(
+        toggle(
             label = "卡片环境光晕",
             subtitle = "聚焦卡片时按封面主色柔和晕染",
             checked = s.cardGlowEnabled,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "卡片环境光晕",
-                description = "自动提取海报主色并在聚焦卡片四周投射影院氛围光。",
-                valueBadge = if (s.cardGlowEnabled) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "自动提取海报主色并在聚焦卡片四周投射影院氛围光。",
             onChange = { store?.setCardGlowEnabled(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "聚焦边框呼吸",
             subtitle = "选中白框呈柔和明暗呼吸效果",
             checked = s.cardBorderBreathingEnabled,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "聚焦边框呼吸",
-                description = "开启时聚焦白框微微呼吸；关闭则保持恒定高对比度描边。",
-                valueBadge = if (s.cardBorderBreathingEnabled) "开启" else "恒亮",
-            ),
-            onInspect = onInspect,
+            description = "开启时聚焦白框微微呼吸；关闭则保持恒定高对比度描边。",
+            offBadge = "恒亮",
             onChange = { store?.setCardBorderBreathingEnabled(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "焦点自由移动",
             subtitle = "列表滚动时不强制将焦点锁在左侧",
             checked = s.expUnpinLeftFocus,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "海报与焦点质感",
-                title = "焦点自由移动",
-                description = "横向浏览首页或搜索结果时允许焦点停留在自然位置，不再强制左对齐。",
-                valueBadge = if (s.expUnpinLeftFocus) "自由" else "锁定左侧",
-            ),
-            onInspect = onInspect,
+            description = "横向浏览首页或搜索结果时允许焦点停留在自然位置，不再强制左对齐。",
+            onBadge = "自由",
+            offBadge = "锁定左侧",
             onChange = { store?.setExpUnpinLeftFocus(it) },
         )
     }
 
-    SettingsSectionCard(title = "语言与元数据", accent = accent) {
-        val langOptions = listOf("zh", "en", "ja")
-        SettingStepperRow(
+    SettingsSectionCard("语言与元数据", accent, onInspect, railFocus) {
+        stepper(
             label = "元数据语言",
-            options = langOptions,
+            options = METADATA_LANG_OPTIONS,
             current = s.preferredMetadataLang,
             valueLabel = ::formatMetadataLangLabel,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "语言与元数据",
-                title = "元数据语言",
-                description = "优先请求的 TMDb 影片标题、简介和海报语言。",
-                valueBadge = formatMetadataLangLabel(s.preferredMetadataLang),
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "优先请求的 TMDb 影片标题、简介和海报语言。",
             onSelect = { store?.setPreferredMetadataLang(it) },
         )
     }
@@ -937,126 +921,62 @@ private fun PlaybackDecodeContent(
     onOpenVideoVersionPolicy: () -> Unit,
     onOpenPreferredSubtitles: () -> Unit,
 ) {
-    SettingsSectionCard(title = "画质与音频解码", accent = accent) {
-        SettingDrillRow(
+    SettingsSectionCard("画质与音频解码", accent, onInspect, railFocus) {
+        drill(
             label = "默认视频版本",
             summary = formatVideoVersionRuleSummary(s),
             badgeText = "多维策略",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "仅在片源存在多版本时，按分辨率 / DV·HDR·SDR / 音频 / 声道 / 码率优先规则自动选流。",
+            hint = "确定配置预设与多维规则",
             modifier = Modifier.focusRequester(videoVersionFocus),
-            inspector = SettingInspectorInfo(
-                section = "画质与音频解码",
-                title = "默认视频版本",
-                description = "仅在片源存在多版本时，按分辨率 / DV·HDR·SDR / 音频 / 声道 / 码率优先规则自动选流。",
-                valueBadge = formatVideoVersionRuleSummary(s),
-                hint = "确定配置预设与多维规则",
-            ),
-            onInspect = onInspect,
             onClick = onOpenVideoVersionPolicy,
         )
-        SettingToggleRow(
+        toggle(
             label = "优先 FFmpeg 音频解码",
             subtitle = "改善 DTS / TrueHD / FLAC 等音轨兼容性",
             checked = s.ffmpegAudioDecode,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "画质与音频解码",
-                title = "优先 FFmpeg 音频解码",
-                description = "启用内置 FFmpeg 音频解码器处理电视系统硬解不支持的音频格式。",
-                valueBadge = if (s.ffmpegAudioDecode) "FFmpeg 优先" else "系统默认",
-            ),
-            onInspect = onInspect,
+            description = "启用内置 FFmpeg 音频解码器处理电视系统硬解不支持的音频格式。",
+            onBadge = "FFmpeg 优先",
+            offBadge = "系统默认",
             onChange = { store?.setFfmpegAudioDecode(it) },
         )
     }
 
-    SettingsSectionCard(title = "字幕偏好与样式", accent = accent) {
-        SettingToggleRow(
+    SettingsSectionCard("字幕偏好与样式", accent, onInspect, railFocus) {
+        toggle(
             label = "默认开启字幕",
             subtitle = "起播时自动挂载匹配的字幕轨道",
             checked = s.subtitleEnabled,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "字幕偏好与样式",
-                title = "默认开启字幕",
-                description = "控制影片开始播放时是否默认显示字幕；右侧画框实时预览。",
-                valueBadge = if (s.subtitleEnabled) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "控制影片开始播放时是否默认显示字幕；右侧画框实时预览。",
             onChange = { store?.setSubtitleEnabled(it) },
         )
-        SettingDrillRow(
+        drill(
             label = "首选字幕版本",
             summary = formatSubtitlePrefSummary(s.preferredSubtitleVersion),
             badgeText = "多选",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "设置起播时自动匹配的字幕语言优先级（简中/双语/繁中/英文）。",
             modifier = Modifier.focusRequester(preferredSubtitlesFocus),
-            inspector = SettingInspectorInfo(
-                section = "字幕偏好与样式",
-                title = "首选字幕版本",
-                description = "设置起播时自动匹配的字幕语言优先级（简中/双语/繁中/英文）。",
-                valueBadge = formatSubtitlePrefSummary(s.preferredSubtitleVersion),
-                hint = "确定进入多选设置",
-            ),
-            onInspect = onInspect,
             onClick = onOpenPreferredSubtitles,
         )
-        val sizeOptions = listOf("小", "标准", "大", "特大")
-        SettingStepperRow(
+        stepper(
             label = "字幕字号",
-            options = sizeOptions,
+            options = SUBTITLE_SIZE_OPTIONS,
             current = s.subtitleSize,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "字幕偏好与样式",
-                title = "字幕字号",
-                description = "按观影距离调整播放器字幕大小，右侧画框同步变化。",
-                valueBadge = s.subtitleSize,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "按观影距离调整播放器字幕大小，右侧画框同步变化。",
             onSelect = { store?.setSubtitleSize(it) },
         )
-        val posOptions = listOf("底部", "标准", "偏高")
-        SettingStepperRow(
+        stepper(
             label = "字幕位置",
-            options = posOptions,
+            options = SUBTITLE_POS_OPTIONS,
             current = s.subtitlePosition,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "字幕偏好与样式",
-                title = "字幕位置",
-                description = "调节字幕相对屏幕底部的抬升高度。",
-                valueBadge = s.subtitlePosition,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "调节字幕相对屏幕底部的抬升高度。",
             onSelect = { store?.setSubtitlePosition(it) },
         )
-        val colorOptions = listOf("白色", "黄色", "浅灰")
-        SettingStepperRow(
+        stepper(
             label = "字幕颜色",
-            options = colorOptions,
+            options = SUBTITLE_COLOR_OPTIONS,
             current = s.subtitleColor,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "字幕偏好与样式",
-                title = "字幕颜色",
-                description = "选择暗场或高亮画面下更舒适的字幕前景色。",
-                valueBadge = s.subtitleColor,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "选择暗场或高亮画面下更舒适的字幕前景色。",
             onSelect = { store?.setSubtitleColor(it) },
         )
     }
@@ -1072,144 +992,74 @@ private fun ControlsSkipContent(
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenIntroSources: () -> Unit,
 ) {
-    SettingsSectionCard(title = "进度跳转与标记", accent = accent) {
-        val stepOptions = listOf(10_000L, 15_000L, 30_000L, 60_000L)
-        SettingStepperRow(
+    SettingsSectionCard("进度跳转与标记", accent, onInspect, railFocus) {
+        stepper(
             label = "快进 / 快退步长",
-            options = stepOptions,
+            options = SEEK_STEP_OPTIONS,
             current = s.seekStepMs,
             valueLabel = { "${it / 1000L} 秒" },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "进度跳转与标记",
-                title = "快进 / 快退步长",
-                description = "播放时按遥控器左右键单次跳转的时长。",
-                valueBadge = "${s.seekStepMs / 1000L} 秒",
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "播放时按遥控器左右键单次跳转的时长。",
             onSelect = { store?.setSeekStepMs(it) },
         )
-        val delayOptions = listOf(0, 1, 3, 5, 8)
-        SettingStepperRow(
+        stepper(
             label = "跳转确认延迟",
-            options = delayOptions,
+            options = SEEK_DELAY_OPTIONS,
             current = s.seekDelaySec,
             valueLabel = ::formatSeekDelayLabel,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "进度跳转与标记",
-                title = "跳转确认延迟",
-                description = "连续点按快进/快退时的缓冲等待时间，避免频繁触发重新缓冲。",
-                valueBadge = formatSeekDelayLabel(s.seekDelaySec),
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "连续点按快进/快退时的缓冲等待时间，避免频繁触发重新缓冲。",
             onSelect = { store?.setSeekDelaySec(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "进度条标记片头尾",
             subtitle = "在播放器进度条上高亮 OP 与 ED 区间",
             checked = s.markIntroOnBar,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "进度跳转与标记",
-                title = "进度条标记片头尾",
-                description = "拖动进度条时显示绿色 OP 与琥珀色 ED 区间提示，见右侧预览。",
-                valueBadge = if (s.markIntroOnBar) "显示" else "隐藏",
-            ),
-            onInspect = onInspect,
+            description = "拖动进度条时显示绿色 OP 与琥珀色 ED 区间提示，见右侧预览。",
+            onBadge = "显示",
+            offBadge = "隐藏",
             onChange = { store?.setMarkIntroOnBar(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "返回键二次确认退出",
             subtitle = "播放时需 2 秒内连按两次返回键才退出播放器",
             checked = s.doubleBackToExitPlayer,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "进度跳转与标记",
-                title = "返回键二次确认退出",
-                description = "开启后在纯净播放画面按返回键会先弹出确认提示，防止追剧时误触退出。",
-                valueBadge = if (s.doubleBackToExitPlayer) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "开启后在纯净播放画面按返回键会先弹出确认提示，防止追剧时误触退出。",
             onChange = { store?.setDoubleBackToExitPlayer(it) },
         )
     }
 
-    SettingsSectionCard(title = "片头片尾自动跳过", accent = accent) {
-        val behaviorOptions = listOf("自动跳过", "仅提示", "关闭")
-        SettingStepperRow(
+    SettingsSectionCard("片头片尾自动跳过", accent, onInspect, railFocus) {
+        stepper(
             label = "跳过行为",
-            options = behaviorOptions,
+            options = INTRO_BEHAVIOR_OPTIONS,
             current = s.introSkipBehavior,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "片头片尾自动跳过",
-                title = "跳过行为",
-                description = "检测到片头或片尾区间时的默认响应策略，并与片头开关自动同步。",
-                valueBadge = s.introSkipBehavior,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "检测到片头或片尾区间时的默认响应策略，并与片头开关自动同步。",
             onSelect = { next ->
                 store?.setIntroSkipBehavior(next)
                 if (next == "关闭") store?.setSkipIntro(false)
                 else if (next == "自动跳过") store?.setSkipIntro(true)
             },
         )
-        SettingToggleRow(
+        toggle(
             label = "自动跳过片头",
             subtitle = "进入 OP 时间段后自动跳转至正片",
             checked = s.skipIntro,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "片头片尾自动跳过",
-                title = "自动跳过片头",
-                description = "追剧时自动略过已识别的片头片段。",
-                valueBadge = if (s.skipIntro) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "追剧时自动略过已识别的片头片段。",
             onChange = { store?.setSkipIntro(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "自动跳过片尾",
             subtitle = "进入 ED 时间段后准备切换下一集",
             checked = s.skipOutro,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "片头片尾自动跳过",
-                title = "自动跳过片尾",
-                description = "识别片尾演职员区间后自动跳过或进入连播。",
-                valueBadge = if (s.skipOutro) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "识别片尾演职员区间后自动跳过或进入连播。",
             onChange = { store?.setSkipOutro(it) },
         )
         val enabledIntroCount = AppSettingsStore.parseTokens(s.introDataSource).size
-        SettingDrillRow(
+        drill(
             label = "片头片尾数据来源",
             summary = formatIntroSourceSummary(s.introDataSource),
             badgeText = "$enabledIntroCount/${AppSettingsStore.ALL_INTRO_SOURCES.size}",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "默认启用本地手动、服务器标记、内嵌章节、TheIntroDB 与 AniSkip；TheOtherDB 与 Seekr 为可选补充源，按需勾选开启。",
             modifier = Modifier.focusRequester(introSourcesFocus),
-            inspector = SettingInspectorInfo(
-                section = "片头片尾自动跳过",
-                title = "片头片尾数据来源",
-                description = "默认启用本地手动、服务器标记、内嵌章节、TheIntroDB 与 AniSkip；TheOtherDB 与 Seekr 为可选补充源，按需勾选开启。",
-                valueBadge = formatIntroSourceSummary(s.introDataSource),
-                hint = "确定进入多选设置",
-            ),
-            onInspect = onInspect,
             onClick = onOpenIntroSources,
         )
     }
@@ -1225,144 +1075,71 @@ private fun DanmakuContent(
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenDanmakuSources: () -> Unit,
 ) {
-    SettingsSectionCard(title = "弹幕控制与数据源", accent = accent) {
-        SettingToggleRow(
+    SettingsSectionCard("弹幕控制与数据源", accent, onInspect, railFocus) {
+        toggle(
             label = "启用弹幕",
             subtitle = "弹幕功能总开关，右侧画布实时联动",
             checked = s.danmakuEnabled,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕控制与数据源",
-                title = "启用弹幕",
-                description = "关闭后播放器不会加载或渲染任何弹幕层。",
-                valueBadge = if (s.danmakuEnabled) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "关闭后播放器不会加载或渲染任何弹幕层。",
             onChange = { store?.setDanmakuEnabled(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "自动启用弹幕",
             subtitle = "影片起播且匹配到弹幕时自动打开",
             checked = s.danmakuAutoEnable,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕控制与数据源",
-                title = "自动启用弹幕",
-                description = "匹配成功时无需手动开启，适合追番和重温经典。",
-                valueBadge = if (s.danmakuAutoEnable) "自动" else "手动",
-            ),
-            onInspect = onInspect,
+            description = "匹配成功时无需手动开启，适合追番和重温经典。",
+            onBadge = "自动",
+            offBadge = "手动",
             onChange = { store?.setDanmakuAutoEnable(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "记住弹幕选择",
             subtitle = "沿用上次手动开关弹幕的偏好",
             checked = s.danmakuRememberChoice,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕控制与数据源",
-                title = "记住弹幕选择",
-                description = "在播放页手动开启或关闭弹幕后，下次播放沿用相同状态。",
-                valueBadge = if (s.danmakuRememberChoice) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "在播放页手动开启或关闭弹幕后，下次播放沿用相同状态。",
             onChange = { store?.setDanmakuRememberChoice(it) },
         )
         val dmCount = AppSettingsStore.parseTokens(s.danmakuSource).size
-        SettingDrillRow(
+        drill(
             label = "弹幕源与自定义地址",
             summary = formatDanmakuSourceSummary(s.danmakuSource, s.danmakuCustomUrl),
             badgeText = "$dmCount/4",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "多选 B 站公开弹幕、弹弹play（v2）、自建兼容服务或本地同目录 XML 弹幕。",
+            hint = "确定进入配置",
             modifier = Modifier.focusRequester(danmakuSourcesFocus),
-            inspector = SettingInspectorInfo(
-                section = "弹幕控制与数据源",
-                title = "弹幕源与自定义地址",
-                description = "多选 B 站公开弹幕、弹弹play（v2）、自建兼容服务或本地同目录 XML 弹幕。",
-                valueBadge = formatDanmakuSourceSummary(s.danmakuSource, s.danmakuCustomUrl),
-                hint = "确定进入配置",
-            ),
-            onInspect = onInspect,
             onClick = onOpenDanmakuSources,
         )
     }
 
-    SettingsSectionCard(title = "弹幕画面样式", accent = accent) {
-        val opacityOptions = listOf(0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
-        val closestOpacity = opacityOptions.minByOrNull { abs(it - s.danmakuOpacity) } ?: 1.0f
-        SettingStepperRow(
+    SettingsSectionCard("弹幕画面样式", accent, onInspect, railFocus) {
+        val closestOpacity = DANMAKU_OPACITY_OPTIONS.minByOrNull { abs(it - s.danmakuOpacity) } ?: 1.0f
+        stepper(
             label = "弹幕不透明度",
-            options = opacityOptions,
+            options = DANMAKU_OPACITY_OPTIONS,
             current = closestOpacity,
             valueLabel = { "${(it * 100).toInt()}%" },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕画面样式",
-                title = "弹幕不透明度",
-                description = "降低不透明度可减少对电影画面的遮挡，右侧画布实时展示效果。",
-                valueBadge = "${(closestOpacity * 100).toInt()}%",
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "降低不透明度可减少对电影画面的遮挡，右侧画布实时展示效果。",
             onSelect = { store?.setDanmakuOpacity(it) },
         )
-        val fontOptions = listOf("小", "标准", "大")
-        SettingStepperRow(
+        stepper(
             label = "弹幕字号",
-            options = fontOptions,
+            options = DANMAKU_FONT_OPTIONS,
             current = s.danmakuFontSize,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕画面样式",
-                title = "弹幕字号",
-                description = "调整电视大屏上的弹幕阅读舒适度。",
-                valueBadge = s.danmakuFontSize,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "调整电视大屏上的弹幕阅读舒适度。",
             onSelect = { store?.setDanmakuFontSize(it) },
         )
-        val speedOptions = listOf("0.75×", "1×", "1.25×", "1.5×")
-        SettingStepperRow(
+        stepper(
             label = "弹幕滚动速度",
-            options = speedOptions,
+            options = DANMAKU_SPEED_OPTIONS,
             current = s.danmakuSpeed,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕画面样式",
-                title = "弹幕滚动速度",
-                description = "调节横向滚动弹幕穿过屏幕的速度倍率。",
-                valueBadge = s.danmakuSpeed,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "调节横向滚动弹幕穿过屏幕的速度倍率。",
             onSelect = { store?.setDanmakuSpeed(it) },
         )
-        val areaOptions = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
-        SettingStepperRow(
+        stepper(
             label = "弹幕显示区域",
-            options = areaOptions,
+            options = DANMAKU_AREA_OPTIONS,
             current = s.danmakuArea,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "弹幕画面样式",
-                title = "弹幕显示区域",
-                description = "限制弹幕仅在画面上方指定区域滚动，避免挡住底部字幕。",
-                valueBadge = s.danmakuArea,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "限制弹幕仅在画面上方指定区域滚动，避免挡住底部字幕。",
             onSelect = { store?.setDanmakuArea(it) },
         )
     }
@@ -1382,102 +1159,54 @@ private fun LibraryServicesContent(
     onOpenSearchSource: () -> Unit,
     onOpenHomeChartLayouts: () -> Unit,
 ) {
-    SettingsSectionCard(title = "媒体库与搜索", accent = accent) {
-        val sortOptions = listOf("添加日期", "名称", "年份", "时长")
-        SettingStepperRow(
+    SettingsSectionCard("媒体库与搜索", accent, onInspect, railFocus) {
+        stepper(
             label = "默认排序方式",
-            options = sortOptions,
+            options = LIBRARY_SORT_OPTIONS,
             current = s.libraryDefaultSort,
-            valueLabel = { it },
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "媒体库与搜索",
-                title = "默认排序方式",
-                description = "进入媒体库分类页时默认采用的影片排列顺序。",
-                valueBadge = s.libraryDefaultSort,
-                hint = "←→ 调档 · 确定循环",
-            ),
-            onInspect = onInspect,
+            description = "进入媒体库分类页时默认采用的影片排列顺序。",
             onSelect = { store?.setLibraryDefaultSort(it) },
         )
-        SettingToggleRow(
+        toggle(
             label = "跨服务器搜索",
             subtitle = "同时检索所有已添加的 Emby / Jellyfin 账号",
             checked = s.crossServerSearch,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "媒体库与搜索",
-                title = "跨服务器搜索",
-                description = "开启后输入关键词会聚合多个媒体服务器的匹配结果。",
-                valueBadge = if (s.crossServerSearch) "多服聚合" else "仅当前服",
-            ),
-            onInspect = onInspect,
+            description = "开启后输入关键词会聚合多个媒体服务器的匹配结果。",
+            onBadge = "多服聚合",
+            offBadge = "仅当前服",
             onChange = { store?.setCrossServerSearch(it) },
         )
-        SettingDrillRow(
+        drill(
             label = "搜索来源",
             summary = formatSearchSourceSummary(s.searchSource),
             badgeText = "多选",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "勾选是否同时在本地媒体库与 TMDb 外部资料中检索。",
             modifier = Modifier.focusRequester(searchSourceFocus),
-            inspector = SettingInspectorInfo(
-                section = "媒体库与搜索",
-                title = "搜索来源",
-                description = "勾选是否同时在本地媒体库与 TMDb 外部资料中检索。",
-                valueBadge = formatSearchSourceSummary(s.searchSource),
-                hint = "确定进入多选设置",
-            ),
-            onInspect = onInspect,
             onClick = onOpenSearchSource,
         )
-        SettingToggleRow(
+        toggle(
             label = "首页影视榜单",
             subtitle = "默认关闭；开启后请求 TMDB / 豆瓣公开榜单接口",
             checked = s.homeRankings,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "媒体库与搜索",
-                title = "首页影视榜单",
-                description = "默认关闭以减少不必要的外部网络请求；手动开启后将在首页呈现来自 TMDB / 豆瓣公开接口的热门电影、剧集与高分榜单发现区。",
-                valueBadge = if (s.homeRankings) "显示" else "隐藏",
-            ),
-            onInspect = onInspect,
+            description = "默认关闭以减少不必要的外部网络请求；手动开启后将在首页呈现来自 TMDB / 豆瓣公开接口的热门电影、剧集与高分榜单发现区。",
+            onBadge = "显示",
+            offBadge = "隐藏",
             onChange = { store?.setHomeRankings(it) },
         )
-        SettingDrillRow(
+        drill(
             label = "榜单卡片版式",
             summary = formatHomeChartLayoutsSummary(s.homeChartLayouts),
             badgeText = formatHomeChartLayoutsBadge(s.homeChartLayouts, s.homeRankings),
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "为首页 6 个公共影视榜单配置横版 16:9 / 竖版 2:3 卡片样式，支持快捷预设与单榜微调；开启「首页影视榜单」后即时生效。",
+            hint = "确定进入版式设置",
             modifier = Modifier.focusRequester(homeChartLayoutsFocus),
-            inspector = SettingInspectorInfo(
-                section = "媒体库与搜索",
-                title = "榜单卡片版式",
-                description = "为首页 6 个公共影视榜单配置横版 16:9 / 竖版 2:3 卡片样式，支持快捷预设与单榜微调；开启「首页影视榜单」后即时生效。",
-                valueBadge = formatHomeChartLayoutsSummary(s.homeChartLayouts),
-                hint = "确定进入版式设置",
-            ),
-            onInspect = onInspect,
             onClick = onOpenHomeChartLayouts,
         )
-        SettingToggleRow(
+        toggle(
             label = "媒体后台预取",
             subtitle = "提前预拉取详情与海报加速打开速度",
             checked = s.mediaPrefetch,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "媒体库与搜索",
-                title = "媒体后台预取",
-                description = "在闲置时预取常用影片信息，提升遥控器浏览流畅度。",
-                valueBadge = if (s.mediaPrefetch) "开启" else "关闭",
-            ),
-            onInspect = onInspect,
+            description = "在闲置时预取常用影片信息，提升遥控器浏览流畅度。",
             onChange = { store?.setMediaPrefetch(it) },
         )
     }
@@ -1562,22 +1291,7 @@ private fun LibraryServicesContent(
             )
         }
         if (!tmdbStatus.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.12f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = tmdbStatus,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            SettingsStatusBanner(text = tmdbStatus, accent = accent)
         }
         SettingInfoStrip(
             items = listOf(
@@ -1608,159 +1322,89 @@ private fun DataAboutContent(
     onCheckUpdate: () -> Unit,
     onInspect: (SettingInspectorInfo) -> Unit,
 ) {
-    SettingsSectionCard(title = "备份与恢复", accent = accent) {
-        SettingActionRow(
+    SettingsSectionCard("备份与恢复", accent, onInspect, railFocus) {
+        action(
             label = "手机扫码下载备份",
             subtitle = "生成局域网二维码，手机扫码保存 JSON",
             icon = Icons.Rounded.QrCode2,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "备份与恢复",
-                title = "手机扫码下载备份",
-                description = "在同一局域网下用手机扫码下载包含服务器账号与应用设置的备份文件。",
-                hint = "确定展示二维码",
-            ),
-            onInspect = onInspect,
+            description = "在同一局域网下用手机扫码下载包含服务器账号与应用设置的备份文件。",
+            hint = "确定展示二维码",
             onClick = onQrDownloadBackup,
         )
-        SettingActionRow(
+        action(
             label = "手机扫码上传恢复",
             subtitle = "手机上传备份并在电视端二次确认",
             icon = Icons.Rounded.UploadFile,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "备份与恢复",
-                title = "手机扫码上传恢复",
-                description = "校验备份文件后须经电视端确认才会覆盖现有账号与设置。",
-                hint = "确定展示二维码",
-            ),
-            onInspect = onInspect,
+            description = "校验备份文件后须经电视端确认才会覆盖现有账号与设置。",
+            hint = "确定展示二维码",
             onClick = onQrRestoreBackup,
         )
-        SettingActionRow(
+        action(
             label = "导出到本机文件",
             subtitle = "写入 cineark-backup.json",
             icon = Icons.Rounded.Save,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "备份与恢复",
-                title = "导出到本机文件",
-                description = "直接将账号与设置导出到应用本机存储目录（不含播放进度）。",
-                hint = "确定立即导出",
-            ),
-            onInspect = onInspect,
+            description = "直接将账号与设置导出到应用本机存储目录（不含播放进度）。",
+            hint = "确定立即导出",
             onClick = onExportBackup,
         )
-        SettingActionRow(
+        action(
             label = "从本机文件恢复",
             subtitle = "读取 cineark-backup.json 恢复数据",
             icon = Icons.Rounded.FolderOpen,
             statusTag = if (localBackupExists) "已有备份" else "无文件",
             statusHighlight = localBackupExists,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "备份与恢复",
-                title = "从本机文件恢复",
-                description = "备份包含服务器 Token，请妥善保管；恢复不会影响播放缓存。",
-                valueBadge = if (localBackupExists) "已找到本机文件" else "未检测到文件",
-                hint = "确定发起恢复",
-            ),
-            onInspect = onInspect,
+            description = "备份包含服务器 Token，请妥善保管；恢复不会影响播放缓存。",
+            valueBadge = if (localBackupExists) "已找到本机文件" else "未检测到文件",
+            hint = "确定发起恢复",
             onClick = onRestoreBackup,
         )
         if (!backupStatus.isNullOrBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(accent.copy(alpha = 0.12f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = backupStatus,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = accent,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            SettingsStatusBanner(text = backupStatus, accent = accent)
         }
     }
 
-    SettingsSectionCard(title = "媒体缓存", accent = accent) {
-        SettingActionRow(
+    SettingsSectionCard("媒体缓存", accent, onInspect, railFocus) {
+        action(
             label = "清除本地元数据缓存",
             subtitle = "释放磁盘空间，不影响账号与观影记录",
             icon = Icons.Rounded.CleaningServices,
             statusTag = cacheStatus ?: "清理",
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "媒体缓存",
-                title = "清除本地元数据缓存",
-                description = "清空已缓存的外部元数据与临时图片索引，下次浏览时自动按需重建。",
-                valueBadge = cacheStatus ?: "待清理",
-                hint = "确定立即清理",
-            ),
-            onInspect = onInspect,
+            description = "清空已缓存的外部元数据与临时图片索引，下次浏览时自动按需重建。",
+            valueBadge = cacheStatus ?: "待清理",
+            hint = "确定立即清理",
             onClick = onClearCache,
         )
     }
 
-    SettingsSectionCard(title = "应用更新与关于", accent = accent) {
-        SettingToggleRow(
+    SettingsSectionCard("应用更新与关于", accent, onInspect, railFocus) {
+        toggle(
             label = "启动自动检查更新",
             subtitle = "冷启动后静默检查 GitHub Releases 最新正式版",
             checked = settings.autoCheckUpdate,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "应用更新与关于",
-                title = "启动自动检查更新",
-                description = "开启后启动时在后台静默检查 CineArkApp/CineArk GitHub Releases 是否有新版本。",
-                valueBadge = if (settings.autoCheckUpdate) "已开启" else "已关闭",
-            ),
-            onInspect = onInspect,
+            description = "开启后启动时在后台静默检查 CineArkApp/CineArk GitHub Releases 是否有新版本。",
+            onBadge = "已开启",
+            offBadge = "已关闭",
             onChange = { store?.setAutoCheckUpdate(it) },
         )
-        SettingActionRow(
+        action(
             label = "检查应用更新",
             subtitle = updateStatus ?: "通过 GitHub Releases 检查 CineArkApp/CineArk 最新版本",
             icon = Icons.Rounded.SystemUpdate,
             statusTag = if (updateStatus.isNullOrBlank()) "检查" else null,
-            accent = accent,
-            leftFocusTarget = railFocus,
-            inspector = SettingInspectorInfo(
-                section = "应用更新与关于",
-                title = "检查应用更新",
-                description = "连接 GitHub Releases (CineArkApp/CineArk) 自动匹配当前设备 ABI 并校验 SHA-256 后下载安装。",
-                valueBadge = updateStatus ?: "点击检查",
-                hint = "确定立即检查",
-            ),
-            onInspect = onInspect,
+            description = "连接 GitHub Releases (CineArkApp/CineArk) 自动匹配当前设备 ABI 并校验 SHA-256 后下载安装。",
+            valueBadge = updateStatus ?: "点击检查",
+            hint = "确定立即检查",
             onClick = onCheckUpdate,
         )
-        SettingActionRow(
+        action(
             label = "开源许可与声明",
             subtitle = "GNU GPL v3.0 与第三方开源组件致谢",
             icon = Icons.Rounded.Description,
             statusTag = "GPL-3.0",
-            accent = accent,
-            leftFocusTarget = railFocus,
+            description = "查看 CineArk 所采用的 GNU GPL v3.0 开源协议，以及 Media3、FFmpeg、libass、Compose 等第三方开源组件声明。",
+            valueBadge = "GPL-3.0",
+            hint = "确定查看完整声明",
             modifier = Modifier.focusRequester(licensesFocus),
-            inspector = SettingInspectorInfo(
-                section = "应用更新与关于",
-                title = "开源许可与声明",
-                description = "查看 CineArk 所采用的 GNU GPL v3.0 开源协议，以及 Media3、FFmpeg、libass、Compose 等第三方开源组件声明。",
-                valueBadge = "GPL-3.0",
-                hint = "确定查看完整声明",
-            ),
-            onInspect = onInspect,
             onClick = onOpenLicenses,
         )
         SettingInfoStrip(
@@ -1842,251 +1486,100 @@ private fun SettingsMultiSelectSubPage(
 
     when (subPage) {
         SettingsSubPage.RATING_SOURCES -> {
-            SettingsSectionCard(title = "评分来源（默认启用 TMDB / Bangumi / 媒体库，其余按需开启）", accent = accent) {
-                val all = listOf(
-                    "豆瓣" to "可选第三方源 · 公开免登录，覆盖华语剧集/电影/动画（默认关闭）",
-                    "IMDb" to "可选第三方源 · 公开免登录，覆盖全球影视与剧集（默认关闭）",
-                    "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认启用 · 已配置 API Key，可拉取 TMDb 评分" else "默认启用 · 需在「媒体库与服务」配置 TMDB Key",
-                    "烂番茄" to "可选第三方源 · 公开免登录，影评新鲜度百分比（默认关闭）",
-                    "Bangumi" to "默认启用 · 公开免登录，仅对动画/番剧匹配",
-                    "媒体库" to "默认启用 · Emby / Jellyfin 服务端自带社区评分与影评率",
-                )
-                val selected = AppSettingsStore.parseRatingSources(s.ratingSources)
-                all.forEachIndexed { idx, (name, desc) ->
-                    val isOn = name in selected
-                    SettingCheckRow(
-                        label = name,
-                        subtitle = desc,
-                        checked = isOn,
-                        accent = accent,
-                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = name,
-                            description = desc,
-                            valueBadge = if (isOn) "已启用" else "已隐藏",
-                            hint = "确定勾选 · 返回立即生效",
-                        ),
-                        onInspect = onInspect,
-                        onToggle = {
-                            val next = AppSettingsStore.toggleToken(
-                                raw = s.ratingSources,
-                                token = name,
-                                orderedPool = AppSettingsStore.ALL_RATING_SOURCES,
-                                requireAtLeastOne = false,
-                            )
-                            store?.setRatingSources(next)
-                        },
+            SettingsSectionCard(
+                title = "评分来源（默认启用 TMDB / Bangumi / 媒体库，其余按需开启）",
+                accent = accent,
+                onInspect = onInspect,
+                inspectorSection = subPage.title,
+            ) {
+                val all = remember(s.tmdbApiKey) {
+                    listOf(
+                        "豆瓣" to "可选第三方源 · 公开免登录，覆盖华语剧集/电影/动画（默认关闭）",
+                        "IMDb" to "可选第三方源 · 公开免登录，覆盖全球影视与剧集（默认关闭）",
+                        "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认启用 · 已配置 API Key，可拉取 TMDb 评分" else "默认启用 · 需在「媒体库与服务」配置 TMDB Key",
+                        "烂番茄" to "可选第三方源 · 公开免登录，影评新鲜度百分比（默认关闭）",
+                        "Bangumi" to "默认启用 · 公开免登录，仅对动画/番剧匹配",
+                        "媒体库" to "默认启用 · Emby / Jellyfin 服务端自带社区评分与影评率",
                     )
                 }
+                val selected = AppSettingsStore.parseRatingSources(s.ratingSources)
+                tokenMultiSelect(
+                    items = all,
+                    rawValue = s.ratingSources,
+                    orderedPool = AppSettingsStore.ALL_RATING_SOURCES,
+                    selectedCheck = { it in selected },
+                    offBadge = "已隐藏",
+                    hint = "确定勾选 · 返回立即生效",
+                    firstItemFocusRequester = firstFocus,
+                    onCommit = { store?.setRatingSources(it) },
+                )
             }
         }
         SettingsSubPage.VIDEO_VERSION_POLICY -> {
-            SettingsSectionCard(title = "快捷预设（仅作用于多版本片源）", accent = accent) {
-                val presets = listOf(
-                    "影院发烧" to "优先 4K · DV · 无损源码 7.1 · 最高码率",
-                    "均衡高画质" to "优先 4K · 杜比 5.1 · 码率 ≤30 Mbps",
-                    "电视兼容优先" to "避开 DV · 兼容音轨 5.1 · ≤30 Mbps",
-                    "流畅省流" to "封顶 1080p · SDR · 兼容音轨 · ≤8 Mbps",
-                )
-                presets.forEachIndexed { idx, (name, desc) ->
-                    val active = s.defaultVideoVersion == name
-                    SettingCheckRow(
+            SettingsSectionCard("快捷预设（仅作用于多版本片源）", accent, onInspect, inspectorSection = subPage.title) {
+                VIDEO_VERSION_PRESETS.forEachIndexed { idx, (name, desc) ->
+                    check(
                         label = name,
                         subtitle = desc,
-                        checked = active,
-                        accent = accent,
+                        checked = s.defaultVideoVersion == name,
+                        onBadge = "当前预设",
+                        offBadge = "点击套用",
+                        hint = "确定套用预设 · 下方亦可精细微调",
                         modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = name,
-                            description = desc,
-                            valueBadge = if (active) "当前预设" else "点击套用",
-                            hint = "确定套用预设 · 下方亦可精细微调",
-                        ),
-                        onInspect = onInspect,
                         onToggle = { store?.applyVideoVersionPreset(name) },
                     )
                 }
             }
-            SettingsSectionCard(title = "多维度规则（任一调整自动切换为自定义）", accent = accent) {
-                SettingStepperRow(
-                    label = "分辨率偏好",
-                    options = VideoVersionRule.RES_OPTIONS,
-                    current = s.videoPrefResolution,
-                    valueLabel = { it },
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "分辨率偏好",
-                        description = "多版本片源时优先选择的清晰度上限或目标。",
-                        valueBadge = s.videoPrefResolution,
-                        hint = "←→ 调档 · 确定循环",
-                    ),
-                    onInspect = onInspect,
-                    onSelect = { store?.setVideoPrefResolution(it) },
-                )
-                SettingStepperRow(
+            SettingsSectionCard("多维度规则（任一调整自动切换为自定义）", accent, onInspect, inspectorSection = subPage.title) {
+                stepper("分辨率偏好", VideoVersionRule.RES_OPTIONS, s.videoPrefResolution, "多版本片源时优先选择的清晰度上限或目标。") {
+                    store?.setVideoPrefResolution(it)
+                }
+                stepper(
                     label = "动态范围（DV / HDR / SDR）",
                     options = VideoVersionRule.RANGE_OPTIONS,
                     current = s.videoPrefDynamicRange,
-                    valueLabel = { it },
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "动态范围",
-                        description = "选「避开 DV」可防止不支持杜比视界的电视偏色。",
-                        valueBadge = s.videoPrefDynamicRange,
-                        hint = "←→ 调档 · 确定循环",
-                    ),
-                    onInspect = onInspect,
-                    onSelect = { store?.setVideoPrefDynamicRange(it) },
-                )
-                SettingStepperRow(
-                    label = "音频编码偏好",
-                    options = VideoVersionRule.AUDIO_CODEC_OPTIONS,
-                    current = s.videoPrefAudioCodec,
-                    valueLabel = { it },
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "音频编码偏好",
-                        description = "优先无损源码（TrueHD / DTS-HD）、杜比、DTS 或兼容音轨。",
-                        valueBadge = s.videoPrefAudioCodec,
-                        hint = "←→ 调档 · 确定循环",
-                    ),
-                    onInspect = onInspect,
-                    onSelect = { store?.setVideoPrefAudioCodec(it) },
-                )
-                SettingStepperRow(
-                    label = "声道偏好",
-                    options = VideoVersionRule.AUDIO_CHANNEL_OPTIONS,
-                    current = s.videoPrefAudioChannels,
-                    valueLabel = { it },
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "声道偏好",
-                        description = "7.1/多声道优先（含 7.2/Atmos）、5.1 或 2.0 立体声。",
-                        valueBadge = s.videoPrefAudioChannels,
-                        hint = "←→ 调档 · 确定循环",
-                    ),
-                    onInspect = onInspect,
-                    onSelect = { store?.setVideoPrefAudioChannels(it) },
-                )
-                SettingStepperRow(
-                    label = "码率策略",
-                    options = VideoVersionRule.BITRATE_OPTIONS,
-                    current = s.videoPrefBitrate,
-                    valueLabel = { it },
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "码率策略",
-                        description = "上限档位会优先选择不超限的最高码率；全超限时选最低者。",
-                        valueBadge = s.videoPrefBitrate,
-                        hint = "←→ 调档 · 确定循环",
-                    ),
-                    onInspect = onInspect,
-                    onSelect = { store?.setVideoPrefBitrate(it) },
-                )
-                SettingStepperRow(
-                    label = "冲突时优先维度",
-                    options = VideoVersionRule.PRIORITY_OPTIONS,
-                    current = s.videoPrefPriority,
-                    valueLabel = { it },
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "冲突时优先维度",
-                        description = "当两个版本各有优劣时，决定哪个维度权重最高。",
-                        valueBadge = s.videoPrefPriority,
-                        hint = "←→ 调档 · 确定循环",
-                    ),
-                    onInspect = onInspect,
-                    onSelect = { store?.setVideoPrefPriority(it) },
-                )
+                    inspectorTitle = "动态范围",
+                    description = "选「避开 DV」可防止不支持杜比视界的电视偏色。",
+                ) { store?.setVideoPrefDynamicRange(it) }
+                stepper("音频编码偏好", VideoVersionRule.AUDIO_CODEC_OPTIONS, s.videoPrefAudioCodec, "优先无损源码（TrueHD / DTS-HD）、杜比、DTS 或兼容音轨。") {
+                    store?.setVideoPrefAudioCodec(it)
+                }
+                stepper("声道偏好", VideoVersionRule.AUDIO_CHANNEL_OPTIONS, s.videoPrefAudioChannels, "7.1/多声道优先（含 7.2/Atmos）、5.1 或 2.0 立体声。") {
+                    store?.setVideoPrefAudioChannels(it)
+                }
+                stepper("码率策略", VideoVersionRule.BITRATE_OPTIONS, s.videoPrefBitrate, "上限档位会优先选择不超限的最高码率；全超限时选最低者。") {
+                    store?.setVideoPrefBitrate(it)
+                }
+                stepper("冲突时优先维度", VideoVersionRule.PRIORITY_OPTIONS, s.videoPrefPriority, "当两个版本各有优劣时，决定哪个维度权重最高。") {
+                    store?.setVideoPrefPriority(it)
+                }
             }
         }
         SettingsSubPage.INTRO_SOURCES -> {
-            SettingsSectionCard(title = "片头片尾时间轴源（默认启用前 5 项，其余按需开启）", accent = accent) {
-                val all = listOf(
-                    "本地手动" to "默认启用 · 播放页手动标记（国产剧按季自动沿用，最高优先级）",
-                    "服务器标记" to "默认启用 · Emby MarkerType / Jellyfin MediaSegments 音频指纹",
-                    "内嵌章节" to "默认启用 · MKV/MP4 章节名及 ASS 歌词 OP/ED 样式自动识别",
-                    "TheIntroDB" to "默认启用 · 公开免登录众包库（欧美剧 / 电影 OP/ED/前情/预告）",
-                    "AniSkip" to "默认启用 · 公开免登录番剧跳过库（自动经 AniList 换算 MAL ID）",
-                    "TheOtherDB" to "可选社区补充源 · 第三方时间轴数据库（默认关闭）",
-                    "Seekr" to "可选第三方补充源 · 按文件指纹匹配跳过点（默认关闭）",
-                )
+            SettingsSectionCard("片头片尾时间轴源（默认启用前 5 项，其余按需开启）", accent, onInspect, inspectorSection = subPage.title) {
                 val selected = AppSettingsStore.parseTokens(s.introDataSource)
-                all.forEachIndexed { idx, (name, desc) ->
-                    val isOn = selected.any { it.equals(name, ignoreCase = true) }
-                    SettingCheckRow(
-                        label = name,
-                        subtitle = desc,
-                        checked = isOn,
-                        accent = accent,
-                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = name,
-                            description = desc,
-                            valueBadge = if (isOn) "已启用" else "未启用",
-                            hint = "确定勾选 · 返回保存",
-                        ),
-                        onInspect = onInspect,
-                        onToggle = {
-                            val next = AppSettingsStore.toggleToken(
-                                raw = s.introDataSource,
-                                token = name,
-                                orderedPool = all.map { it.first },
-                                requireAtLeastOne = false,
-                            )
-                            store?.setIntroDataSource(next)
-                        },
-                    )
-                }
+                tokenMultiSelect(
+                    items = INTRO_SOURCE_OPTIONS,
+                    rawValue = s.introDataSource,
+                    selectedCheck = { name -> selected.any { it.equals(name, ignoreCase = true) } },
+                    firstItemFocusRequester = firstFocus,
+                    onCommit = { store?.setIntroDataSource(it) },
+                )
             }
         }
         SettingsSubPage.DANMAKU_SOURCES -> {
-            SettingsSectionCard(title = "弹幕源（至少保留一项）", accent = accent) {
-                val all = listOf(
-                    "B站弹幕" to "B 站公开番剧/影视 XML 弹幕（免登录）",
-                    "弹弹play" to "弹弹play 公共/兼容弹幕库（官方限流时自动回退 B 站）",
-                    "自定义" to "自建弹弹play v2 兼容服务（如 danmu_api）",
-                    "仅本地" to "读取影片同目录、应用 danmaku 目录或服务端外挂 XML 弹幕",
-                )
+            SettingsSectionCard("弹幕源（至少保留一项）", accent, onInspect, inspectorSection = subPage.title) {
                 val selected = AppSettingsStore.parseTokens(s.danmakuSource)
-                all.forEachIndexed { idx, (name, desc) ->
-                    val isOn = selected.any { it.equals(name, ignoreCase = true) }
-                    SettingCheckRow(
-                        label = name,
-                        subtitle = desc,
-                        checked = isOn,
-                        accent = accent,
-                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = name,
-                            description = desc,
-                            valueBadge = if (isOn) "已启用" else "未启用",
-                            hint = "确定勾选 · 返回保存",
-                        ),
-                        onInspect = onInspect,
-                        onToggle = {
-                            val next = AppSettingsStore.toggleToken(
-                                raw = s.danmakuSource,
-                                token = name,
-                                orderedPool = all.map { it.first },
-                                requireAtLeastOne = true,
-                            )
-                            store?.setDanmakuSource(next)
-                        },
-                    )
-                }
+                tokenMultiSelect(
+                    items = DANMAKU_SOURCE_OPTIONS,
+                    rawValue = s.danmakuSource,
+                    requireAtLeastOne = true,
+                    selectedCheck = { name -> selected.any { it.equals(name, ignoreCase = true) } },
+                    firstItemFocusRequester = firstFocus,
+                    onCommit = { store?.setDanmakuSource(it) },
+                )
             }
-            SettingsSectionCard(title = "自定义弹幕服务地址", accent = accent) {
+            SettingsSectionCard("自定义弹幕服务地址", accent, onInspect, inspectorSection = subPage.title) {
                 var customUrlInput by remember(s.danmakuCustomUrl) { mutableStateOf(s.danmakuCustomUrl) }
                 var savedMsg by remember { mutableStateOf<String?>(null) }
                 SettingsDeferredTextField(
@@ -2117,21 +1610,15 @@ private fun SettingsMultiSelectSubPage(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
-                SettingActionRow(
+                action(
                     label = "保存自定义弹幕地址",
                     subtitle = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) s.danmakuCustomUrl else "未填写",
                     icon = Icons.Rounded.Save,
                     statusTag = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) "已存" else null,
                     statusHighlight = savedMsg == "已保存",
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "保存自定义弹幕地址",
-                        description = "仅在上方勾选「自定义」弹幕源时参与并发拉取。",
-                        valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
-                        hint = "确定保存 · 返回回到上级",
-                    ),
-                    onInspect = onInspect,
+                    description = "仅在上方勾选「自定义」弹幕源时参与并发拉取。",
+                    valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
+                    hint = "确定保存 · 返回回到上级",
                     onClick = {
                         store?.setDanmakuCustomUrl(customUrlInput)
                         savedMsg = if (customUrlInput.trim().isBlank()) "已清空" else "已保存"
@@ -2140,29 +1627,22 @@ private fun SettingsMultiSelectSubPage(
             }
         }
         SettingsSubPage.HOME_CHART_LAYOUTS -> {
-            SettingsSectionCard(title = "快捷预设", accent = accent) {
+            SettingsSectionCard("快捷预设", accent, onInspect, inspectorSection = subPage.title) {
                 val activePreset = HomeChartLayoutPolicy.detectPreset(s.homeChartLayouts)
                 HomeChartLayoutPreset.entries.forEachIndexed { idx, preset ->
-                    val active = activePreset == preset
-                    SettingCheckRow(
+                    check(
                         label = preset.label,
                         subtitle = preset.description,
-                        checked = active,
-                        accent = accent,
+                        checked = activePreset == preset,
+                        onBadge = "当前预设",
+                        offBadge = "点击套用",
+                        hint = "确定套用预设 · 下方亦可逐个微调",
                         modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = preset.label,
-                            description = preset.description,
-                            valueBadge = if (active) "当前预设" else "点击套用",
-                            hint = "确定套用预设 · 下方亦可逐个微调",
-                        ),
-                        onInspect = onInspect,
                         onToggle = { store?.applyHomeChartLayoutPreset(preset) },
                     )
                 }
             }
-            SettingsSectionCard(title = "逐个榜单自定义（←→ 调档 · 确定循环）", accent = accent) {
+            SettingsSectionCard("逐个榜单自定义（←→ 调档 · 确定循环）", accent, onInspect, inspectorSection = subPage.title) {
                 val orientations = HomeChartLayoutPolicy.parse(s.homeChartLayouts)
                 HomeChart.entries.forEach { chart ->
                     val current = orientations[chart] ?: ChartCardOrientation.AUTO
@@ -2171,149 +1651,69 @@ private fun SettingsMultiSelectSubPage(
                     } else {
                         "豆瓣公开榜（横版缺剧照时自动模糊铺底）"
                     }
-                    SettingStepperRow(
+                    stepper(
                         label = chart.title,
                         subtitle = sourceNote,
                         options = ChartCardOrientation.entries,
                         current = current,
                         valueLabel = { it.label },
-                        accent = accent,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = chart.title,
-                            description = "自动：跟随数据源（TMDB 横版 / 豆瓣竖版）；横版 16:9：缺剧照时模糊海报铺底；竖版 2:3：经典海报。",
-                            valueBadge = current.label,
-                            hint = "←→ 调档 · 确定循环 · 返回保存",
-                        ),
-                        onInspect = onInspect,
+                        description = "自动：跟随数据源（TMDB 横版 / 豆瓣竖版）；横版 16:9：缺剧照时模糊海报铺底；竖版 2:3：经典海报。",
+                        hint = "←→ 调档 · 确定循环 · 返回保存",
                         onSelect = { store?.setHomeChartOrientation(chart, it) },
                     )
                 }
             }
         }
         SettingsSubPage.SEARCH_SOURCE -> {
-            SettingsSectionCard(title = "搜索范围（至少保留一项）", accent = accent) {
+            SettingsSectionCard("搜索范围（至少保留一项）", accent, onInspect, inspectorSection = subPage.title) {
                 val (useLib, useTmdb) = AppSettingsStore.parseSearchTargets(s.searchSource)
                 val normalizedRaw = buildList {
                     if (useLib) add("媒体库")
                     if (useTmdb) add("TMDB")
                 }.joinToString(",")
-                SettingCheckRow(
-                    label = "媒体库",
-                    subtitle = "搜索当前或跨服务器内的可播放影片",
-                    checked = useLib,
-                    accent = accent,
-                    modifier = Modifier.focusRequester(firstFocus),
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "媒体库",
-                        description = "检索已连接 Emby / Jellyfin 服务器中可直接播放的条目。",
-                        valueBadge = if (useLib) "已启用" else "未启用",
-                        hint = "确定勾选 · 返回保存",
+                tokenMultiSelect(
+                    items = listOf(
+                        "媒体库" to "搜索当前或跨服务器内的可播放影片",
+                        "TMDB" to "搜索 TMDb / 维基百科外部影视资料",
                     ),
-                    onInspect = onInspect,
-                    onToggle = {
-                        val next = AppSettingsStore.toggleToken(
-                            raw = normalizedRaw,
-                            token = "媒体库",
-                            orderedPool = listOf("媒体库", "TMDB"),
-                            requireAtLeastOne = true,
-                        )
-                        store?.setSearchSource(next)
-                    },
-                )
-                SettingCheckRow(
-                    label = "TMDB",
-                    subtitle = "搜索 TMDb / 维基百科外部影视资料",
-                    checked = useTmdb,
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "TMDB",
-                        description = "检索外部影视资料库，便于发现片库外作品与演职员。",
-                        valueBadge = if (useTmdb) "已启用" else "未启用",
-                        hint = "确定勾选 · 返回保存",
-                    ),
-                    onInspect = onInspect,
-                    onToggle = {
-                        val next = AppSettingsStore.toggleToken(
-                            raw = normalizedRaw,
-                            token = "TMDB",
-                            orderedPool = listOf("媒体库", "TMDB"),
-                            requireAtLeastOne = true,
-                        )
-                        store?.setSearchSource(next)
-                    },
+                    rawValue = normalizedRaw,
+                    orderedPool = SEARCH_SOURCE_POOL,
+                    requireAtLeastOne = true,
+                    selectedCheck = { if (it == "媒体库") useLib else useTmdb },
+                    firstItemFocusRequester = firstFocus,
+                    onCommit = { store?.setSearchSource(it) },
                 )
             }
         }
         SettingsSubPage.PREFERRED_SUBTITLES -> {
-            SettingsSectionCard(title = "字幕语言优先级", accent = accent) {
-                val langs = listOf(
-                    "简体中文" to "优先匹配简中 / CHS 字幕轨",
-                    "双语" to "优先匹配简英 / 繁英双语字幕",
-                    "繁体中文" to "优先匹配繁中 / CHT / Big5 字幕轨",
-                    "英文" to "优先匹配 English 字幕轨",
-                )
+            SettingsSectionCard("字幕语言优先级", accent, onInspect, inspectorSection = subPage.title) {
                 val curTokens = AppSettingsStore.parseTokens(s.preferredSubtitleVersion)
                 val isAuto = curTokens.isEmpty() || (curTokens.size == 1 && curTokens[0] == "自动")
                 val isOff = curTokens.size == 1 && curTokens[0] == "关闭"
-                SettingCheckRow(
+                check(
                     label = "自动",
                     subtitle = "默认优先简体中文与外挂字幕（与手动语言互斥）",
                     checked = isAuto,
-                    accent = accent,
+                    description = "按默认策略自动选择最合适的简体中文或外挂字幕轨。",
+                    hint = "确定切换 · 返回保存",
                     modifier = Modifier.focusRequester(firstFocus),
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "自动",
-                        description = "按默认策略自动选择最合适的简体中文或外挂字幕轨。",
-                        valueBadge = if (isAuto) "已启用" else "未启用",
-                        hint = "确定切换 · 返回保存",
-                    ),
-                    onInspect = onInspect,
                     onToggle = { store?.setPreferredSubtitleVersion("自动") },
                 )
-                langs.forEach { (lang, desc) ->
-                    val checked = !isAuto && !isOff && curTokens.any { it == lang }
-                    SettingCheckRow(
-                        label = lang,
-                        subtitle = desc,
-                        checked = checked,
-                        accent = accent,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = lang,
-                            description = desc,
-                            valueBadge = if (checked) "已勾选" else "未勾选",
-                            hint = "确定多选 · 返回保存",
-                        ),
-                        onInspect = onInspect,
-                        onToggle = {
-                            val base = if (isAuto || isOff) "" else s.preferredSubtitleVersion
-                            val next = AppSettingsStore.toggleToken(
-                                raw = base,
-                                token = lang,
-                                orderedPool = langs.map { it.first },
-                                requireAtLeastOne = false,
-                            )
-                            store?.setPreferredSubtitleVersion(next.ifBlank { "自动" })
-                        },
-                    )
-                }
-                SettingCheckRow(
+                tokenMultiSelect(
+                    items = SUBTITLE_LANG_OPTIONS,
+                    rawValue = if (isAuto || isOff) "" else s.preferredSubtitleVersion,
+                    selectedCheck = { lang -> !isAuto && !isOff && curTokens.any { it == lang } },
+                    onBadge = "已勾选",
+                    offBadge = "未勾选",
+                    hint = "确定多选 · 返回保存",
+                    onCommit = { store?.setPreferredSubtitleVersion(it.ifBlank { "自动" }) },
+                )
+                check(
                     label = "关闭",
                     subtitle = "不自动选中任何字幕轨",
                     checked = isOff,
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "关闭",
-                        description = "起播时不自动选择任何字幕轨，需播放时手动开启。",
-                        valueBadge = if (isOff) "已启用" else "未启用",
-                        hint = "确定切换 · 返回保存",
-                    ),
-                    onInspect = onInspect,
+                    description = "起播时不自动选择任何字幕轨，需播放时手动开启。",
+                    hint = "确定切换 · 返回保存",
                     onToggle = { store?.setPreferredSubtitleVersion(if (isOff) "自动" else "关闭") },
                 )
             }
@@ -2335,72 +1735,40 @@ private fun SettingsMultiSelectSubPage(
                 store?.setHomeRecFilter(next)
             }
 
-            SettingsSectionCard(title = "推荐内容类型（不选或全选均为不限）", accent = accent) {
-                SettingActionRow(
+            SettingsSectionCard("推荐内容类型（不选或全选均为不限）", accent, onInspect, inspectorSection = subPage.title) {
+                action(
                     label = "重置为全部推荐",
                     subtitle = "清除所有类型限制与屏蔽标签",
                     icon = Icons.Rounded.CleaningServices,
-                    accent = accent,
+                    description = "一键恢复默认首页推荐范围，不限制类型、媒体库或分级。",
+                    valueBadge = formatHomeRecSummary(s.homeRecFilter),
+                    hint = "确定立即重置",
                     modifier = Modifier.focusRequester(firstFocus),
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "重置为全部推荐",
-                        description = "一键恢复默认首页推荐范围，不限制类型、媒体库或分级。",
-                        valueBadge = formatHomeRecSummary(s.homeRecFilter),
-                        hint = "确定立即重置",
-                    ),
-                    onInspect = onInspect,
                     onClick = { store?.setHomeRecFilter("未设置") },
                 )
-                SettingCheckRow(
-                    label = "电影",
-                    subtitle = "在每日推荐中展示电影条目",
-                    checked = hasMovies,
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "电影",
-                        description = "仅勾电影时首页推荐只展示电影。",
-                        valueBadge = if (hasMovies) "已勾选" else "未勾选",
-                    ),
-                    onInspect = onInspect,
-                    onToggle = { commitFilter(!hasMovies, hasSeries, excludeTokens) },
-                )
-                SettingCheckRow(
-                    label = "剧集",
-                    subtitle = "在每日推荐中展示剧集条目",
-                    checked = hasSeries,
-                    accent = accent,
-                    inspector = SettingInspectorInfo(
-                        section = subPage.title,
-                        title = "剧集",
-                        description = "仅勾剧集时首页推荐只展示剧集。",
-                        valueBadge = if (hasSeries) "已勾选" else "未勾选",
-                    ),
-                    onInspect = onInspect,
-                    onToggle = { commitFilter(hasMovies, !hasSeries, excludeTokens) },
-                )
+                check("电影", "在每日推荐中展示电影条目", hasMovies, "仅勾电影时首页推荐只展示电影。", "已勾选", "未勾选", "确定切换 · ← 返回分类") {
+                    commitFilter(!hasMovies, hasSeries, excludeTokens)
+                }
+                check("剧集", "在每日推荐中展示剧集条目", hasSeries, "仅勾剧集时首页推荐只展示剧集。", "已勾选", "未勾选", "确定切换 · ← 返回分类") {
+                    commitFilter(hasMovies, !hasSeries, excludeTokens)
+                }
             }
 
             val viewNames = remember(libraryViews) {
                 libraryViews.map { it.name.trim() }.filter { it.isNotBlank() }.distinct()
             }
             if (viewNames.isNotEmpty()) {
-                SettingsSectionCard(title = "屏蔽指定媒体库", accent = accent) {
+                SettingsSectionCard("屏蔽指定媒体库", accent, onInspect, inspectorSection = subPage.title) {
                     viewNames.forEach { vName ->
                         val checked = excludeTokens.any { it.equals(vName, ignoreCase = true) }
-                        SettingCheckRow(
+                        check(
                             label = "屏蔽库：$vName",
                             subtitle = "每日推荐中排除来自「$vName」的影片",
                             checked = checked,
-                            accent = accent,
-                            inspector = SettingInspectorInfo(
-                                section = subPage.title,
-                                title = "屏蔽库：$vName",
-                                description = "勾选中后该媒体库不会出现在首页推荐中，仍可从媒体库入口访问。",
-                                valueBadge = if (checked) "已屏蔽" else "正常推荐",
-                            ),
-                            onInspect = onInspect,
+                            description = "勾选中后该媒体库不会出现在首页推荐中，仍可从媒体库入口访问。",
+                            onBadge = "已屏蔽",
+                            offBadge = "正常推荐",
+                            hint = "确定切换 · ← 返回分类",
                             onToggle = {
                                 val nextEx = if (checked) {
                                     excludeTokens.filterNot { it.equals(vName, ignoreCase = true) }
@@ -2414,25 +1782,20 @@ private fun SettingsMultiSelectSubPage(
                 }
             }
 
-            SettingsSectionCard(title = "屏蔽类型 / 分级标签", accent = accent) {
+            SettingsSectionCard("屏蔽类型 / 分级标签", accent, onInspect, inspectorSection = subPage.title) {
                 val commonExcludes = remember(viewNames) {
-                    listOf("恐怖", "惊悚", "动画", "纪录片", "儿童", "R", "TV-MA", "PG-13")
-                        .filterNot { tok -> viewNames.any { it.equals(tok, ignoreCase = true) } }
+                    HOME_REC_COMMON_EXCLUDES.filterNot { tok -> viewNames.any { it.equals(tok, ignoreCase = true) } }
                 }
                 commonExcludes.forEach { tok ->
                     val checked = excludeTokens.any { it.equals(tok, ignoreCase = true) }
-                    SettingCheckRow(
+                    check(
                         label = "屏蔽：$tok",
                         subtitle = "首页推荐中过滤包含「$tok」的条目",
                         checked = checked,
-                        accent = accent,
-                        inspector = SettingInspectorInfo(
-                            section = subPage.title,
-                            title = "屏蔽：$tok",
-                            description = "自动隐藏含有该类型或分级标签的推荐影片。",
-                            valueBadge = if (checked) "已屏蔽" else "正常推荐",
-                        ),
-                        onInspect = onInspect,
+                        description = "自动隐藏含有该类型或分级标签的推荐影片。",
+                        onBadge = "已屏蔽",
+                        offBadge = "正常推荐",
+                        hint = "确定切换 · ← 返回分类",
                         onToggle = {
                             val nextEx = if (checked) {
                                 excludeTokens.filterNot { it.equals(tok, ignoreCase = true) }
@@ -2448,19 +1811,14 @@ private fun SettingsMultiSelectSubPage(
         SettingsSubPage.OPEN_SOURCE_LICENSES -> Unit
     }
 
-    SettingsSectionCard(title = "导航", accent = accent) {
-        SettingActionRow(
+    SettingsSectionCard("导航", accent, onInspect, inspectorSection = subPage.title) {
+        action(
             label = "返回上级分类",
             subtitle = "按遥控器返回键亦可直接回到「${category.label}」",
             icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            accent = accent,
-            inspector = SettingInspectorInfo(
-                section = subPage.title,
-                title = "返回上级",
-                description = "修改已实时保存，返回后焦点会自动定位回原入口行。",
-                hint = "确定返回 · 或按遥控器返回键",
-            ),
-            onInspect = onInspect,
+            inspectorTitle = "返回上级",
+            description = "修改已实时保存，返回后焦点会自动定位回原入口行。",
+            hint = "确定返回 · 或按遥控器返回键",
             onClick = onBackToParent,
         )
     }

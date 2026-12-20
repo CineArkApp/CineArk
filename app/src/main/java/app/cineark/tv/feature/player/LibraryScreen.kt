@@ -1,9 +1,6 @@
 package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,7 +15,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,23 +59,17 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import coil3.compose.AsyncImage
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
-import app.cineark.tv.core.ui.theme.ArkCardRatingText
-import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
@@ -94,12 +84,9 @@ import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
-import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.TopBarPillBg
-import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
-import app.cineark.tv.core.ui.theme.tvClickable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.server.ItemType
@@ -903,7 +890,6 @@ private fun LibraryIconButton(
 }
 
 /** 海报卡（2:3 比例，5 列）：Coil 海报加载 + 角标/评分 + 聚光灯聚焦描边缩放；下方居中片名 + 年份。 */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryPosterCard(
     item: LibraryItem,
@@ -917,123 +903,33 @@ private fun LibraryPosterCard(
     onLongClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val captionShiftPx by animateFloatAsState(
-        targetValue = if (focused) with(density) { 8.dp.toPx() } else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
-        label = "libraryCaptionShift",
-    )
-    val posterShape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-    Column(modifier = modifier.fillMaxWidth().zIndex(if (focused) 1f else 0f)) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(2f / 3f)
-                .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .tvClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                    onLongClickLabel = "媒体库选项",
-                )
-                .arkCardFocus(
-                    focused = focused,
-                    scale = ArkCardMetrics.DefaultCardScale,
-                    shape = posterShape,
-                    imageUrl = item.imageTag,
-                    enableGlow = cardGlowEnabled,
-                    enableBreathing = cardBorderBreathingEnabled,
-                    dimmed = gridFocused && !focused,
-                )
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            placeholderColor(item.type).copy(alpha = 0.55f),
-                            placeholderColor(item.type).copy(alpha = 0.18f),
-                        ),
-                    ),
-                    posterShape,
-                )
-                .clip(posterShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            var imgLoaded by remember(item.imageTag) { mutableStateOf(false) }
-            if (!imgLoaded) {
-                Text(
-                    text = item.name.trim().take(1),
-                    style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
-                    color = LibraryFg,
-                    textAlign = TextAlign.Center,
-                )
-            }
-            if (!item.imageTag.isNullOrBlank()) {
-                AsyncImage(
-                    model = item.imageTag,
-                    contentDescription = item.name,
-                    contentScale = ContentScale.Crop,
-                    onSuccess = { success ->
-                        imgLoaded = true
-                        ImagePaletteExtractor.cacheFromCoilImageAsync(item.imageTag, success.result.image)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (showCardWatchIndicators || showCardRatings) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.36f)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.48f)),
-                            ),
-                        ),
-                )
-            }
-            if (showCardWatchIndicators) {
-                ArkCardWatchBadge(
-                    played = item.userDataPlayed,
-                    unplayedCount = item.unplayedItemCount,
-                    modifier = Modifier.align(Alignment.TopEnd),
-                )
-            }
-            if (showCardRatings) {
-                ArkCardRatingText(
-                    rating = item.communityRating,
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                )
-            }
-        }
-        Spacer(Modifier.height(12.dp))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { translationY = captionShiftPx },
-        ) {
-            Text(
-                text = item.cardTitleText(),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (focused) LibraryFg else LibrarySubFg.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            item.cardSubtitleText()?.let { sub ->
-                Text(
-                    text = sub,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) ArkTextSecondary else CineArkTextDim,
-                    maxLines = 1,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
+    val placeholderBrush = remember(item.type) {
+        val base = placeholderColor(item.type)
+        Brush.linearGradient(listOf(base.copy(alpha = 0.55f), base.copy(alpha = 0.18f)))
     }
+    ArkMediaCard(
+        title = item.cardTitleText(),
+        subtitle = item.cardSubtitleText(),
+        imageUrl = item.imageTag,
+        aspectRatio = 2f / 3f,
+        cardWidth = null,
+        placeholderBrush = placeholderBrush,
+        optimizeMaxWidth = 400,
+        played = item.userDataPlayed,
+        unplayedCount = item.unplayedItemCount,
+        rating = item.communityRating,
+        showWatchIndicators = showCardWatchIndicators,
+        showRatings = showCardRatings,
+        rowFocused = gridFocused,
+        alwaysShowCaption = true,
+        cardGlowEnabled = cardGlowEnabled,
+        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+        cardFocusRequester = cardFocusRequester,
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onLongClickLabel = "媒体库选项",
+        modifier = modifier,
+    )
 }
 
 private fun placeholderColor(t: ItemType): Color = when (t) {

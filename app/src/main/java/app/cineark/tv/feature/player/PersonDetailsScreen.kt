@@ -3,7 +3,6 @@ package app.cineark.tv.feature.player
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -55,7 +54,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,9 +64,8 @@ import coil3.compose.AsyncImage
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
-import app.cineark.tv.core.ui.theme.ArkCardRatingText
-import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
 import app.cineark.tv.core.ui.theme.ArkHintGrey
+import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
@@ -482,122 +479,25 @@ private fun PersonWorkCard(
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val captionShiftPx by animateFloatAsState(
-        targetValue = if (focused) with(density) { 8.dp.toPx() } else 0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
-        label = "personCaptionShift",
+    ArkMediaCard(
+        title = title,
+        subtitle = subtitle,
+        imageUrl = imageUrl,
+        aspectRatio = 16f / 9f,
+        cardWidth = ArkCardMetrics.LandscapeWidth,
+        placeholderColor = CardIdleBg,
+        optimizeMaxWidth = 640,
+        played = played,
+        unplayedCount = unplayedCount,
+        rating = rating,
+        showWatchIndicators = showCardWatchIndicators,
+        showRatings = showCardRatings,
+        rowFocused = rowFocused,
+        alwaysShowCaption = true,
+        cardGlowEnabled = cardGlowEnabled,
+        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+        focusModifier = focusModifier,
+        onFocused = { onFocused() },
+        onClick = onClick,
     )
-    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-    Column(
-        Modifier
-            .width(ArkCardMetrics.LandscapeWidth)
-            .zIndex(if (focused) 1f else 0f),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .then(focusModifier)
-                .onFocusChanged {
-                    focused = it.isFocused || it.hasFocus
-                    if (focused) onFocused()
-                }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onClick,
-                )
-                .arkCardFocus(
-                    focused = focused,
-                    scale = ArkCardMetrics.DefaultCardScale,
-                    shape = shape,
-                    imageUrl = imageUrl,
-                    enableGlow = cardGlowEnabled,
-                    enableBreathing = cardBorderBreathingEnabled,
-                    dimmed = rowFocused && !focused,
-                )
-                .background(CardIdleBg, shape)
-                .clip(shape),
-            contentAlignment = Alignment.Center,
-        ) {
-            var imgLoaded by remember(imageUrl) { mutableStateOf(false) }
-            if (!imgLoaded) {
-                Text(
-                    text = title.take(1),
-                    style = MaterialTheme.typography.titleLarge,
-                    color = if (focused) CineArkGoldLight else CineArkTextDim,
-                )
-            }
-            if (!imageUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = imageUrl,
-                    contentDescription = title,
-                    contentScale = ContentScale.Crop,
-                    onSuccess = { success ->
-                        imgLoaded = true
-                        ImagePaletteExtractor.cacheFromCoilImageAsync(imageUrl, success.result.image)
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-            if (showCardWatchIndicators || showCardRatings) {
-                Box(
-                    Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .fillMaxHeight(0.40f)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.50f)),
-                            ),
-                        ),
-                )
-            }
-            if (showCardWatchIndicators) {
-                ArkCardWatchBadge(
-                    played = played,
-                    unplayedCount = unplayedCount,
-                    modifier = Modifier.align(Alignment.TopEnd),
-                )
-            }
-            if (showCardRatings) {
-                ArkCardRatingText(
-                    rating = rating,
-                    modifier = Modifier.align(Alignment.BottomEnd),
-                )
-            }
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .graphicsLayer { translationY = captionShiftPx }
-                .padding(top = 10.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (focused) ArkTextPrimary else CineArkTextBody.copy(alpha = 0.78f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) CineArkGoldLight.copy(alpha = 0.88f) else ArkHintGrey,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
 }

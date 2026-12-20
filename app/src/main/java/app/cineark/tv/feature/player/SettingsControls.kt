@@ -44,8 +44,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -57,6 +59,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.data.home.ChartCardOrientation
@@ -105,6 +108,7 @@ internal object SettingsDeckPalette {
 }
 
 /** 右侧聚焦说明卡的数据模型。 */
+@androidx.compose.runtime.Immutable
 internal data class SettingInspectorInfo(
     val section: String,
     val title: String,
@@ -252,6 +256,276 @@ internal fun formatHomeChartLayoutsBadge(raw: String, homeRankingsEnabled: Boole
     }
 }
 
+private val SettingCardShape = RoundedCornerShape(16.dp)
+private val SettingRowShape = RoundedCornerShape(11.dp)
+private val SettingChipShape = RoundedCornerShape(9.dp)
+private val SettingBadgeShape = RoundedCornerShape(7.dp)
+private val SettingCompactBtnShape = RoundedCornerShape(10.dp)
+private val SettingIconBoxShape = RoundedCornerShape(8.dp)
+private val SettingAccentBarShape = RoundedCornerShape(1.dp)
+private val SettingDotShape = RoundedCornerShape(2.dp)
+
+/**
+ * 统一绘制阶段零重组设置行外壳：
+ * - `animateFloatAsState` 与 `animateColorAsState` 仅在 `graphicsLayer` / `drawBehind` 阶段读取 `.value`；
+ * - 聚焦切换与遥控器连按时零动画帧重组。
+ */
+@Composable
+private fun SettingRowShell(
+    label: String,
+    inspector: SettingInspectorInfo,
+    onInspect: (SettingInspectorInfo) -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    leftFocusTarget: FocusRequester? = null,
+    extraModifier: Modifier = Modifier,
+    verticalPadding: Dp = 8.dp,
+    horizontalArrangement: Arrangement.Horizontal = Arrangement.SpaceBetween,
+    spacerWidth: Dp = 12.dp,
+    boldWhenUnfocused: Boolean = false,
+    leading: (@Composable (focused: Boolean) -> Unit)? = null,
+    trailing: @Composable (focused: Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused, inspector) {
+        if (focused) onInspect(inspector)
+    }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.015f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
+        label = "settingRowScale",
+    )
+    val bgState = animateColorAsState(
+        targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
+        animationSpec = tween(120),
+        label = "settingRowBg",
+    )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(SettingRowShape)
+            .drawBehind { drawRect(bgState.value) }
+            .focusProperties {
+                if (leftFocusTarget != null) left = leftFocusTarget
+            }
+            .then(extraModifier)
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) onInspect(inspector)
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp, vertical = verticalPadding),
+        horizontalArrangement = horizontalArrangement,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (leading != null) {
+            leading(focused)
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = if (focused || boldWhenUnfocused) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (spacerWidth > 0.dp) {
+            Spacer(Modifier.width(spacerWidth))
+        }
+        trailing(focused)
+    }
+}
+
+/** 声明式设置分组 DSL：自动透传 `section` / `accent` / `leftFocusTarget` / `onInspect`，消除重复样板。 */
+internal class SettingsSectionScope(
+    private val section: String,
+    private val accent: Color,
+    private val defaultLeftFocusTarget: FocusRequester?,
+    private val onInspect: (SettingInspectorInfo) -> Unit,
+    private val columnScope: ColumnScope,
+) : ColumnScope by columnScope {
+    @Composable
+    fun toggle(
+        label: String,
+        subtitle: String? = null,
+        checked: Boolean,
+        description: String,
+        onBadge: String = "开启",
+        offBadge: String = "关闭",
+        hint: String = "确定切换 · ← 返回分类",
+        modifier: Modifier = Modifier,
+        onChange: (Boolean) -> Unit,
+    ) = SettingToggleRow(
+        label = label,
+        subtitle = subtitle,
+        checked = checked,
+        accent = accent,
+        leftFocusTarget = defaultLeftFocusTarget,
+        modifier = modifier,
+        inspector = SettingInspectorInfo(section, label, description, if (checked) onBadge else offBadge, hint),
+        onInspect = onInspect,
+        onChange = onChange,
+    )
+
+    @Composable
+    fun <T> stepper(
+        label: String,
+        options: List<T>,
+        current: T,
+        description: String,
+        valueLabel: (T) -> String = { it.toString() },
+        subtitle: String? = null,
+        inspectorTitle: String = label,
+        hint: String = "←→ 调档 · 确定循环",
+        modifier: Modifier = Modifier,
+        onSelect: (T) -> Unit,
+    ) = SettingStepperRow(
+        label = label,
+        subtitle = subtitle,
+        options = options,
+        current = current,
+        valueLabel = valueLabel,
+        accent = accent,
+        leftFocusTarget = defaultLeftFocusTarget,
+        modifier = modifier,
+        inspector = SettingInspectorInfo(section, inspectorTitle, description, valueLabel(current), hint),
+        onInspect = onInspect,
+        onSelect = onSelect,
+    )
+
+    @Composable
+    fun drill(
+        label: String,
+        summary: String,
+        description: String,
+        badgeText: String? = null,
+        hint: String = "确定进入多选设置",
+        modifier: Modifier = Modifier,
+        onClick: () -> Unit,
+    ) = SettingDrillRow(
+        label = label,
+        summary = summary,
+        badgeText = badgeText,
+        accent = accent,
+        leftFocusTarget = defaultLeftFocusTarget,
+        modifier = modifier,
+        inspector = SettingInspectorInfo(section, label, description, summary, hint),
+        onInspect = onInspect,
+        onClick = onClick,
+    )
+
+    @Composable
+    fun action(
+        label: String,
+        subtitle: String,
+        icon: ImageVector,
+        description: String,
+        statusTag: String? = null,
+        statusHighlight: Boolean = false,
+        inspectorTitle: String = label,
+        valueBadge: String? = null,
+        hint: String = "确定切换 · ← 返回分类",
+        modifier: Modifier = Modifier,
+        onClick: () -> Unit,
+    ) = SettingActionRow(
+        label = label,
+        subtitle = subtitle,
+        icon = icon,
+        accent = accent,
+        statusTag = statusTag,
+        statusHighlight = statusHighlight,
+        leftFocusTarget = defaultLeftFocusTarget,
+        modifier = modifier,
+        inspector = SettingInspectorInfo(section, inspectorTitle, description, valueBadge, hint),
+        onInspect = onInspect,
+        onClick = onClick,
+    )
+
+    @Composable
+    fun check(
+        label: String,
+        subtitle: String? = null,
+        checked: Boolean,
+        description: String = subtitle.orEmpty(),
+        onBadge: String = "已启用",
+        offBadge: String = "未启用",
+        hint: String = "确定勾选 · 返回保存",
+        modifier: Modifier = Modifier,
+        onToggle: () -> Unit,
+    ) = SettingCheckRow(
+        label = label,
+        subtitle = subtitle,
+        checked = checked,
+        accent = accent,
+        modifier = modifier,
+        leftFocusTarget = defaultLeftFocusTarget,
+        inspector = SettingInspectorInfo(section, label, description, if (checked) onBadge else offBadge, hint),
+        onInspect = onInspect,
+        onToggle = onToggle,
+    )
+
+    @Composable
+    fun tokenMultiSelect(
+        items: List<Pair<String, String>>,
+        rawValue: String,
+        orderedPool: List<String> = items.map { it.first },
+        requireAtLeastOne: Boolean = false,
+        selectedCheck: (String) -> Boolean,
+        onBadge: String = "已启用",
+        offBadge: String = "未启用",
+        hint: String = "确定勾选 · 返回保存",
+        firstItemFocusRequester: FocusRequester? = null,
+        onCommit: (String) -> Unit,
+    ) {
+        items.forEachIndexed { idx, (name, desc) ->
+            val isOn = selectedCheck(name)
+            check(
+                label = name,
+                subtitle = desc,
+                checked = isOn,
+                description = desc,
+                onBadge = onBadge,
+                offBadge = offBadge,
+                hint = hint,
+                modifier = if (idx == 0 && firstItemFocusRequester != null) {
+                    Modifier.focusRequester(firstItemFocusRequester)
+                } else Modifier,
+                onToggle = {
+                    onCommit(
+                        AppSettingsStore.toggleToken(
+                            raw = rawValue,
+                            token = name,
+                            orderedPool = orderedPool,
+                            requireAtLeastOne = requireAtLeastOne,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
 /** 分组玻璃卡片容器：顶部带细微主题色标签，内部承载相关联的设置行。 */
 @Composable
 internal fun SettingsSectionCard(
@@ -270,7 +544,7 @@ internal fun SettingsSectionCard(
                 modifier = Modifier
                     .width(12.dp)
                     .height(2.dp)
-                    .clip(RoundedCornerShape(1.dp))
+                    .clip(SettingAccentBarShape)
                     .background(accent.copy(alpha = 0.88f)),
             )
             Text(
@@ -284,14 +558,28 @@ internal fun SettingsSectionCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
+                .clip(SettingCardShape)
                 .background(SettingsDeckPalette.CardBg)
-                .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(16.dp))
+                .border(1.dp, SettingsDeckPalette.CardBorder, SettingCardShape)
                 .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
             content = content,
         )
     }
+}
+
+/** 数据驱动分组玻璃卡片重载：自动注入 [SettingsSectionScope]。 */
+@Composable
+internal fun SettingsSectionCard(
+    title: String,
+    accent: Color,
+    onInspect: (SettingInspectorInfo) -> Unit,
+    leftFocusTarget: FocusRequester? = null,
+    inspectorSection: String = title,
+    modifier: Modifier = Modifier,
+    content: @Composable SettingsSectionScope.() -> Unit,
+) = SettingsSectionCard(title = title, accent = accent, modifier = modifier) {
+    SettingsSectionScope(inspectorSection, accent, leftFocusTarget, onInspect, this).content()
 }
 
 /** 高对比开关行：整行聚焦，内部 Switch 禁用独立焦点避免遥控器二次停留。 */
@@ -307,66 +595,15 @@ internal fun SettingToggleRow(
     subtitle: String? = null,
     leftFocusTarget: FocusRequester? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, inspector) {
-        if (focused) onInspect(inspector)
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-        label = "toggleRowScale",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
-        animationSpec = tween(120),
-        label = "toggleRowBg",
-    )
-    val shape = RoundedCornerShape(11.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(bg)
-            .focusProperties {
-                if (leftFocusTarget != null) left = leftFocusTarget
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onInspect(inspector)
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { onChange(!checked) },
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
+    SettingRowShell(
+        label = label,
+        subtitle = subtitle,
+        inspector = inspector,
+        onInspect = onInspect,
+        onClick = { onChange(!checked) },
+        modifier = modifier,
+        leftFocusTarget = leftFocusTarget,
+    ) { focused ->
         Switch(
             checked = checked,
             onCheckedChange = null,
@@ -385,7 +622,7 @@ internal fun SettingToggleRow(
     }
 }
 
-/** 分档步进器行：支持遥控器 ←/→ 直接调档（首项按 ← 回左栏），OK 循环切换。 */
+/** 分档步进器行：支持遥控器 ←/→ 直接调档（首项按 ← 回左栏），确定循环切换。 */
 @Composable
 internal fun <T> SettingStepperRow(
     label: String,
@@ -400,89 +637,40 @@ internal fun <T> SettingStepperRow(
     subtitle: String? = null,
     leftFocusTarget: FocusRequester? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, inspector) {
-        if (focused) onInspect(inspector)
-    }
     val curIdx = options.indexOf(current).let { if (it < 0) 0 else it }
     val atStart = curIdx <= 0
     val atEnd = curIdx >= options.lastIndex
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-        label = "stepperRowScale",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
-        animationSpec = tween(120),
-        label = "stepperRowBg",
-    )
-    val shape = RoundedCornerShape(11.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+    val keyModifier = Modifier.onPreviewKeyEvent { ev ->
+        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (ev.key) {
+            Key.DirectionLeft -> {
+                val (next, consumed) = stepOption(current, options, -1)
+                if (consumed && next != current) onSelect(next)
+                consumed
             }
-            .clip(shape)
-            .background(bg)
-            .focusProperties {
-                if (leftFocusTarget != null) left = leftFocusTarget
+            Key.DirectionRight -> {
+                val (next, consumed) = stepOption(current, options, +1)
+                if (consumed && next != current) onSelect(next)
+                consumed
             }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (ev.key) {
-                    Key.DirectionLeft -> {
-                        val (next, consumed) = stepOption(current, options, -1)
-                        if (consumed && next != current) onSelect(next)
-                        consumed
-                    }
-                    Key.DirectionRight -> {
-                        val (next, consumed) = stepOption(current, options, +1)
-                        if (consumed && next != current) onSelect(next)
-                        consumed
-                    }
-                    else -> false
-                }
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onInspect(inspector)
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { onSelect(cycleNext(current, options)) },
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            else -> false
         }
-        Spacer(Modifier.width(10.dp))
+    }
+    SettingRowShell(
+        label = label,
+        subtitle = subtitle,
+        inspector = inspector,
+        onInspect = onInspect,
+        onClick = { onSelect(cycleNext(current, options)) },
+        modifier = modifier,
+        leftFocusTarget = leftFocusTarget,
+        extraModifier = keyModifier,
+        spacerWidth = 10.dp,
+    ) { focused ->
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(9.dp))
+                    .clip(SettingChipShape)
                     .background(if (focused) SettingsDeckPalette.ChipFocusBg else SettingsDeckPalette.ChipBg)
                     .padding(horizontal = 4.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -527,7 +715,7 @@ internal fun <T> SettingStepperRow(
                 ) {
                     options.indices.forEach { i ->
                         val active = i == curIdx
-                        val dotWidth by animateDpAsState(
+                        val dotWidthState = animateDpAsState(
                             targetValue = if (active) 10.dp else 4.dp,
                             animationSpec = tween(140),
                             label = "stepperDotWidth",
@@ -535,8 +723,8 @@ internal fun <T> SettingStepperRow(
                         Box(
                             modifier = Modifier
                                 .height(3.dp)
-                                .width(dotWidth)
-                                .clip(RoundedCornerShape(2.dp))
+                                .width(dotWidthState.value)
+                                .clip(SettingDotShape)
                                 .background(
                                     when {
                                         active && focused -> SettingsDeckPalette.RowFocusText
@@ -566,64 +754,17 @@ internal fun SettingDrillRow(
     badgeText: String? = null,
     leftFocusTarget: FocusRequester? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, inspector) {
-        if (focused) onInspect(inspector)
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-        label = "drillRowScale",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
-        animationSpec = tween(120),
-        label = "drillRowBg",
-    )
-    val shape = RoundedCornerShape(11.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(bg)
-            .focusProperties {
-                if (leftFocusTarget != null) left = leftFocusTarget
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onInspect(inspector)
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.width(10.dp))
+    SettingRowShell(
+        label = label,
+        subtitle = summary,
+        inspector = inspector,
+        onInspect = onInspect,
+        onClick = onClick,
+        modifier = modifier,
+        leftFocusTarget = leftFocusTarget,
+        verticalPadding = 9.dp,
+        spacerWidth = 10.dp,
+    ) { focused ->
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -631,7 +772,7 @@ internal fun SettingDrillRow(
             if (!badgeText.isNullOrBlank()) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(7.dp))
+                        .clip(SettingBadgeShape)
                         .background(if (focused) SettingsDeckPalette.ChipFocusBg else accent.copy(alpha = 0.16f))
                         .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
@@ -669,82 +810,38 @@ internal fun SettingActionRow(
     statusHighlight: Boolean = false,
     leftFocusTarget: FocusRequester? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, inspector) {
-        if (focused) onInspect(inspector)
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-        label = "actionRowScale",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
-        animationSpec = tween(120),
-        label = "actionRowBg",
-    )
-    val shape = RoundedCornerShape(11.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(bg)
-            .focusProperties {
-                if (leftFocusTarget != null) left = leftFocusTarget
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onInspect(inspector)
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+    SettingRowShell(
+        label = label,
+        subtitle = subtitle,
+        inspector = inspector,
+        onInspect = onInspect,
+        onClick = onClick,
+        modifier = modifier,
+        leftFocusTarget = leftFocusTarget,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .background(if (focused) SettingsDeckPalette.ChipFocusBg else accent.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (focused) SettingsDeckPalette.RowFocusText else accent,
-                modifier = Modifier.size(16.dp),
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        spacerWidth = 0.dp,
+        leading = { focused ->
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(SettingIconBoxShape)
+                    .background(if (focused) SettingsDeckPalette.ChipFocusBg else accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (focused) SettingsDeckPalette.RowFocusText else accent,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        },
+    ) { focused ->
         if (!statusTag.isNullOrBlank()) {
             Box(
                 modifier = Modifier
                     .widthIn(max = 120.dp)
-                    .clip(RoundedCornerShape(7.dp))
+                    .clip(SettingBadgeShape)
                     .background(
                         when {
                             focused -> SettingsDeckPalette.ChipFocusBg
@@ -790,66 +887,17 @@ internal fun SettingCheckRow(
     subtitle: String? = null,
     leftFocusTarget: FocusRequester? = null,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    LaunchedEffect(focused, inspector) {
-        if (focused) onInspect(inspector)
-    }
-    val scale by animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-        label = "checkRowScale",
-    )
-    val bg by animateColorAsState(
-        targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
-        animationSpec = tween(120),
-        label = "checkRowBg",
-    )
-    val shape = RoundedCornerShape(11.dp)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(shape)
-            .background(bg)
-            .focusProperties {
-                if (leftFocusTarget != null) left = leftFocusTarget
-            }
-            .onFocusChanged {
-                focused = it.isFocused
-                if (it.isFocused) onInspect(inspector)
-            }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onToggle,
-            )
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = if (focused || checked) FontWeight.SemiBold else FontWeight.Medium,
-                color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Spacer(Modifier.width(10.dp))
+    SettingRowShell(
+        label = label,
+        subtitle = subtitle,
+        inspector = inspector,
+        onInspect = onInspect,
+        onClick = onToggle,
+        modifier = modifier,
+        leftFocusTarget = leftFocusTarget,
+        spacerWidth = 10.dp,
+        boldWhenUnfocused = checked,
+    ) { focused ->
         Icon(
             imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             contentDescription = null,
@@ -882,12 +930,11 @@ internal fun SettingCompactActionButton(
     LaunchedEffect(focused, inspector) {
         if (focused) onInspect(inspector)
     }
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (focused) 1.03f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
         label = "compactBtnScale",
     )
-    val shape = RoundedCornerShape(10.dp)
     val bg = when {
         focused -> SettingsDeckPalette.RowFocusBg
         primary -> accent.copy(alpha = 0.20f)
@@ -901,12 +948,13 @@ internal fun SettingCompactActionButton(
     Row(
         modifier = modifier
             .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
             }
-            .clip(shape)
+            .clip(SettingCompactBtnShape)
             .background(bg)
-            .border(1.dp, borderColor, shape)
+            .border(1.dp, borderColor, SettingCompactBtnShape)
             .focusProperties {
                 if (leftFocusTarget != null) left = leftFocusTarget
             }

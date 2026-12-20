@@ -910,6 +910,10 @@ fun ArkSectionTitle(
     }
 }
 
+private val ArkWatchPillShape = RoundedCornerShape(7.dp)
+private val ArkWatchPillBrush = Brush.horizontalGradient(listOf(CineArkGoldLight, CineArkPrimary))
+private val ArkRatingBadgeShape = RoundedCornerShape(6.dp)
+
 /** 卡片右上角观看状态角标（CineArk 曜石金边已看 ✓ / 琥珀金未看集数胶囊）。 */
 @Composable
 fun ArkCardWatchBadge(
@@ -936,16 +940,12 @@ fun ArkCardWatchBadge(
             )
         }
     } else if (count != null) {
-        val pillShape = RoundedCornerShape(7.dp)
         Box(
             modifier = modifier
                 .padding(7.dp)
                 .defaultMinSize(minWidth = 22.dp, minHeight = 20.dp)
-                .background(
-                    Brush.horizontalGradient(listOf(CineArkGoldLight, CineArkPrimary)),
-                    pillShape,
-                )
-                .border(0.8.dp, CineArkGoldLight.copy(alpha = 0.75f), pillShape)
+                .background(ArkWatchPillBrush, ArkWatchPillShape)
+                .border(0.8.dp, CineArkGoldLight.copy(alpha = 0.75f), ArkWatchPillShape)
                 .padding(horizontal = 6.dp, vertical = 2.dp),
             contentAlignment = Alignment.Center,
         ) {
@@ -971,12 +971,11 @@ fun ArkCardRatingText(
     modifier: Modifier = Modifier,
 ) {
     val score = rating?.takeIf { it > 0.0 } ?: return
-    val badgeShape = RoundedCornerShape(6.dp)
     Row(
         modifier = modifier
             .padding(end = 7.dp, bottom = 7.dp)
-            .background(CineArkBg.copy(alpha = 0.82f), badgeShape)
-            .border(0.8.dp, CineArkPrimary.copy(alpha = 0.38f), badgeShape)
+            .background(CineArkBg.copy(alpha = 0.82f), ArkRatingBadgeShape)
+            .border(0.8.dp, CineArkPrimary.copy(alpha = 0.38f), ArkRatingBadgeShape)
             .padding(horizontal = 6.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
