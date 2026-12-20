@@ -27,7 +27,7 @@ abstract class MediaBrowserApiClient(
     protected val base: String = normalizeScheme(server.baseUrl)
     protected val apiRoot: String = if (emby) "$base/emby" else base
     protected val token: String? = server.accessToken
-    protected val parser: LibraryItemParser = LibraryItemParser(base, token, emby = emby)
+    internal val parser: LibraryItemParser = LibraryItemParser(base, token, emby = emby)
     protected val json: Json = Json
     protected val apiKeyParam: String = if (emby) "&api_key=$token" else ""
     protected val apiKeyQuery: String = if (emby) "?api_key=$token" else ""
