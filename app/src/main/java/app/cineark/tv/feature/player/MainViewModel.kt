@@ -87,6 +87,8 @@ data class MainUiState(
     val itemFavoriteOverrides: Map<String, Boolean> = emptyMap(),
     val metadata: AggregatedMetadata? = null,
     val loading: Boolean = false,
+    val searchLoading: Boolean = false,
+    val lastSearchQuery: String = "",
     val error: String? = null,
     val searchResults: List<app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit> = emptyList(),
     val serverSearchResults: List<LibraryItem> = emptyList(),
@@ -146,6 +148,7 @@ data class PlayerSession(
     val item: LibraryItem,
     val activeVersionId: String? = null,
     val playSource: PlaySource? = null,
+    val server: MediaServer? = null,
 )
 
 /**
@@ -154,6 +157,7 @@ data class PlayerSession(
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val graph = (app as CineArkApplication).graph
+    val httpClient: okhttp3.OkHttpClient get() = graph.httpClient
     private val danmakuRepo by lazy { DanmakuRepository() }
     private val introRepo by lazy { IntroRepository(graph.httpClient) }
     val settingsStore get() = graph.settingsStore
@@ -335,6 +339,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             remoteTrailerUrl = fresh.remoteTrailerUrl ?: base.remoteTrailerUrl,
             seriesId = fresh.seriesId ?: base.seriesId,
             seasonId = fresh.seasonId ?: base.seasonId,
+            chapters = fresh.chapters.ifEmpty { base.chapters },
+            doubanId = fresh.doubanId ?: base.doubanId,
+            trickplay = fresh.trickplay.ifEmpty { base.trickplay },
         )
     private val heroMetaCache = java.util.concurrent.ConcurrentHashMap<String, AggregatedMetadata>()
     private val heroTrailerCache = java.util.concurrent.ConcurrentHashMap<String, String>()
@@ -1399,9 +1406,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         logoUrl = mergedSelf.logoUrl ?: seriesDetail.logoUrl,
                         castMembers = mergedSelf.castMembers.ifEmpty { seriesDetail.castMembers },
                         people = mergedSelf.people.ifEmpty { seriesDetail.people },
-                        year = mergedSelf.year ?: seriesDetail.year,
-                        imdbId = mergedSelf.imdbId ?: seriesDetail.imdbId,
-                        tmdbId = mergedSelf.tmdbId ?: seriesDetail.tmdbId,
+                        year = seriesDetail.year ?: mergedSelf.year,
+                        imdbId = seriesDetail.imdbId ?: mergedSelf.imdbId,
+                        tmdbId = seriesDetail.tmdbId ?: mergedSelf.tmdbId,
+                        doubanId = seriesDetail.doubanId ?: mergedSelf.doubanId,
                     )
                 } else mergedSelf
                 if (_uiState.value.currentItem?.id == item.id) {
@@ -1454,6 +1462,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             isTv = isTv,
                             imdbId = finalItem.imdbId,
                             tmdbId = tmdbLong,
+                            doubanId = finalItem.doubanId,
                             genres = finalItem.genres,
                             enabledRatingSources = enabledSources,
                         )
@@ -1471,6 +1480,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                     isTv = isTv,
                                     imdbId = finalItem.imdbId,
                                     tmdbId = tmdbLong,
+                                    doubanId = finalItem.doubanId,
                                     genres = finalItem.genres,
                                     enabledRatingSources = enabledSources,
                                 )
@@ -2053,7 +2063,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 customBaseUrl = s.danmakuCustomUrl,
             )
         }
-        publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source)
+        publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)
         // 若开启媒体预取，延迟 4s 避开首帧抢带宽，在后台预取下一集流头。
         if (s.mediaPrefetch) {
             val eps = _uiState.value.episodes
@@ -2184,10 +2194,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         item: LibraryItem,
         activeVersionId: String? = null,
         source: PlaySource? = null,
+        server: MediaServer? = null,
     ) {
         _controller.value?.release()
         windowFocusTracker.reset()
-        _currentSession.value = PlayerSession(item = item, activeVersionId = activeVersionId, playSource = source)
+        _currentSession.value = PlayerSession(
+            item = item,
+            activeVersionId = activeVersionId,
+            playSource = source,
+            server = server,
+        )
         _controller.value = ctrl
         _uiState.value = _uiState.value.copy(loading = false)
     }
@@ -2225,23 +2241,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 关键词搜索：按设置项并发搜索当前或全部已登录媒体库（跨服务器搜索）与 TMDB/外部源。 */
+    /** 清空搜索结果与进行中的搜索请求。 */
+    fun clearSearch() {
+        searchJob?.cancel()
+        _uiState.value = _uiState.value.copy(
+            searchLoading = false,
+            lastSearchQuery = "",
+            error = null,
+            serverSearchResults = emptyList(),
+            crossServerSearchGroups = emptyList(),
+            searchResults = emptyList(),
+        )
+    }
+
+    /** 关键词实时搜索：保留上一帧结果防闪烁，并发增量刷新当前/全部已登录媒体库与 TMDB/外部源。 */
     fun search(query: String) {
         val q = query.trim()
-        if (q.isEmpty()) return
+        if (q.isEmpty()) {
+            clearSearch()
+            return
+        }
         val st = settingsStore.state.value
-        val (useLibrarySearch, useTmdbSearch) = app.cineark.tv.core.settings.AppSettingsStore.parseSearchTargets(st.searchSource)
+        val (useLibrarySearch, useTmdbSearch) = AppSettingsStore.parseSearchTargets(st.searchSource)
         val crossServer = st.crossServerSearch
         val active = _uiState.value.activeServer
         val allServers = _uiState.value.servers
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
-                loading = true,
+                searchLoading = true,
                 error = null,
-                serverSearchResults = emptyList(),
-                crossServerSearchGroups = emptyList(),
-                searchResults = emptyList(),
+                serverSearchResults = if (useLibrarySearch) _uiState.value.serverSearchResults else emptyList(),
+                crossServerSearchGroups = if (useLibrarySearch && crossServer) _uiState.value.crossServerSearchGroups else emptyList(),
+                searchResults = if (useTmdbSearch) _uiState.value.searchResults else emptyList(),
             )
             coroutineScope {
                 if (useLibrarySearch) launch {
@@ -2266,24 +2298,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             .filter { it.second.isNotEmpty() }
                             .map { CrossServerSearchGroup(it.first, it.second) }
                         val merged = groups.flatMap { it.items }.distinctBy { it.id }
-                        if (groups.isNotEmpty()) {
-                            _uiState.value = _uiState.value.copy(
-                                serverSearchResults = merged,
-                                crossServerSearchGroups = if (crossServer) groups else emptyList(),
-                                loading = false,
-                            )
-                        }
+                        _uiState.value = _uiState.value.copy(
+                            serverSearchResults = merged,
+                            crossServerSearchGroups = if (crossServer) groups else emptyList(),
+                            lastSearchQuery = q,
+                        )
+                    } else {
+                        _uiState.value = _uiState.value.copy(
+                            serverSearchResults = emptyList(),
+                            crossServerSearchGroups = emptyList(),
+                            lastSearchQuery = q,
+                        )
                     }
                 }
                 if (useTmdbSearch) launch {
                     val hits = runCatching { graph.metadataRepository.search(q) }.getOrDefault(emptyList())
                     ensureActive()
-                    if (hits.isNotEmpty()) _uiState.value = _uiState.value.copy(searchResults = hits, loading = false)
+                    _uiState.value = _uiState.value.copy(
+                        searchResults = hits,
+                        lastSearchQuery = q,
+                    )
                 }
             }
-            if (_uiState.value.serverSearchResults.isEmpty() && _uiState.value.searchResults.isEmpty()) {
-                _uiState.value = _uiState.value.copy(loading = false)
-            }
+            ensureActive()
+            _uiState.value = _uiState.value.copy(
+                searchLoading = false,
+                lastSearchQuery = q,
+            )
         }
     }
 
@@ -2556,6 +2597,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     isTv = isTv,
                     imdbId = item.imdbId,
                     tmdbId = item.tmdbId?.toLongOrNull(),
+                    doubanId = item.doubanId,
                     genres = item.genres,
                     enabledRatingSources = enabledSources,
                 )

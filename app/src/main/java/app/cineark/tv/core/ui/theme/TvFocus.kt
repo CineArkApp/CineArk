@@ -559,6 +559,58 @@ fun Modifier.arkHorizontalKeyThrottle(repeatIntervalMs: Long = 130L): Modifier {
 internal enum class TvLongPressAction { NONE, CONSUME, CLICK, LONG_CLICK }
 
 /**
+ * 全局按键防误确认守卫（可单元测试）：
+ * 长按触发弹出菜单并抢焦后，物理遥控器的残余连发 KeyDown 与松手 KeyUp 会直接落到新菜单首项，
+ * 导致「按出来选项，松开马上就确认」。
+ * 在调用 onLongClick 前调用 [suppressUntilKeyUp]，由 Activity.dispatchKeyEvent 吞掉同键的残余连发与松手事件。
+ */
+internal class TvLongPressKeyGuard(private val safetyTimeoutMs: Long = 10_000L) {
+    private var suppressedKeyCode: Int? = null
+    private var suppressedAtMs: Long = 0L
+
+    fun suppressUntilKeyUp(keyCode: Int, nowMs: Long) {
+        suppressedKeyCode = keyCode
+        suppressedAtMs = nowMs
+    }
+
+    fun shouldSwallowKeyEvent(
+        keyCode: Int,
+        isKeyDown: Boolean,
+        isKeyUp: Boolean,
+        repeatCount: Int,
+        nowMs: Long,
+    ): Boolean {
+        val target = suppressedKeyCode ?: return false
+        if (nowMs - suppressedAtMs > safetyTimeoutMs) {
+            clear()
+            return false
+        }
+        if (keyCode != target) return false
+        return when {
+            isKeyDown && repeatCount > 0 -> true
+            isKeyUp -> {
+                clear()
+                true
+            }
+            isKeyDown && repeatCount == 0 -> {
+                clear()
+                false
+            }
+            else -> false
+        }
+    }
+
+    fun clear() {
+        suppressedKeyCode = null
+        suppressedAtMs = 0L
+    }
+}
+
+internal object GlobalTvLongPressKeyGuard {
+    val guard = TvLongPressKeyGuard()
+}
+
+/**
  * 纯逻辑 TV OK 长按状态机（可单元测试）：
  * - 短按（KeyDown → KeyUp 且未超时）→ CLICK；
  * - 长按（定时器触发或硬件 isLongPress 标志置位）→ LONG_CLICK，并在随后的 KeyUp 中返回 CONSUME 吞掉误触发短按；
@@ -636,11 +688,13 @@ fun Modifier.tvClickable(
     val currentOnLongClick by rememberUpdatedState(onLongClick)
     val controller = remember(longPressTimeoutMs) { TvOkLongPressController(longPressTimeoutMs) }
     var timerJob by remember { mutableStateOf<Job?>(null) }
+    var activeNativeKeyCode by remember { mutableStateOf<Int?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
             timerJob?.cancel()
             timerJob = null
+            activeNativeKeyCode = null
             controller.onCancel()
         }
     }
@@ -650,6 +704,7 @@ fun Modifier.tvClickable(
             if (!fs.isFocused && !fs.hasFocus) {
                 timerJob?.cancel()
                 timerJob = null
+                activeNativeKeyCode = null
                 controller.onCancel()
             }
         }
@@ -658,6 +713,7 @@ fun Modifier.tvClickable(
             if (ev.type == KeyEventType.KeyDown && ev.key == Key.Menu && ev.nativeKeyEvent.repeatCount == 0) {
                 timerJob?.cancel()
                 timerJob = null
+                activeNativeKeyCode = null
                 controller.onCancel()
                 currentOnLongClick()
                 return@onPreviewKeyEvent true
@@ -666,11 +722,20 @@ fun Modifier.tvClickable(
             if (!isOkKey) return@onPreviewKeyEvent false
             when (ev.type) {
                 KeyEventType.KeyDown -> {
+                    val nativeKeyCode = ev.nativeKeyEvent.keyCode
+                    if (ev.nativeKeyEvent.repeatCount == 0) {
+                        activeNativeKeyCode = nativeKeyCode
+                    }
                     val now = ev.nativeKeyEvent.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
                     when (controller.onKeyDown(ev.nativeKeyEvent.repeatCount, ev.nativeKeyEvent.isLongPress, now)) {
                         TvLongPressAction.LONG_CLICK -> {
                             timerJob?.cancel()
                             timerJob = null
+                            GlobalTvLongPressKeyGuard.guard.suppressUntilKeyUp(
+                                activeNativeKeyCode ?: nativeKeyCode,
+                                SystemClock.uptimeMillis(),
+                            )
+                            activeNativeKeyCode = null
                             currentOnLongClick()
                             true
                         }
@@ -680,6 +745,11 @@ fun Modifier.tvClickable(
                                 timerJob = scope.launch {
                                     delay(longPressTimeoutMs)
                                     if (controller.onTimerElapsed()) {
+                                        GlobalTvLongPressKeyGuard.guard.suppressUntilKeyUp(
+                                            activeNativeKeyCode ?: android.view.KeyEvent.KEYCODE_DPAD_CENTER,
+                                            SystemClock.uptimeMillis(),
+                                        )
+                                        activeNativeKeyCode = null
                                         currentOnLongClick()
                                     }
                                 }
@@ -692,6 +762,7 @@ fun Modifier.tvClickable(
                 KeyEventType.KeyUp -> {
                     timerJob?.cancel()
                     timerJob = null
+                    activeNativeKeyCode = null
                     when (controller.onKeyUp()) {
                         TvLongPressAction.CLICK -> {
                             currentOnClick()

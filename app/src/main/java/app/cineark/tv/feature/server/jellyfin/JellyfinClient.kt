@@ -160,7 +160,7 @@ class JellyfinClient(private val server: MediaServer, http: OkHttpClient) {
 
     /** 单条完整详情（按需拉取 Overview/OfficialRating/Studios/People/ProviderIds/MediaSources）。 */
     suspend fun itemDetail(id: String): LibraryItem? {
-        val url = "${itemUrl(id)}?Fields=ProductionYear,EndDate,Status,Genres,CommunityRating,CriticRating,RunTimeTicks,BackdropImageTags,Overview,OfficialRating,Studios,People,ProviderIds,SeriesName,SeriesId,SeasonId,UserData,MediaSources,Chapters"
+        val url = "${itemUrl(id)}?Fields=ProductionYear,EndDate,Status,Genres,CommunityRating,CriticRating,RunTimeTicks,BackdropImageTags,Overview,OfficialRating,Studios,People,ProviderIds,SeriesName,SeriesId,SeasonId,UserData,MediaSources,Chapters,Trickplay"
         return runCatching {
             http.execute(authed(url)) { resp ->
                 if (!resp.isSuccessful) return@execute null

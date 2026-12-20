@@ -1,6 +1,10 @@
 package app.cineark.tv.core.settings
 
 import android.content.Context
+import app.cineark.tv.core.data.home.ChartCardOrientation
+import app.cineark.tv.core.data.home.HomeChart
+import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
+import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -26,7 +30,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val introDataSource: String = DEFAULT_INTRO_SOURCES,
         val doubleBackToExitPlayer: Boolean = true,
         // —— 弹幕 ——
-        val danmakuSource: String = "弹弹play",
+        val danmakuSource: String = DEFAULT_DANMAKU_SOURCES,
         val danmakuCustomUrl: String = "",
         val danmakuAutoEnable: Boolean = true,
         val danmakuRememberChoice: Boolean = true,
@@ -38,7 +42,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val homeRecFilter: String = "未设置",
         val libraryDefaultSort: String = "添加日期",
         val searchSource: String = "全部",
-        val seekDelaySec: Int = 5,
+        val seekDelaySec: Int = 1,
         val hideHomeRecommendations: Boolean = false,
         val landscapePoster: Boolean = false,
         val showCardWatchIndicators: Boolean = true,
@@ -50,6 +54,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val strDirectPlay: Boolean = false,
         val mediaPrefetch: Boolean = false,
         val homeRankings: Boolean = false,
+        val homeChartLayouts: String = "",
         // —— 播放 ——
         val ffmpegAudioDecode: Boolean = false,
         val defaultVideoVersion: String = "自动",
@@ -97,7 +102,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             if (saved == "TheOtherDB,IntroDB,Seekr") DEFAULT_INTRO_SOURCES else saved
         },
         doubleBackToExitPlayer = prefs.getBoolean(K_DOUBLE_BACK_EXIT_PLAYER, true),
-        danmakuSource = prefs.getString(K_DANMAKU_SOURCE, "弹弹play") ?: "弹弹play",
+        danmakuSource = prefs.getString(K_DANMAKU_SOURCE, DEFAULT_DANMAKU_SOURCES) ?: DEFAULT_DANMAKU_SOURCES,
         danmakuCustomUrl = prefs.getString(K_DANMAKU_CUSTOM_URL, "") ?: "",
         danmakuAutoEnable = prefs.getBoolean(K_DANMAKU_AUTO, true),
         danmakuRememberChoice = prefs.getBoolean(K_DANMAKU_REMEMBER, true),
@@ -108,7 +113,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         homeRecFilter = prefs.getString(K_HOME_REC_FILTER, "未设置") ?: "未设置",
         libraryDefaultSort = prefs.getString(K_LIB_DEFAULT_SORT, "添加日期") ?: "添加日期",
         searchSource = prefs.getString(K_SEARCH_SOURCE, "全部") ?: "全部",
-        seekDelaySec = prefs.getInt(K_SEEK_DELAY_SEC, 5),
+        seekDelaySec = prefs.getInt(K_SEEK_DELAY_SEC, 1),
         hideHomeRecommendations = prefs.getBoolean(K_HIDE_HOME_REC, false),
         landscapePoster = prefs.getBoolean(K_LANDSCAPE_POSTER, false),
         showCardWatchIndicators = prefs.getBoolean(K_CARD_WATCH_INDICATORS, true),
@@ -124,6 +129,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         strDirectPlay = prefs.getBoolean(K_STR_DIRECT, false),
         mediaPrefetch = prefs.getBoolean(K_MEDIA_PREFETCH, false),
         homeRankings = prefs.getBoolean(K_HOME_RANKINGS, false),
+        homeChartLayouts = prefs.getString(K_HOME_CHART_LAYOUTS, "") ?: "",
         ffmpegAudioDecode = prefs.getBoolean(K_FFMPEG_AUDIO, false),
         defaultVideoVersion = prefs.getString(K_DEFAULT_VIDEO_VER, "自动") ?: "自动",
         videoPrefResolution = prefs.getString(K_VIDEO_PREF_RES, "不限") ?: "不限",
@@ -180,6 +186,14 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     fun setStrDirectPlay(v: Boolean) { prefs.edit().putBoolean(K_STR_DIRECT, v).apply(); _state.value = read() }
     fun setMediaPrefetch(v: Boolean) { prefs.edit().putBoolean(K_MEDIA_PREFETCH, v).apply(); _state.value = read() }
     fun setHomeRankings(v: Boolean) { prefs.edit().putBoolean(K_HOME_RANKINGS, v).apply(); _state.value = read() }
+    fun setHomeChartLayouts(v: String) { prefs.edit().putString(K_HOME_CHART_LAYOUTS, v).apply(); _state.value = read() }
+    fun applyHomeChartLayoutPreset(preset: HomeChartLayoutPreset) {
+        setHomeChartLayouts(HomeChartLayoutPolicy.presetConfig(preset))
+    }
+    fun setHomeChartOrientation(chart: HomeChart, orientation: ChartCardOrientation) {
+        val next = HomeChartLayoutPolicy.withChartOrientation(_state.value.homeChartLayouts, chart, orientation)
+        setHomeChartLayouts(next)
+    }
     fun setFfmpegAudioDecode(v: Boolean) { prefs.edit().putBoolean(K_FFMPEG_AUDIO, v).apply(); _state.value = read() }
     fun setDefaultVideoVersion(v: String) { prefs.edit().putString(K_DEFAULT_VIDEO_VER, v).apply(); _state.value = read() }
     fun setVideoPrefResolution(v: String) {
@@ -301,6 +315,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_STR_DIRECT = "str_direct_play"
         private const val K_MEDIA_PREFETCH = "media_prefetch"
         private const val K_HOME_RANKINGS = "home_rankings"
+        private const val K_HOME_CHART_LAYOUTS = "home_chart_layouts"
         private const val K_FFMPEG_AUDIO = "ffmpeg_audio_decode"
         private const val K_DEFAULT_VIDEO_VER = "default_video_version"
         private const val K_VIDEO_PREF_RES = "video_pref_resolution"
@@ -333,6 +348,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             "Seekr",
         )
         const val DEFAULT_INTRO_SOURCES: String = "本地手动,服务器标记,内嵌章节,TheIntroDB,AniSkip"
+        const val DEFAULT_DANMAKU_SOURCES: String = "B站弹幕,弹弹play"
 
         /** 解析用户勾选的评分来源集合（允许为空集，表示全部隐藏）。 */
         fun parseRatingSources(raw: String): Set<String> =

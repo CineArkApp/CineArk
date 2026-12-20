@@ -84,6 +84,7 @@ class AppSettingsMultiSelectTest {
     fun settingsDefaultsMatchCompliancePolicy() {
         val defaults = AppSettingsStore.Settings()
         assertFalse(defaults.homeRankings)
+        assertEquals("", defaults.homeChartLayouts)
         assertEquals(AppSettingsStore.DEFAULT_RATING_SOURCES, defaults.ratingSources)
         assertEquals(AppSettingsStore.DEFAULT_INTRO_SOURCES, defaults.introDataSource)
     }

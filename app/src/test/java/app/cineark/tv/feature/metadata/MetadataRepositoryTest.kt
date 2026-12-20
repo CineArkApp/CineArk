@@ -341,4 +341,76 @@ class MetadataRepositoryTest {
         assertTrue("Unexpected IMDb request:\n$joined", urls.none { "imdb.com" in it })
         assertTrue("Unexpected Rotten Tomatoes request:\n$joined", urls.none { "rottentomatoes.com" in it })
     }
+
+    @Test
+    fun doubanImdbLookupRejectsUnrelatedLowScoreAndMatchesSeasonSuffix() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            when {
+                u.contains("wikipedia.org") -> 404 to "{}"
+                u.contains("q=tt3568924") -> 200 to """
+                    {"items":[
+                      {"layout":"subject","target_type":"movie","target":{"id":"9999999","title":"无关低分片","year":"2025","rating":{"value":3.1,"count":42}}},
+                      {"layout":"subject","target_type":"movie","target":{"id":"35689244","title":"F1：狂飙飞车","year":"2025","rating":{"value":8.7,"count":555075}}}
+                    ]}
+                """.trimIndent()
+                u.contains("q=%E6%B5%8B%E8%AF%95%E7%94%B5%E5%BD%B1") -> 200 to """
+                    {"items":[
+                      {"layout":"subject","target_type":"movie","target":{"id":"1111111","title":"完全不相关的烂片","year":"2025","rating":{"value":3.1,"count":120}}}
+                    ]}
+                """.trimIndent()
+                u.contains("subject_suggest") -> 200 to """
+                    [
+                      {"id":"2222222","type":"celebrity","title":"测试电影导演","sub_title":"","year":""},
+                      {"id":"3333333","type":"movie","title":"无关推荐","sub_title":"","year":"2025"}
+                    ]
+                """.trimIndent()
+                u.contains("q=%E7%BB%9D%E5%91%BD%E6%AF%92%E5%B8%88") -> 200 to """
+                    {"items":[
+                      {"layout":"subject","target_type":"tv","target":{"id":"2373195","title":"绝命毒师 第一季","year":"2008","rating":{"value":9.2,"count":398692}}}
+                    ]}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val provider = app.cineark.tv.feature.metadata.providers.DoubanProvider(http)
+
+        // 无标题交集的 3.1 分无关片必须被硬门槛拒绝（返回 Int.MIN_VALUE）
+        assertEquals(
+            Int.MIN_VALUE,
+            provider.scoreCandidate(
+                query = "F1：狂飙飞车",
+                queryYear = 2025,
+                queryIsTv = false,
+                title = "完全无关烂片",
+                year = 2025,
+                targetType = "movie",
+                rating = 3.1,
+                ratingCount = 120,
+            ),
+        )
+
+        // 标题未命中且 subject_suggest 只有 celebrity/无关片时不得返回错分
+        assertNull(provider.search("测试电影", year = 2025, isTv = false))
+
+        // 剧集名剥离季后缀后可准确命中第一季
+        val bb = provider.search("绝命毒师", year = 2008, isTv = true)
+        assertNotNull(bb)
+        assertEquals("2373195", bb?.id)
+        assertEquals(9.2, bb?.rating ?: 0.0, 1e-6)
+
+        // MetadataRepository 通过 IMDb tt ID 精确直查豆瓣 8.7 分正片
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "" })
+        val md = repo.fetchForItem(
+            title = "F1",
+            year = 2025,
+            isTv = false,
+            imdbId = "tt3568924",
+            enabledRatingSources = setOf("豆瓣"),
+        )
+        assertNotNull(md)
+        assertEquals("35689244", md?.externalIds?.douban)
+        assertEquals(8.7, md?.ratings?.douban ?: 0.0, 1e-6)
+    }
 }

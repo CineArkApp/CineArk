@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,6 +81,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
@@ -124,6 +126,7 @@ import app.cineark.tv.feature.player.ass.CineArkAssOverlayHost
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.delay
+import okhttp3.OkHttpClient
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -143,6 +146,7 @@ fun PlayerScreen(
     session: PlayerSession?,
     controller: PlayerController? = null,
     settingsStore: AppSettingsStore? = null,
+    httpClient: OkHttpClient? = null,
     episodes: List<LibraryItem> = emptyList(),
     seasons: List<LibraryItem> = emptyList(),
     selectedSeasonId: String? = null,
@@ -192,21 +196,51 @@ fun PlayerScreen(
         if (idx >= 0 && idx + 1 < episodes.size) episodes[idx + 1] else null
     }
 
-    // 快进/快退预览 HUD（支持轻按 0.85s 自动跳转 + 长按 15s→30s→60s 加速）
+    // 快进/快退预览 HUD（支持 1s 默认即调即走 + 长按 15s→30s→60s 加速 + Trickplay/BIF/章节缩略图）
     var seekPreviewMs by remember { mutableStateOf<Long?>(null) }
     var seekOriginMs by remember { mutableStateOf<Long?>(null) }
     var seekPreviewTick by remember { mutableIntStateOf(0) }
     var lastSeekKeyAtMs by remember { mutableLongStateOf(0L) }
     var lastSeekDir by remember { mutableIntStateOf(0) }
     var consecutiveSeekCount by remember { mutableIntStateOf(0) }
+    var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+
+    val thumbnailSession = remember(
+        session?.server?.id,
+        session?.item?.id,
+        session?.playSource?.mediaSourceId,
+        httpClient,
+    ) {
+        val srv = session?.server
+        val it = session?.item
+        if (srv != null && it != null && httpClient != null) {
+            SeekThumbnailSession(
+                server = srv,
+                item = it,
+                mediaSourceId = session.playSource?.mediaSourceId,
+                http = httpClient,
+            )
+        } else null
+    }
+    DisposableEffect(thumbnailSession) {
+        onDispose { thumbnailSession?.release() }
+    }
+
+    LaunchedEffect(seekPreviewMs, thumbnailSession) {
+        val target = seekPreviewMs
+        if (target == null || thumbnailSession == null) {
+            previewBitmap = null
+            return@LaunchedEffect
+        }
+        val bmp = thumbnailSession.thumbnailAt(target)
+        if (seekPreviewMs == target) {
+            previewBitmap = bmp
+        }
+    }
 
     LaunchedEffect(seekPreviewMs, seekPreviewTick, settings.seekDelaySec) {
         val pending = seekPreviewMs ?: return@LaunchedEffect
-        val autoCommitMs = when {
-            settings.seekDelaySec <= 0 -> 0L
-            settings.seekDelaySec == 5 -> 850L // 默认值升级为更跟手的 0.85s 即调即走
-            else -> settings.seekDelaySec * 1000L
-        }
+        val autoCommitMs = resolveSeekAutoCommitDelayMs(settings.seekDelaySec)
         if (autoCommitMs > 0L) {
             delay(autoCommitMs)
             controller?.player?.seekTo(pending)
@@ -715,7 +749,7 @@ fun PlayerScreen(
             }
         }
 
-        // 快进/快退预览 HUD（0.85s 即调即走 + 长按加速）
+        // 快进/快退预览 HUD（支持 Trickplay / BIF / 章节缩略图 + 长按加速）
         val preview = seekPreviewMs
         if (preview != null && player != null) {
             val curPos = player.currentPosition.coerceAtLeast(0L)
@@ -728,20 +762,20 @@ fun PlayerScreen(
                 deltaMs = delta,
                 delayLabel = when {
                     settings.seekDelaySec <= 0 -> "已跳转"
-                    settings.seekDelaySec == 5 -> "松手自动跳转 · 按 OK 立刻跳 · 返回取消"
-                    else -> "按 OK 立刻跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
+                    else -> "按确定立刻跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
                 },
                 introSegments = if (settings.markIntroOnBar) controller.introSegments else emptyList(),
+                previewBitmap = previewBitmap,
             )
         }
 
-        // 「仅提示」跳过片头/片尾浮动胶囊（自动获焦：OK 直接跳过、↓ 开控制栏、←→ 快进退、↑ HUD、返回收起提示）
+        // 「仅提示」跳过片头/片尾浮动胶囊（自动获焦：确定直接跳过、↓ 开控制栏、←→ 快进退、↑ HUD、返回收起提示）
         if (showSkipPill && promptSeg != null) {
             val isOp = promptSeg.kind == IntroKind.OP
             val skipLabel = if (isOp) "跳过片头" else "跳过片尾"
             SkipIntroFloatingPill(
                 label = skipLabel,
-                focusedLabel = "按 OK $skipLabel",
+                focusedLabel = "按确定$skipLabel",
                 focusRequester = skipIntroFocusRequester,
                 onClick = {
                     player?.seekTo(promptSeg.endMs)
@@ -1699,7 +1733,7 @@ private fun PlayerPillButton(
 @Composable
 private fun SkipIntroFloatingPill(
     label: String,
-    focusedLabel: String = "按 OK $label",
+    focusedLabel: String = "按确定$label",
     focusRequester: FocusRequester,
     onClick: () -> Unit,
     onDismiss: () -> Unit,
@@ -1862,6 +1896,9 @@ private fun InfoHudRow(label: String, value: String) {
     }
 }
 
+internal fun resolveSeekAutoCommitDelayMs(seekDelaySec: Int): Long =
+    if (seekDelaySec <= 0) 0L else seekDelaySec * 1000L
+
 @Composable
 private fun SeekPreviewHud(
     currentPosMs: Long,
@@ -1870,47 +1907,99 @@ private fun SeekPreviewHud(
     deltaMs: Long,
     delayLabel: String,
     introSegments: List<IntroSegment>,
+    previewBitmap: ImageBitmap? = null,
 ) {
     Box(Modifier.fillMaxSize()) {
+        val abs = kotlin.math.abs(deltaMs) / 1000
+        val sign = when {
+            abs == 0L -> ""
+            deltaMs > 0 -> "+"
+            else -> "-"
+        }
+        val deltaText = "$sign${abs / 60}:${"%02d".format(abs % 60)}"
         Column(
-            Modifier.align(Alignment.Center),
+            Modifier
+                .align(if (previewBitmap != null) Alignment.BottomCenter else Alignment.Center)
+                .padding(bottom = if (previewBitmap != null) 76.dp else 0.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Box(
-                Modifier
-                    .size(74.dp)
-                    .clip(CircleShape)
-                    .background(CineArkGlassFillStrong)
-                    .border(1.dp, CineArkGlassBorderStrong, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = if (deltaMs >= 0) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
-                    contentDescription = if (deltaMs >= 0) "快进" else "快退",
-                    tint = Color.White,
-                    modifier = Modifier.size(38.dp),
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            Box(
-                Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(CineArkScrimSolid.copy(alpha = 0.85f))
-                    .border(1.dp, CineArkGlassHighlight, RoundedCornerShape(50))
-                    .padding(horizontal = 20.dp, vertical = 7.dp),
-            ) {
-                val abs = kotlin.math.abs(deltaMs) / 1000
-                val sign = when {
-                    abs == 0L -> ""
-                    deltaMs > 0 -> "+"
-                    else -> "-"
+            if (previewBitmap != null) {
+                Box(
+                    Modifier
+                        .width(240.dp)
+                        .height(135.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color.Black)
+                        .border(2.dp, ArkAccentGold.copy(alpha = 0.85f), RoundedCornerShape(10.dp)),
+                ) {
+                    Image(
+                        bitmap = previewBitmap,
+                        contentDescription = "快进预览",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.85f)),
+                                ),
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = fmtMs(previewPosMs),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                            Text(
+                                text = deltaText,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = CineArkGoldLight,
+                            )
+                        }
+                    }
                 }
-                Text(
-                    "$sign${abs / 60}:${"%02d".format(abs % 60)}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White,
-                )
+            } else {
+                Box(
+                    Modifier
+                        .size(74.dp)
+                        .clip(CircleShape)
+                        .background(CineArkGlassFillStrong)
+                        .border(1.dp, CineArkGlassBorderStrong, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = if (deltaMs >= 0) Icons.Rounded.FastForward else Icons.Rounded.FastRewind,
+                        contentDescription = if (deltaMs >= 0) "快进" else "快退",
+                        tint = Color.White,
+                        modifier = Modifier.size(38.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(CineArkScrimSolid.copy(alpha = 0.85f))
+                        .border(1.dp, CineArkGlassHighlight, RoundedCornerShape(50))
+                        .padding(horizontal = 20.dp, vertical = 7.dp),
+                ) {
+                    Text(
+                        deltaText,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Box(

@@ -1329,7 +1329,7 @@ fun AccountServerRouteOverlay(
         }
         GlobalHintText(
             modifier = Modifier.align(Alignment.BottomEnd),
-            text = "长按 OK 编辑或删除线路",
+            text = "长按确定编辑或删除线路",
         )
 
         // 长按自定义线路子菜单（编辑 / 删除）

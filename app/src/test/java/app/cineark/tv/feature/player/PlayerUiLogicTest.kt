@@ -378,4 +378,13 @@ class PlayerUiLogicTest {
             resolvePlaybackEndedAction("m1", emptyList(), suppressedItemId = null),
         )
     }
+
+    @Test
+    fun resolveSeekAutoCommitDelayMsMatchesExactSeconds() {
+        assertEquals(0L, resolveSeekAutoCommitDelayMs(0))
+        assertEquals(0L, resolveSeekAutoCommitDelayMs(-1))
+        assertEquals(1_000L, resolveSeekAutoCommitDelayMs(1))
+        assertEquals(3_000L, resolveSeekAutoCommitDelayMs(3))
+        assertEquals(5_000L, resolveSeekAutoCommitDelayMs(5))
+    }
 }

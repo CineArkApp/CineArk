@@ -104,6 +104,7 @@ import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -123,6 +124,7 @@ import kotlinx.coroutines.yield
 fun SearchScreen(
     state: MainUiState,
     onSearch: (String) -> Unit,
+    onClearSearch: () -> Unit = {},
     onPick: (TmdbProvider.SearchHit) -> Unit,
     onPickLibraryItem: (LibraryItem) -> Unit = {},
     onPickCrossServerItem: (MediaServer, LibraryItem) -> Unit = { _, item -> onPickLibraryItem(item) },
@@ -156,6 +158,18 @@ fun SearchScreen(
             keyboardController?.hide()
             onSearch(trimmed)
         }
+    }
+    // 实时防抖搜索：输入每个字后 320ms 自动检索，不抢焦点、不收起输入法。
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            onClearSearch()
+            return@LaunchedEffect
+        }
+        val hasExisting = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
+        if (trimmed == state.lastSearchQuery && hasExisting) return@LaunchedEffect
+        delay(320L)
+        onSearch(trimmed)
     }
     // 首次进入无结果时聚焦输入框；从详情页返回且已有结果时保留焦点落在结果区域。
     LaunchedEffect(Unit) {
@@ -199,10 +213,14 @@ fun SearchScreen(
         ) {
             ArkSearchField(
                 query = query,
+                searching = state.searchLoading,
                 focusRequester = focusRequester,
                 onValueChange = setQuery,
                 onSearch = submitSearch,
-                onClear = { setQuery("") },
+                onClear = {
+                    setQuery("")
+                    onClearSearch()
+                },
                 onMoveUp = {
                     keyboardController?.hide()
                     runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() }
@@ -214,15 +232,21 @@ fun SearchScreen(
                 modifier = Modifier.padding(horizontal = 58.dp),
             )
             Spacer(Modifier.height(26.dp))
+            val trimmedQuery = query.trim()
+            val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
+            val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
             when {
-                state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                trimmedQuery.isEmpty() -> SearchEmptyState()
+                state.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
                 }
-                state.error != null -> Box(Modifier.fillMaxSize().padding(horizontal = 58.dp), contentAlignment = Alignment.Center) {
+                state.error != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = 58.dp), contentAlignment = Alignment.Center) {
                     Text(state.error!!, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
                 }
-                query.isBlank() -> SearchEmptyState()
-                state.serverSearchResults.isEmpty() && state.searchResults.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                !hasResults && isSearchingCurrent -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = ArkAccentGold)
+                }
+                !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             Icons.Filled.Search,
@@ -376,6 +400,7 @@ fun SearchScreen(
 @Composable
 private fun ArkSearchField(
     query: String,
+    searching: Boolean = false,
     focusRequester: FocusRequester,
     onValueChange: (String) -> Unit,
     onSearch: () -> Unit,
@@ -543,6 +568,15 @@ private fun ArkSearchField(
                         },
                 )
             }
+        }
+        if (searching) {
+            CircularProgressIndicator(
+                color = ArkAccentGold,
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .padding(horizontal = 6.dp)
+                    .size(16.dp),
+            )
         }
         if (query.isNotEmpty()) {
             var searchBtnFocused by remember { mutableStateOf(false) }

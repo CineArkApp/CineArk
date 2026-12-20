@@ -1,5 +1,7 @@
 package app.cineark.tv.feature.player
 
+import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
+import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ExternalSubtitle
 import org.junit.Assert.assertEquals
@@ -57,9 +59,10 @@ class SettingsControlsTest {
         assertEquals("已启用全部 7 项", formatIntroSourceSummary(AppSettingsStore.ALL_INTRO_SOURCES.joinToString(",")))
         assertEquals("已启用 2/7：TheIntroDB、AniSkip", formatIntroSourceSummary("TheIntroDB,AniSkip"))
 
-        assertEquals("0/3 启用", formatDanmakuSourceSummary(""))
-        assertEquals("2/3 启用 · 弹弹play、自定义（未填地址）", formatDanmakuSourceSummary("弹弹play,自定义", ""))
-        assertEquals("2/3 启用 · 弹弹play、自定义", formatDanmakuSourceSummary("弹弹play,自定义", "https://dm.example.com"))
+        assertEquals("0/4 启用", formatDanmakuSourceSummary(""))
+        assertEquals("2/4 启用 · 弹弹play、自定义（未填地址）", formatDanmakuSourceSummary("弹弹play,自定义", ""))
+        assertEquals("2/4 启用 · 弹弹play、自定义", formatDanmakuSourceSummary("弹弹play,自定义", "https://dm.example.com"))
+        assertEquals("2/4 启用 · B站弹幕、弹弹play", formatDanmakuSourceSummary(AppSettingsStore.DEFAULT_DANMAKU_SOURCES, ""))
 
         assertEquals("简体中文", formatMetadataLangLabel("zh"))
         assertEquals("English", formatMetadataLangLabel("en"))
@@ -67,7 +70,35 @@ class SettingsControlsTest {
         assertEquals("ko", formatMetadataLangLabel("ko"))
 
         assertEquals("即时", formatSeekDelayLabel(0))
+        assertEquals("1 秒", formatSeekDelayLabel(1))
         assertEquals("5 秒", formatSeekDelayLabel(5))
+
+        assertEquals("智能混排（默认）", formatHomeChartLayoutsSummary(""))
+        assertEquals("横竖交替", formatHomeChartLayoutsSummary(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALTERNATING)))
+        assertEquals("全部横版 16:9", formatHomeChartLayoutsSummary(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALL_LANDSCAPE)))
+        assertEquals("全部竖版 2:3", formatHomeChartLayoutsSummary(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALL_PORTRAIT)))
+        assertEquals("自定义 · 1 横 1 竖 4 自动", formatHomeChartLayoutsSummary("DOMESTIC_SERIES:landscape,TOP_RATED_MOVIES:portrait"))
+        assertEquals("自定义 · 2 横 4 自动", formatHomeChartLayoutsSummary("DOMESTIC_SERIES:landscape,ANIMATION:landscape"))
+
+        assertEquals("未开启", formatHomeChartLayoutsBadge("", homeRankingsEnabled = false))
+        assertEquals("智能", formatHomeChartLayoutsBadge("", homeRankingsEnabled = true))
+        assertEquals("交替", formatHomeChartLayoutsBadge(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALTERNATING), true))
+        assertEquals("16:9", formatHomeChartLayoutsBadge(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALL_LANDSCAPE), true))
+        assertEquals("2:3", formatHomeChartLayoutsBadge(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALL_PORTRAIT), true))
+        assertEquals("自定义", formatHomeChartLayoutsBadge("DOMESTIC_SERIES:landscape", true))
+    }
+
+    @Test
+    fun deferredInputPhaseMaintainsZeroFocusVacuumInvariants() {
+        assertTrue(deferredContainerCanFocus(DeferredInputPhase.BROWSING))
+        assertTrue(deferredContainerCanFocus(DeferredInputPhase.ENTERING_EDIT))
+        assertFalse(deferredContainerCanFocus(DeferredInputPhase.EDITING))
+        assertTrue(deferredContainerCanFocus(DeferredInputPhase.EXITING_EDIT))
+
+        assertTrue(deferredContainerUsesLeftRail(DeferredInputPhase.BROWSING))
+        assertFalse(deferredContainerUsesLeftRail(DeferredInputPhase.ENTERING_EDIT))
+        assertFalse(deferredContainerUsesLeftRail(DeferredInputPhase.EDITING))
+        assertFalse(deferredContainerUsesLeftRail(DeferredInputPhase.EXITING_EDIT))
     }
 
     @Test

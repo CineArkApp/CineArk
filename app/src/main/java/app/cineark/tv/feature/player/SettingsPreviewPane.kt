@@ -735,14 +735,18 @@ private fun LibraryTelemetryPreview(
             title = "跨服搜索",
             value = if (settings.crossServerSearch) "已开启" else "仅当前服务器",
         )
+        PreviewStatusLine(
+            dotColor = if (settings.homeRankings) accent else SettingsDeckPalette.TextMuted,
+            title = "首页榜单",
+            value = if (settings.homeRankings) formatHomeChartLayoutsSummary(settings.homeChartLayouts) else "已关闭",
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             PreviewMiniChip("排序：${settings.libraryDefaultSort}", Modifier.weight(1f))
-            PreviewMiniChip("榜单：${if (settings.homeRankings) "开" else "关"}")
+            PreviewMiniChip("预取：${if (settings.mediaPrefetch) "开" else "关"}")
         }
-        PreviewMiniChip("媒体后台预取：${if (settings.mediaPrefetch) "已开启" else "关闭"}", Modifier.fillMaxWidth())
     }
 }
 

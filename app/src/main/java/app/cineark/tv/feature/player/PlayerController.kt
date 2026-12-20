@@ -1057,7 +1057,7 @@ class PlayerController(
                     loading = false,
                     count = 0,
                     query = q,
-                    message = "未找到「$q」第 $episode 集弹幕",
+                    message = "未命中「$q」第 $episode 集弹幕（可切换弹幕源或配置自定义服务）",
                 )
             }
         }

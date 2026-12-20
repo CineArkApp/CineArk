@@ -187,11 +187,18 @@ class MetadataRepository(
             val doubanDef = async {
                 if (!wantDouban) return@async null
                 runCatching {
-                    if (!knownDoubanId.isNullOrBlank()) {
-                        douban.detail(knownDoubanId, isTv = isTv == true)
-                    } else {
-                        douban.search(searchTitle, year = year, isTv = isTv)
-                            ?: if (searchTitle != title) douban.search(title, year = year, isTv = isTv) else null
+                    when {
+                        !knownDoubanId.isNullOrBlank() ->
+                            douban.detail(knownDoubanId, isTv = isTv == true)
+                        !knownImdbId.isNullOrBlank() && knownImdbId.startsWith("tt", ignoreCase = true) ->
+                            douban.searchByImdbId(knownImdbId, year = year, isTv = isTv)
+                                ?: douban.search(title, year = year, isTv = isTv)
+                                ?: if (searchTitle != title) douban.search(searchTitle, year = year, isTv = isTv) else null
+                        else ->
+                            douban.search(title, year = year, isTv = isTv)
+                                ?: if (searchTitle != title) douban.search(searchTitle, year = year, isTv = isTv) else null
+                                ?: originalTitle?.takeIf { it.isNotBlank() && it != title && it != searchTitle }
+                                    ?.let { douban.search(it, year = year, isTv = isTv) }
                     }
                 }.getOrNull()
             }
@@ -200,7 +207,18 @@ class MetadataRepository(
                     runCatching { bangumi.search(searchTitle, year) }.getOrNull()
                 } else null
             }
-            Triple(imdbDef.await(), doubanDef.await(), bgmDef.await())
+            val imdbTitleRes = imdbDef.await()
+            var doubanRes = doubanDef.await()
+            // 初始无 IMDb ID 且标题未命中豆瓣时，若 IMDb 搜索已解析出 tt ID，再用精确 tt ID 二次匹配豆瓣。
+            if (wantDouban && doubanRes == null && knownDoubanId.isNullOrBlank() && knownImdbId.isNullOrBlank()) {
+                val resolvedTt = imdbTitleRes?.tt?.takeIf { it.startsWith("tt", ignoreCase = true) }
+                if (resolvedTt != null) {
+                    doubanRes = runCatching {
+                        douban.searchByImdbId(resolvedTt, year = year, isTv = isTv)
+                    }.getOrNull()
+                }
+            }
+            Triple(imdbTitleRes, doubanRes, bgmDef.await())
         }
 
         // 仅当启用「烂番茄」时，利用 IMDb 英文片名（或原片名）拉取番茄新鲜度。
@@ -301,7 +319,8 @@ class MetadataRepository(
     }.getOrNull()
 
     companion object {
-        internal const val CACHE_PROVIDER_V2 = "meta_v2"
+        internal const val CACHE_PROVIDER_V3 = "meta_v3"
+        internal const val CACHE_PROVIDER_V2 = CACHE_PROVIDER_V3
         internal val DEFAULT_ENABLED_RATING_SOURCES: Set<String> =
             AppSettingsStore.parseRatingSources(AppSettingsStore.DEFAULT_RATING_SOURCES)
     }

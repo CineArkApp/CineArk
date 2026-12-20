@@ -93,6 +93,18 @@ data class MediaChapter(
     val name: String = "",
     val startMs: Long = 0L,
     val markerType: String? = null,
+    val imageTag: String? = null,
+)
+
+/** Jellyfin 10.9+ Trickplay 雪碧图预览规格。 */
+@Serializable
+data class TrickplayInfo(
+    val width: Int,
+    val height: Int,
+    val tileWidth: Int,
+    val tileHeight: Int,
+    val thumbnailCount: Int,
+    val intervalMs: Int,
 )
 
 /** 库条目（电影/剧集/混合），对齐 Jellyfin BaseItemDto 子集。 */
@@ -134,6 +146,8 @@ data class LibraryItem(
     val seasonId: String? = null,        // 单集所属 SeasonId（直接拉取同季选集）
     val criticRating: Int? = null,       // 影评人评分百分比（Emby/Jellyfin CriticRating，1..100）
     val chapters: List<MediaChapter> = emptyList(), // 章节与服务端 MarkerType 标记
+    val doubanId: String? = null,        // ProviderIds.Douban / DoubanId
+    val trickplay: Map<String, TrickplayInfo> = emptyMap(), // Jellyfin Trickplay 缩略图规格（按 mediaSourceId）
 ) {
     /** 卡片下方主标题：单集优先展示所属剧集名。 */
     fun cardTitleText(): String =

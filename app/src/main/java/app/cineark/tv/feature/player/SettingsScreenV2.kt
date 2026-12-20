@@ -1,5 +1,7 @@
 package app.cineark.tv.feature.player
 
+import android.content.Context
+import android.view.inputmethod.InputMethodManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -11,6 +13,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,6 +63,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -77,19 +81,29 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.backup.BackupManager
+import app.cineark.tv.core.data.home.ChartCardOrientation
+import app.cineark.tv.core.data.home.ChartSource
+import app.cineark.tv.core.data.home.HomeChart
+import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
+import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
@@ -99,6 +113,7 @@ import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.feature.server.MediaLibraryView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -128,6 +143,7 @@ private enum class SettingsSubPage(val title: String, val subtitle: String) {
     RATING_SOURCES("评分来源", "作用于详情页与首页 Hero，选哪个就拉取并显示哪个"),
     VIDEO_VERSION_POLICY("默认视频版本", "仅在多版本片源时按规则自动优选"),
     SEARCH_SOURCE("搜索来源", "可同时启用多个搜索范围"),
+    HOME_CHART_LAYOUTS("榜单卡片版式", "一键套用预设或逐个榜单自定义横版 16:9 / 竖版 2:3"),
     PREFERRED_SUBTITLES("首选字幕版本", "多选字幕优先级或保持自动匹配"),
     INTRO_SOURCES("片头片尾数据来源", "多选聚合跳过时间轴数据库"),
     DANMAKU_SOURCES("弹幕源与地址", "可同时开启公共库与自建源"),
@@ -139,37 +155,37 @@ private fun defaultInspectorFor(category: SettingsCategory): SettingInspectorInf
         section = "界面与视觉",
         title = "影院视觉与焦点质感",
         description = "调整启动入口、推荐过滤、海报比例、角标与光晕，右侧实时预览效果。",
-        hint = "→ 进入配置 · OK 直达",
+        hint = "→ 进入配置 · 确定直达",
     )
     SettingsCategory.PlaybackDecode -> SettingInspectorInfo(
         section = "播放与解码",
         title = "画质、音频与字幕",
         description = "配置默认视频版本、FFmpeg 音频软解偏好，以及字幕字号、位置和颜色。",
-        hint = "→ 进入配置 · OK 直达",
+        hint = "→ 进入配置 · 确定直达",
     )
     SettingsCategory.ControlsSkip -> SettingInspectorInfo(
         section = "播控与跳过",
         title = "快进体验与片头尾跳过",
         description = "设定遥控器步进秒数、跳转确认延迟，以及片头片尾标记与多源自动跳过。",
-        hint = "→ 进入配置 · OK 直达",
+        hint = "→ 进入配置 · 确定直达",
     )
     SettingsCategory.Danmaku -> SettingInspectorInfo(
         section = "弹幕体验",
         title = "弹幕源与画面表现",
         description = "自由组合弹弹play 与自建弹幕源，实时调节透明度、字号、速度与显示区域。",
-        hint = "→ 进入配置 · OK 直达",
+        hint = "→ 进入配置 · 确定直达",
     )
     SettingsCategory.LibraryServices -> SettingInspectorInfo(
         section = "媒体库与服务",
         title = "排序、检索与 TMDb",
         description = "管理媒体库默认排序、跨服务器搜索、首页榜单、后台预取与 TMDb API 密钥。",
-        hint = "→ 进入配置 · OK 直达",
+        hint = "→ 进入配置 · 确定直达",
     )
     SettingsCategory.DataAbout -> SettingInspectorInfo(
         section = "数据与关于",
         title = "备份、缓存与版本更新",
         description = "通过手机扫码或本地文件安全备份账号与设置，清理元数据缓存并检查应用更新。",
-        hint = "→ 进入配置 · OK 直达",
+        hint = "→ 进入配置 · 确定直达",
     )
 }
 
@@ -255,7 +271,13 @@ fun SettingsScreenV2(
             section = selected.label,
             title = page.title,
             description = page.subtitle,
-            hint = if (page == SettingsSubPage.OPEN_SOURCE_LICENSES) "↑↓ 滚动阅读 · 返回回到上级" else "OK 勾选 · 返回回到上级",
+            hint = when (page) {
+                SettingsSubPage.OPEN_SOURCE_LICENSES -> "↑↓ 滚动阅读 · 返回回到上级"
+                SettingsSubPage.HOME_CHART_LAYOUTS,
+                SettingsSubPage.VIDEO_VERSION_POLICY,
+                -> "确定套用或循环 · ←→ 调档 · 返回回到上级"
+                else -> "确定勾选 · 返回回到上级"
+            },
         )
     }
 
@@ -404,10 +426,12 @@ fun SettingsScreenV2(
                                 accent = selected.accent,
                                 railFocus = railTarget,
                                 searchSourceFocus = subParentFocusRequesters.getValue(SettingsSubPage.SEARCH_SOURCE),
+                                homeChartLayoutsFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_CHART_LAYOUTS),
                                 tmdbStatus = tmdbStatus,
                                 onTestTmdb = onTestTmdb,
                                 onInspect = { inspector = it },
                                 onOpenSearchSource = { openSubPage(SettingsSubPage.SEARCH_SOURCE) },
+                                onOpenHomeChartLayouts = { openSubPage(SettingsSubPage.HOME_CHART_LAYOUTS) },
                             )
                             SettingsCategory.DataAbout -> DataAboutContent(
                                 settings = settings,
@@ -579,7 +603,7 @@ private fun SettingsDeckHeader(
                 )
             }
             Text(
-                text = "←→ 调档 · OK 确认 · 返回",
+                text = "←→ 调档 · 确定 · 返回",
                 style = MaterialTheme.typography.labelSmall,
                 color = SettingsDeckPalette.TextMuted,
             )
@@ -735,7 +759,7 @@ private fun DisplayVisualContent(
                 title = "启动页面",
                 description = "控制 CineArk 启动并加载账号后的默认首屏入口。",
                 valueBadge = s.startupPage,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setStartupPage(it) },
@@ -767,7 +791,7 @@ private fun DisplayVisualContent(
                 title = "首页推荐过滤",
                 description = "按内容类型（电影/剧集）、指定媒体库或分级标签屏蔽不希望出现的推荐条目。",
                 valueBadge = formatHomeRecSummary(s.homeRecFilter),
-                hint = "OK 进入多选筛选",
+                hint = "确定进入多选筛选",
             ),
             onInspect = onInspect,
             onClick = onOpenRecFilter,
@@ -833,7 +857,7 @@ private fun DisplayVisualContent(
                 title = "评分来源",
                 description = "默认启用 TMDB、Bangumi 与媒体库评分；豆瓣、IMDb、烂番茄为可选第三方源（未勾选不发起网络请求）。不影响卡片角标。",
                 valueBadge = formatRatingSourcesSummary(s.ratingSources),
-                hint = "OK 进入多选设置",
+                hint = "确定进入多选设置",
             ),
             onInspect = onInspect,
             onClick = onOpenRatingSources,
@@ -899,7 +923,7 @@ private fun DisplayVisualContent(
                 title = "元数据语言",
                 description = "优先请求的 TMDb 影片标题、简介和海报语言。",
                 valueBadge = formatMetadataLangLabel(s.preferredMetadataLang),
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setPreferredMetadataLang(it) },
@@ -932,7 +956,7 @@ private fun PlaybackDecodeContent(
                 title = "默认视频版本",
                 description = "仅在片源存在多版本时，按分辨率 / DV·HDR·SDR / 音频 / 声道 / 码率优先规则自动选流。",
                 valueBadge = formatVideoVersionRuleSummary(s),
-                hint = "OK 配置预设与多维规则",
+                hint = "确定配置预设与多维规则",
             ),
             onInspect = onInspect,
             onClick = onOpenVideoVersionPolicy,
@@ -982,7 +1006,7 @@ private fun PlaybackDecodeContent(
                 title = "首选字幕版本",
                 description = "设置起播时自动匹配的字幕语言优先级（简中/双语/繁中/英文）。",
                 valueBadge = formatSubtitlePrefSummary(s.preferredSubtitleVersion),
-                hint = "OK 进入多选设置",
+                hint = "确定进入多选设置",
             ),
             onInspect = onInspect,
             onClick = onOpenPreferredSubtitles,
@@ -1000,7 +1024,7 @@ private fun PlaybackDecodeContent(
                 title = "字幕字号",
                 description = "按观影距离调整播放器字幕大小，右侧画框同步变化。",
                 valueBadge = s.subtitleSize,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setSubtitleSize(it) },
@@ -1018,7 +1042,7 @@ private fun PlaybackDecodeContent(
                 title = "字幕位置",
                 description = "调节字幕相对屏幕底部的抬升高度。",
                 valueBadge = s.subtitlePosition,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setSubtitlePosition(it) },
@@ -1036,7 +1060,7 @@ private fun PlaybackDecodeContent(
                 title = "字幕颜色",
                 description = "选择暗场或高亮画面下更舒适的字幕前景色。",
                 valueBadge = s.subtitleColor,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setSubtitleColor(it) },
@@ -1068,12 +1092,12 @@ private fun ControlsSkipContent(
                 title = "快进 / 快退步长",
                 description = "播放时按遥控器左右键单次跳转的时长。",
                 valueBadge = "${s.seekStepMs / 1000L} 秒",
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setSeekStepMs(it) },
         )
-        val delayOptions = listOf(0, 3, 5, 8)
+        val delayOptions = listOf(0, 1, 3, 5, 8)
         SettingStepperRow(
             label = "跳转确认延迟",
             options = delayOptions,
@@ -1086,7 +1110,7 @@ private fun ControlsSkipContent(
                 title = "跳转确认延迟",
                 description = "连续点按快进/快退时的缓冲等待时间，避免频繁触发重新缓冲。",
                 valueBadge = formatSeekDelayLabel(s.seekDelaySec),
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setSeekDelaySec(it) },
@@ -1137,7 +1161,7 @@ private fun ControlsSkipContent(
                 title = "跳过行为",
                 description = "检测到片头或片尾区间时的默认响应策略，并与片头开关自动同步。",
                 valueBadge = s.introSkipBehavior,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { next ->
@@ -1189,7 +1213,7 @@ private fun ControlsSkipContent(
                 title = "片头片尾数据来源",
                 description = "默认启用本地手动、服务器标记、内嵌章节、TheIntroDB 与 AniSkip；TheOtherDB 与 Seekr 为可选补充源，按需勾选开启。",
                 valueBadge = formatIntroSourceSummary(s.introDataSource),
-                hint = "OK 进入多选设置",
+                hint = "确定进入多选设置",
             ),
             onInspect = onInspect,
             onClick = onOpenIntroSources,
@@ -1257,16 +1281,16 @@ private fun DanmakuContent(
         SettingDrillRow(
             label = "弹幕源与自定义地址",
             summary = formatDanmakuSourceSummary(s.danmakuSource, s.danmakuCustomUrl),
-            badgeText = "$dmCount/3",
+            badgeText = "$dmCount/4",
             accent = accent,
             leftFocusTarget = railFocus,
             modifier = Modifier.focusRequester(danmakuSourcesFocus),
             inspector = SettingInspectorInfo(
                 section = "弹幕控制与数据源",
                 title = "弹幕源与自定义地址",
-                description = "多选弹弹play、自建兼容服务或本地同目录弹幕，并配置自定义 API 地址。",
+                description = "多选 B 站公开弹幕、弹弹play（v2）、自建兼容服务或本地同目录 XML 弹幕。",
                 valueBadge = formatDanmakuSourceSummary(s.danmakuSource, s.danmakuCustomUrl),
-                hint = "OK 进入配置",
+                hint = "确定进入配置",
             ),
             onInspect = onInspect,
             onClick = onOpenDanmakuSources,
@@ -1288,7 +1312,7 @@ private fun DanmakuContent(
                 title = "弹幕不透明度",
                 description = "降低不透明度可减少对电影画面的遮挡，右侧画布实时展示效果。",
                 valueBadge = "${(closestOpacity * 100).toInt()}%",
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setDanmakuOpacity(it) },
@@ -1306,7 +1330,7 @@ private fun DanmakuContent(
                 title = "弹幕字号",
                 description = "调整电视大屏上的弹幕阅读舒适度。",
                 valueBadge = s.danmakuFontSize,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setDanmakuFontSize(it) },
@@ -1324,7 +1348,7 @@ private fun DanmakuContent(
                 title = "弹幕滚动速度",
                 description = "调节横向滚动弹幕穿过屏幕的速度倍率。",
                 valueBadge = s.danmakuSpeed,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setDanmakuSpeed(it) },
@@ -1342,7 +1366,7 @@ private fun DanmakuContent(
                 title = "弹幕显示区域",
                 description = "限制弹幕仅在画面上方指定区域滚动，避免挡住底部字幕。",
                 valueBadge = s.danmakuArea,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setDanmakuArea(it) },
@@ -1357,10 +1381,12 @@ private fun LibraryServicesContent(
     accent: Color,
     railFocus: FocusRequester,
     searchSourceFocus: FocusRequester,
+    homeChartLayoutsFocus: FocusRequester,
     tmdbStatus: String?,
     onTestTmdb: () -> Unit,
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenSearchSource: () -> Unit,
+    onOpenHomeChartLayouts: () -> Unit,
 ) {
     SettingsSectionCard(title = "媒体库与搜索", accent = accent) {
         val sortOptions = listOf("添加日期", "名称", "年份", "时长")
@@ -1376,7 +1402,7 @@ private fun LibraryServicesContent(
                 title = "默认排序方式",
                 description = "进入媒体库分类页时默认采用的影片排列顺序。",
                 valueBadge = s.libraryDefaultSort,
-                hint = "←→ 调档 · OK 循环",
+                hint = "←→ 调档 · 确定循环",
             ),
             onInspect = onInspect,
             onSelect = { store?.setLibraryDefaultSort(it) },
@@ -1408,7 +1434,7 @@ private fun LibraryServicesContent(
                 title = "搜索来源",
                 description = "勾选是否同时在本地媒体库与 TMDb 外部资料中检索。",
                 valueBadge = formatSearchSourceSummary(s.searchSource),
-                hint = "OK 进入多选设置",
+                hint = "确定进入多选设置",
             ),
             onInspect = onInspect,
             onClick = onOpenSearchSource,
@@ -1427,6 +1453,23 @@ private fun LibraryServicesContent(
             ),
             onInspect = onInspect,
             onChange = { store?.setHomeRankings(it) },
+        )
+        SettingDrillRow(
+            label = "榜单卡片版式",
+            summary = formatHomeChartLayoutsSummary(s.homeChartLayouts),
+            badgeText = formatHomeChartLayoutsBadge(s.homeChartLayouts, s.homeRankings),
+            accent = accent,
+            leftFocusTarget = railFocus,
+            modifier = Modifier.focusRequester(homeChartLayoutsFocus),
+            inspector = SettingInspectorInfo(
+                section = "媒体库与搜索",
+                title = "榜单卡片版式",
+                description = "为首页 6 个公共影视榜单配置横版 16:9 / 竖版 2:3 卡片样式，支持快捷预设与单榜微调；开启「首页影视榜单」后即时生效。",
+                valueBadge = formatHomeChartLayoutsSummary(s.homeChartLayouts),
+                hint = "确定进入版式设置",
+            ),
+            onInspect = onInspect,
+            onClick = onOpenHomeChartLayouts,
         )
         SettingToggleRow(
             label = "媒体后台预取",
@@ -1470,7 +1513,7 @@ private fun LibraryServicesContent(
                         title = "TMDb API 密钥",
                         description = "填写个人 TMDb API Key 或 Bearer Token 可获得更稳定的刮削与高清图。",
                         valueBadge = if (s.tmdbApiKey.isNotBlank()) "已配置" else "未配置",
-                        hint = "OK 呼出输入法 · ← 返回分类",
+                        hint = "确定呼出输入法 · ← 返回分类",
                     ),
                 )
             },
@@ -1515,7 +1558,7 @@ private fun LibraryServicesContent(
                     title = "测试连接",
                     description = "自动保存当前输入并立即探测 TMDb 接口连通性。",
                     valueBadge = tmdbStatus ?: "待测试",
-                    hint = "OK 发起测试 · ← 返回保存",
+                    hint = "确定发起测试 · ← 返回保存",
                 ),
                 onInspect = onInspect,
                 onClick = {
@@ -1582,7 +1625,7 @@ private fun DataAboutContent(
                 section = "备份与恢复",
                 title = "手机扫码下载备份",
                 description = "在同一局域网下用手机扫码下载包含服务器账号与应用设置的备份文件。",
-                hint = "OK 展示二维码",
+                hint = "确定展示二维码",
             ),
             onInspect = onInspect,
             onClick = onQrDownloadBackup,
@@ -1597,7 +1640,7 @@ private fun DataAboutContent(
                 section = "备份与恢复",
                 title = "手机扫码上传恢复",
                 description = "校验备份文件后须经电视端确认才会覆盖现有账号与设置。",
-                hint = "OK 展示二维码",
+                hint = "确定展示二维码",
             ),
             onInspect = onInspect,
             onClick = onQrRestoreBackup,
@@ -1612,7 +1655,7 @@ private fun DataAboutContent(
                 section = "备份与恢复",
                 title = "导出到本机文件",
                 description = "直接将账号与设置导出到应用本机存储目录（不含播放进度）。",
-                hint = "OK 立即导出",
+                hint = "确定立即导出",
             ),
             onInspect = onInspect,
             onClick = onExportBackup,
@@ -1630,7 +1673,7 @@ private fun DataAboutContent(
                 title = "从本机文件恢复",
                 description = "备份包含服务器 Token，请妥善保管；恢复不会影响播放缓存。",
                 valueBadge = if (localBackupExists) "已找到本机文件" else "未检测到文件",
-                hint = "OK 发起恢复",
+                hint = "确定发起恢复",
             ),
             onInspect = onInspect,
             onClick = onRestoreBackup,
@@ -1668,7 +1711,7 @@ private fun DataAboutContent(
                 title = "清除本地元数据缓存",
                 description = "清空已缓存的外部元数据与临时图片索引，下次浏览时自动按需重建。",
                 valueBadge = cacheStatus ?: "待清理",
-                hint = "OK 立即清理",
+                hint = "确定立即清理",
             ),
             onInspect = onInspect,
             onClick = onClearCache,
@@ -1703,7 +1746,7 @@ private fun DataAboutContent(
                 title = "检查应用更新",
                 description = "连接 GitHub Releases (CineArkApp/CineArk) 自动匹配当前设备 ABI 并校验 SHA-256 后下载安装。",
                 valueBadge = updateStatus ?: "点击检查",
-                hint = "OK 立即检查",
+                hint = "确定立即检查",
             ),
             onInspect = onInspect,
             onClick = onCheckUpdate,
@@ -1721,7 +1764,7 @@ private fun DataAboutContent(
                 title = "开源许可与声明",
                 description = "查看 CineArk 所采用的 GNU GPL v3.0 开源协议，以及 Media3、FFmpeg、libass、Compose 等第三方开源组件声明。",
                 valueBadge = "GPL-3.0",
-                hint = "OK 查看完整声明",
+                hint = "确定查看完整声明",
             ),
             onInspect = onInspect,
             onClick = onOpenLicenses,
@@ -1736,7 +1779,20 @@ private fun DataAboutContent(
     }
 }
 
-/** 设置页两段式输入框：浏览态绝不弹出输入法，按确认键/点击后才进入编辑态并唤起输入法。 */
+internal enum class DeferredInputPhase {
+    BROWSING,
+    ENTERING_EDIT,
+    EDITING,
+    EXITING_EDIT,
+}
+
+internal fun deferredContainerCanFocus(phase: DeferredInputPhase): Boolean =
+    phase != DeferredInputPhase.EDITING
+
+internal fun deferredContainerUsesLeftRail(phase: DeferredInputPhase): Boolean =
+    phase == DeferredInputPhase.BROWSING
+
+/** 设置页两段式输入框：四阶段零空窗焦点交接，避免进入/退出编辑态时 FocusTarget 被提前摘除导致跳焦。 */
 @Composable
 private fun SettingsDeferredTextField(
     value: String,
@@ -1752,35 +1808,79 @@ private fun SettingsDeferredTextField(
     val containerFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
     var containerFocused by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    var inputEverFocused by remember(editing) { mutableStateOf(false) }
+    var phase by remember { mutableStateOf(DeferredInputPhase.BROWSING) }
+    var swallowConfirmKeyUp by remember { mutableStateOf(false) }
+    var pendingExitMoveDir by remember { mutableStateOf<FocusDirection?>(null) }
+    var textFieldValue by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+    if (textFieldValue.text != value) {
+        textFieldValue = TextFieldValue(value, TextRange(value.length))
+    }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
+    val view = LocalView.current
 
-    fun exitEditing(moveDir: FocusDirection? = null) {
-        editing = false
-        keyboardController?.hide()
-        scope.launch {
-            yield()
-            runCatching {
-                containerFocus.requestFocus()
-                if (moveDir != null) focusManager.moveFocus(moveDir)
-            }
+    fun showSoftKeyboard() {
+        keyboardController?.show()
+        val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+        imm?.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    fun requestEnterEdit() {
+        if (phase == DeferredInputPhase.BROWSING) {
+            textFieldValue = TextFieldValue(value, TextRange(value.length))
+            phase = DeferredInputPhase.ENTERING_EDIT
         }
     }
 
-    BackHandler(enabled = editing) { exitEditing() }
+    fun requestExitEdit(moveDir: FocusDirection? = null) {
+        if (phase == DeferredInputPhase.ENTERING_EDIT || phase == DeferredInputPhase.EDITING) {
+            pendingExitMoveDir = moveDir
+            keyboardController?.hide()
+            phase = DeferredInputPhase.EXITING_EDIT
+        }
+    }
 
-    LaunchedEffect(editing) {
-        if (editing) {
-            yield()
+    BackHandler(enabled = phase != DeferredInputPhase.BROWSING) { requestExitEdit() }
+
+    LaunchedEffect(phase == DeferredInputPhase.ENTERING_EDIT) {
+        if (phase != DeferredInputPhase.ENTERING_EDIT) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { inputFocus.requestFocus() }
+        delay(80)
+        if (phase == DeferredInputPhase.ENTERING_EDIT) {
             runCatching { inputFocus.requestFocus() }
-            keyboardController?.show()
+            delay(120)
+        }
+        if (phase == DeferredInputPhase.ENTERING_EDIT) {
+            phase = DeferredInputPhase.BROWSING
         }
     }
 
-    val highlighted = editing || containerFocused
+    LaunchedEffect(phase == DeferredInputPhase.EDITING) {
+        if (phase != DeferredInputPhase.EDITING) return@LaunchedEffect
+        withFrameNanos { }
+        showSoftKeyboard()
+        delay(60)
+        if (phase == DeferredInputPhase.EDITING) {
+            showSoftKeyboard()
+        }
+    }
+
+    LaunchedEffect(phase == DeferredInputPhase.EXITING_EDIT) {
+        if (phase != DeferredInputPhase.EXITING_EDIT) return@LaunchedEffect
+        keyboardController?.hide()
+        withFrameNanos { }
+        runCatching { containerFocus.requestFocus() }
+        val dir = pendingExitMoveDir
+        pendingExitMoveDir = null
+        phase = DeferredInputPhase.BROWSING
+        if (dir != null) {
+            withFrameNanos { }
+            runCatching { focusManager.moveFocus(dir) }
+        }
+    }
+
+    val highlighted = phase != DeferredInputPhase.BROWSING || containerFocused
     val shape = RoundedCornerShape(10.dp)
     Column(
         modifier = modifier,
@@ -1804,31 +1904,46 @@ private fun SettingsDeferredTextField(
                     color = if (highlighted) accent else CineArkGlassBorderStrong,
                     shape = shape,
                 )
-                .then(
-                    if (leftFocusTarget != null) {
-                        Modifier.focusProperties { left = leftFocusTarget }
-                    } else Modifier,
-                )
                 .focusRequester(containerFocus)
+                .focusProperties {
+                    canFocus = deferredContainerCanFocus(phase)
+                    if (leftFocusTarget != null && deferredContainerUsesLeftRail(phase)) {
+                        left = leftFocusTarget
+                    }
+                }
                 .onFocusChanged { st ->
                     containerFocused = st.isFocused
                     if (st.isFocused) onFocusInspect?.invoke()
                 }
                 .onPreviewKeyEvent { ev ->
-                    if (!editing && ev.type == KeyEventType.KeyDown &&
-                        (ev.key == Key.DirectionCenter || ev.key == Key.Enter || ev.key == Key.NumPadEnter)
-                    ) {
-                        editing = true
+                    val isConfirm = ev.key == Key.DirectionCenter ||
+                        ev.key == Key.Enter ||
+                        ev.key == Key.NumPadEnter
+                    if (isConfirm && ev.type == KeyEventType.KeyUp && swallowConfirmKeyUp) {
+                        swallowConfirmKeyUp = false
+                        return@onPreviewKeyEvent true
+                    }
+                    if (phase == DeferredInputPhase.BROWSING && ev.type == KeyEventType.KeyDown && isConfirm) {
+                        swallowConfirmKeyUp = true
+                        requestEnterEdit()
                         true
                     } else false
                 }
-                .clickable(enabled = !editing) { editing = true }
-                .focusable(enabled = !editing)
+                .onKeyEvent { ev ->
+                    phase == DeferredInputPhase.EDITING &&
+                        (ev.key == Key.DirectionLeft || ev.key == Key.DirectionRight)
+                }
+                .pointerInput(Unit) {
+                    detectTapGestures {
+                        if (phase == DeferredInputPhase.BROWSING) requestEnterEdit()
+                    }
+                }
+                .focusable()
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            if (!editing) {
+            if (phase == DeferredInputPhase.BROWSING) {
                 Text(
                     text = value.ifEmpty { placeholder },
                     style = MaterialTheme.typography.bodyMedium,
@@ -1846,8 +1961,11 @@ private fun SettingsDeferredTextField(
                 }
             } else {
                 BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
+                    value = textFieldValue,
+                    onValueChange = { next ->
+                        textFieldValue = next
+                        if (next.text != value) onValueChange(next.text)
+                    },
                     singleLine = true,
                     cursorBrush = SolidColor(accent),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = SettingsDeckPalette.TextPrimary),
@@ -1855,12 +1973,12 @@ private fun SettingsDeferredTextField(
                     keyboardActions = KeyboardActions(
                         onDone = {
                             onDoneCommit()
-                            exitEditing()
+                            requestExitEdit()
                         },
                     ),
                     decorationBox = { inner ->
                         Box(contentAlignment = Alignment.CenterStart) {
-                            if (value.isEmpty()) {
+                            if (textFieldValue.text.isEmpty()) {
                                 Text(
                                     text = placeholder,
                                     style = MaterialTheme.typography.bodyMedium,
@@ -1877,24 +1995,30 @@ private fun SettingsDeferredTextField(
                         .focusRequester(inputFocus)
                         .onFocusChanged { st ->
                             if (st.isFocused) {
-                                inputEverFocused = true
-                            } else if (inputEverFocused) {
-                                editing = false
+                                if (phase == DeferredInputPhase.ENTERING_EDIT) {
+                                    phase = DeferredInputPhase.EDITING
+                                }
+                            } else if (phase == DeferredInputPhase.EDITING) {
+                                phase = DeferredInputPhase.BROWSING
                                 keyboardController?.hide()
                             }
                         }
                         .onPreviewKeyEvent { ev ->
                             when {
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionCenter -> {
+                                    showSoftKeyboard()
+                                    true
+                                }
                                 ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp -> {
-                                    exitEditing(moveDir = FocusDirection.Up)
+                                    requestExitEdit(moveDir = FocusDirection.Up)
                                     true
                                 }
                                 ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown -> {
-                                    exitEditing(moveDir = FocusDirection.Down)
+                                    requestExitEdit(moveDir = FocusDirection.Down)
                                     true
                                 }
                                 ev.type == KeyEventType.KeyDown && ev.key == Key.Escape -> {
-                                    exitEditing()
+                                    requestExitEdit()
                                     true
                                 }
                                 else -> false
@@ -1947,7 +2071,7 @@ private fun SettingsMultiSelectSubPage(
                             title = name,
                             description = desc,
                             valueBadge = if (isOn) "已启用" else "已隐藏",
-                            hint = "OK 勾选 · 返回立即生效",
+                            hint = "确定勾选 · 返回立即生效",
                         ),
                         onInspect = onInspect,
                         onToggle = {
@@ -1984,7 +2108,7 @@ private fun SettingsMultiSelectSubPage(
                             title = name,
                             description = desc,
                             valueBadge = if (active) "当前预设" else "点击套用",
-                            hint = "OK 套用预设 · 下方亦可精细微调",
+                            hint = "确定套用预设 · 下方亦可精细微调",
                         ),
                         onInspect = onInspect,
                         onToggle = { store?.applyVideoVersionPreset(name) },
@@ -2003,7 +2127,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "分辨率偏好",
                         description = "多版本片源时优先选择的清晰度上限或目标。",
                         valueBadge = s.videoPrefResolution,
-                        hint = "←→ 调档 · OK 循环",
+                        hint = "←→ 调档 · 确定循环",
                     ),
                     onInspect = onInspect,
                     onSelect = { store?.setVideoPrefResolution(it) },
@@ -2019,7 +2143,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "动态范围",
                         description = "选「避开 DV」可防止不支持杜比视界的电视偏色。",
                         valueBadge = s.videoPrefDynamicRange,
-                        hint = "←→ 调档 · OK 循环",
+                        hint = "←→ 调档 · 确定循环",
                     ),
                     onInspect = onInspect,
                     onSelect = { store?.setVideoPrefDynamicRange(it) },
@@ -2035,7 +2159,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "音频编码偏好",
                         description = "优先无损源码（TrueHD / DTS-HD）、杜比、DTS 或兼容音轨。",
                         valueBadge = s.videoPrefAudioCodec,
-                        hint = "←→ 调档 · OK 循环",
+                        hint = "←→ 调档 · 确定循环",
                     ),
                     onInspect = onInspect,
                     onSelect = { store?.setVideoPrefAudioCodec(it) },
@@ -2051,7 +2175,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "声道偏好",
                         description = "7.1/多声道优先（含 7.2/Atmos）、5.1 或 2.0 立体声。",
                         valueBadge = s.videoPrefAudioChannels,
-                        hint = "←→ 调档 · OK 循环",
+                        hint = "←→ 调档 · 确定循环",
                     ),
                     onInspect = onInspect,
                     onSelect = { store?.setVideoPrefAudioChannels(it) },
@@ -2067,7 +2191,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "码率策略",
                         description = "上限档位会优先选择不超限的最高码率；全超限时选最低者。",
                         valueBadge = s.videoPrefBitrate,
-                        hint = "←→ 调档 · OK 循环",
+                        hint = "←→ 调档 · 确定循环",
                     ),
                     onInspect = onInspect,
                     onSelect = { store?.setVideoPrefBitrate(it) },
@@ -2083,7 +2207,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "冲突时优先维度",
                         description = "当两个版本各有优劣时，决定哪个维度权重最高。",
                         valueBadge = s.videoPrefPriority,
-                        hint = "←→ 调档 · OK 循环",
+                        hint = "←→ 调档 · 确定循环",
                     ),
                     onInspect = onInspect,
                     onSelect = { store?.setVideoPrefPriority(it) },
@@ -2115,7 +2239,7 @@ private fun SettingsMultiSelectSubPage(
                             title = name,
                             description = desc,
                             valueBadge = if (isOn) "已启用" else "未启用",
-                            hint = "OK 勾选 · 返回保存",
+                            hint = "确定勾选 · 返回保存",
                         ),
                         onInspect = onInspect,
                         onToggle = {
@@ -2134,8 +2258,9 @@ private fun SettingsMultiSelectSubPage(
         SettingsSubPage.DANMAKU_SOURCES -> {
             SettingsSectionCard(title = "弹幕源（至少保留一项）", accent = accent) {
                 val all = listOf(
-                    "弹弹play" to "公共番剧/影视弹幕库（api.dandanplay.net）",
-                    "自定义" to "自建或第三方兼容弹幕服务（可并行开启）",
+                    "B站弹幕" to "B 站公开番剧/影视 XML 弹幕（免登录）",
+                    "弹弹play" to "弹弹play 公共/兼容弹幕库（官方限流时自动回退 B 站）",
+                    "自定义" to "自建弹弹play v2 兼容服务（如 danmu_api）",
                     "仅本地" to "读取影片同目录、应用 danmaku 目录或服务端外挂 XML 弹幕",
                 )
                 val selected = AppSettingsStore.parseTokens(s.danmakuSource)
@@ -2152,7 +2277,7 @@ private fun SettingsMultiSelectSubPage(
                             title = name,
                             description = desc,
                             valueBadge = if (isOn) "已启用" else "未启用",
-                            hint = "OK 勾选 · 返回保存",
+                            hint = "确定勾选 · 返回保存",
                         ),
                         onInspect = onInspect,
                         onToggle = {
@@ -2190,7 +2315,7 @@ private fun SettingsMultiSelectSubPage(
                                 title = "自定义弹幕源地址",
                                 description = "填写自建弹幕服务根地址，勾选上方「自定义」弹幕源后生效。",
                                 valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
-                                hint = "OK 呼出输入法 · 返回回到上级",
+                                hint = "确定呼出输入法 · 返回回到上级",
                             ),
                         )
                     },
@@ -2210,7 +2335,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "保存自定义弹幕地址",
                         description = "仅在上方勾选「自定义」弹幕源时参与并发拉取。",
                         valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
-                        hint = "OK 保存 · 返回回到上级",
+                        hint = "确定保存 · 返回回到上级",
                     ),
                     onInspect = onInspect,
                     onClick = {
@@ -2218,6 +2343,58 @@ private fun SettingsMultiSelectSubPage(
                         savedMsg = if (customUrlInput.trim().isBlank()) "已清空" else "已保存"
                     },
                 )
+            }
+        }
+        SettingsSubPage.HOME_CHART_LAYOUTS -> {
+            SettingsSectionCard(title = "快捷预设", accent = accent) {
+                val activePreset = HomeChartLayoutPolicy.detectPreset(s.homeChartLayouts)
+                HomeChartLayoutPreset.entries.forEachIndexed { idx, preset ->
+                    val active = activePreset == preset
+                    SettingCheckRow(
+                        label = preset.label,
+                        subtitle = preset.description,
+                        checked = active,
+                        accent = accent,
+                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                        inspector = SettingInspectorInfo(
+                            section = subPage.title,
+                            title = preset.label,
+                            description = preset.description,
+                            valueBadge = if (active) "当前预设" else "点击套用",
+                            hint = "确定套用预设 · 下方亦可逐个微调",
+                        ),
+                        onInspect = onInspect,
+                        onToggle = { store?.applyHomeChartLayoutPreset(preset) },
+                    )
+                }
+            }
+            SettingsSectionCard(title = "逐个榜单自定义（←→ 调档 · 确定循环）", accent = accent) {
+                val orientations = HomeChartLayoutPolicy.parse(s.homeChartLayouts)
+                HomeChart.entries.forEach { chart ->
+                    val current = orientations[chart] ?: ChartCardOrientation.AUTO
+                    val sourceNote = if (chart.source == ChartSource.TMDB) {
+                        "TMDB 优先（无 Key 时回退豆瓣）"
+                    } else {
+                        "豆瓣公开榜（横版缺剧照时自动模糊铺底）"
+                    }
+                    SettingStepperRow(
+                        label = chart.title,
+                        subtitle = sourceNote,
+                        options = ChartCardOrientation.entries,
+                        current = current,
+                        valueLabel = { it.label },
+                        accent = accent,
+                        inspector = SettingInspectorInfo(
+                            section = subPage.title,
+                            title = chart.title,
+                            description = "自动：跟随数据源（TMDB 横版 / 豆瓣竖版）；横版 16:9：缺剧照时模糊海报铺底；竖版 2:3：经典海报。",
+                            valueBadge = current.label,
+                            hint = "←→ 调档 · 确定循环 · 返回保存",
+                        ),
+                        onInspect = onInspect,
+                        onSelect = { store?.setHomeChartOrientation(chart, it) },
+                    )
+                }
             }
         }
         SettingsSubPage.SEARCH_SOURCE -> {
@@ -2238,7 +2415,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "媒体库",
                         description = "检索已连接 Emby / Jellyfin 服务器中可直接播放的条目。",
                         valueBadge = if (useLib) "已启用" else "未启用",
-                        hint = "OK 勾选 · 返回保存",
+                        hint = "确定勾选 · 返回保存",
                     ),
                     onInspect = onInspect,
                     onToggle = {
@@ -2261,7 +2438,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "TMDB",
                         description = "检索外部影视资料库，便于发现片库外作品与演职员。",
                         valueBadge = if (useTmdb) "已启用" else "未启用",
-                        hint = "OK 勾选 · 返回保存",
+                        hint = "确定勾选 · 返回保存",
                     ),
                     onInspect = onInspect,
                     onToggle = {
@@ -2298,7 +2475,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "自动",
                         description = "按默认策略自动选择最合适的简体中文或外挂字幕轨。",
                         valueBadge = if (isAuto) "已启用" else "未启用",
-                        hint = "OK 切换 · 返回保存",
+                        hint = "确定切换 · 返回保存",
                     ),
                     onInspect = onInspect,
                     onToggle = { store?.setPreferredSubtitleVersion("自动") },
@@ -2315,7 +2492,7 @@ private fun SettingsMultiSelectSubPage(
                             title = lang,
                             description = desc,
                             valueBadge = if (checked) "已勾选" else "未勾选",
-                            hint = "OK 多选 · 返回保存",
+                            hint = "确定多选 · 返回保存",
                         ),
                         onInspect = onInspect,
                         onToggle = {
@@ -2340,7 +2517,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "关闭",
                         description = "起播时不自动选择任何字幕轨，需播放时手动开启。",
                         valueBadge = if (isOff) "已启用" else "未启用",
-                        hint = "OK 切换 · 返回保存",
+                        hint = "确定切换 · 返回保存",
                     ),
                     onInspect = onInspect,
                     onToggle = { store?.setPreferredSubtitleVersion(if (isOff) "自动" else "关闭") },
@@ -2376,7 +2553,7 @@ private fun SettingsMultiSelectSubPage(
                         title = "重置为全部推荐",
                         description = "一键恢复默认首页推荐范围，不限制类型、媒体库或分级。",
                         valueBadge = formatHomeRecSummary(s.homeRecFilter),
-                        hint = "OK 立即重置",
+                        hint = "确定立即重置",
                     ),
                     onInspect = onInspect,
                     onClick = { store?.setHomeRecFilter("未设置") },
@@ -2487,7 +2664,7 @@ private fun SettingsMultiSelectSubPage(
                 section = subPage.title,
                 title = "返回上级",
                 description = "修改已实时保存，返回后焦点会自动定位回原入口行。",
-                hint = "OK 返回 · 或按遥控器返回键",
+                hint = "确定返回 · 或按遥控器返回键",
             ),
             onInspect = onInspect,
             onClick = onBackToParent,
@@ -2658,7 +2835,7 @@ private fun OpenSourceLicensesSubPage(
                 section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
                 title = "返回上级",
                 description = "返回「${category.label}」，焦点会自动定位回「开源许可与声明」入口行。",
-                hint = "OK 返回 · 或按遥控器返回键",
+                hint = "确定返回 · 或按遥控器返回键",
             ),
             onInspect = onInspect,
             onClick = onBackToParent,

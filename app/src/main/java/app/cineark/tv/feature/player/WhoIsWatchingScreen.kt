@@ -99,7 +99,7 @@ data class WatchAccount(
 @Composable
 fun GlobalHintText(
     modifier: Modifier = Modifier.padding(24.dp),
-    text: String = "长按 OK 打开更多选项",
+    text: String = "长按确定打开更多选项",
 ) {
     val shape = RoundedCornerShape(percent = 50)
     Box(
@@ -234,7 +234,7 @@ fun WhoIsWatchingScreen(
         }
         GlobalHintText(
             modifier = Modifier.align(Alignment.BottomEnd),
-            text = "OK 进入  ·  长按 OK 管理账号",
+            text = "确定进入  ·  长按确定管理账号",
         )
     }
 }

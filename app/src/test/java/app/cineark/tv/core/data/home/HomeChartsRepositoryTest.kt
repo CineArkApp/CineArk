@@ -1,5 +1,6 @@
 package app.cineark.tv.core.data.home
 
+import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -10,6 +11,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
@@ -102,5 +104,62 @@ class HomeChartsRepositoryTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun homeChartLayoutPolicySupportsPresetsOverridesAndSafeParsing() {
+        assertEquals("", HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.AUTO))
+        assertEquals(HomeChartLayoutPreset.AUTO, HomeChartLayoutPolicy.detectPreset(""))
+        assertEquals(
+            HomeChartLayoutPreset.ALTERNATING,
+            HomeChartLayoutPolicy.detectPreset(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALTERNATING)),
+        )
+        assertEquals(
+            HomeChartLayoutPreset.ALL_LANDSCAPE,
+            HomeChartLayoutPolicy.detectPreset(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALL_LANDSCAPE)),
+        )
+        assertEquals(
+            HomeChartLayoutPreset.ALL_PORTRAIT,
+            HomeChartLayoutPolicy.detectPreset(HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALL_PORTRAIT)),
+        )
+
+        val altRaw = HomeChartLayoutPolicy.presetConfig(HomeChartLayoutPreset.ALTERNATING)
+        assertTrue(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.TRENDING_MOVIES.name, false, altRaw))
+        assertFalse(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.DOMESTIC_SERIES.name, true, altRaw))
+        assertTrue(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.TRENDING_SERIES.name, false, altRaw))
+        assertFalse(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.TOP_RATED_MOVIES.name, true, altRaw))
+
+        val noisyParsed = HomeChartLayoutPolicy.parse("UNKNOWN:landscape, DOMESTIC_SERIES=landscape，TRENDING_MOVIES:invalid, ANIMATION:portrait")
+        val reEncoded = HomeChartLayoutPolicy.encode(noisyParsed)
+        assertEquals("DOMESTIC_SERIES:landscape,ANIMATION:portrait", reEncoded)
+        assertNull(HomeChartLayoutPolicy.detectPreset(reEncoded))
+        assertTrue(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.DOMESTIC_SERIES.name, false, reEncoded))
+        assertFalse(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.ANIMATION.name, true, reEncoded))
+        assertTrue(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.TRENDING_MOVIES.name, true, reEncoded))
+        assertFalse(HomeChartLayoutPolicy.resolveIsLandscape(HomeChart.TRENDING_MOVIES.name, false, reEncoded))
+        assertTrue(HomeChartLayoutPolicy.resolveIsLandscape("NON_EXISTENT_CHART", true, reEncoded))
+
+        val cleared = HomeChartLayoutPolicy.withChartOrientation(reEncoded, HomeChart.DOMESTIC_SERIES, ChartCardOrientation.AUTO)
+        assertEquals("ANIMATION:portrait", cleared)
+        val backToAuto = HomeChartLayoutPolicy.withChartOrientation(cleared, HomeChart.ANIMATION, ChartCardOrientation.AUTO)
+        assertEquals("", backToAuto)
+        assertEquals(HomeChartLayoutPreset.AUTO, HomeChartLayoutPolicy.detectPreset(backToAuto))
+    }
+
+    @Test
+    fun tmdbFetchChartLeavesBackdropNullWhenOnlyPosterPresent() = runBlocking {
+        val http = mockHttp {
+            200 to """
+                {"results":[
+                  {"id":501,"title":"仅竖图电影","release_date":"2025-01-01","vote_average":7.9,"poster_path":"/only_poster.jpg","backdrop_path":null},
+                  {"id":502,"title":"双图电影","release_date":"2025-02-02","vote_average":8.1,"poster_path":"/p2.jpg","backdrop_path":"/b2.jpg"}
+                ]}
+            """.trimIndent()
+        }
+        val works = TmdbProvider(http, "k").fetchChart(HomeChart.TRENDING_MOVIES, "zh-CN")
+        assertEquals(2, works.size)
+        assertEquals("https://image.tmdb.org/t/p/w342/only_poster.jpg", works[0].posterUrl)
+        assertNull(works[0].backdropUrl)
+        assertEquals("https://image.tmdb.org/t/p/w780/b2.jpg", works[1].backdropUrl)
     }
 }

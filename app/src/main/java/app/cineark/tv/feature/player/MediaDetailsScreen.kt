@@ -772,7 +772,7 @@ fun MediaDetailsScreen(
                     },
                     horizontalPadding = DetailsSideMargin,
                     badgeTextForCurrent = "当前在看",
-                    hintText = if (episodeRowFocused) "长按 OK 更多选项" else null,
+                    hintText = if (episodeRowFocused) "长按确定更多选项" else null,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,

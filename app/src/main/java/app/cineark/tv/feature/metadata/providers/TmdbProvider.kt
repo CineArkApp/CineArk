@@ -316,7 +316,7 @@ class TmdbProvider(
                         year = year,
                         rating = rating,
                         posterUrl = posterPath?.let { "$img/w342$it" },
-                        backdropUrl = backdropPath?.let { "$img/w780$it" } ?: posterPath?.let { "$img/w500$it" },
+                        backdropUrl = backdropPath?.let { "$img/w780$it" },
                         overview = o.str("overview").takeIf { it.isNotBlank() },
                         tmdbId = id,
                     )

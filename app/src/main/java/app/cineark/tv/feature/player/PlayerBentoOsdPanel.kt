@@ -943,9 +943,9 @@ internal fun PlayerBentoOsdPanel(
         val backHint = if (returnToOsd) "返回回控制栏" else "返回收起"
         val hintText = when {
             activeTab == OsdPanel.DANMAKU || activeTab == OsdPanel.SUBTITLE ->
-                "↑ 切分类 · 滑条 ←→ 调档 · OK 切换 · $backHint"
+                "↑ 切分类 · 滑条 ←→ 调档 · 确定切换 · $backHint"
             else ->
-                "↑ 切分类 · 方向键切换 · OK 确认 · $backHint"
+                "↑ 切分类 · 方向键切换 · 确定 · $backHint"
         }
         Text(
             text = hintText,

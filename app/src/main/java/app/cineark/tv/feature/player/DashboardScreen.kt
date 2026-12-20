@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -75,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -163,6 +165,7 @@ import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.core.ui.theme.tvClickable
 import app.cineark.tv.core.data.home.ChartWork
+import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
@@ -343,6 +346,7 @@ fun DashboardScreen(
     libraryViews: List<MediaLibraryView> = emptyList(),
     librarySections: List<HomeLibrarySection> = emptyList(),
     landscapePoster: Boolean = false,
+    homeChartLayouts: String = "",
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     ratingSources: String = app.cineark.tv.core.settings.AppSettingsStore.DEFAULT_RATING_SOURCES,
@@ -538,6 +542,7 @@ fun DashboardScreen(
             libraryViews = libraryViews,
             librarySections = librarySections,
             landscapePoster = landscapePoster,
+            homeChartLayouts = homeChartLayouts,
             showCardWatchIndicators = showCardWatchIndicators,
             showCardRatings = showCardRatings,
             ratingSources = ratingSources,
@@ -1407,6 +1412,7 @@ private fun DashboardContent(
     libraryViews: List<MediaLibraryView> = emptyList(),
     librarySections: List<HomeLibrarySection> = emptyList(),
     landscapePoster: Boolean = false,
+    homeChartLayouts: String = "",
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     ratingSources: String = app.cineark.tv.core.settings.AppSettingsStore.DEFAULT_RATING_SOURCES,
@@ -2097,6 +2103,11 @@ private fun DashboardContent(
             if (homeCharts.isNotEmpty()) {
                 items(homeCharts, key = { "chart_${it.key}" }) { chart ->
                     val sectionKey = "chart_${chart.key}"
+                    val effectiveIsLandscape = HomeChartLayoutPolicy.resolveIsLandscape(
+                        chartKey = chart.key,
+                        sourceIsLandscape = chart.isLandscape,
+                        raw = homeChartLayouts,
+                    )
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
                         DashboardChartRow(
                             modifier = bodyRowNavModifier(sectionKey, topPadding = true),
@@ -2105,6 +2116,7 @@ private fun DashboardContent(
                             returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex,
                             returnCardFocusRequester = returnCardFocusRequester,
                             chart = chart,
+                            effectiveIsLandscape = effectiveIsLandscape,
                             showCardRatings = showCardRatings,
                             cardGlowEnabled = cardGlowEnabled,
                             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
@@ -2639,6 +2651,7 @@ private fun DashboardChartRow(
     chart: HomeChartRow,
     onWorkClick: (Int, ChartWork) -> Unit,
     onCardFocused: (String?) -> Unit = {},
+    effectiveIsLandscape: Boolean = chart.isLandscape,
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
@@ -2649,9 +2662,9 @@ private fun DashboardChartRow(
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
-    val cardWidth = if (chart.isLandscape) ArkCardMetrics.LandscapeWidth else ArkCardMetrics.PortraitWidth
-    val cardSpacing = if (chart.isLandscape) ArkCardMetrics.LandscapeSpacing else ArkCardMetrics.PortraitSpacing
-    val aspectRatio = if (chart.isLandscape) 16f / 9f else 2f / 3f
+    val cardWidth = if (effectiveIsLandscape) ArkCardMetrics.LandscapeWidth else ArkCardMetrics.PortraitWidth
+    val cardSpacing = if (effectiveIsLandscape) ArkCardMetrics.LandscapeSpacing else ArkCardMetrics.PortraitSpacing
+    val aspectRatio = if (effectiveIsLandscape) 16f / 9f else 2f / 3f
     Column(
         modifier
             .fillMaxWidth()
@@ -2681,10 +2694,13 @@ private fun DashboardChartRow(
             itemsIndexed(chart.works, key = { _, w -> w.id }) { idx, work ->
                 var focused by remember { mutableStateOf(false) }
                 val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
-                val imgUrl = if (chart.isLandscape) {
+                val imgUrl = if (effectiveIsLandscape) {
                     work.backdropUrl ?: work.posterUrl
                 } else {
                     work.posterUrl ?: work.backdropUrl
+                }
+                var portraitInLandscape by remember(imgUrl, effectiveIsLandscape, work.backdropUrl) {
+                    mutableStateOf(effectiveIsLandscape && work.backdropUrl.isNullOrBlank())
                 }
                 Column(
                     Modifier
@@ -2733,16 +2749,66 @@ private fun DashboardChartRow(
                             )
                         }
                         if (imgUrl != null) {
-                            coil3.compose.AsyncImage(
-                                model = imgUrl,
-                                contentDescription = work.title,
-                                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                                onSuccess = { success ->
-                                    imgLoaded = true
-                                    ImagePaletteExtractor.cacheFromCoilImageAsync(imgUrl, success.result.image)
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            if (effectiveIsLandscape && portraitInLandscape) {
+                                // 横版卡无真横图（如豆瓣缺剧照或返回竖图）时，采用模糊暗化背景 + 居中完整竖海报兜底。
+                                coil3.compose.AsyncImage(
+                                    model = imgUrl,
+                                    contentDescription = null,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            scaleX = 1.18f
+                                            scaleY = 1.18f
+                                        }
+                                        .then(
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                                Modifier.blur(18.dp)
+                                            } else Modifier,
+                                        ),
+                                )
+                                Box(
+                                    Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            Color(0xFF0A0D16).copy(
+                                                alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.56f else 0.78f,
+                                            ),
+                                        ),
+                                )
+                                coil3.compose.AsyncImage(
+                                    model = imgUrl,
+                                    contentDescription = work.title,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    onSuccess = { success ->
+                                        imgLoaded = true
+                                        ImagePaletteExtractor.cacheFromCoilImageAsync(imgUrl, success.result.image)
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(vertical = 6.dp)
+                                        .aspectRatio(2f / 3f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .border(0.75.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(6.dp)),
+                                )
+                            } else {
+                                coil3.compose.AsyncImage(
+                                    model = imgUrl,
+                                    contentDescription = work.title,
+                                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                    onSuccess = { success ->
+                                        imgLoaded = true
+                                        if (effectiveIsLandscape &&
+                                            success.result.image.width > 0 &&
+                                            success.result.image.height > success.result.image.width
+                                        ) {
+                                            portraitInLandscape = true
+                                        }
+                                        ImagePaletteExtractor.cacheFromCoilImageAsync(imgUrl, success.result.image)
+                                    },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
                         }
                         if (showCardRatings) {
                             CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))

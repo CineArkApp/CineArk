@@ -49,4 +49,46 @@ class TvFocusTest {
         assertFalse(ctrl.onTimerElapsed())
         assertEquals(TvLongPressAction.NONE, ctrl.onKeyUp())
     }
+
+    @Test
+    fun longPressKeyGuardSwallowsResidualRepeatsAndReleaseKeyUpOnly() {
+        val guard = TvLongPressKeyGuard(safetyTimeoutMs = 10_000L)
+        val center = 23 // KeyEvent.KEYCODE_DPAD_CENTER
+        val down = 20   // KeyEvent.KEYCODE_DPAD_DOWN
+
+        // 未激活时不拦截
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = true, isKeyUp = false, repeatCount = 0, nowMs = 100L))
+
+        // 触发长按后抑制同键的 repeat KeyDown 与松手 KeyUp
+        guard.suppressUntilKeyUp(center, nowMs = 500L)
+        assertTrue(guard.shouldSwallowKeyEvent(center, isKeyDown = true, isKeyUp = false, repeatCount = 1, nowMs = 560L))
+        assertTrue(guard.shouldSwallowKeyEvent(center, isKeyDown = true, isKeyUp = false, repeatCount = 2, nowMs = 620L))
+        // 不误吞其它方向键
+        assertFalse(guard.shouldSwallowKeyEvent(down, isKeyDown = true, isKeyUp = false, repeatCount = 0, nowMs = 640L))
+        // 吞掉松手 KeyUp 并自动解除抑制
+        assertTrue(guard.shouldSwallowKeyEvent(center, isKeyDown = false, isKeyUp = true, repeatCount = 0, nowMs = 700L))
+        // 解除后下一次正常短按放行
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = true, isKeyUp = false, repeatCount = 0, nowMs = 900L))
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = false, isKeyUp = true, repeatCount = 0, nowMs = 950L))
+    }
+
+    @Test
+    fun longPressKeyGuardHandlesTimeoutNewDownAndClear() {
+        val guard = TvLongPressKeyGuard(safetyTimeoutMs = 1_000L)
+        val center = 23
+
+        // 异常丢 UP 后收到全新 repeatCount=0 的 KeyDown -> 放行并解除
+        guard.suppressUntilKeyUp(center, nowMs = 100L)
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = true, isKeyUp = false, repeatCount = 0, nowMs = 200L))
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = false, isKeyUp = true, repeatCount = 0, nowMs = 260L))
+
+        // 超时自动失效
+        guard.suppressUntilKeyUp(center, nowMs = 100L)
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = false, isKeyUp = true, repeatCount = 0, nowMs = 1_200L))
+
+        // 失焦 clear() 立即重置
+        guard.suppressUntilKeyUp(center, nowMs = 2_000L)
+        guard.clear()
+        assertFalse(guard.shouldSwallowKeyEvent(center, isKeyDown = false, isKeyUp = true, repeatCount = 0, nowMs = 2_100L))
+    }
 }

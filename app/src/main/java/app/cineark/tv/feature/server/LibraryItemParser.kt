@@ -104,6 +104,14 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         val imdbId = providerIds?.str("Imdb")?.takeIf { it.isNotBlank() }
         val tmdbId = providerIds?.str("Tmdb")?.takeIf { it.isNotBlank() }
         val tvdbId = providerIds?.str("Tvdb")?.takeIf { it.isNotBlank() }
+        val doubanId = providerIds?.entries
+            ?.firstOrNull { (k, _) -> k.equals("Douban", true) || k.equals("DoubanId", true) }
+            ?.value
+            ?.let { (it as? JsonPrimitive)?.contentOrNull?.trim() }
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { raw ->
+                Regex("(\\d{5,12})").find(raw)?.groupValues?.getOrNull(1) ?: raw.takeIf { it.all(Char::isDigit) }
+            }
         val remoteTrailerUrl = (o["RemoteTrailers"] as? JsonArray)
             ?.asSequence()
             ?.mapNotNull { (it as? JsonObject)?.str("Url")?.takeIf { u -> u.isNotBlank() } }
@@ -117,8 +125,10 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 name = ch.str("Name"),
                 startMs = (ticks / 10_000L).coerceAtLeast(0L),
                 markerType = ch.str("MarkerType").takeIf { it.isNotBlank() },
+                imageTag = ch.str("ImageTag").takeIf { it.isNotBlank() },
             )
         }.orEmpty()
+        val trickplay = parseTrickplay(o["Trickplay"] as? JsonObject)
         val userData = o["UserData"] as? JsonObject
         val status = o.str("Status").takeIf { it.isNotBlank() }
         val endYear = o.str("EndDate").takeIf { it.length >= 4 }?.take(4)?.toIntOrNull()?.takeIf { it > 0 }
@@ -163,7 +173,31 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             seasonId = seasonId,
             criticRating = criticRating,
             chapters = chapters,
+            doubanId = doubanId,
+            trickplay = trickplay,
         )
+    }
+
+    private fun parseTrickplay(root: JsonObject?): Map<String, TrickplayInfo> {
+        if (root == null || root.isEmpty()) return emptyMap()
+        val result = LinkedHashMap<String, TrickplayInfo>()
+        for ((mediaSourceId, variantsElem) in root) {
+            val variants = variantsElem as? JsonObject ?: continue
+            val picked = variants.entries.mapNotNull { (_, infoElem) ->
+                val info = infoElem as? JsonObject ?: return@mapNotNull null
+                val width = info.int("Width")?.takeIf { it > 0 } ?: return@mapNotNull null
+                val height = info.int("Height")?.takeIf { it > 0 } ?: return@mapNotNull null
+                val tileWidth = info.int("TileWidth")?.takeIf { it > 0 } ?: return@mapNotNull null
+                val tileHeight = info.int("TileHeight")?.takeIf { it > 0 } ?: return@mapNotNull null
+                val count = info.int("ThumbnailCount")?.takeIf { it > 0 } ?: return@mapNotNull null
+                val intervalMs = info.int("Interval")?.takeIf { it > 0 } ?: 10_000
+                TrickplayInfo(width, height, tileWidth, tileHeight, count, intervalMs)
+            }.minByOrNull { kotlin.math.abs(it.width - 320) }
+            if (picked != null) {
+                result[mediaSourceId] = picked
+            }
+        }
+        return result
     }
 
     fun mapPersonInfo(o: JsonObject): PersonServerInfo? {

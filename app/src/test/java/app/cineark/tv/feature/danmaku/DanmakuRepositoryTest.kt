@@ -244,4 +244,116 @@ class DanmakuRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun fetchFromBilibiliInflatesRawDeflateXmlAndStripsHighlightTags() = runBlocking {
+        val rawXml = """<?xml version="1.0" encoding="UTF-8"?><i><d p="12.34,1,25,16777215,1700000000,0,u1,c1">芙莉莲名场面</d></i>"""
+        val deflater = java.util.zip.Deflater(java.util.zip.Deflater.DEFAULT_COMPRESSION, true)
+        val compressed = try {
+            deflater.setInput(rawXml.toByteArray(Charsets.UTF_8))
+            deflater.finish()
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(256)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+        val http = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val url = req.url.toString()
+                when {
+                    url.contains("search_type=media_bangumi") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(
+                            """
+                            {"code":0,"data":{"result":[
+                              {"season_id":102261,"title":"<em class=\"keyword\">葬送的芙莉莲</em> 中配版","ep_size":28},
+                              {"season_id":46089,"title":"<em class=\"keyword\">葬送的芙莉莲</em>","ep_size":28}
+                            ]}}
+                            """.trimIndent().toResponseBody("application/json".toMediaType()),
+                        ).build()
+                    url.contains("search_type=media_ft") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("""{"code":0,"data":{"result":[]}}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    url.contains("season_id=46089") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(
+                            """
+                            {"code":0,"result":{"episodes":[
+                              {"title":"1","cid":30806116816},
+                              {"title":"2","cid":30806116817}
+                            ]}}
+                            """.trimIndent().toResponseBody("application/json".toMediaType()),
+                        ).build()
+                    url.contains("comment.bilibili.com/30806116816.xml") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .header("Content-Encoding", "deflate")
+                        .body(compressed.toResponseBody("text/xml".toMediaType()))
+                        .build()
+                    else -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(404).message("Not Found")
+                        .body("".toResponseBody("text/plain".toMediaType())).build()
+                }
+            })
+            .build()
+
+        val items = DanmakuRepository(http).fetchFromBilibili("葬送的芙莉莲", episode = 1)
+        assertEquals(1, items.size)
+        assertEquals("芙莉莲名场面", items[0].text)
+        assertEquals(12340L, items[0].timeMs)
+    }
+
+    @Test
+    fun dandanV2SignatureParsingAndCustomFallbackWork() = runBlocking {
+        // 标准 Base64 与 SHA256 签名验证
+        assertEquals("Zm9vYmFy", DanmakuRepository.encodeBase64("foobar".toByteArray(Charsets.UTF_8)))
+        val headers = DanmakuRepository.buildDandanV2Headers(
+            appId = "myApp",
+            appSecret = "mySec",
+            apiPath = "/api/v2/comment/101",
+            timestampSec = 1_700_000_000L,
+        )
+        assertEquals("myApp", headers["X-AppId"])
+        assertEquals("1700000000", headers["X-Timestamp"])
+        assertTrue(headers["X-Signature"]?.length == 44) // SHA256 (32B) Base64 固定 44 字符
+
+        val v2Comments = DanmakuRepository.parseDandanV2Comments(
+            """{"count":2,"comments":[{"cid":10,"p":"3.5,5,65280,userX","m":"顶部绿字"},{"cid":11,"p":"1.0,1,16777215,userY","m":"滚动白字"}]}""",
+        )
+        assertEquals(2, v2Comments.size)
+        assertEquals("滚动白字", v2Comments[0].text)
+        assertEquals(DanmakuMode.ROLLING, v2Comments[0].mode)
+        assertEquals("顶部绿字", v2Comments[1].text)
+        assertEquals(DanmakuMode.TOP, v2Comments[1].mode)
+        assertEquals(0xFF00FF00.toInt(), v2Comments[1].color)
+
+        // 自定义源优先走弹弹play v2
+        val hitUrls = mutableListOf<String>()
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            hitUrls += u
+            when {
+                u.startsWith("https://my-dm.test/api/v2/search/episodes") ->
+                    200 to """{"animes":[{"animeId":1,"animeTitle":"测试剧","episodes":[{"episodeId":1001,"episodeTitle":"第1话"}]}]}"""
+                u.startsWith("https://my-dm.test/api/v2/comment/1001") ->
+                    200 to """{"count":1,"comments":[{"cid":99,"p":"2.0,1,16777215,u","m":"v2弹幕"}]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val ep = DanmakuRepository(http).fetchForTitle(
+            keyword = "测试剧",
+            episode = 1,
+            durationMs = 1_200_000L,
+            sourceSetting = "自定义",
+            customBaseUrl = "https://my-dm.test",
+        )
+        assertEquals(listOf("v2弹幕"), ep.items.map { it.text })
+        assertTrue(hitUrls.none { "/api/v3/" in it })
+    }
 }

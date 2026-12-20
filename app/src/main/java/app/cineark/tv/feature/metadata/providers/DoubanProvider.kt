@@ -37,6 +37,51 @@ class DoubanProvider(private val http: OkHttpClient) {
         val genres: List<String>,
     )
 
+    suspend fun searchByImdbId(
+        imdbId: String,
+        year: Int? = null,
+        isTv: Boolean? = null,
+    ): DoubanMovie? {
+        val cleanImdb = imdbId.trim().lowercase()
+        if (!IMDB_ID_REGEX.matches(cleanImdb)) return null
+        val encoded = URLEncoder.encode(cleanImdb, "UTF-8")
+        return runCatching {
+            val req = Request.Builder()
+                .url("$base/rexxar/api/v2/search/weixin?q=$encoded")
+                .header("Referer", "https://m.douban.com/")
+                .header("Accept", "application/json")
+                .header("User-Agent", MOBILE_UA)
+                .build()
+            http.execute(req) { resp ->
+                if (!resp.isSuccessful) return@execute null
+                val raw = resp.body?.string().orEmpty()
+                if (raw.isBlank()) return@execute null
+                val items = json.parseToJsonElement(raw).jsonObject["items"] as? JsonArray
+                    ?: return@execute null
+                items.mapNotNull { elem ->
+                    val wrapper = elem as? JsonObject ?: return@mapNotNull null
+                    if (wrapper.str("layout") != "subject") return@mapNotNull null
+                    val targetType = wrapper.str("target_type").lowercase()
+                    if (targetType != "movie" && targetType != "tv") return@mapNotNull null
+                    val target = wrapper["target"] as? JsonObject ?: return@mapNotNull null
+                    val movie = mapItem(target) ?: return@mapNotNull null
+                    val ratingCount = (target["rating"] as? JsonObject)?.int("count") ?: 0
+                    val typeMatch = when (isTv) {
+                        true -> if (targetType == "tv") 1 else 0
+                        false -> if (targetType == "movie") 1 else 0
+                        null -> 1
+                    }
+                    val yearPenalty = if (year != null && movie.year != null) -abs(movie.year - year) else 0
+                    val score = typeMatch * 1000 + yearPenalty * 10 + (ratingCount / 10_000).coerceAtMost(50)
+                    movie to score
+                }
+                    .filter { it.first.rating != null }
+                    .maxByOrNull { it.second }
+                    ?.first
+            }
+        }.getOrNull()
+    }
+
     suspend fun search(query: String, year: Int? = null, isTv: Boolean? = null): DoubanMovie? {
         val q = query.trim()
         if (q.isEmpty()) return null
@@ -77,7 +122,7 @@ class DoubanProvider(private val http: OkHttpClient) {
                     movie to score
                 }
                 candidates
-                    .filter { it.second > -30 }
+                    .filter { it.second >= MIN_ACCEPT_SCORE }
                     .maxByOrNull { it.second }
                     ?.first
                     ?.takeIf { it.rating != null }
@@ -85,7 +130,7 @@ class DoubanProvider(private val http: OkHttpClient) {
         }.getOrNull()
         if (fromWeixin != null) return fromWeixin
 
-        // 二级兜底：movie.douban.com/j/subject_suggest + rexxar 详情
+        // 二级兜底：movie.douban.com/j/subject_suggest + rexxar 详情（严控候选类型、标题相似度与年份防漂移）
         return runCatching {
             val suggestReq = Request.Builder()
                 .url("https://movie.douban.com/j/subject_suggest?q=$encoded")
@@ -100,12 +145,14 @@ class DoubanProvider(private val http: OkHttpClient) {
                 val arr = json.parseToJsonElement(raw) as? JsonArray ?: return@execute null
                 arr.mapNotNull { elem ->
                     val o = elem as? JsonObject ?: return@mapNotNull null
+                    val rawType = o.str("type").lowercase()
+                    if (rawType.isNotEmpty() && rawType != "movie" && rawType != "tv") return@mapNotNull null
                     val id = o.str("id").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
                     val title = o.str("title").trim()
                     val subTitle = o.str("sub_title").trim()
                     val y = o.str("year").trim().toIntOrNull()
                     val episode = o.str("episode").trim()
-                    val guessedTv = episode.isNotBlank() || o.str("type").equals("tv", true)
+                    val guessedTv = episode.isNotBlank() || rawType == "tv"
                     val score = scoreCandidate(
                         query = q,
                         queryYear = year,
@@ -118,9 +165,15 @@ class DoubanProvider(private val http: OkHttpClient) {
                         altTitle = subTitle,
                     )
                     Triple(id, isTv ?: guessedTv, score)
-                }.maxByOrNull { it.third }
+                }
+                    .filter { it.third >= MIN_ACCEPT_SCORE }
+                    .maxByOrNull { it.third }
             } ?: return@runCatching null
-            detail(pick.first, isTv = pick.second)
+            detail(pick.first, isTv = pick.second)?.takeIf { d ->
+                val ratingOk = d.rating != null && d.rating in 0.1..10.0
+                val yearOk = year == null || d.year == null || abs(d.year - year) <= 3
+                ratingOk && yearOk
+            }
         }.getOrNull()
     }
 
@@ -215,7 +268,7 @@ class DoubanProvider(private val http: OkHttpClient) {
         }.getOrDefault(emptyList())
     }
 
-    private fun scoreCandidate(
+    internal fun scoreCandidate(
         query: String,
         queryYear: Int?,
         queryIsTv: Boolean?,
@@ -226,20 +279,22 @@ class DoubanProvider(private val http: OkHttpClient) {
         ratingCount: Int,
         altTitle: String = "",
     ): Int {
-        var score = 0
         val normQ = normalize(query)
         val normT = normalize(title)
         val normAlt = normalize(altTitle)
-        if (normT == normQ || (normAlt.isNotBlank() && normAlt == normQ)) {
-            score += 60
-        } else if (normT.startsWith(normQ) || normQ.startsWith(normT)) {
-            score += 28
-        } else if (normQ.length >= 2 && (normT.contains(normQ) || (normAlt.isNotBlank() && normAlt.contains(normQ)))) {
-            score += 12
-        } else {
-            score -= 25
+        val normQNoSeason = normalize(stripSeasonSuffix(query))
+        val normTNoSeason = normalize(stripSeasonSuffix(title))
+        if (normQ.isEmpty()) return Int.MIN_VALUE
+
+        var score = when {
+            normT == normQ || (normAlt.isNotBlank() && normAlt == normQ) -> 60
+            normTNoSeason.isNotBlank() && (normTNoSeason == normQ || normTNoSeason == normQNoSeason) -> 55
+            normT.startsWith(normQ) || (normQ.length >= 2 && normQ.startsWith(normT)) -> 28
+            normQ.length >= 2 && (normT.contains(normQ) || (normAlt.isNotBlank() && normAlt.contains(normQ))) -> 12
+            normQNoSeason.length >= 2 && normTNoSeason.contains(normQNoSeason) -> 10
+            else -> return Int.MIN_VALUE
         }
-        // 惩罚花絮/制作特辑/真人版/剧场版等衍生条目（除非搜索词本身包含）
+        // 惩罚花絮/制作特辑/真人版/衍生条目（除非搜索词本身包含）
         for (kw in SPINOFF_KEYWORDS) {
             if (kw in title && kw !in query) score -= 30
         }
@@ -249,20 +304,29 @@ class DoubanProvider(private val http: OkHttpClient) {
         if (queryYear != null && year != null) {
             val diff = abs(year - queryYear)
             score += when {
-                diff == 0 -> 35
+                diff == 0 -> 45
                 diff == 1 -> 15
-                diff >= 3 -> -20
-                else -> 0
+                diff == 2 -> -15
+                diff in 3..5 -> -45
+                else -> -75
             }
         }
-        if (rating != null && rating > 0.0 && ratingCount > 0) {
-            score += 30
-            if (ratingCount >= 10_000) score += 8
+        if (rating != null && rating in 0.1..10.0 && ratingCount > 0) {
+            score += when {
+                ratingCount >= 100_000 -> 24
+                ratingCount >= 10_000 -> 16
+                ratingCount >= 1_000 -> 8
+                ratingCount < 100 -> -8
+                else -> 0
+            }
         } else {
             score -= 40
         }
         return score
     }
+
+    private fun stripSeasonSuffix(s: String): String =
+        SEASON_SUFFIX_REGEX.replace(s.trim(), "").trim()
 
     private fun normalize(s: String): String =
         s.lowercase().replace(NORMALIZE_REGEX, "")
@@ -272,8 +336,8 @@ class DoubanProvider(private val http: OkHttpClient) {
         val title = o.str("title").trim()
         val ratingObj = o["rating"] as? JsonObject
         val ratingCount = ratingObj?.int("count")
-        val ratingVal = ratingObj?.double("value") ?: 0.0
-        val rating = if (ratingVal > 0.0 && (ratingCount == null || ratingCount > 0)) ratingVal else null
+        val ratingVal = ratingObj?.double("value") ?: ratingObj?.double("average") ?: 0.0
+        val rating = if (ratingVal in 0.1..10.0 && (ratingCount == null || ratingCount > 0)) ratingVal else null
         val picObj = o["pic"] as? JsonObject
         val poster = picObj?.str("large")?.takeIf { it.startsWith("http") }
             ?: picObj?.str("normal")?.takeIf { it.startsWith("http") }
@@ -305,6 +369,9 @@ class DoubanProvider(private val http: OkHttpClient) {
         (this[key] as? JsonPrimitive)?.doubleOrNull ?: (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
 
     companion object {
+        internal const val MIN_ACCEPT_SCORE = 30
+        private val IMDB_ID_REGEX = Regex("^tt\\d+$")
+        private val SEASON_SUFFIX_REGEX = Regex("\\s*(?:第[一二三四五六七八九十百\\d]+[季部]|Season\\s*\\d+|S\\d{1,2})\\s*$", RegexOption.IGNORE_CASE)
         private val YEAR_REGEX = Regex("\\b(19|20)\\d{2}\\b")
         private val NORMALIZE_REGEX = Regex("[\\s:：·•\\-—_.,，。!！?？()（）\\[\\]【】]+")
         private val SPINOFF_KEYWORDS = listOf("幕后", "花絮", "特辑", "制作", "专场", "外传", "真人版", "记录", "纪录")

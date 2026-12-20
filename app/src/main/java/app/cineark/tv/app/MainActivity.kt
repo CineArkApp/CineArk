@@ -25,6 +25,7 @@ import app.cineark.tv.core.crash.RecoveryActivity
 import app.cineark.tv.core.crash.StartupGuard
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.CineArkTheme
+import app.cineark.tv.core.ui.theme.GlobalTvLongPressKeyGuard
 import app.cineark.tv.feature.player.PlayerScreen
 import app.cineark.tv.feature.player.MainViewModel
 import app.cineark.tv.feature.player.TvKeyState
@@ -309,6 +310,7 @@ class MainActivity : ComponentActivity() {
                         libraryViews = state.libraryViews,
                         librarySections = if (dashboardTab != DashboardTab.HOME) emptyList() else state.librarySections,
                         landscapePoster = appSettings.landscapePoster,
+                        homeChartLayouts = appSettings.homeChartLayouts,
                         showCardWatchIndicators = appSettings.showCardWatchIndicators,
                         showCardRatings = appSettings.showCardRatings,
                         ratingSources = appSettings.ratingSources,
@@ -378,6 +380,7 @@ class MainActivity : ComponentActivity() {
                     Route.Search -> SearchScreen(
                         state = state,
                         onSearch = { q -> vm.search(q) },
+                        onClearSearch = { vm.clearSearch() },
                         onPickLibraryItem = { item -> openDetails(hasServers) { vm.openItem(item) } },
                         onPickCrossServerItem = { srv, item ->
                             openDetails(hasServers) { vm.openItemOnServer(srv, item) }
@@ -688,6 +691,7 @@ class MainActivity : ComponentActivity() {
                         session = vm.currentSession.collectAsState().value,
                         controller = vm.controller.collectAsState().value,
                         settingsStore = vm.settingsStore,
+                        httpClient = vm.httpClient,
                         episodes = state.episodes,
                         seasons = state.seasons,
                         selectedSeasonId = state.selectedSeasonId,
@@ -723,6 +727,18 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val nowMs = event.eventTime.takeIf { it > 0L } ?: android.os.SystemClock.uptimeMillis()
+        if (GlobalTvLongPressKeyGuard.guard.shouldSwallowKeyEvent(
+                keyCode = event.keyCode,
+                isKeyDown = event.action == KeyEvent.ACTION_DOWN,
+                isKeyUp = event.action == KeyEvent.ACTION_UP,
+                repeatCount = event.repeatCount,
+                nowMs = nowMs,
+            )
+        ) {
+            if (event.action == KeyEvent.ACTION_UP) keyState.onKey(event.keyCode, false)
+            return true
+        }
         when (event.action) {
             KeyEvent.ACTION_DOWN -> keyState.onKey(event.keyCode, true)
             KeyEvent.ACTION_UP -> keyState.onKey(event.keyCode, false)
@@ -732,7 +748,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) keyState.clear()
+        if (!hasFocus) {
+            keyState.clear()
+            GlobalTvLongPressKeyGuard.guard.clear()
+        }
         vm.onWindowFocus(hasFocus)
     }
 

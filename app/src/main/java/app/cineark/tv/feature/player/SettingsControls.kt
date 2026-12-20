@@ -59,6 +59,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.cineark.tv.core.data.home.ChartCardOrientation
+import app.cineark.tv.core.data.home.HomeChart
+import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
+import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
@@ -106,7 +110,7 @@ internal data class SettingInspectorInfo(
     val title: String,
     val description: String,
     val valueBadge: String? = null,
-    val hint: String = "OK 切换 · ← 返回分类",
+    val hint: String = "确定切换 · ← 返回分类",
 )
 
 /** 列表循环选择工具（供所有枚举/多档位设置项与播放器快捷菜单复用）。 */
@@ -202,9 +206,9 @@ internal fun formatDanmakuSourceSummary(raw: String, customUrl: String = ""): St
     val detail = tokens.joinToString("、")
     val missingCustomUrl = tokens.any { it == "自定义" } && customUrl.isBlank()
     return when {
-        tokens.isEmpty() -> "0/3 启用"
-        missingCustomUrl -> "${tokens.size}/3 启用 · $detail（未填地址）"
-        else -> "${tokens.size}/3 启用 · $detail"
+        tokens.isEmpty() -> "0/4 启用"
+        missingCustomUrl -> "${tokens.size}/4 启用 · $detail（未填地址）"
+        else -> "${tokens.size}/4 启用 · $detail"
     }
 }
 
@@ -216,6 +220,37 @@ internal fun formatMetadataLangLabel(code: String): String = when (code) {
 }
 
 internal fun formatSeekDelayLabel(sec: Int): String = if (sec <= 0) "即时" else "$sec 秒"
+
+internal fun formatHomeChartLayoutsSummary(raw: String): String =
+    when (HomeChartLayoutPolicy.detectPreset(raw)) {
+        HomeChartLayoutPreset.AUTO -> "智能混排（默认）"
+        HomeChartLayoutPreset.ALTERNATING -> "横竖交替"
+        HomeChartLayoutPreset.ALL_LANDSCAPE -> "全部横版 16:9"
+        HomeChartLayoutPreset.ALL_PORTRAIT -> "全部竖版 2:3"
+        null -> {
+            val map = HomeChartLayoutPolicy.parse(raw)
+            val l = HomeChart.entries.count { map[it] == ChartCardOrientation.LANDSCAPE }
+            val p = HomeChart.entries.count { map[it] == ChartCardOrientation.PORTRAIT }
+            val a = HomeChart.entries.count { map[it] == ChartCardOrientation.AUTO }
+            val parts = buildList {
+                if (l > 0) add("$l 横")
+                if (p > 0) add("$p 竖")
+                if (a > 0) add("$a 自动")
+            }
+            if (parts.isEmpty()) "智能混排（默认）" else "自定义 · ${parts.joinToString(" ")}"
+        }
+    }
+
+internal fun formatHomeChartLayoutsBadge(raw: String, homeRankingsEnabled: Boolean): String {
+    if (!homeRankingsEnabled) return "未开启"
+    return when (HomeChartLayoutPolicy.detectPreset(raw)) {
+        HomeChartLayoutPreset.AUTO -> "智能"
+        HomeChartLayoutPreset.ALTERNATING -> "交替"
+        HomeChartLayoutPreset.ALL_LANDSCAPE -> "16:9"
+        HomeChartLayoutPreset.ALL_PORTRAIT -> "2:3"
+        null -> "自定义"
+    }
+}
 
 /** 分组玻璃卡片容器：顶部带细微主题色标签，内部承载相关联的设置行。 */
 @Composable
