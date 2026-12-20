@@ -1,13 +1,16 @@
 package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +57,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -66,17 +68,22 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
@@ -107,9 +114,26 @@ import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.PanelBg
 import app.cineark.tv.core.ui.theme.TvDeferredTextField
+import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
+import app.cineark.tv.core.ui.theme.tvClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private val PillShape = RoundedCornerShape(percent = 50)
+private val RouteDialogShape = RoundedCornerShape(18.dp)
+private val RouteActionRowShape = RoundedCornerShape(12.dp)
+private val QrBoxShape = RoundedCornerShape(16.dp)
+private val AccountOverlayBgBrush = Brush.verticalGradient(colors = listOf(ArkBgDeep, CineArkCanvasElevated))
+private val RouteOverlayGlowBrush = Brush.radialGradient(
+    colors = listOf(ArkAccentGold.copy(alpha = 0.14f), Color.Transparent),
+    radius = 900f,
+)
+private val EMOJI_COLOR_ROWS = AccountAvatarPresets.emojiColors.chunked(6)
+private val EMOJI_CATEGORY_CHUNKS = AccountAvatarPresets.emojiCategories.map { (cat, emojis) -> cat to emojis.chunked(8) }
+private val AVATAR_TABS_BASIC = listOf("默认", "Emoji")
+private val AVATAR_TABS_WITH_CATALOG = listOf("默认", "Emoji", "图标库")
+private val FocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
 
 /** 长按菜单可选动作。 */
 enum class AccountMenuAction { EDIT_PROFILE, EDIT_CONNECTION, MOVE, SERVER_ROUTE, REMOVE }
@@ -185,13 +209,61 @@ internal fun AccountAvatarCircleContent(
         }
     }
     if (!resolvedUrl.isNullOrBlank() && !loadFailed) {
+        val optimizedUrl = remember(resolvedUrl) { optimizeCardImageUrl(resolvedUrl, 256) }
         AsyncImage(
-            model = resolvedUrl,
+            model = optimizedUrl,
             contentDescription = fallbackInitial,
             contentScale = ContentScale.Crop,
             onSuccess = { imgLoaded = true },
             onError = { loadFailed = true },
             modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** 左侧共用账号身份展示台：金边圆形头像 + 昵称 + 服务器名。 */
+@Composable
+private fun AccountAvatarStage(
+    account: WatchAccount,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.width(260.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(
+            Modifier
+                .size(124.dp)
+                .border(3.dp, ArkAccentGold, CircleShape)
+                .padding(4.dp)
+                .clip(CircleShape)
+                .background(CineArkSurfaceDisabled),
+            contentAlignment = Alignment.Center,
+        ) {
+            AccountAvatarCircleContent(
+                avatarUrl = account.avatarUrl,
+                avatarOverride = account.avatarOverride,
+                fallbackInitial = account.userName.take(1).uppercase(),
+                serverType = account.serverType,
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = account.userName,
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = ArkTextPrimary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = account.serverName,
+            style = MaterialTheme.typography.bodyMedium,
+            color = ArkTextSecondary,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -211,54 +283,14 @@ fun AccountMenuOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(ArkBgDeep, CineArkCanvasElevated),
-                ),
-            ),
+            .background(AccountOverlayBgBrush),
     ) {
-        Column(
+        AccountAvatarStage(
+            account = account,
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .padding(start = 140.dp)
-                .width(260.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Box(
-                Modifier
-                    .size(124.dp)
-                    .border(3.dp, ArkAccentGold, CircleShape)
-                    .padding(4.dp)
-                    .clip(CircleShape)
-                    .background(CineArkSurfaceDisabled),
-                contentAlignment = Alignment.Center,
-            ) {
-                AccountAvatarCircleContent(
-                    avatarUrl = account.avatarUrl,
-                    avatarOverride = account.avatarOverride,
-                    fallbackInitial = account.userName.take(1).uppercase(),
-                    serverType = account.serverType,
-                )
-            }
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = account.userName,
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = ArkTextPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = account.serverName,
-                style = MaterialTheme.typography.bodyMedium,
-                color = ArkTextSecondary,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+                .padding(start = 140.dp),
+        )
         Column(
             modifier = Modifier
                 .align(Alignment.CenterStart)
@@ -277,40 +309,69 @@ fun AccountMenuOverlay(
     }
 }
 
-/** 胶囊按钮：高 56dp，未聚焦使用深曜石抬升底，聚焦放大 1.05 并切换高对比反白态。 */
+/**
+ * 共用胶囊按钮（支持单行/双行副标题、前导图标、尾标 ✓ 与 TV 遥控器长按确定键）：
+ * 使用绘制层 `graphicsLayer` 缩放动画（零组合态帧重组）与 `tvClickable` 长按保护。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AccountMenuCapsule(
     text: String,
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     subtitle: String? = null,
+    leadingIcon: ImageVector? = null,
     trailing: String? = null,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "accountCapsuleScale",
+    )
+    val hasDetail = !subtitle.isNullOrBlank() || !trailing.isNullOrBlank()
     Row(
         modifier
             .fillMaxWidth()
             .height(if (subtitle != null) 62.dp else 56.dp)
-            .scale(if (focused) 1.05f else 1f)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PillShape)
             .background(if (focused) ArkFocusBg else ArkBtnUnfocused)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .tvClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel,
+            )
             .focusable()
             .padding(horizontal = 22.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = if (trailing != null || subtitle != null) Arrangement.SpaceBetween else Arrangement.Center,
+        horizontalArrangement = if (hasDetail) Arrangement.SpaceBetween else Arrangement.Center,
     ) {
-        Column(Modifier.weight(1f, fill = subtitle != null || trailing != null)) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = if (focused) ArkFocusText else ArkTextPrimary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(if (hasDetail) Modifier.weight(1f) else Modifier) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
                 color = if (focused) ArkFocusText else ArkTextPrimary,
-                textAlign = if (subtitle == null && trailing == null) TextAlign.Center else TextAlign.Start,
+                textAlign = if (hasDetail) TextAlign.Start else TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -495,7 +556,7 @@ fun AccountEditProfileOverlay(
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(10.dp))
-                        AccountAvatarPresets.emojiColors.chunked(6).forEach { rowColors ->
+                        EMOJI_COLOR_ROWS.forEach { rowColors ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -551,14 +612,24 @@ fun AccountEditProfileOverlay(
                     Spacer(Modifier.height(14.dp))
                     Text("头像", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                     Spacer(Modifier.height(8.dp))
+                    val filteredIconRows = remember(iconCatalog, iconQuery) {
+                        val trimmed = iconQuery.trim()
+                        val filtered = if (trimmed.isEmpty()) {
+                            iconCatalog
+                        } else {
+                            iconCatalog.filter { it.name.contains(trimmed, ignoreCase = true) }
+                        }
+                        filtered.chunked(6)
+                    }
+                    val iconContext = LocalContext.current
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
+                            .clip(PillShape)
                             .background(PanelBg)
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        val avatarTabs = if (hasOnlineCatalog) listOf("默认", "Emoji", "图标库") else listOf("默认", "Emoji")
+                        val avatarTabs = if (hasOnlineCatalog) AVATAR_TABS_WITH_CATALOG else AVATAR_TABS_BASIC
                         avatarTabs.forEachIndexed { idx, label ->
                             AvatarModeTab(
                                 text = label,
@@ -602,8 +673,7 @@ fun AccountEditProfileOverlay(
                             }
                             1 -> {
                                 val currentEmojiChar = (selectedAvatar as? AccountAvatar.Emoji)?.character
-                                AccountAvatarPresets.emojiCategories.forEach { (categoryName, emojis) ->
-                                    val chunks = emojis.chunked(8)
+                                EMOJI_CATEGORY_CHUNKS.forEach { (categoryName, chunks) ->
                                     chunks.forEachIndexed { chunkIdx, rowEmojis ->
                                         item(key = "emoji-$categoryName-$chunkIdx") {
                                             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -684,13 +754,7 @@ fun AccountEditProfileOverlay(
                                         }
                                     }
                                 }
-                                val trimmedQuery = iconQuery.trim()
-                                val filteredIcons = if (trimmedQuery.isEmpty()) {
-                                    iconCatalog
-                                } else {
-                                    iconCatalog.filter { it.name.contains(trimmedQuery, ignoreCase = true) }
-                                }
-                                if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIcons.isEmpty()) {
+                                if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
                                     item(key = "library-empty") {
                                         Text(
                                             text = "没有匹配的图标",
@@ -700,14 +764,19 @@ fun AccountEditProfileOverlay(
                                     }
                                 } else {
                                     val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
-                                    val rows = filteredIcons.chunked(6)
-                                    itemsIndexed(rows, key = { idx, row -> "lib-row-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
+                                    itemsIndexed(filteredIconRows, key = { idx, row -> "lib-row-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(14.dp),
                                         ) {
                                             rowIcons.forEach { icon ->
                                                 val isSelected = selectedLibUrl == icon.url
+                                                val iconRequest = remember(icon.url) {
+                                                    ImageRequest.Builder(iconContext)
+                                                        .data(icon.url)
+                                                        .size(128)
+                                                        .build()
+                                                }
                                                 Column(
                                                     modifier = Modifier.weight(1f),
                                                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -725,7 +794,7 @@ fun AccountEditProfileOverlay(
                                                         },
                                                     ) {
                                                         AsyncImage(
-                                                            model = icon.url,
+                                                            model = iconRequest,
                                                             contentDescription = icon.name,
                                                             contentScale = ContentScale.Crop,
                                                             modifier = Modifier.fillMaxSize(),
@@ -806,10 +875,19 @@ private fun AvatarPickerCircleTile(
     content: @Composable () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.12f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "avatarTileScale",
+    )
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
-            .scale(if (focused) 1.12f else 1f),
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            },
         contentAlignment = Alignment.Center,
     ) {
         Box(
@@ -831,7 +909,11 @@ private fun AvatarPickerCircleTile(
                     shape = CircleShape,
                 )
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .clickable(onClick = onClick)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                )
                 .focusable(),
             contentAlignment = Alignment.Center,
         ) {
@@ -865,10 +947,19 @@ private fun EmojiColorSwatch(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.16f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "emojiSwatchScale",
+    )
     Box(
         modifier = Modifier
             .size(28.dp)
-            .scale(if (focused) 1.16f else 1f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .clip(CircleShape)
             .background(color)
             .border(
@@ -877,7 +968,11 @@ private fun EmojiColorSwatch(
                 shape = CircleShape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable(),
         contentAlignment = Alignment.Center,
     ) {
@@ -892,39 +987,89 @@ private fun EmojiColorSwatch(
     }
 }
 
+/** 共用绘制层药丸按钮（统一 AvatarModeTab / AppearanceActionButton / RouteSubmitPill）。 */
+@Composable
+private fun AccountPillButton(
+    text: String,
+    height: Dp,
+    horizontalPadding: Dp,
+    textStyle: TextStyle,
+    backgroundColor: (focused: Boolean) -> Color,
+    contentColor: (focused: Boolean) -> Color,
+    fontWeight: (focused: Boolean) -> FontWeight,
+    borderColor: ((focused: Boolean) -> Color)? = null,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused && enabled) 1.05f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "accountPillScale",
+    )
+    val bColor = borderColor?.invoke(focused)
+    Box(
+        modifier
+            .height(height)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PillShape)
+            .background(backgroundColor(focused))
+            .then(
+                if (bColor != null && bColor != Color.Transparent) {
+                    Modifier.border(1.dp, bColor, PillShape)
+                } else {
+                    Modifier
+                },
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(
+                enabled = enabled,
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .focusable()
+            .padding(horizontal = horizontalPadding),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = textStyle,
+            fontWeight = fontWeight(focused),
+            color = contentColor(focused),
+        )
+    }
+}
+
 @Composable
 private fun AvatarModeTab(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        Modifier
-            .height(34.dp)
-            .scale(if (focused) 1.05f else 1f)
-            .clip(shape)
-            .background(
-                when {
-                    focused -> ArkFocusBg
-                    selected -> CineArkSurfaceElevated
-                    else -> Color.Transparent
-                },
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
-            .focusable()
-            .padding(horizontal = 18.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else if (selected) ArkTextPrimary else ArkTextSecondary,
-        )
-    }
+    AccountPillButton(
+        text = text,
+        height = 34.dp,
+        horizontalPadding = 18.dp,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        backgroundColor = { focused ->
+            when {
+                focused -> ArkFocusBg
+                selected -> CineArkSurfaceElevated
+                else -> Color.Transparent
+            }
+        },
+        contentColor = { focused ->
+            if (focused) ArkFocusText else if (selected) ArkTextPrimary else ArkTextSecondary
+        },
+        fontWeight = { focused -> if (selected || focused) FontWeight.Bold else FontWeight.Medium },
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -934,44 +1079,32 @@ private fun AppearanceActionButton(
     enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        Modifier
-            .height(40.dp)
-            .scale(if (focused && enabled) 1.05f else 1f)
-            .clip(shape)
-            .background(
-                when {
-                    !enabled -> CineArkSurfaceDisabled
-                    focused -> ArkFocusBg
-                    primary -> CineArkSurfaceDisabled
-                    else -> Color.Transparent
-                },
-            )
-            .border(
-                width = if (!focused && !primary) 1.dp else 0.dp,
-                color = if (!focused && !primary) CineArkBorderStrong else Color.Transparent,
-                shape = shape,
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(enabled = enabled, onClick = onClick)
-            .focusable()
-            .padding(horizontal = 20.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (primary || focused) FontWeight.SemiBold else FontWeight.Medium,
-            color = when {
+    AccountPillButton(
+        text = text,
+        height = 40.dp,
+        horizontalPadding = 20.dp,
+        textStyle = MaterialTheme.typography.bodyMedium,
+        backgroundColor = { focused ->
+            when {
+                !enabled -> CineArkSurfaceDisabled
+                focused -> ArkFocusBg
+                primary -> CineArkSurfaceDisabled
+                else -> Color.Transparent
+            }
+        },
+        contentColor = { focused ->
+            when {
                 !enabled -> CineArkTextDim
                 focused -> ArkFocusText
                 primary -> Color.White
                 else -> ArkTextSecondary
-            },
-        )
-    }
+            }
+        },
+        fontWeight = { focused -> if (primary || focused) FontWeight.SemiBold else FontWeight.Medium },
+        borderColor = { focused -> if (!focused && !primary) CineArkBorderStrong else Color.Transparent },
+        enabled = enabled,
+        onClick = onClick,
+    )
 }
 
 @Composable
@@ -1078,20 +1211,13 @@ fun AccountServerRouteOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(colors = listOf(ArkBgDeep, CineArkCanvasElevated)),
-            ),
+            .background(AccountOverlayBgBrush),
     ) {
         // 右上柔和氛围光晕
         Box(
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(ArkAccentGold.copy(alpha = 0.14f), Color.Transparent),
-                        radius = 900f,
-                    ),
-                ),
+                .background(RouteOverlayGlowBrush),
         )
         Row(
             modifier = Modifier
@@ -1099,43 +1225,7 @@ fun AccountServerRouteOverlay(
                 .padding(horizontal = 80.dp, vertical = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier.width(260.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Box(
-                    Modifier
-                        .size(124.dp)
-                        .border(3.dp, ArkAccentGold, CircleShape)
-                        .padding(4.dp)
-                        .clip(CircleShape)
-                        .background(CineArkSurfaceDisabled),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AccountAvatarCircleContent(
-                        avatarUrl = account.avatarUrl,
-                        avatarOverride = account.avatarOverride,
-                        fallbackInitial = account.userName.take(1).uppercase(),
-                        serverType = account.serverType,
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    account.userName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ArkTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    account.serverName,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = ArkTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            AccountAvatarStage(account = account)
             Spacer(Modifier.width(96.dp))
             Column(
                 modifier = Modifier
@@ -1165,15 +1255,19 @@ fun AccountServerRouteOverlay(
                 account.routes.forEach { route ->
                     val isSelected = !activeDefault &&
                         account.selectedRouteUrl.equals(route.url, ignoreCase = true)
-                    RouteCapsuleItem(
-                        route = route,
-                        selected = isSelected,
+                    AccountMenuCapsule(
+                        text = route.name,
+                        subtitle = route.url,
+                        trailing = if (isSelected) "✓" else null,
                         onClick = { onSelectRoute(route.url) },
                         onLongClick = { actionRouteTarget = route },
+                        onLongClickLabel = "线路操作",
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                AddRouteCapsuleButton(
+                AccountMenuCapsule(
+                    text = "添加线路",
+                    leadingIcon = Icons.Filled.Add,
                     onClick = { showAddRoute = true },
                 )
             }
@@ -1197,7 +1291,7 @@ fun AccountServerRouteOverlay(
                 Column(
                     Modifier
                         .width(320.dp)
-                        .clip(RoundedCornerShape(18.dp))
+                        .clip(RouteDialogShape)
                         .background(PanelBg)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1245,96 +1339,6 @@ fun AccountServerRouteOverlay(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun RouteCapsuleItem(
-    route: ServerRoute,
-    selected: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .scale(if (focused) 1.05f else 1f)
-            .clip(shape)
-            .background(if (focused) ArkFocusBg else ArkBtnUnfocused)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick,
-                onLongClickLabel = "线路操作",
-            )
-            .focusable()
-            .padding(horizontal = 22.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = route.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (focused) ArkFocusText else ArkTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = route.url,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (focused) CineArkTextOnFocusMuted else ArkTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (selected) {
-            Spacer(Modifier.width(8.dp))
-            Text(
-                text = "✓",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (focused) ArkFocusText else ArkAccentGold,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AddRouteCapsuleButton(onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .scale(if (focused) 1.05f else 1f)
-            .clip(shape)
-            .background(if (focused) ArkFocusBg else ArkBtnUnfocused)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
-            .focusable(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Add,
-            contentDescription = null,
-            tint = if (focused) ArkFocusText else ArkTextPrimary,
-            modifier = Modifier.size(20.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = "添加线路",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else ArkTextPrimary,
-        )
-    }
-}
-
 @Composable
 private fun RouteActionMenuRow(
     icon: ImageVector?,
@@ -1343,16 +1347,29 @@ private fun RouteActionMenuRow(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.02f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "routeActionScale",
+    )
     Row(
         Modifier
             .fillMaxWidth()
             .height(48.dp)
-            .clip(shape)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(RouteActionRowShape)
             .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .focusable()
             .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1581,43 +1598,34 @@ private fun RouteSubmitPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(percent = 50)
-    Box(
-        modifier
-            .height(48.dp)
-            .scale(if (focused && enabled) 1.05f else 1f)
-            .clip(shape)
-            .background(
-                when {
-                    !enabled -> CineArkSurfaceDisabled
-                    focused -> ArkFocusBg
-                    primary -> ArkFocusBg
-                    else -> ArkBtnUnfocused
-                },
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(enabled = enabled, onClick = onClick)
-            .focusable()
-            .padding(horizontal = 28.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-            color = when {
+    AccountPillButton(
+        text = text,
+        height = 48.dp,
+        horizontalPadding = 28.dp,
+        textStyle = MaterialTheme.typography.titleMedium,
+        backgroundColor = { focused ->
+            when {
+                !enabled -> CineArkSurfaceDisabled
+                focused || primary -> ArkFocusBg
+                else -> ArkBtnUnfocused
+            }
+        },
+        contentColor = { focused ->
+            when {
                 !enabled -> ArkHintGrey
                 primary || focused -> ArkFocusText
                 else -> ArkTextPrimary
-            },
-        )
-    }
+            }
+        },
+        fontWeight = { FontWeight.Bold },
+        enabled = enabled,
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 @Composable
 private fun RouteQrCodeBox(content: String?, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(16.dp)
     val bitmap by produceState<android.graphics.Bitmap?>(null, content) {
         value = null
         if (!content.isNullOrBlank()) {
@@ -1628,8 +1636,8 @@ private fun RouteQrCodeBox(content: String?, modifier: Modifier = Modifier) {
     }
     Box(
         modifier = modifier
-            .clip(shape)
-            .background(Color.White, shape)
+            .clip(QrBoxShape)
+            .background(Color.White, QrBoxShape)
             .padding(12.dp),
         contentAlignment = Alignment.Center,
     ) {
