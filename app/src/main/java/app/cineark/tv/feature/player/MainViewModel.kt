@@ -3,6 +3,7 @@ package app.cineark.tv.feature.player
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
@@ -30,6 +31,7 @@ import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.PlaySource
+import app.cineark.tv.feature.update.GithubReleaseUpdater
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -399,16 +401,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 loadServerHome(active, skipCacheRead = true)
             }
             // 启动后延迟静默检查 GitHub Releases 最新正式版（不抢占首屏网络与带宽）。
-            if (st.autoCheckUpdate && app.cineark.tv.feature.update.GithubReleaseUpdater.isConfigured()) {
+            if (st.autoCheckUpdate && GithubReleaseUpdater.isConfigured()) {
                 launch {
                     delay(4_000)
                     val rel = runCatching {
-                        app.cineark.tv.feature.update.GithubReleaseUpdater.latestRelease(http = graph.httpClient)
+                        GithubReleaseUpdater.latestRelease(http = graph.httpClient)
                     }.getOrNull()
                     if (rel != null &&
-                        app.cineark.tv.feature.update.GithubReleaseUpdater.isNewerVersion(
+                        GithubReleaseUpdater.isNewerVersion(
                             rel.tag,
-                            app.cineark.tv.BuildConfig.VERSION_NAME,
+                            BuildConfig.VERSION_NAME,
                         ) &&
                         _uiState.value.updateStatus == null
                     ) {

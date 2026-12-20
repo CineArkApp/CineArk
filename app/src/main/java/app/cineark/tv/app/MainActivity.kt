@@ -36,6 +36,7 @@ import app.cineark.tv.feature.player.DashboardScreen
 import app.cineark.tv.feature.player.DashboardTab
 import app.cineark.tv.feature.player.TOPBAR_IDX_FAVORITES
 import app.cineark.tv.feature.player.TOPBAR_IDX_HOME
+import app.cineark.tv.feature.player.TOPBAR_IDX_LIBRARY
 import app.cineark.tv.feature.player.LibraryScreen
 import app.cineark.tv.feature.player.LibrarySortBy
 import app.cineark.tv.feature.player.LibraryStatusFilter
