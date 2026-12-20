@@ -19,12 +19,127 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
 
+// —— CineArk 影院琥珀金核心色板（唯一真实来源）——
+// Brand / Amber-Gold Spectrum
 val CineArkPrimary = Color(0xFFF5A623)
+val CineArkGoldLight = Color(0xFFFFD166)
+val CineArkGoldDeep = Color(0xFFC97E12)
 val CineArkAccent = Color(0xFFFF6B4A)
+
+// Obsidian Canvas & Surfaces
 val CineArkBg = Color(0xFF0B0D12)
+val CineArkCanvasElevated = Color(0xFF10131B)
 val CineArkSurface = Color(0xFF151821)
+val CineArkSurfaceElevated = Color(0xFF1D202A)
+val CineArkSurfaceWarm = Color(0xFF24201C)
+val CineArkControlIdle = Color(0xFF1D212D)
+val CineArkControlHover = Color(0xFF272C3A)
+val CineArkSurfaceDisabled = Color(0xFF20242E)
+
+// Text & Icon Hierarchy
 val CineArkOnDark = Color(0xFFF4F6FA)
+val CineArkTextBody = Color(0xFFD6DCE6)
 val CineArkTextMuted = Color(0xFF9AA3B2)
+val CineArkTextSubtle = Color(0xFF7B8394)
+val CineArkTextDim = Color(0xFF5A6275)
+val CineArkTextOnFocus = Color(0xFF0B0D12)
+val CineArkTextOnFocusMuted = Color(0xFF424857)
+
+// Borders & Frosted Glass
+val CineArkBorderSubtle = Color(0xFF2B303E)
+val CineArkBorderStrong = Color(0xFF3E4558)
+val CineArkBorderGold = CineArkPrimary.copy(alpha = 0.55f)
+val CineArkGlassFill = Color(0xFF12151E).copy(alpha = 0.76f)
+val CineArkGlassFillStrong = Color(0xFF141822).copy(alpha = 0.94f)
+val CineArkGlassFillWarm = Color(0xFF241D14).copy(alpha = 0.88f)
+val CineArkGlassHighlight = CineArkOnDark.copy(alpha = 0.11f)
+val CineArkGlassHighlightStrong = CineArkOnDark.copy(alpha = 0.22f)
+val CineArkGlassBorder = CineArkOnDark.copy(alpha = 0.16f)
+val CineArkGlassBorderStrong = CineArkOnDark.copy(alpha = 0.30f)
+
+// Scrims & Vignettes
+val CineArkScrimSolid = Color(0xFF07080C)
+val CineArkScrimLight = CineArkBg.copy(alpha = 0.42f)
+val CineArkScrimMedium = CineArkBg.copy(alpha = 0.68f)
+val CineArkScrimHeavy = CineArkBg.copy(alpha = 0.92f)
+
+// Semantic Status
+val CineArkSuccess = Color(0xFF34D399)
+val CineArkSuccessSoft = Color(0xFF86EFAC)
+val CineArkWarning = Color(0xFFFBBF24)
+val CineArkWarningSoft = Color(0xFFFDE68A)
+val CineArkError = Color(0xFFF87171)
+val CineArkErrorSoft = Color(0xFFFCA5A5)
+val CineArkInfo = Color(0xFF60A5FA)
+val CineArkInfoSoft = Color(0xFF93C5FD)
+
+/**
+ * 领域专用语义色板（非 Composable 常量，供 JVM 单测与主题一致复用）。
+ */
+object CineArkPalette {
+    object Ratings {
+        val DoubanBg = Color(0xFF00B51D)
+        val DoubanFg = CineArkOnDark
+        val ImdbBg = Color(0xFFF5C518)
+        val ImdbFg = CineArkBg
+        val TmdbBg = Color(0xFF01B4E4)
+        val TmdbFg = CineArkOnDark
+        val RottenTomatoesBg = Color(0xFFFA320A)
+        val RottenTomatoesFg = CineArkOnDark
+        val BangumiBg = Color(0xFFF09199)
+        val BangumiFg = CineArkBg
+        val CriticBg = Color(0xFFE11D48)
+        val CriticFg = CineArkOnDark
+        val ServerBg = Color(0xFF3E4556)
+        val ServerFg = CineArkOnDark
+    }
+
+    object SettingsCategories {
+        val DisplayVisual = CineArkPrimary
+        val PlaybackDecode = CineArkAccent
+        val ControlsSkip = CineArkSuccess
+        val Danmaku = Color(0xFFF472B6)
+        val LibraryServices = CineArkGoldLight
+        val DataAbout = CineArkInfo
+    }
+
+    object MediaPlaceholders {
+        val Movie = Color(0xFF5A4634)
+        val Series = Color(0xFF365558)
+        val Episode = Color(0xFF3D4B66)
+        val Season = Color(0xFF6B5232)
+        val Music = Color(0xFF633B4D)
+        val Other = Color(0xFF393E4D)
+    }
+
+    object SubtitleSwatches {
+        val Yellow = Color(0xFFFFD54F)
+        val LightGray = Color(0xFFCBD2DE)
+        val White = CineArkOnDark
+    }
+
+    object PreviewStage {
+        val BackdropTop = Color(0xFF1A2538)
+        val BackdropMid = Color(0xFF0E1422)
+        val BackdropBottom = Color(0xFF090C14)
+        val PosterTop = Color(0xFF28355E)
+        val PosterMid = Color(0xFF17223B)
+        val PosterBottom = Color(0xFF0E1320)
+        val TimelineTop = Color(0xFF102422)
+        val TimelineMid = Color(0xFF0C1418)
+        val DanmakuTop = Color(0xFF1F1629)
+        val DanmakuMid = Color(0xFF111320)
+        val DanmakuBlue = Color(0xFF93C5FD)
+        val DanmakuGold = Color(0xFFFDE68A)
+        val DanmakuPink = Color(0xFFF9A8D4)
+        val AmbientSecondary = Color(0xFF38BDF8)
+    }
+
+    object Ambient {
+        val DefaultGlow = Color(0xFFD99B3C)
+        val PersonDefault = Color(0xFF4A3528)
+    }
+}
 
 private val CineArkTypography = Typography(
     displayLarge = TextStyle(fontFamily = FontFamily.SansSerif, fontWeight = FontWeight.Bold, fontSize = 54.sp, lineHeight = 62.sp),
@@ -88,6 +203,10 @@ fun CineArkTheme(content: @Composable () -> Unit) {
                 onSecondary = CineArkBg,
                 background = CineArkBg,
                 surface = CineArkSurface,
+                surfaceVariant = CineArkSurfaceElevated,
+                outline = CineArkBorderSubtle,
+                error = CineArkError,
+                onError = CineArkBg,
                 onBackground = CineArkOnDark,
                 onSurface = CineArkOnDark,
                 onSurfaceVariant = CineArkTextMuted,

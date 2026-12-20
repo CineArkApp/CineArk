@@ -89,9 +89,29 @@ import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.AccountLibraryIcon
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
+import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
+import app.cineark.tv.core.ui.theme.CineArkControlHover
+import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkScrimMedium
+import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
+import app.cineark.tv.core.ui.theme.PanelBg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -121,7 +141,7 @@ internal fun AccountAvatarCircleContent(
     avatarOverride: AccountAvatar?,
     fallbackInitial: String,
     serverType: ServerType = ServerType.JELLYFIN,
-    initialColor: Color = Color(0xFFF5F4F8),
+    initialColor: Color = ArkTextPrimary,
     emojiSizeSp: Int = 52,
     showBrandFallback: Boolean = false,
 ) {
@@ -199,7 +219,7 @@ fun AccountMenuOverlay(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0E0E0F), Color(0xFF181819)),
+                    colors = listOf(ArkBgDeep, CineArkCanvasElevated),
                 ),
             ),
     ) {
@@ -213,10 +233,10 @@ fun AccountMenuOverlay(
             Box(
                 Modifier
                     .size(124.dp)
-                    .border(3.dp, Color(0xFFA8C7FA), CircleShape)
+                    .border(3.dp, ArkAccentGold, CircleShape)
                     .padding(4.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF393C3C)),
+                    .background(CineArkSurfaceDisabled),
                 contentAlignment = Alignment.Center,
             ) {
                 AccountAvatarCircleContent(
@@ -231,7 +251,7 @@ fun AccountMenuOverlay(
                 text = account.userName,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFFF5F4F8),
+                color = ArkTextPrimary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -239,7 +259,7 @@ fun AccountMenuOverlay(
             Text(
                 text = account.serverName,
                 style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFB1B1B2),
+                color = ArkTextSecondary,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -281,7 +301,7 @@ private fun AccountMenuCapsule(
             .height(if (subtitle != null) 62.dp else 56.dp)
             .scale(if (focused) 1.05f else 1f)
             .clip(shape)
-            .background(if (focused) Color(0xFFE3E3E3) else Color(0xFF2F2F30))
+            .background(if (focused) ArkFocusBg else ArkBtnUnfocused)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
@@ -295,7 +315,7 @@ private fun AccountMenuCapsule(
                 text = text,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (focused) Color(0xFF1E2024) else Color(0xFFF5F4F8),
+                color = if (focused) ArkFocusText else ArkTextPrimary,
                 textAlign = if (subtitle == null && trailing == null) TextAlign.Center else TextAlign.Start,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -304,7 +324,7 @@ private fun AccountMenuCapsule(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFF4B4D52) else Color(0xFF969AA3),
+                    color = if (focused) CineArkTextOnFocusMuted else ArkTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -316,7 +336,7 @@ private fun AccountMenuCapsule(
                 text = trailing,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (focused) Color(0xFF1E2024) else Color(0xFFA8C7FA),
+                color = if (focused) ArkFocusText else ArkAccentGold,
             )
         }
     }
@@ -378,7 +398,7 @@ fun AccountEditProfileOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(Color(0xFF0D0D0E))
+            .background(ArkBgDeep)
             .padding(horizontal = 48.dp, vertical = 30.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
@@ -433,16 +453,16 @@ fun AccountEditProfileOverlay(
                     Text(
                         text = "账号预览",
                         style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFF969AA3),
+                        color = ArkTextSecondary,
                     )
                     Spacer(Modifier.height(18.dp))
                     Box(
                         Modifier
                             .size(132.dp)
-                            .border(1.dp, Color(0xFF25272B), CircleShape)
+                            .border(1.dp, CineArkBorderSubtle, CircleShape)
                             .padding(4.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF222428)),
+                            .background(CineArkControlIdle),
                         contentAlignment = Alignment.Center,
                     ) {
                         AccountAvatarCircleContent(
@@ -467,7 +487,7 @@ fun AccountEditProfileOverlay(
                     Text(
                         text = serverInput.trim().ifBlank { account.serverName },
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFF969AA3),
+                        color = ArkTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -476,7 +496,7 @@ fun AccountEditProfileOverlay(
                         Text(
                             text = "背景颜色",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFF969AA3),
+                            color = ArkTextSecondary,
                             modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(10.dp))
@@ -509,7 +529,7 @@ fun AccountEditProfileOverlay(
                         .width(1.dp)
                         .fillMaxHeight()
                         .padding(bottom = 24.dp)
-                        .background(Color(0x17FFFFFF)),
+                        .background(CineArkGlassHighlight),
                 )
                 // 右栏：显示名称 / 服务器备注名 + 头像三段切换（默认 / Emoji / 图标库）+ 选择列表
                 Column(
@@ -517,7 +537,7 @@ fun AccountEditProfileOverlay(
                         .weight(1f)
                         .fillMaxHeight(),
                 ) {
-                    Text("显示名称", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                    Text("显示名称", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                     Spacer(Modifier.height(6.dp))
                     AppearanceTextField(
                         value = userInput,
@@ -526,7 +546,7 @@ fun AccountEditProfileOverlay(
                         focusRequester = nameFieldFocus,
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text("服务器备注名", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                    Text("服务器备注名", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                     Spacer(Modifier.height(6.dp))
                     AppearanceTextField(
                         value = serverInput,
@@ -534,12 +554,12 @@ fun AccountEditProfileOverlay(
                         placeholder = account.serverName,
                     )
                     Spacer(Modifier.height(14.dp))
-                    Text("头像", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                    Text("头像", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF1A1B1E))
+                            .background(PanelBg)
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -561,7 +581,7 @@ fun AccountEditProfileOverlay(
                         Text(
                             text = iconCatalogError,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCF6679),
+                            color = CineArkError,
                         )
                     }
                     Spacer(Modifier.height(14.dp))
@@ -595,7 +615,7 @@ fun AccountEditProfileOverlay(
                                                     Text(
                                                         text = categoryName,
                                                         style = MaterialTheme.typography.bodyMedium,
-                                                        color = Color(0xFF969AA3),
+                                                        color = ArkTextSecondary,
                                                     )
                                                 }
                                                 Row(
@@ -640,11 +660,11 @@ fun AccountEditProfileOverlay(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text("离歌 Emby 图标库", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF969AA3))
+                                            Text("离歌 Emby 图标库", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                                             Text(
                                                 text = if (iconCatalogLoading) "加载中…" else "${iconCatalog.size} 个图标",
                                                 style = MaterialTheme.typography.bodyMedium,
-                                                color = Color(0xFF969AA3),
+                                                color = ArkTextSecondary,
                                             )
                                         }
                                         if (iconCatalogLoading) {
@@ -657,7 +677,7 @@ fun AccountEditProfileOverlay(
                                                     modifier = Modifier.size(20.dp),
                                                     strokeWidth = 2.dp,
                                                 )
-                                                Text("正在加载图标库…", style = MaterialTheme.typography.bodySmall, color = Color(0xFF969AA3))
+                                                Text("正在加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
                                             }
                                         } else if (iconCatalog.isEmpty()) {
                                             AppearanceActionButton(
@@ -679,7 +699,7 @@ fun AccountEditProfileOverlay(
                                         Text(
                                             text = "没有匹配的图标",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = Color(0xFF969AA3),
+                                            color = ArkTextSecondary,
                                         )
                                     }
                                 } else {
@@ -719,7 +739,7 @@ fun AccountEditProfileOverlay(
                                                     Text(
                                                         text = icon.name,
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = Color(0xFF969AA3),
+                                                        color = ArkTextSecondary,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis,
                                                         textAlign = TextAlign.Center,
@@ -776,7 +796,7 @@ private fun DefaultAvatarOptionRow(
             Text(
                 text = "使用服务器头像；没有头像时使用服务器图标。",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF969AA3),
+                color = ArkTextSecondary,
             )
         }
     }
@@ -800,7 +820,7 @@ private fun AvatarPickerCircleTile(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(if (focused) Color(0xFF3A3D44) else Color(0xFF222428))
+                .background(if (focused) CineArkControlHover else CineArkControlIdle)
                 .border(
                     width = when {
                         focused -> 2.5.dp
@@ -809,8 +829,8 @@ private fun AvatarPickerCircleTile(
                     },
                     color = when {
                         focused -> Color.White
-                        selected -> Color(0xFFA8C7FA)
-                        else -> Color(0x18FFFFFF)
+                        selected -> ArkAccentGold
+                        else -> CineArkGlassHighlight
                     },
                     shape = CircleShape,
                 )
@@ -827,14 +847,14 @@ private fun AvatarPickerCircleTile(
                     .align(Alignment.BottomEnd)
                     .size(18.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFA8C7FA))
-                    .border(1.5.dp, Color(0xFF0D0D0E), CircleShape),
+                    .background(ArkAccentGold)
+                    .border(1.5.dp, ArkBgDeep, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "已选中",
-                    tint = Color(0xFF0D0D0E),
+                    tint = ArkBgDeep,
                     modifier = Modifier.size(12.dp),
                 )
             }
@@ -857,7 +877,7 @@ private fun EmojiColorSwatch(
             .background(color)
             .border(
                 width = if (focused) 2.5.dp else if (selected) 2.dp else 1.dp,
-                color = if (focused || selected) Color.White else Color(0x33FFFFFF),
+                color = if (focused || selected) Color.White else CineArkGlassBorderStrong,
                 shape = CircleShape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -869,7 +889,7 @@ private fun EmojiColorSwatch(
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = "已选中颜色",
-                tint = Color(0xFF0D0D0E),
+                tint = ArkBgDeep,
                 modifier = Modifier.size(14.dp),
             )
         }
@@ -891,8 +911,8 @@ private fun AvatarModeTab(
             .clip(shape)
             .background(
                 when {
-                    focused -> Color(0xFFE3E3E3)
-                    selected -> Color(0xFF34363B)
+                    focused -> ArkFocusBg
+                    selected -> CineArkSurfaceElevated
                     else -> Color.Transparent
                 },
             )
@@ -906,7 +926,7 @@ private fun AvatarModeTab(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) Color(0xFF1E2024) else if (selected) ArkTextPrimary else Color(0xFF969AA3),
+            color = if (focused) ArkFocusText else if (selected) ArkTextPrimary else ArkTextSecondary,
         )
     }
 }
@@ -927,15 +947,15 @@ private fun AppearanceActionButton(
             .clip(shape)
             .background(
                 when {
-                    !enabled -> Color(0xFF25262A)
-                    focused -> Color(0xFFE3E3E3)
-                    primary -> Color(0xFF25262A)
+                    !enabled -> CineArkSurfaceDisabled
+                    focused -> ArkFocusBg
+                    primary -> CineArkSurfaceDisabled
                     else -> Color.Transparent
                 },
             )
             .border(
                 width = if (!focused && !primary) 1.dp else 0.dp,
-                color = if (!focused && !primary) Color(0xFF3C3E42) else Color.Transparent,
+                color = if (!focused && !primary) CineArkBorderStrong else Color.Transparent,
                 shape = shape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -949,10 +969,10 @@ private fun AppearanceActionButton(
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (primary || focused) FontWeight.SemiBold else FontWeight.Medium,
             color = when {
-                !enabled -> Color(0xFF6B6E75)
-                focused -> Color(0xFF1E2024)
+                !enabled -> CineArkTextDim
+                focused -> ArkFocusText
                 primary -> Color.White
-                else -> Color(0xFF969AA3)
+                else -> ArkTextSecondary
             },
         )
     }
@@ -1017,7 +1037,7 @@ private fun TvDeferredOverlayTextField(
             .border(
                 width = if (highlighted) 2.dp else 1.dp,
                 color = when {
-                    editing -> Color(0xFFA8C7FA)
+                    editing -> ArkAccentGold
                     containerFocused -> borderFocused
                     else -> borderDefault
                 },
@@ -1045,7 +1065,7 @@ private fun TvDeferredOverlayTextField(
             Text(
                 text = value.ifEmpty { placeholder },
                 style = textStyle,
-                color = if (value.isEmpty()) Color(0xFF636668) else Color(0xFFE8E8EA),
+                color = if (value.isEmpty()) CineArkTextDim else ArkTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
@@ -1054,7 +1074,7 @@ private fun TvDeferredOverlayTextField(
                 Text(
                     text = "按确认键输入",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9A9A9F),
+                    color = ArkHintGrey,
                 )
             }
         } else {
@@ -1062,8 +1082,8 @@ private fun TvDeferredOverlayTextField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                cursorBrush = SolidColor(Color(0xFFE8E8EA)),
-                textStyle = textStyle.copy(color = Color(0xFFE8E8EA)),
+                cursorBrush = SolidColor(ArkTextPrimary),
+                textStyle = textStyle.copy(color = ArkTextPrimary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 keyboardActions = KeyboardActions(
                     onNext = { exitEditing(moveDir = FocusDirection.Down) },
@@ -1072,7 +1092,7 @@ private fun TvDeferredOverlayTextField(
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty()) {
-                            Text(placeholder, style = textStyle, color = Color(0xFF636668))
+                            Text(placeholder, style = textStyle, color = CineArkTextDim)
                         }
                         inner()
                     }
@@ -1125,10 +1145,10 @@ private fun AppearanceTextField(
         placeholder = placeholder,
         textStyle = MaterialTheme.typography.bodyLarge,
         height = 48.dp,
-        bgDefault = Color(0xFF1B1C1F),
-        bgFocused = Color(0xFF2A2A2B),
-        borderDefault = Color(0xFF323438),
-        borderFocused = Color(0xFFE3E3E3),
+        bgDefault = CineArkControlIdle,
+        bgFocused = CineArkControlHover,
+        borderDefault = CineArkBorderSubtle,
+        borderFocused = ArkFocusBg,
         horizontalPadding = 16.dp,
         spacing = 10.dp,
         leadingContent = leadingIcon?.let { icon ->
@@ -1136,7 +1156,7 @@ private fun AppearanceTextField(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = Color(0xFF8E8E94),
+                    tint = ArkHintGrey,
                     modifier = Modifier.size(18.dp),
                 )
             }
@@ -1206,7 +1226,7 @@ fun AccountServerRouteOverlay(
         modifier
             .fillMaxSize()
             .background(
-                Brush.verticalGradient(colors = listOf(Color(0xFF0E0E0F), Color(0xFF181819))),
+                Brush.verticalGradient(colors = listOf(ArkBgDeep, CineArkCanvasElevated)),
             ),
     ) {
         // 右上柔和氛围光晕
@@ -1215,7 +1235,7 @@ fun AccountServerRouteOverlay(
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color(0x1F8399C8), Color.Transparent),
+                        colors = listOf(ArkAccentGold.copy(alpha = 0.14f), Color.Transparent),
                         radius = 900f,
                     ),
                 ),
@@ -1233,10 +1253,10 @@ fun AccountServerRouteOverlay(
                 Box(
                     Modifier
                         .size(124.dp)
-                        .border(3.dp, Color(0xFFA8C7FA), CircleShape)
+                        .border(3.dp, ArkAccentGold, CircleShape)
                         .padding(4.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF393C3C)),
+                        .background(CineArkSurfaceDisabled),
                     contentAlignment = Alignment.Center,
                 ) {
                     AccountAvatarCircleContent(
@@ -1279,7 +1299,7 @@ fun AccountServerRouteOverlay(
                 Text(
                     text = "点击切换当前生效线路；长按自定义线路可编辑或删除。",
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF969AA3),
+                    color = ArkTextSecondary,
                 )
                 Spacer(Modifier.height(4.dp))
                 AccountMenuCapsule(
@@ -1313,7 +1333,7 @@ fun AccountServerRouteOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0x99000000)),
+                    .background(CineArkScrimMedium),
                 contentAlignment = Alignment.Center,
             ) {
                 val editFocus = remember { FocusRequester() }
@@ -1322,7 +1342,7 @@ fun AccountServerRouteOverlay(
                     Modifier
                         .width(320.dp)
                         .clip(RoundedCornerShape(18.dp))
-                        .background(Color(0xFF1C1C1E))
+                        .background(PanelBg)
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -1385,7 +1405,7 @@ private fun RouteCapsuleItem(
             .height(62.dp)
             .scale(if (focused) 1.05f else 1f)
             .clip(shape)
-            .background(if (focused) Color(0xFFE3E3E3) else Color(0xFF2F2F30))
+            .background(if (focused) ArkFocusBg else ArkBtnUnfocused)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .combinedClickable(
                 onClick = onClick,
@@ -1402,14 +1422,14 @@ private fun RouteCapsuleItem(
                 text = route.name,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+                color = if (focused) ArkFocusText else ArkTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = route.url,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (focused) Color(0xFF4B4D52) else Color(0xFF969AA3),
+                color = if (focused) CineArkTextOnFocusMuted else ArkTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1420,7 +1440,7 @@ private fun RouteCapsuleItem(
                 text = "✓",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = if (focused) Color(0xFF1E2024) else Color(0xFFA8C7FA),
+                color = if (focused) ArkFocusText else ArkAccentGold,
             )
         }
     }
@@ -1436,7 +1456,7 @@ private fun AddRouteCapsuleButton(onClick: () -> Unit) {
             .height(56.dp)
             .scale(if (focused) 1.05f else 1f)
             .clip(shape)
-            .background(if (focused) Color(0xFFE3E3E3) else Color(0xFF2F2F30))
+            .background(if (focused) ArkFocusBg else ArkBtnUnfocused)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
             .focusable(),
@@ -1446,7 +1466,7 @@ private fun AddRouteCapsuleButton(onClick: () -> Unit) {
         Icon(
             imageVector = Icons.Filled.Add,
             contentDescription = null,
-            tint = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+            tint = if (focused) ArkFocusText else ArkTextPrimary,
             modifier = Modifier.size(20.dp),
         )
         Spacer(Modifier.width(8.dp))
@@ -1454,7 +1474,7 @@ private fun AddRouteCapsuleButton(onClick: () -> Unit) {
             text = "添加线路",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+            color = if (focused) ArkFocusText else ArkTextPrimary,
         )
     }
 }
@@ -1473,7 +1493,7 @@ private fun RouteActionMenuRow(
             .fillMaxWidth()
             .height(48.dp)
             .clip(shape)
-            .background(if (focused) Color(0xFFE3E3E3) else Color(0x18FFFFFF))
+            .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
@@ -1486,7 +1506,7 @@ private fun RouteActionMenuRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+                tint = if (focused) ArkFocusText else ArkTextPrimary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -1494,7 +1514,7 @@ private fun RouteActionMenuRow(
             text = label,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+            color = if (focused) ArkFocusText else ArkTextPrimary,
         )
     }
 }
@@ -1589,7 +1609,7 @@ fun AccountAddRouteOverlay(
                         Text(
                             text = u,
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFF8A8A8E),
+                            color = ArkHintGrey,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -1621,7 +1641,7 @@ fun AccountAddRouteOverlay(
                         Text(
                             text = err,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFCF6679),
+                            color = CineArkError,
                         )
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -1669,17 +1689,17 @@ private fun RouteFormField(
         placeholder = placeholder,
         textStyle = MaterialTheme.typography.titleMedium,
         height = 60.dp,
-        bgDefault = Color(0xFF212326),
-        bgFocused = Color(0xFF313132),
-        borderDefault = Color(0xFF434446),
-        borderFocused = Color(0xFFE3E3E3),
+        bgDefault = CineArkControlIdle,
+        bgFocused = CineArkControlHover,
+        borderDefault = CineArkBorderStrong,
+        borderFocused = ArkFocusBg,
         horizontalPadding = 18.dp,
         spacing = 14.dp,
         leadingContent = {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = Color(0xFF8E8E94),
+                tint = ArkHintGrey,
                 modifier = Modifier.size(20.dp),
             )
         },
@@ -1705,10 +1725,10 @@ private fun RouteSubmitPill(
             .clip(shape)
             .background(
                 when {
-                    !enabled -> Color(0xFF393C3C)
-                    focused -> Color(0xFFECECEC)
-                    primary -> Color(0xFFE3E3E3)
-                    else -> Color(0xFF2F2F30)
+                    !enabled -> CineArkSurfaceDisabled
+                    focused -> ArkFocusBg
+                    primary -> ArkFocusBg
+                    else -> ArkBtnUnfocused
                 },
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -1722,8 +1742,8 @@ private fun RouteSubmitPill(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = when {
-                !enabled -> Color(0xFF8E8E94)
-                primary || focused -> Color(0xFF1E2024)
+                !enabled -> ArkHintGrey
+                primary || focused -> ArkFocusText
                 else -> ArkTextPrimary
             },
         )
@@ -1757,7 +1777,7 @@ private fun RouteQrCodeBox(content: String?, modifier: Modifier = Modifier) {
             )
         } else {
             CircularProgressIndicator(
-                color = Color(0xFF1A1D29),
+                color = CardIdleBg,
                 modifier = Modifier.size(28.dp),
             )
         }

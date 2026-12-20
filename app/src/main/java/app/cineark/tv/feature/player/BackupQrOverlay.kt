@@ -3,6 +3,7 @@ package app.cineark.tv.feature.player
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,6 +44,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.data.backup.BackupTransferServer
+import app.cineark.tv.core.ui.theme.ArkAccentGold
+import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkHintGrey
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.PanelBg
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -162,14 +176,15 @@ fun BackupQrOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(Color(0xEE0E0E0F)),
+            .background(CineArkScrimHeavy),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
                 .width(520.dp)
                 .clip(RoundedCornerShape(24.dp))
-                .background(Color(0xFF1A1B1E))
+                .background(PanelBg)
+                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(24.dp))
                 .padding(horizontal = 36.dp, vertical = 32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -178,7 +193,7 @@ fun BackupQrOverlay(
                 text = if (mode == BackupQrMode.EXPORT) "下载备份" else "恢复备份",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFFF5F4F8),
+                color = ArkTextPrimary,
             )
             when (val st = uiState) {
                 is BackupQrUiState.Starting -> {
@@ -187,11 +202,11 @@ fun BackupQrOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(
-                            color = Color(0xFFF5F4F8),
+                            color = ArkAccentGold,
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.5.dp,
                         )
-                        Text("正在准备局域网页面…", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFB3B3B8))
+                        Text("正在准备局域网页面…", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                     }
                     BackupQrPill(
                         text = "取消",
@@ -204,7 +219,7 @@ fun BackupQrOverlay(
                     Text(
                         text = if (mode == BackupQrMode.EXPORT) "用同一局域网中的手机扫码下载" else "用手机扫码上传备份",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFD6D6DB),
+                        color = CineArkTextBody,
                     )
                     val qrBitmap by produceState<android.graphics.Bitmap?>(null, st.url) {
                         value = withContext(Dispatchers.Default) {
@@ -227,19 +242,19 @@ fun BackupQrOverlay(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            CircularProgressIndicator(color = Color(0xFF1E2024), modifier = Modifier.size(28.dp))
+                            CircularProgressIndicator(color = ArkFocusText, modifier = Modifier.size(28.dp))
                         }
                     }
                     Text(
                         text = st.url,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF8A8A8F),
+                        color = ArkHintGrey,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         text = st.hint,
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFB3B3B8),
+                        color = ArkTextSecondary,
                         textAlign = TextAlign.Center,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -270,7 +285,7 @@ fun BackupQrOverlay(
                         text = "备份已验证",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFA8C7FA),
+                        color = ArkAccentGold,
                     )
                     val metaText = buildString {
                         if (st.data.createdAtUtc.isNotBlank()) append("创建时间：${st.data.createdAtUtc}\n")
@@ -280,13 +295,13 @@ fun BackupQrOverlay(
                     Text(
                         text = metaText,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFD0D0D6),
+                        color = CineArkTextBody,
                         textAlign = TextAlign.Center,
                     )
                     Text(
                         text = "确认后将覆盖当前账号与设置。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFE7BD72),
+                        color = CineArkWarning,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         BackupQrPill(
@@ -318,18 +333,18 @@ fun BackupQrOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         CircularProgressIndicator(
-                            color = Color(0xFFF5F4F8),
+                            color = ArkAccentGold,
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.5.dp,
                         )
-                        Text("正在恢复，请勿关闭 CineArk…", style = MaterialTheme.typography.bodyMedium, color = Color(0xFFF5F4F8))
+                        Text("正在恢复，请勿关闭 CineArk…", style = MaterialTheme.typography.bodyMedium, color = ArkTextPrimary)
                     }
                 }
                 is BackupQrUiState.Error -> {
                     Text(
                         text = st.message,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFFCF6679),
+                        color = CineArkError,
                         textAlign = TextAlign.Center,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -367,9 +382,9 @@ private fun BackupQrPill(
             .clip(shape)
             .background(
                 when {
-                    focused -> Color(0xFFECECEC)
-                    primary -> Color(0xFFE3E3E3)
-                    else -> Color(0xFF2F2F30)
+                    focused -> ArkFocusBg
+                    primary -> ArkAccentGold
+                    else -> ArkBtnUnfocused
                 },
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -383,7 +398,7 @@ private fun BackupQrPill(
             text = text,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = if (primary || focused) Color(0xFF1E2024) else Color(0xFFF5F4F8),
+            color = if (primary || focused) ArkFocusText else ArkTextPrimary,
         )
     }
 }

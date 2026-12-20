@@ -71,6 +71,23 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkAccent
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkErrorSoft
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkInfoSoft
+import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.delay
@@ -199,12 +216,12 @@ internal fun PlayerBentoOsdPanel(
 
     val glassBrush = remember {
         Brush.verticalGradient(
-            listOf(Color(0xDE20232E), Color(0xEE101219)),
+            listOf(CineArkSurfaceElevated.copy(alpha = 0.90f), CineArkBg.copy(alpha = 0.95f)),
         )
     }
     val rimBrush = remember {
         Brush.verticalGradient(
-            listOf(Color(0x4DFFFFFF), Color(0x1CFFFFFF)),
+            listOf(CineArkGoldLight.copy(alpha = 0.30f), CineArkGlassBorder),
         )
     }
 
@@ -224,8 +241,8 @@ internal fun PlayerBentoOsdPanel(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(15.dp))
-                .background(Color(0x54000000))
-                .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(15.dp))
+                .background(CineArkBg.copy(alpha = 0.33f))
+                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(15.dp))
                 .padding(4.dp)
                 .onFocusChanged { tabBarFocused = it.hasFocus }
                 .onPreviewKeyEvent { event ->
@@ -247,14 +264,14 @@ internal fun PlayerBentoOsdPanel(
                         .clip(RoundedCornerShape(11.dp))
                         .background(
                             when {
-                                focused -> Color(0x46FFFFFF)
-                                isSelected -> Color(0x30FFFFFF)
+                                focused -> CineArkGlassHighlightStrong
+                                isSelected -> CineArkGlassHighlightStrong
                                 else -> Color.Transparent
                             },
                         )
                         .border(
                             width = if (focused) 1.dp else 0.dp,
-                            color = if (focused) Color(0xCCFFFFFF) else Color.Transparent,
+                            color = if (focused) CineArkGoldLight else Color.Transparent,
                             shape = RoundedCornerShape(11.dp),
                         )
                         .focusRequester(tabFocusMap.getValue(tab))
@@ -282,7 +299,7 @@ internal fun PlayerBentoOsdPanel(
                         style = MaterialTheme.typography.labelLarge,
                         fontSize = 13.sp,
                         fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected || focused) Color.White else Color(0x9EFFFFFF),
+                        color = if (isSelected || focused) Color.White else ArkTextSecondary,
                         maxLines = 1,
                     )
                 }
@@ -322,7 +339,7 @@ internal fun PlayerBentoOsdPanel(
                                 Icon(
                                     imageVector = Icons.Rounded.ChatBubbleOutline,
                                     contentDescription = null,
-                                    tint = if (danmakuOn || focused) Color.White else Color(0xC2FFFFFF),
+                                    tint = if (danmakuOn || focused) Color.White else CineArkOnDark.copy(alpha = 0.76f),
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
@@ -336,7 +353,7 @@ internal fun PlayerBentoOsdPanel(
                                     Text(
                                         text = if (danmakuOn) "已开启" else "已关闭",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (danmakuOn) Color(0xFFDBEAFE) else Color(0x99FFFFFF),
+                                        color = if (danmakuOn) CineArkGoldLight else ArkTextSecondary,
                                         maxLines = 1,
                                     )
                                 }
@@ -387,7 +404,7 @@ internal fun PlayerBentoOsdPanel(
                                     Text(
                                         text = dmSub,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (dmWarn) Color(0xFFFCD34D) else Color(0xFFA7F3D0),
+                                        color = if (dmWarn) CineArkWarning else CineArkSuccessSoft,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -537,14 +554,14 @@ internal fun PlayerBentoOsdPanel(
                             Text(
                                 text = "字号",
                                 style = MaterialTheme.typography.labelLarge,
-                                color = Color(0xCCFFFFFF),
+                                color = CineArkGoldLight,
                                 modifier = Modifier.width(34.dp),
                             )
                             Row(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .background(Color(0x40000000))
+                                    .background(CineArkBg.copy(alpha = 0.25f))
                                     .padding(3.dp),
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
@@ -554,7 +571,7 @@ internal fun PlayerBentoOsdPanel(
                                         modifier = Modifier
                                             .weight(1f)
                                             .clip(RoundedCornerShape(8.dp))
-                                            .background(if (active) Color(0xF0FFFFFF) else Color.Transparent)
+                                            .background(if (active) ArkFocusBg else Color.Transparent)
                                             .clickable {
                                                 settingsStore?.setSubtitleSize(step)
                                                 controller.setAssFontScaleForLabel(step)
@@ -566,7 +583,7 @@ internal fun PlayerBentoOsdPanel(
                                             text = step,
                                             fontSize = 12.sp,
                                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (active) Color(0xFF10131A) else Color(0xB8FFFFFF),
+                                            color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.72f),
                                             maxLines = 1,
                                         )
                                     }
@@ -716,22 +733,22 @@ internal fun PlayerBentoOsdPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x2B000000))
-                            .border(1.dp, Color(0x18FFFFFF), RoundedCornerShape(14.dp))
+                            .background(CineArkBg.copy(alpha = 0.18f))
+                            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(14.dp))
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = if (opSeg != null) "片头 ${fmtMs(opSeg.startMs)}–${fmtMs(opSeg.endMs)} · ${introSourceDisplayName(opSeg.source)}" else "片头：未识别",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFBAE6FD),
+                            color = CineArkInfoSoft,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (edSeg != null) "片尾 ${fmtMs(edSeg.startMs)}–${fmtMs(edSeg.endMs)} · ${introSourceDisplayName(edSeg.source)}" else "片尾：未识别",
                             style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFDE68A),
+                            color = CineArkWarningSoft,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -750,7 +767,7 @@ internal fun PlayerBentoOsdPanel(
                         BentoActionValueTile(
                             title = "片头结束",
                             value = fmtMs(livePosMs),
-                            accent = Color(0xFF7DD3FC),
+                            accent = CineArkPrimary,
                             onMoveUp = focusTab,
                             onClick = { onMarkIntroEnd(livePosMs, liveDurMs) },
                             modifier = Modifier.weight(1f),
@@ -760,14 +777,14 @@ internal fun PlayerBentoOsdPanel(
                         BentoActionValueTile(
                             title = "片尾开始",
                             value = fmtMs(livePosMs),
-                            accent = Color(0xFFFCD34D),
+                            accent = CineArkWarning,
                             onClick = { onMarkOutroStart(livePosMs, liveDurMs) },
                             modifier = Modifier.weight(1f),
                         )
                         BentoActionValueTile(
                             title = if (hasManual) "清除${scopeTag}标记" else "恢复自动识别",
                             value = if (hasManual) "点击清除" else "无手动标记",
-                            accent = if (hasManual) Color(0xFFFCA5A5) else Color(0x88FFFFFF),
+                            accent = if (hasManual) CineArkErrorSoft else CineArkOnDark.copy(alpha = 0.52f),
                             onClick = { if (hasManual) onClearIntroMark(liveDurMs) },
                             modifier = Modifier.weight(1f),
                         )
@@ -815,9 +832,9 @@ internal fun PlayerBentoOsdPanel(
                                     .padding(horizontal = 13.dp, vertical = 11.dp),
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(Icons.Rounded.Speed, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Speed, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
                                 Column {
-                                    Text("倍速", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                    Text("倍速", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
                                     Text(
                                         text = if (focused) "‹ ${formatSpeedLabel(currentSpeed)} ›" else formatSpeedLabel(currentSpeed),
                                         style = MaterialTheme.typography.titleSmall,
@@ -842,9 +859,9 @@ internal fun PlayerBentoOsdPanel(
                                     .padding(horizontal = 13.dp, vertical = 11.dp),
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(Icons.Rounded.AspectRatio, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.AspectRatio, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
                                 Column {
-                                    Text("画幅", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                    Text("画幅", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
                                     Text(aspectMode.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
                                 }
                             }
@@ -868,10 +885,10 @@ internal fun PlayerBentoOsdPanel(
                                         .padding(horizontal = 13.dp, vertical = 11.dp),
                                     verticalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Icon(Icons.Rounded.VideoSettings, null, tint = Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.VideoSettings, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
                                     Column {
-                                        Text("视频版本", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
-                                        Text("共 ${session.item.mediaVersions.size} 版", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color(0xFFBAE6FD))
+                                        Text("视频版本", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
+                                        Text("共 ${session.item.mediaVersions.size} 版", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = CineArkInfoSoft)
                                     }
                                 }
                             }
@@ -891,9 +908,9 @@ internal fun PlayerBentoOsdPanel(
                                     .padding(horizontal = 13.dp, vertical = 11.dp),
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(Icons.Rounded.Info, null, tint = if (showInfoHud) Color.White else Color(0xCCFFFFFF), modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Info, null, tint = if (showInfoHud) Color.White else CineArkGoldLight, modifier = Modifier.size(18.dp))
                                 Column {
-                                    Text("信息 HUD", style = MaterialTheme.typography.labelSmall, color = Color(0x9EFFFFFF))
+                                    Text("信息 HUD", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
                                     Text(if (showInfoHud) "已开启" else "已关闭", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
                                 }
                             }
@@ -913,7 +930,7 @@ internal fun PlayerBentoOsdPanel(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Icon(Icons.Rounded.Bookmarks, null, tint = Color(0xFFA7F3D0), modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Bookmarks, null, tint = CineArkSuccessSoft, modifier = Modifier.size(18.dp))
                             Text(
                                 text = "片头片尾手动标记",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -924,9 +941,9 @@ internal fun PlayerBentoOsdPanel(
                             Text(
                                 text = formatIntroStatusBrief(controller.introSegments),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color(0xFFA7F3D0),
+                                color = CineArkSuccessSoft,
                             )
-                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = Color(0x99FFFFFF), modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ArkTextSecondary, modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -938,7 +955,7 @@ internal fun PlayerBentoOsdPanel(
             text = if (returnToOsd) "↑ 切分类 · ←→ 调档 · OK 确认 · 返回回控制栏" else "↑ 切分类 · ←→ 调档 · OK 确认 · 返回收起",
             style = MaterialTheme.typography.labelSmall,
             fontSize = 11.sp,
-            color = Color(0x78FFFFFF),
+            color = CineArkOnDark.copy(alpha = 0.47f),
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -966,15 +983,15 @@ private fun BentoTileContainer(
     )
     val shape = RoundedCornerShape(16.dp)
     val bgBrush = when {
-        active && focused -> Brush.linearGradient(listOf(Color(0x993B82F6), Color(0x662563EB)))
-        active -> Brush.linearGradient(listOf(Color(0x6B3B82F6), Color(0x3B2563EB)))
-        focused -> Brush.linearGradient(listOf(Color(0x30FFFFFF), Color(0x20FFFFFF)))
-        else -> Brush.linearGradient(listOf(Color(0x16FFFFFF), Color(0x0EFFFFFF)))
+        active && focused -> Brush.linearGradient(listOf(CineArkPrimary.copy(alpha = 0.62f), CineArkAccent.copy(alpha = 0.44f)))
+        active -> Brush.linearGradient(listOf(CineArkPrimary.copy(alpha = 0.42f), CineArkAccent.copy(alpha = 0.26f)))
+        focused -> Brush.linearGradient(listOf(CineArkGlassHighlightStrong, CineArkGlassHighlight))
+        else -> Brush.linearGradient(listOf(CineArkGlassHighlight, CineArkGlassHighlight))
     }
     val borderColor = when {
-        focused -> Color(0xEBFFFFFF)
-        active -> Color(0x7893C5FD)
-        else -> Color(0x22FFFFFF)
+        focused -> CineArkOnDark.copy(alpha = 0.92f)
+        active -> CineArkGoldLight.copy(alpha = 0.60f)
+        else -> CineArkGlassBorder
     }
     val borderWidth = if (focused) 1.5.dp else 1.dp
 
@@ -1047,7 +1064,7 @@ private fun BentoOpacitySliderTile(
                     text = "不透明度",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
-                    color = Color(0xE0FFFFFF),
+                    color = CineArkOnDark.copy(alpha = 0.88f),
                 )
                 Text(
                     text = "$pct%",
@@ -1061,7 +1078,7 @@ private fun BentoOpacitySliderTile(
                     .fillMaxWidth()
                     .height(14.dp)
                     .clip(RoundedCornerShape(7.dp))
-                    .background(Color(0x29FFFFFF)),
+                    .background(CineArkGlassHighlightStrong),
             ) {
                 Box(
                     modifier = Modifier
@@ -1070,7 +1087,7 @@ private fun BentoOpacitySliderTile(
                         .clip(RoundedCornerShape(7.dp))
                         .background(
                             Brush.horizontalGradient(
-                                listOf(Color(0xFF7DD3FC), Color(0xFFF8FAFC)),
+                                listOf(CineArkPrimary, CineArkGoldLight),
                             ),
                         ),
                 )
@@ -1116,7 +1133,7 @@ private fun BentoCompactValueTile(
             Text(
                 text = title,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color(0x99FFFFFF),
+                color = ArkTextSecondary,
                 maxLines = 1,
             )
             Row(
@@ -1154,7 +1171,7 @@ private fun BentoStepDots(total: Int, activeIndex: Int) {
                     .width(w)
                     .height(4.dp)
                     .clip(CircleShape)
-                    .background(if (isActive) Color.White else Color(0x47FFFFFF)),
+                    .background(if (isActive) Color.White else CineArkGlassHighlightStrong),
             )
         }
     }
@@ -1222,7 +1239,7 @@ private fun BentoListCard(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0x9EFFFFFF),
+                        color = ArkTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1232,30 +1249,30 @@ private fun BentoListCard(
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0x26FFFFFF))
+                        .background(CineArkGlassHighlight)
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
-                    Text(b, fontSize = 10.sp, color = Color(0xE0FFFFFF), maxLines = 1)
+                    Text(b, fontSize = 10.sp, color = CineArkOnDark.copy(alpha = 0.88f), maxLines = 1)
                 }
             }
             when {
                 !badgeRight.isNullOrBlank() -> Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (selected) Color(0xF0FFFFFF) else Color(0x22FFFFFF))
+                        .background(if (selected) ArkFocusBg else CineArkGlassBorder)
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         badgeRight,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (selected) Color(0xFF0E172A) else Color.White,
+                        color = if (selected) ArkFocusText else Color.White,
                     )
                 }
                 selected -> Icon(
                     imageVector = Icons.Rounded.Check,
                     contentDescription = "已选中",
-                    tint = Color(0xFF7DD3FC),
+                    tint = CineArkPrimary,
                     modifier = Modifier.size(17.dp),
                 )
             }
@@ -1286,7 +1303,7 @@ private fun BentoActionValueTile(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(title, style = MaterialTheme.typography.labelSmall, color = Color(0xA6FFFFFF), maxLines = 1)
+            Text(title, style = MaterialTheme.typography.labelSmall, color = CineArkOnDark.copy(alpha = 0.65f), maxLines = 1)
             Text(value, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = accent, maxLines = 1)
         }
     }
@@ -1312,7 +1329,7 @@ private fun BentoBackTile(
                 text = label,
                 style = MaterialTheme.typography.labelLarge,
                 fontSize = 12.5.sp,
-                color = Color(0xCCFFFFFF),
+                color = CineArkGoldLight,
             )
         }
     }

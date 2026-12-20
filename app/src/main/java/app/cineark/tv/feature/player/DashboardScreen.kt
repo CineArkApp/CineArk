@@ -2,6 +2,7 @@ package app.cineark.tv.feature.player
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -42,6 +43,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -86,6 +88,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -110,6 +113,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.R
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardCaption
@@ -119,12 +123,31 @@ import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
-import app.cineark.tv.core.ui.theme.ArkIconCircleBg
 import app.cineark.tv.core.ui.theme.ArkSectionTitle
-import app.cineark.tv.core.ui.theme.ArkTabPillSelected
-import app.cineark.tv.core.ui.theme.ArkTabPillUnselected
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkAccent
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
+import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkScrimMedium
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
+import app.cineark.tv.core.ui.theme.CineArkSuccess
+import app.cineark.tv.core.ui.theme.CineArkSurface
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CineArkSurfaceWarm
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -242,13 +265,42 @@ private fun Modifier.optionalFocusRequesters(
     .then(if (first != null) Modifier.focusRequester(first) else Modifier)
     .then(if (second != null && second !== first) Modifier.focusRequester(second) else Modifier)
 
-// —— Dashboard 色板别名 ——
+// —— Dashboard 语义色板别名 ——
 private val DashboardBg = ArkBgDeep
 private val DashboardHeroGradientTop = ArkAccentGold
 private val DashboardHeroGradientBottom = ArkBgDeep
-private val DashboardCardBg = Color(0xFF1A1D29)
-private val DashboardCardBorder = Color(0xFF33394D)
+private val DashboardCardBg = CardIdleBg
 private val DashboardHintColor = ArkHintGrey
+private val CineArkCardBackdropBrush = Brush.verticalGradient(
+    listOf(CineArkSurfaceElevated, CineArkSurface),
+)
+private val CineArkGoldBrush = Brush.horizontalGradient(
+    listOf(CineArkGoldLight, CineArkPrimary),
+)
+private val CineArkBeamBrush = Brush.horizontalGradient(
+    listOf(CineArkGoldLight, CineArkPrimary, CineArkAccent),
+)
+
+/** 卡片底部暗渐层压暗：保障角标、评分与继续观看进度条在亮色剧照上清晰锐利。 */
+@Composable
+private fun CineArkCardBottomVignette(
+    modifier: Modifier = Modifier,
+    strong: Boolean = false,
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .fillMaxHeight(if (strong) 0.46f else 0.36f)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color.Transparent,
+                        CineArkBg.copy(alpha = if (strong) 0.84f else 0.50f),
+                    ),
+                ),
+            ),
+    )
+}
 
 /**
  * Dashboard 首屏。
@@ -502,8 +554,8 @@ fun DashboardScreen(
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0f to Color(0x990A0C10),
-                            0.55f to Color(0x360A0C10),
+                            0f to CineArkBg.copy(alpha = 0.78f),
+                            0.55f to CineArkBg.copy(alpha = 0.28f),
                             1f to Color.Transparent,
                         ),
                     ),
@@ -577,7 +629,7 @@ fun DashboardScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0x66000000)),
+                    .background(CineArkScrimMedium),
             ) {
                 ResumeActionSidePanel(
                     item = target,
@@ -608,7 +660,8 @@ private fun ResumeActionSidePanel(
             .fillMaxHeight()
             .padding(24.dp)
             .clip(RoundedCornerShape(17.dp))
-            .background(Color(0xF51C1C1E))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(17.dp))
             .padding(horizontal = 20.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -625,7 +678,7 @@ private fun ResumeActionSidePanel(
                 .fillMaxWidth()
                 .height(56.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(if (focused) Color(0xFFECECEC) else Color(0x18FFFFFF))
+                .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
                 .focusRequester(firstFocus)
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
                 .clickable(onClick = onRemove)
@@ -636,23 +689,23 @@ private fun ResumeActionSidePanel(
             Icon(
                 imageVector = Icons.Filled.DeleteOutline,
                 contentDescription = "删除该继续播放",
-                tint = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+                tint = if (focused) ArkFocusText else CineArkError,
                 modifier = Modifier.size(22.dp),
             )
             Text(
                 text = "删除该继续播放",
                 style = MaterialTheme.typography.bodyLarge,
-                color = if (focused) Color(0xFF1E2024) else ArkTextPrimary,
+                color = if (focused) ArkFocusText else ArkTextPrimary,
             )
         }
     }
 }
 
 /**
- * 三段式无框影院顶栏（方案 A，共享于 Dashboard 与 SearchScreen）：
- * - 左区：轻透磨砂服务器身份卡（圆头像 + 服务器名 + 绿色在线微点）
- * - 中区：绝对居中的无底框纯字主导航（推荐 / 媒体库 / 收藏 + 激活发光底条）
- * - 右区：轻透磨砂「搜索」胶囊 + 设置圆钮 + 实时等宽 TV 时钟
+ * CineArk 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
+ * - 左翼：CineArk 品牌徽标与琥珀金字标 + 琥珀细竖线 + 磨砂服务器身份卡
+ * - 中翼：绝对居中的悬浮磨砂 Ark Dock 胶囊舱（推荐 / 媒体库 / 收藏，选中琥珀金暖舱+底光束，聚焦实心琥珀金）
+ * - 右翼：磨砂「搜索」胶囊 + 设置方圆钮 + 等宽 TV 实时时钟
  */
 @Composable
 internal fun DashboardTopBar(
@@ -685,28 +738,74 @@ internal fun DashboardTopBar(
     }
 
     val hasLibrary = onLibraryClick != null
+    val dockShape = RoundedCornerShape(ArkCardMetrics.DockCornerRadius)
     Box(
         modifier = modifier
             .height(48.dp)
             .onFocusChanged { onFocusChanged(it.hasFocus) },
     ) {
-        // 左区：轻透服务器身份卡（点击进「谁在看」/ 切换账号）
-        DashboardServerIdentityChip(
-            label = accountLabel,
-            avatarUrl = accountAvatarUrl,
-            onClick = onAccountClick,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .then(slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME)),
-        )
-
-        // 中区：绝对居中的无框字标主导航
+        // 左翼：CineArk 品牌徽标 + 琥珀分割线 + 可聚焦服务器身份卡
         Row(
-            modifier = Modifier.align(Alignment.Center),
+            modifier = Modifier.align(Alignment.CenterStart),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(22.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            DashboardBorderlessTab(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Image(
+                    painter = painterResource(R.drawable.ic_cineark_mark),
+                    contentDescription = "CineArk",
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(6.dp)),
+                )
+                Text(
+                    text = "CINEARK",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontSize = 11.5.sp,
+                        lineHeight = 14.sp,
+                        letterSpacing = 1.6.sp,
+                        shadow = TopBarTextShadow,
+                    ),
+                    fontWeight = FontWeight.ExtraBold,
+                    color = CineArkGoldLight,
+                    maxLines = 1,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(CineArkPrimary.copy(alpha = 0.35f)),
+            )
+            DashboardServerIdentityChip(
+                label = accountLabel,
+                avatarUrl = accountAvatarUrl,
+                onClick = onAccountClick,
+                modifier = slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME),
+            )
+        }
+
+        // 中翼：悬浮磨砂 Ark Dock 主导航（不 clip 外层，确保聚焦 1.05x 发光不被裁切）
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .height(42.dp)
+                .background(CineArkGlassFill, dockShape)
+                .border(
+                    width = 1.dp,
+                    brush = Brush.verticalGradient(
+                        listOf(CineArkGoldLight.copy(alpha = 0.28f), CineArkGlassBorder),
+                    ),
+                    shape = dockShape,
+                )
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            DashboardArkNavTab(
                 text = "推荐",
                 selected = selectedTab == DashboardTab.HOME,
                 onClick = { onTabSelected(DashboardTab.HOME) },
@@ -717,7 +816,7 @@ internal fun DashboardTopBar(
                 ),
             )
             if (onLibraryClick != null) {
-                DashboardBorderlessTab(
+                DashboardArkNavTab(
                     text = "媒体库",
                     selected = librarySelected,
                     onClick = onLibraryClick,
@@ -728,7 +827,7 @@ internal fun DashboardTopBar(
                     ),
                 )
             }
-            DashboardBorderlessTab(
+            DashboardArkNavTab(
                 text = "收藏",
                 selected = selectedTab == DashboardTab.FAVORITES,
                 onClick = { onTabSelected(DashboardTab.FAVORITES) },
@@ -740,7 +839,7 @@ internal fun DashboardTopBar(
             )
         }
 
-        // 右区：轻透搜索胶囊 + 设置圆钮 + 极简 TV 时钟
+        // 右翼：搜索胶囊 + 设置方圆钮 + 细竖线 + 等宽实时 TV 时钟
         Row(
             modifier = Modifier.align(Alignment.CenterEnd),
             verticalAlignment = Alignment.CenterVertically,
@@ -765,21 +864,27 @@ internal fun DashboardTopBar(
                     nextIdx = null,
                 ),
             )
-            DashboardLiveClock(modifier = Modifier.padding(start = 2.dp))
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(CineArkGlassBorder),
+            )
+            DashboardLiveClock()
         }
     }
 }
 
-private val TopBarGlassBg = Color(0x7A12141A)
-private val TopBarGlassBorder = Color(0x2EFFFFFF)
+private val TopBarGlassBg = CineArkGlassFill
+private val TopBarGlassBorder = CineArkGlassBorder
 private val TopBarTextShadow = Shadow(
-    color = Color(0x88000000),
+    color = CineArkScrimSolid.copy(alpha = 0.72f),
     offset = Offset(0f, 1.5f),
     blurRadius = 8f,
 )
-private val TopBarOnlineDotColor = Color(0xFF34D399)
+private val TopBarOnlineDotColor = CineArkSuccess
 
-/** 顶栏左侧：轻透磨砂服务器身份卡（圆形头像 + 服务器名 + 翡翠绿在线微点）。 */
+/** 顶栏左侧：CineArk 服务器身份卡（金边圆头像 + 服务器名 + 在线微点，聚焦琥珀金实心填充）。 */
 @Composable
 private fun DashboardServerIdentityChip(
     label: String?,
@@ -799,20 +904,27 @@ private fun DashboardServerIdentityChip(
     var avatarLoaded by remember(avatarUrl) { mutableStateOf(false) }
     var avatarFailed by remember(avatarUrl) { mutableStateOf(false) }
     val hasVisualAvatar = parsedEmoji != null || (!avatarUrl.isNullOrBlank() && avatarLoaded && !avatarFailed)
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape(ArkCardMetrics.DockItemCornerRadius)
     val displayText = label?.trim()?.takeIf { it.isNotEmpty() } ?: "账号"
 
     Row(
         modifier = modifier
             .height(36.dp)
-            .widthIn(max = 200.dp)
+            .widthIn(max = 176.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(shape)
-            .background(if (focused) ArkFocusBg else TopBarGlassBg)
-            .border(1.dp, if (focused) Color.White else TopBarGlassBorder, shape)
+            .then(
+                if (focused) {
+                    Modifier.background(CineArkGoldBrush, shape)
+                } else {
+                    Modifier.background(TopBarGlassBg, shape)
+                },
+            )
+            .border(1.dp, if (focused) CineArkGoldLight else TopBarGlassBorder, shape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -820,15 +932,22 @@ private fun DashboardServerIdentityChip(
                 onClick = onClick,
             )
             .focusable()
-            .padding(start = 5.dp, end = 12.dp),
+            .padding(start = 5.dp, end = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(26.dp)
+                .size(25.dp)
                 .clip(CircleShape)
-                .background(if (focused && !hasVisualAvatar) Color(0x1F000000) else Color(0xFF282B33)),
+                .background(
+                    if (focused && !hasVisualAvatar) CineArkBg.copy(alpha = 0.14f) else CineArkControlIdle,
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (focused) CineArkBg.copy(alpha = 0.25f) else CineArkPrimary.copy(alpha = 0.50f),
+                    shape = CircleShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
             if (!hasVisualAvatar) {
@@ -848,7 +967,7 @@ private fun DashboardServerIdentityChip(
                 ) {
                     Text(
                         text = parsedEmoji.first,
-                        fontSize = 14.sp,
+                        fontSize = 13.sp,
                     )
                 }
             } else if (!avatarUrl.isNullOrBlank() && !avatarFailed) {
@@ -865,10 +984,10 @@ private fun DashboardServerIdentityChip(
         Text(
             text = displayText,
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.sp,
+                fontSize = 12.5.sp,
                 lineHeight = 16.sp,
             ),
-            fontWeight = FontWeight.Medium,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
             color = if (focused) ArkFocusText else ArkTextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -877,14 +996,14 @@ private fun DashboardServerIdentityChip(
             modifier = Modifier
                 .size(6.dp)
                 .clip(CircleShape)
-                .background(TopBarOnlineDotColor),
+                .background(if (focused) ArkFocusText.copy(alpha = 0.72f) else TopBarOnlineDotColor),
         )
     }
 }
 
-/** 顶栏居中：无框排版文字导航（激活态纯白加粗 + 居中发光底条，聚焦态浮现实心浅白反白胶囊）。 */
+/** 顶栏居中 Ark Dock 导航标签：聚焦实心琥珀金带微光晕，选中呈暖棕金玻璃舱+放映光束底条。 */
 @Composable
-private fun DashboardBorderlessTab(
+private fun DashboardArkNavTab(
     text: String,
     selected: Boolean,
     onClick: () -> Unit,
@@ -892,21 +1011,47 @@ private fun DashboardBorderlessTab(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
+        targetValue = if (focused) 1.05f else 1f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "topBarTabScale",
     )
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape(ArkCardMetrics.DockItemCornerRadius)
 
     Box(
         modifier = modifier
-            .height(36.dp)
+            .height(34.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
+            .drawBehind {
+                if (focused) {
+                    val spread = 6.dp.toPx()
+                    val r = (ArkCardMetrics.DockItemCornerRadius.toPx() + spread * 0.5f)
+                    drawRoundRect(
+                        color = CineArkPrimary.copy(alpha = 0.24f),
+                        topLeft = Offset(-spread * 0.6f, -spread * 0.6f),
+                        size = androidx.compose.ui.geometry.Size(
+                            width = size.width + spread * 1.2f,
+                            height = size.height + spread * 1.2f,
+                        ),
+                        cornerRadius = CornerRadius(r, r),
+                    )
+                }
+            }
+            .then(
+                when {
+                    focused -> Modifier
+                        .background(CineArkGoldBrush, shape)
+                        .border(1.dp, CineArkGoldLight, shape)
+                    selected -> Modifier
+                        .background(CineArkGlassFillWarm, shape)
+                        .border(1.dp, CineArkPrimary.copy(alpha = 0.48f), shape)
+                    else -> Modifier
+                },
+            )
             .clip(shape)
-            .background(if (focused) ArkFocusBg else Color.Transparent)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -914,21 +1059,21 @@ private fun DashboardBorderlessTab(
                 onClick = onClick,
             )
             .focusable()
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 15.sp,
+                fontSize = 14.sp,
                 lineHeight = 18.sp,
-                shadow = if (focused) null else TopBarTextShadow,
+                shadow = if (focused || selected) null else TopBarTextShadow,
             ),
             fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
             color = when {
                 focused -> ArkFocusText
-                selected -> Color.White
-                else -> Color(0xCCFFFFFF)
+                selected -> CineArkGoldLight
+                else -> ArkTextPrimary.copy(alpha = 0.76f)
             },
             maxLines = 1,
         )
@@ -937,27 +1082,16 @@ private fun DashboardBorderlessTab(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 2.dp)
-                    .width(22.dp)
+                    .width(18.dp)
                     .height(2.5.dp)
-                    .drawBehind {
-                        drawRoundRect(
-                            color = Color.White.copy(alpha = 0.45f),
-                            topLeft = Offset(-3.dp.toPx(), -1.5.dp.toPx()),
-                            size = androidx.compose.ui.geometry.Size(
-                                width = size.width + 6.dp.toPx(),
-                                height = size.height + 3.dp.toPx(),
-                            ),
-                            cornerRadius = CornerRadius(4.dp.toPx(), 4.dp.toPx()),
-                        )
-                    }
                     .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.White),
+                    .background(CineArkBeamBrush),
             )
         }
     }
 }
 
-/** 顶栏右侧：轻透磨砂「搜索」胶囊（聚焦或位于搜索页时反白高亮）。 */
+/** 顶栏右侧：CineArk 磨砂「搜索」按钮（聚焦实心琥珀金，搜索页选中呈暖金玻璃舱）。 */
 @Composable
 private fun DashboardSearchChip(
     selected: Boolean,
@@ -965,24 +1099,38 @@ private fun DashboardSearchChip(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val active = focused || selected
     val scale by animateFloatAsState(
         targetValue = if (focused) 1.06f else 1f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "topBarSearchScale",
     )
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape(ArkCardMetrics.DockItemCornerRadius)
 
     Row(
         modifier = modifier
-            .height(34.dp)
+            .height(36.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(shape)
-            .background(if (active) ArkFocusBg else TopBarGlassBg)
-            .border(1.dp, if (active) Color.White else TopBarGlassBorder, shape)
+            .then(
+                when {
+                    focused -> Modifier.background(CineArkGoldBrush, shape)
+                    selected -> Modifier.background(CineArkGlassFillWarm, shape)
+                    else -> Modifier.background(TopBarGlassBg, shape)
+                },
+            )
+            .border(
+                width = 1.dp,
+                color = when {
+                    focused -> CineArkGoldLight
+                    selected -> CineArkPrimary.copy(alpha = 0.60f)
+                    else -> TopBarGlassBorder
+                },
+                shape = shape,
+            )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -997,7 +1145,11 @@ private fun DashboardSearchChip(
         Icon(
             imageVector = Icons.Filled.Search,
             contentDescription = "搜索",
-            tint = if (active) ArkFocusText else ArkTextPrimary,
+            tint = when {
+                focused -> ArkFocusText
+                selected -> CineArkGoldLight
+                else -> CineArkGoldLight
+            },
             modifier = Modifier.size(16.dp),
         )
         Text(
@@ -1006,14 +1158,18 @@ private fun DashboardSearchChip(
                 fontSize = 13.sp,
                 lineHeight = 16.sp,
             ),
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            color = if (active) ArkFocusText else ArkTextPrimary,
+            fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
+            color = when {
+                focused -> ArkFocusText
+                selected -> CineArkGoldLight
+                else -> ArkTextPrimary
+            },
             maxLines = 1,
         )
     }
 }
 
-/** 顶栏右侧：轻透圆形玻璃工具按钮（设置）。 */
+/** 顶栏右侧：CineArk 方圆磨砂工具按钮（设置）。 */
 @Composable
 private fun DashboardGlassIconButton(
     icon: ImageVector,
@@ -1023,22 +1179,29 @@ private fun DashboardGlassIconButton(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(
-        targetValue = if (focused) 1.08f else 1f,
+        targetValue = if (focused) 1.07f else 1f,
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "topBarIconScale",
     )
-    val shape = CircleShape
+    val shape = RoundedCornerShape(ArkCardMetrics.DockItemCornerRadius)
 
     Box(
         modifier = modifier
-            .size(34.dp)
+            .size(36.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
             }
             .clip(shape)
-            .background(if (focused) ArkFocusBg else TopBarGlassBg)
-            .border(1.dp, if (focused) Color.White else TopBarGlassBorder, shape)
+            .then(
+                if (focused) {
+                    Modifier.background(CineArkGoldBrush, shape)
+                } else {
+                    Modifier.background(TopBarGlassBg, shape)
+                },
+            )
+            .border(1.dp, if (focused) CineArkGoldLight else TopBarGlassBorder, shape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -1072,13 +1235,13 @@ private fun DashboardLiveClock(modifier: Modifier = Modifier) {
     Text(
         text = clockText,
         style = MaterialTheme.typography.bodyMedium.copy(
-            fontSize = 14.sp,
+            fontSize = 13.5.sp,
             lineHeight = 16.sp,
             fontFeatureSettings = "tnum",
             shadow = TopBarTextShadow,
         ),
-        fontWeight = FontWeight.Medium,
-        color = Color(0xEBFFFFFF),
+        fontWeight = FontWeight.SemiBold,
+        color = CineArkTextBody,
         maxLines = 1,
         modifier = modifier,
     )
@@ -1155,10 +1318,20 @@ private fun DashboardAmbientBackdrop(
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0f to Color(0xFF12151E).copy(alpha = a),
-                        0.45f to Color(0xFF0D0E13).copy(alpha = a),
-                        1f to Color(0xFF0A0A0D).copy(alpha = a),
+                        0f to CineArkCanvasElevated.copy(alpha = a),
+                        0.45f to ArkBgDeep.copy(alpha = a),
+                        1f to CineArkScrimSolid.copy(alpha = a),
                     ),
+                ),
+            )
+            drawRect(
+                brush = Brush.radialGradient(
+                    colorStops = arrayOf(
+                        0f to CineArkPrimary.copy(alpha = 0.05f * a),
+                        0.60f to Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.50f, 0f),
+                    radius = size.width * 0.65f,
                 ),
             )
             drawRect(
@@ -2096,7 +2269,7 @@ private fun DashboardLibrariesRow(
         ) {
             itemsIndexed(views, key = { _, it -> it.id }) { idx, view ->
                 var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                 Column(
                     Modifier
                         .width(ArkCardMetrics.LandscapeWidth)
@@ -2130,22 +2303,34 @@ private fun DashboardLibrariesRow(
                                 dimmed = rowFocused && !focused,
                             )
                             .background(
-                                Brush.linearGradient(listOf(Color(0xFF282C38), Color(0xFF1A1D26))),
+                                Brush.linearGradient(listOf(CineArkSurfaceWarm, CineArkSurface)),
                                 shape,
                             )
                             .clip(shape),
                         contentAlignment = Alignment.Center,
                     ) {
                         if (view.imageUrl.isNullOrBlank()) {
-                            Text(
-                                text = view.name,
-                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFFE0E2EC),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.padding(horizontal = 12.dp),
-                            )
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(22.dp)
+                                        .height(2.5.dp)
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(CineArkBeamBrush),
+                                )
+                                Text(
+                                    text = view.name,
+                                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArkTextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         } else {
                             coil3.compose.AsyncImage(
                                 model = view.imageUrl,
@@ -2156,6 +2341,16 @@ private fun DashboardLibrariesRow(
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
+                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
+                            if (focused) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .height(2.dp)
+                                        .background(CineArkPrimary.copy(alpha = 0.75f)),
+                                )
+                            }
                         }
                     }
                     ArkCardCaption(
@@ -2222,7 +2417,7 @@ private fun DashboardChartRow(
         ) {
             itemsIndexed(chart.works, key = { _, w -> w.id }) { idx, work ->
                 var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                 val imgUrl = if (chart.isLandscape) {
                     work.backdropUrl ?: work.posterUrl
                 } else {
@@ -2260,7 +2455,7 @@ private fun DashboardChartRow(
                                 enableBreathing = cardBorderBreathingEnabled,
                                 dimmed = rowFocused && !focused,
                             )
-                            .background(DashboardCardBg, shape)
+                            .background(CineArkCardBackdropBrush, shape)
                             .clip(shape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2270,7 +2465,7 @@ private fun DashboardChartRow(
                                 text = work.title.take(1),
                                 style = MaterialTheme.typography.displaySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (focused) ArkTextPrimary else Color(0xFF5A6180),
+                                color = if (focused) CineArkGoldLight else CineArkTextDim,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -2287,6 +2482,7 @@ private fun DashboardChartRow(
                             )
                         }
                         if (showCardRatings) {
+                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
                             ArkCardRatingText(
                                 rating = work.rating,
                                 modifier = Modifier.align(Alignment.BottomEnd),
@@ -2433,7 +2629,7 @@ private fun DashboardPortraitSectionRow(
         ) {
             itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
                 var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                 val posterUrl = item.imageTag ?: item.backdropUrl
                 Column(
                     Modifier
@@ -2467,7 +2663,7 @@ private fun DashboardPortraitSectionRow(
                                 enableBreathing = cardBorderBreathingEnabled,
                                 dimmed = rowFocused && !focused,
                             )
-                            .background(DashboardCardBg, shape)
+                            .background(CineArkCardBackdropBrush, shape)
                             .clip(shape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -2477,7 +2673,7 @@ private fun DashboardPortraitSectionRow(
                                 text = item.name.take(1),
                                 style = MaterialTheme.typography.displaySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (focused) ArkTextPrimary else Color(0xFF5A6180),
+                                color = if (focused) CineArkGoldLight else CineArkTextDim,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -2492,6 +2688,9 @@ private fun DashboardPortraitSectionRow(
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        }
+                        if (showCardWatchIndicators || showCardRatings) {
+                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
                         }
                         if (showCardWatchIndicators) {
                             ArkCardWatchBadge(
@@ -2544,7 +2743,7 @@ private fun DashboardViewAllCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     val cardWidth = if (isPortrait) ArkCardMetrics.PortraitWidth else ArkCardMetrics.LandscapeWidth
     val ratio = if (isPortrait) 2f / 3f else 16f / 9f
     Column(
@@ -2568,14 +2767,15 @@ private fun DashboardViewAllCard(
                     focused = focused,
                     scale = ArkCardMetrics.DefaultCardScale,
                     shape = shape,
+                    glowColor = CineArkPrimary,
                     enableGlow = cardGlowEnabled,
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
                 .background(
                     Brush.linearGradient(
-                        if (focused) listOf(Color(0xFF2B2E38), Color(0xFF1E2129))
-                        else listOf(Color(0xFF20222A), Color(0xFF16181E)),
+                        if (focused) listOf(CineArkSurfaceWarm, CineArkSurface)
+                        else listOf(CineArkSurfaceElevated, ArkBgDeep),
                     ),
                     shape,
                 )
@@ -2591,13 +2791,21 @@ private fun DashboardViewAllCard(
                     Modifier
                         .size(if (isPortrait) 44.dp else 38.dp)
                         .clip(CircleShape)
-                        .background(if (focused) Color(0x38FFFFFF) else Color(0x26FFFFFF)),
+                        .then(
+                            if (focused) {
+                                Modifier.background(CineArkGoldBrush, CircleShape)
+                            } else {
+                                Modifier
+                                    .background(CineArkPrimary.copy(alpha = 0.16f), CircleShape)
+                                    .border(1.dp, CineArkPrimary.copy(alpha = 0.45f), CircleShape)
+                            },
+                        ),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "查看全部",
-                        tint = Color.White,
+                        tint = if (focused) ArkFocusText else CineArkGoldLight,
                         modifier = Modifier.size(if (isPortrait) 22.dp else 20.dp),
                     )
                 }
@@ -2606,14 +2814,14 @@ private fun DashboardViewAllCard(
                     text = "查看全部",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    color = ArkTextPrimary,
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = categoryName,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFB1B1B2),
+                    color = if (focused) CineArkGoldLight else ArkTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,
@@ -2772,8 +2980,8 @@ private fun DashboardHero(
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0f to Color(0xCC0E0E0F),
-                            0.46f to Color(0x660E0E0F),
+                            0f to ArkBgDeep.copy(alpha = 0.80f),
+                            0.46f to ArkBgDeep.copy(alpha = 0.40f),
                             1f to Color.Transparent,
                         ),
                     ),
@@ -2787,8 +2995,8 @@ private fun DashboardHero(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0f to Color.Transparent,
-                            0.55f to Color(0x660E0E0F),
-                            1f to Color(0xF20E0E0F),
+                            0.55f to ArkBgDeep.copy(alpha = 0.40f),
+                            1f to ArkBgDeep.copy(alpha = 0.95f),
                         ),
                     ),
                 ),
@@ -2861,13 +3069,13 @@ private fun DashboardHero(
                     Text(
                         text = leftParts,
                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = Color(0xFFD0D0D4),
+                        color = CineArkTextBody,
                     )
                     heroBadges.forEach { badge ->
                         Text(
                             text = "·",
                             style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = Color(0xFFD0D0D4),
+                            color = CineArkTextBody,
                         )
                         HeroRatingPill(
                             label = badge.source,
@@ -2939,7 +3147,7 @@ private fun DashboardHero(
                         items(items.size) { idx ->
                             val it2 = items[idx]
                             var focused by remember { mutableStateOf(false) }
-                            val shape = RoundedCornerShape(10.dp)
+                            val shape = RoundedCornerShape(ArkCardMetrics.CompactCornerRadius)
                             val thumbUrl = optimizeCardImageUrl(it2.backdropUrl ?: it2.imageTag, 640)
                             val isSelected = !focused && idx == heroIndex
                             Box(
@@ -2972,16 +3180,16 @@ private fun DashboardHero(
                                     .drawWithContent {
                                         drawContent()
                                         if (isSelected) {
-                                            val r = 10.dp.toPx()
+                                            val r = ArkCardMetrics.CompactCornerRadius.toPx()
                                             drawRoundRect(
-                                                color = Color.White.copy(alpha = 0.72f),
+                                                color = CineArkPrimary.copy(alpha = 0.85f),
                                                 cornerRadius = CornerRadius(r, r),
-                                                style = Stroke(width = 1.5.dp.toPx()),
+                                                style = Stroke(width = 1.8.dp.toPx()),
                                             )
                                         }
                                     }
                                     .clip(shape)
-                                    .background(Color(0xFF1A1D29), shape),
+                                    .background(DashboardCardBg, shape),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 var thumbLoaded by remember(thumbUrl) { mutableStateOf(false) }
@@ -2990,7 +3198,7 @@ private fun DashboardHero(
                                         text = it2.name.take(1),
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF5A6180),
+                                        color = if (focused) CineArkGoldLight else CineArkTextDim,
                                     )
                                 }
                                 if (thumbUrl != null) {
@@ -3003,6 +3211,17 @@ private fun DashboardHero(
                                             ImagePaletteExtractor.cacheFromCoilImageAsync(thumbUrl, success.result.image)
                                         },
                                         modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 5.dp)
+                                            .width(20.dp)
+                                            .height(2.5.dp)
+                                            .clip(RoundedCornerShape(percent = 50))
+                                            .background(CineArkGoldBrush),
                                     )
                                 }
                                 if (showCardRatings) {
@@ -3067,13 +3286,13 @@ private fun HeroScrollDownCue(
         Text(
             text = "向下浏览媒体库",
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
-            color = ArkTextPrimary.copy(alpha = 0.78f),
+            color = CineArkTextBody.copy(alpha = 0.82f),
             maxLines = 1,
         )
         Icon(
             imageVector = Icons.Filled.KeyboardArrowDown,
             contentDescription = "向下浏览媒体库",
-            tint = ArkTextPrimary.copy(alpha = 0.88f),
+            tint = CineArkGoldLight.copy(alpha = 0.90f),
             modifier = Modifier.size(18.dp),
         )
     }
@@ -3101,7 +3320,7 @@ private fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
         Text(
             text = score,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-            color = Color(0xFFE8E8EA),
+            color = ArkTextPrimary,
         )
     }
 }
@@ -3155,7 +3374,7 @@ private fun FavoritesPosterRow(
         ) {
             itemsIndexed(items, key = { _, it -> it.id }) { idx, item ->
                 var focused by remember { mutableStateOf(false) }
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                 val posterUrl = item.imageTag ?: item.backdropUrl
                 Column(
                     Modifier
@@ -3189,7 +3408,7 @@ private fun FavoritesPosterRow(
                                 enableBreathing = cardBorderBreathingEnabled,
                                 dimmed = rowFocused && !focused,
                             )
-                            .background(Color(0xFF1A1D29), shape)
+                            .background(CineArkCardBackdropBrush, shape)
                             .clip(shape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -3199,7 +3418,7 @@ private fun FavoritesPosterRow(
                                 text = item.name.take(1),
                                 style = MaterialTheme.typography.displaySmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (focused) ArkTextPrimary else Color(0xFF5A6180),
+                                color = if (focused) CineArkGoldLight else CineArkTextDim,
                                 textAlign = TextAlign.Center,
                             )
                         }
@@ -3214,6 +3433,9 @@ private fun FavoritesPosterRow(
                                 },
                                 modifier = Modifier.fillMaxSize(),
                             )
+                        }
+                        if (showCardWatchIndicators || showCardRatings) {
+                            CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
                         }
                         if (showCardWatchIndicators) {
                             ArkCardWatchBadge(
@@ -3271,7 +3493,7 @@ private fun DashboardResumeCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     val thumbUrl = optimizeCardImageUrl(item.backdropUrl ?: item.imageTag, 640)
     val run = item.runTicks ?: 0L
     val pos = item.playbackPositionTicks ?: 0L
@@ -3312,7 +3534,7 @@ private fun DashboardResumeCard(
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
-                .background(DashboardCardBg, shape)
+                .background(CineArkCardBackdropBrush, shape)
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -3322,7 +3544,7 @@ private fun DashboardResumeCard(
                     text = mainTitle.take(1),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (focused) ArkTextPrimary else Color(0xFF5A6180),
+                    color = if (focused) CineArkGoldLight else CineArkTextDim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -3338,6 +3560,10 @@ private fun DashboardResumeCard(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            CineArkCardBottomVignette(
+                modifier = Modifier.align(Alignment.BottomCenter),
+                strong = true,
+            )
             if (showCardWatchIndicators) {
                 ArkCardWatchBadge(
                     played = item.userDataPlayed,
@@ -3353,38 +3579,49 @@ private fun DashboardResumeCard(
                         .padding(bottom = if (progress > 0f) 10.dp else 0.dp),
                 )
             }
-            // 底缘进度条（白/半透灰轨道 3dp，左右适度内缩）。
+            // 底缘进度条（CineArk 放映机琥珀金→珊瑚橙渐变进度 3.5dp）。
             if (progress > 0f) {
                 Box(
                     Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 6.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color(0x66FFFFFF)),
+                        .height(3.5.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(CineArkOnDark.copy(alpha = 0.24f)),
                 ) {
                     Box(
                         Modifier
                             .fillMaxWidth(progress)
-                            .height(3.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color.White),
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(CineArkBeamBrush),
                     )
                 }
             }
-            // 聚焦卡左下「继续播放」胶囊（平滑淡入淡出，不增减节点）。
-            Box(
+            // 聚焦卡左下「继续播放」磨砂曜石金边胶囊（平滑淡入淡出，不增减节点）。
+            val playPillShape = RoundedCornerShape(percent = 50)
+            Row(
                 Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 8.dp, bottom = 14.dp)
                     .graphicsLayer { alpha = pillAlpha }
-                    .background(Color(0xCC0E0E0F), RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .background(CineArkBg.copy(alpha = 0.86f), playPillShape)
+                    .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), playPillShape)
+                    .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
             ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = CineArkGoldLight,
+                    modifier = Modifier.size(13.dp),
+                )
                 Text(
                     text = "继续播放",
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = ArkTextPrimary,
                 )
             }
@@ -3419,7 +3656,7 @@ private fun DashboardPosterCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     val thumbUrl = optimizeCardImageUrl(item.backdropUrl ?: item.imageTag, 640)
     Column(
         modifier = modifier
@@ -3450,7 +3687,7 @@ private fun DashboardPosterCard(
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
-                .background(DashboardCardBg, shape)
+                .background(CineArkCardBackdropBrush, shape)
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -3460,7 +3697,7 @@ private fun DashboardPosterCard(
                     text = item.name.take(1),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (focused) ArkTextPrimary else Color(0xFF5A6180),
+                    color = if (focused) CineArkGoldLight else CineArkTextDim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -3475,6 +3712,9 @@ private fun DashboardPosterCard(
                     },
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
+            if (showCardWatchIndicators || showCardRatings) {
+                CineArkCardBottomVignette(modifier = Modifier.align(Alignment.BottomCenter))
             }
             if (showCardWatchIndicators) {
                 ArkCardWatchBadge(

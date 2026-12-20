@@ -99,6 +99,25 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.ArkAccentGold
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkInfo
+import app.cineark.tv.core.ui.theme.CineArkInfoSoft
+import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
+import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.intro.IntroSegment
 import app.cineark.tv.feature.player.ass.CineArkAssOverlayHost
@@ -614,8 +633,8 @@ fun PlayerScreen(
                         .align(Alignment.Center)
                         .size(76.dp)
                         .clip(CircleShape)
-                        .background(Color(0xB3141518))
-                        .border(1.5.dp, Color(0x5EFFFFFF), CircleShape),
+                        .background(CineArkGlassFillStrong)
+                        .border(1.5.dp, CineArkGlassBorderStrong, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -646,8 +665,8 @@ fun PlayerScreen(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xD916181D))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
+                    .background(CineArkGlassFillStrong)
+                    .border(1.dp, CineArkGlassBorder, RoundedCornerShape(50))
                     .padding(horizontal = 20.dp, vertical = 9.dp),
             ) {
                 Text(statusToast.orEmpty(), style = MaterialTheme.typography.labelLarge, color = OsdTextPrimary)
@@ -666,8 +685,8 @@ fun PlayerScreen(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xE0141518))
-                    .border(1.dp, Color(0x45FFFFFF), RoundedCornerShape(50))
+                    .background(CineArkGlassFillStrong)
+                    .border(1.dp, CineArkGlassBorderStrong, RoundedCornerShape(50))
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             ) {
                 Text(
@@ -821,9 +840,9 @@ fun PlayerScreen(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
                                 0f to Color.Transparent,
-                                0.14f to Color(0xD806070A),
-                                0.42f to Color(0xF206070A),
-                                1f to Color(0xFC06070A),
+                                0.14f to CineArkScrimSolid.copy(alpha = 0.85f),
+                                0.42f to CineArkScrimSolid.copy(alpha = 0.95f),
+                                1f to CineArkScrimSolid.copy(alpha = 0.99f),
                             ),
                         ),
                     )
@@ -995,12 +1014,12 @@ internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS }
 
 internal enum class OsdPillTarget { EPISODES, SUBTITLE, AUDIO, DANMAKU, VERSION, SPEED, SETTINGS }
 
-private val OsdTextPrimary = Color(0xFFF5F4F8)
-private val OsdTextSecondary = Color(0xFFB8B9BF)
-private val OsdCircleFocus = Color(0xFFF5F5F7)
-private val OsdCircleIconOnFocus = Color(0xFF141518)
-private val OsdAccentBlue = Color(0xFF8EC5FF)
-private val OsdPanelSurface = Color(0xFA141519)
+private val OsdTextPrimary = ArkTextPrimary
+private val OsdTextSecondary = ArkTextSecondary
+private val OsdCircleFocus = ArkFocusBg
+private val OsdCircleIconOnFocus = ArkFocusText
+private val OsdAccentGold = ArkAccentGold
+private val OsdPanelSurface = CineArkGlassFillStrong
 
 /** 纯净暂停态底部极简信息条（不抢焦点、不弹按钮）。 */
 @Composable
@@ -1016,7 +1035,7 @@ private fun MinimalPauseBar(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color(0xCC06070A)),
+                    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.80f)),
                 ),
             )
             .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 22.dp),
@@ -1053,13 +1072,13 @@ private fun MinimalPauseBar(
                     .weight(1f)
                     .height(4.dp)
                     .clip(RoundedCornerShape(2.dp))
-                    .background(Color(0x3DFFFFFF)),
+                    .background(CineArkOnDark.copy(alpha = 0.24f)),
             ) {
                 Box(
                     Modifier
                         .fillMaxWidth(frac)
                         .fillMaxHeight()
-                        .background(Color.White),
+                        .background(ArkAccentGold),
                 )
             }
             val remain = (durationMs - positionMs).coerceAtLeast(0L)
@@ -1169,7 +1188,7 @@ private fun OsdBottomBarV2(
             .fillMaxWidth()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, Color(0xCC06070A), Color(0xF506070A)),
+                    colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.80f), CineArkScrimSolid.copy(alpha = 0.96f)),
                 ),
             )
             .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 20.dp),
@@ -1198,11 +1217,11 @@ private fun OsdBottomBarV2(
                     Box(
                         Modifier
                             .clip(RoundedCornerShape(5.dp))
-                            .background(Color(0x28FFFFFF))
-                            .border(0.8.dp, Color(0x38FFFFFF), RoundedCornerShape(5.dp))
+                            .background(CineArkGlassHighlight)
+                            .border(0.8.dp, CineArkGlassBorder, RoundedCornerShape(5.dp))
                             .padding(horizontal = 7.dp, vertical = 2.dp),
                     ) {
-                        Text(b, style = MaterialTheme.typography.labelSmall, color = Color(0xFFE5E5EA))
+                        Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary)
                     }
                 }
             }
@@ -1277,9 +1296,9 @@ private fun OsdBottomBarV2(
                         .fillMaxWidth()
                         .height(trackHeight)
                         .clip(RoundedCornerShape(5.dp))
-                        .background(Color(0x38FFFFFF))
+                        .background(CineArkGlassBorder)
                         .then(
-                            if (barFocused) Modifier.border(1.dp, Color(0x88FFFFFF), RoundedCornerShape(5.dp))
+                            if (barFocused) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.72f), RoundedCornerShape(5.dp))
                             else Modifier,
                         ),
                 )
@@ -1289,7 +1308,7 @@ private fun OsdBottomBarV2(
                             .fillMaxWidth(bufFrac)
                             .height(trackHeight)
                             .clip(RoundedCornerShape(5.dp))
-                            .background(Color(0x59FFFFFF)),
+                            .background(CineArkOnDark.copy(alpha = 0.36f)),
                     )
                 }
                 if (frac > 0f) {
@@ -1298,7 +1317,7 @@ private fun OsdBottomBarV2(
                             .fillMaxWidth(frac)
                             .height(trackHeight)
                             .clip(RoundedCornerShape(5.dp))
-                            .background(Color.White),
+                            .background(ArkAccentGold),
                     )
                 }
                 if (markIntroOnBar && duration > 0L && controller.introSegments.isNotEmpty()) {
@@ -1319,7 +1338,7 @@ private fun OsdBottomBarV2(
                             .clip(CircleShape)
                             .background(Color.White)
                             .then(
-                                if (barFocused) Modifier.border(2.dp, Color(0xFF141518), CircleShape)
+                                if (barFocused) Modifier.border(2.dp, ArkFocusText, CircleShape)
                                 else Modifier,
                             ),
                     )
@@ -1463,7 +1482,7 @@ private fun OsdBottomBarV2(
             Text(
                 text = if (hasEpisodes) "↓ 选集 · ↑ 进度" else "↑ 进度",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF9CA3AF),
+                color = ArkTextSecondary,
                 maxLines = 1,
             )
         }
@@ -1491,16 +1510,16 @@ private fun OsdActionPill(
             .background(
                 when {
                     focused -> OsdCircleFocus
-                    highlight -> Color(0x4D2563EB)
-                    else -> Color(0x2BFFFFFF)
+                    highlight -> CineArkPrimary.copy(alpha = 0.28f)
+                    else -> CineArkGlassHighlight
                 },
             )
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = when {
                     focused -> Color.White
-                    highlight -> OsdAccentBlue
-                    else -> Color(0x36FFFFFF)
+                    highlight -> OsdAccentGold
+                    else -> CineArkGlassBorder
                 },
                 shape = shape,
             )
@@ -1533,7 +1552,7 @@ private fun OsdActionPill(
                 Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(OsdAccentBlue),
+                    .background(OsdAccentGold),
             )
         }
     }
@@ -1549,7 +1568,7 @@ private fun PlayerLoadingOverlay(
 ) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (fullCover) {
-            Box(Modifier.fillMaxSize().background(Color(0xFF0A0B0E)))
+            Box(Modifier.fillMaxSize().background(ArkBgDeep))
             if (!backdropUrl.isNullOrBlank()) {
                 AsyncImage(
                     model = backdropUrl,
@@ -1562,7 +1581,7 @@ private fun PlayerLoadingOverlay(
                 Modifier
                     .fillMaxSize()
                     .background(
-                        Brush.verticalGradient(colors = listOf(Color(0x9908090C), Color(0xCC08090C))),
+                        Brush.verticalGradient(colors = listOf(CineArkScrimSolid.copy(alpha = 0.60f), CineArkScrimSolid.copy(alpha = 0.80f))),
                     ),
             )
             Column(
@@ -1584,8 +1603,8 @@ private fun PlayerLoadingOverlay(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xBF141518))
-                    .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(50))
+                    .background(CineArkGlassFillStrong)
+                    .border(1.dp, CineArkGlassBorder, RoundedCornerShape(50))
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1611,8 +1630,8 @@ private fun PlayerErrorOverlay(
         modifier = modifier
             .widthIn(min = 380.dp, max = 560.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF018191D))
-            .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(18.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
             .padding(horizontal = 28.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -1646,10 +1665,10 @@ private fun PlayerPillButton(
         modifier = Modifier
             .scale(if (focused) 1.06f else 1f)
             .clip(RoundedCornerShape(50))
-            .background(if (focused) OsdCircleFocus else Color(0x2EFFFFFF))
+            .background(if (focused) OsdCircleFocus else CineArkGlassHighlight)
             .border(
                 width = if (focused) 0.dp else 1.dp,
-                color = if (focused) Color.Transparent else Color(0x38FFFFFF),
+                color = if (focused) Color.Transparent else CineArkGlassBorder,
                 shape = RoundedCornerShape(50),
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -1693,10 +1712,10 @@ private fun SkipIntroFloatingPill(
         modifier = modifier
             .scale(if (focused) 1.06f else 1f)
             .clip(RoundedCornerShape(50))
-            .background(if (focused) OsdCircleFocus else Color(0xD91A1C22))
+            .background(if (focused) OsdCircleFocus else CineArkGlassFillStrong)
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else Color(0x66FFFFFF),
+                color = if (focused) Color.White else CineArkBorderSubtle,
                 shape = RoundedCornerShape(50),
             )
             .focusRequester(focusRequester)
@@ -1749,12 +1768,12 @@ private fun NextEpisodeCountdownCard(
         modifier = modifier
             .width(310.dp)
             .clip(RoundedCornerShape(16.dp))
-            .background(Color(0xE816181D))
-            .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(16.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(16.dp))
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("${countdownSec}s 后自动播放下一集", style = MaterialTheme.typography.labelMedium, color = OsdAccentBlue)
+        Text("${countdownSec}s 后自动播放下一集", style = MaterialTheme.typography.labelMedium, color = OsdAccentGold)
         val epPrefix = nextEpisode.indexNumber?.let { "第 $it 集" } ?: "下一集"
         Text(
             text = "$epPrefix · ${nextEpisode.name}",
@@ -1809,12 +1828,12 @@ private fun PlayerInfoHud(
         modifier = Modifier
             .width(340.dp)
             .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xD9121418))
-            .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(14.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassHighlight, RoundedCornerShape(14.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("播放信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OsdAccentBlue)
+        Text("播放信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OsdAccentGold)
         InfoHudRow("片名", title)
         InfoHudRow("视频", videoLine)
         InfoHudRow("音频", audioLine)
@@ -1860,8 +1879,8 @@ private fun SeekPreviewHud(
                 Modifier
                     .size(74.dp)
                     .clip(CircleShape)
-                    .background(Color(0xBA141518))
-                    .border(1.dp, Color(0x40FFFFFF), CircleShape),
+                    .background(CineArkGlassFillStrong)
+                    .border(1.dp, CineArkGlassBorderStrong, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1875,8 +1894,8 @@ private fun SeekPreviewHud(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xD9000000))
-                    .border(1.dp, Color(0x2EFFFFFF), RoundedCornerShape(50))
+                    .background(CineArkScrimSolid.copy(alpha = 0.85f))
+                    .border(1.dp, CineArkGlassHighlight, RoundedCornerShape(50))
                     .padding(horizontal = 20.dp, vertical = 7.dp),
             ) {
                 val abs = kotlin.math.abs(deltaMs) / 1000
@@ -1896,11 +1915,11 @@ private fun SeekPreviewHud(
             Box(
                 Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xC2000000))
-                    .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(50))
+                    .background(CineArkScrimSolid.copy(alpha = 0.76f))
+                    .border(1.dp, CineArkGlassBorder, RoundedCornerShape(50))
                     .padding(horizontal = 16.dp, vertical = 5.dp),
             ) {
-                Text(delayLabel, style = MaterialTheme.typography.bodySmall, color = Color(0xFFF2F2F7))
+                Text(delayLabel, style = MaterialTheme.typography.bodySmall, color = ArkTextPrimary)
             }
         }
         val curFrac = (currentPosMs.toFloat() / totalDurMs).coerceIn(0f, 1f)
@@ -1911,19 +1930,19 @@ private fun SeekPreviewHud(
             Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(colors = listOf(Color.Transparent, Color(0xE6000000))))
+                .background(Brush.verticalGradient(colors = listOf(Color.Transparent, CineArkScrimSolid.copy(alpha = 0.90f))))
                 .padding(horizontal = 48.dp, vertical = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(fmtMs(previewPosMs), style = MaterialTheme.typography.bodySmall, color = Color.White)
             Box(Modifier.weight(1f).height(20.dp), contentAlignment = Alignment.CenterStart) {
-                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x38FFFFFF)))
+                Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(CineArkGlassBorder))
                 if (maxFrac > 0f) {
-                    Box(Modifier.fillMaxWidth(maxFrac).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color(0x80FFFFFF)))
+                    Box(Modifier.fillMaxWidth(maxFrac).height(6.dp).clip(RoundedCornerShape(3.dp)).background(CineArkOnDark.copy(alpha = 0.50f)))
                 }
                 if (minFrac > 0f) {
-                    Box(Modifier.fillMaxWidth(minFrac).height(6.dp).clip(RoundedCornerShape(3.dp)).background(Color.White))
+                    Box(Modifier.fillMaxWidth(minFrac).height(6.dp).clip(RoundedCornerShape(3.dp)).background(ArkAccentGold))
                 }
                 if (introSegments.isNotEmpty()) {
                     ProgressBarIntroMarkers(introSegments, totalDurMs, Modifier.fillMaxWidth().height(6.dp))
@@ -1953,8 +1972,8 @@ private fun ProgressBarIntroMarkers(
         ranges.forEach { r ->
             val left = r.startFrac * w
             val segW = ((r.endFrac - r.startFrac) * w).coerceAtLeast(3f)
-            val fillColor = if (r.kind == IntroKind.OP) Color(0xCC5EA8FF) else Color(0xCCFFB74D)
-            val edgeColor = if (r.kind == IntroKind.OP) Color(0xFF8EC5FF) else Color(0xFFFFD180)
+            val fillColor = if (r.kind == IntroKind.OP) CineArkInfo.copy(alpha = 0.80f) else CineArkWarning.copy(alpha = 0.80f)
+            val edgeColor = if (r.kind == IntroKind.OP) CineArkInfoSoft else CineArkWarningSoft
             drawRect(color = fillColor, topLeft = Offset(left, 0f), size = Size(segW, h))
             drawLine(color = edgeColor, start = Offset(left, 0f), end = Offset(left, h), strokeWidth = 2f)
             drawLine(color = edgeColor, start = Offset(left + segW, 0f), end = Offset(left + segW, h), strokeWidth = 2f)

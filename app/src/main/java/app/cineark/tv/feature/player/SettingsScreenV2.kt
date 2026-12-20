@@ -85,6 +85,12 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkPalette
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.feature.server.MediaLibraryView
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -101,12 +107,12 @@ enum class SettingsCategory(
     val accent: Color,
     val icon: ImageVector,
 ) {
-    DisplayVisual("界面与视觉", "首页、海报与焦点", Color(0xFF7C8CFF), Icons.Rounded.Palette),
-    PlaybackDecode("播放与解码", "画质、音频与字幕", Color(0xFF38BDF8), Icons.Rounded.PlayCircle),
-    ControlsSkip("播控与跳过", "快进与片头尾跳过", Color(0xFF34D399), Icons.Rounded.FastForward),
-    Danmaku("弹幕体验", "弹幕源与画面样式", Color(0xFFF472B6), Icons.Rounded.Subtitles),
-    LibraryServices("媒体库与服务", "排序、搜索与 TMDb", Color(0xFFFBBF24), Icons.Rounded.VideoLibrary),
-    DataAbout("数据与关于", "备份、缓存与更新", Color(0xFF60A5FA), Icons.Rounded.Storage),
+    DisplayVisual("界面与视觉", "首页、海报与焦点", CineArkPalette.SettingsCategories.DisplayVisual, Icons.Rounded.Palette),
+    PlaybackDecode("播放与解码", "画质、音频与字幕", CineArkPalette.SettingsCategories.PlaybackDecode, Icons.Rounded.PlayCircle),
+    ControlsSkip("播控与跳过", "快进与片头尾跳过", CineArkPalette.SettingsCategories.ControlsSkip, Icons.Rounded.FastForward),
+    Danmaku("弹幕体验", "弹幕源与画面样式", CineArkPalette.SettingsCategories.Danmaku, Icons.Rounded.Subtitles),
+    LibraryServices("媒体库与服务", "排序、搜索与 TMDb", CineArkPalette.SettingsCategories.LibraryServices, Icons.Rounded.VideoLibrary),
+    DataAbout("数据与关于", "备份、缓存与更新", CineArkPalette.SettingsCategories.DataAbout, Icons.Rounded.Storage),
 }
 
 private enum class SettingsSubPage(val title: String, val subtitle: String) {
@@ -502,7 +508,7 @@ private fun SettingsDeckHeader(
                 modifier = Modifier
                     .width(1.dp)
                     .height(14.dp)
-                    .background(Color(0x26FFFFFF)),
+                    .background(CineArkGlassBorder),
             )
             Text(
                 text = if (subPage != null) "${selected.label}  ›  ${subPage.title}" else selected.label,
@@ -520,7 +526,7 @@ private fun SettingsDeckHeader(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x16FFFFFF))
+                        .background(CineArkGlassHighlight)
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -543,7 +549,7 @@ private fun SettingsDeckHeader(
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x14FFFFFF))
+                    .background(CineArkGlassHighlight)
                     .padding(horizontal = 7.dp, vertical = 3.dp),
             ) {
                 Text(
@@ -580,7 +586,7 @@ private fun CategoryRailItem(
     val bg by animateColorAsState(
         targetValue = when {
             showFocused -> SettingsDeckPalette.RowFocusBg
-            selected -> Color(0xFF1A2030)
+            selected -> CineArkSurfaceElevated
             else -> Color.Transparent
         },
         animationSpec = tween(130),
@@ -644,7 +650,7 @@ private fun CategoryRailItem(
                         when {
                             showFocused -> SettingsDeckPalette.ChipFocusBg
                             selected -> category.accent.copy(alpha = 0.18f)
-                            else -> Color(0x14FFFFFF)
+                            else -> CineArkGlassHighlight
                         },
                     ),
                 contentAlignment = Alignment.Center,
@@ -1734,10 +1740,10 @@ private fun SettingsDeferredTextField(
                 .fillMaxWidth()
                 .height(48.dp)
                 .clip(shape)
-                .background(Color(0xFF0E121B))
+                .background(CineArkBg)
                 .border(
                     width = if (highlighted) 2.dp else 1.dp,
-                    color = if (highlighted) accent else Color(0x28FFFFFF),
+                    color = if (highlighted) accent else CineArkGlassBorderStrong,
                     shape = shape,
                 )
                 .then(

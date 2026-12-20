@@ -89,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -99,6 +100,25 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkSectionTitle
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkPalette
+import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkScrimMedium
+import app.cineark.tv.core.ui.theme.CineArkSuccess
+import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -117,10 +137,10 @@ import kotlinx.coroutines.yield
 import kotlin.math.roundToInt
 
 private val DetailsSideMargin = 56.dp
-private val DetailsGlassBg = Color(0x28FFFFFF)
-private val DetailsGlassBorder = Color(0x40FFFFFF)
-private val DetailsEyebrowBlue = Color(0xFF93C5FD)
-private val DetailsGoldStar = Color(0xFFFBBF24)
+private val DetailsGlassBg = CineArkGlassHighlight
+private val DetailsGlassBorder = CineArkGlassBorderStrong
+private val DetailsAccentGold = ArkAccentGold
+private val DetailsGoldStar = CineArkGoldLight
 
 /**
  * 媒体详情页 V2（Cinema Details）：
@@ -380,7 +400,7 @@ fun MediaDetailsScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF1A1B20), ArkBgDeep),
+                    colors = listOf(CineArkSurfaceElevated, ArkBgDeep),
                 ),
             ),
     ) {
@@ -404,9 +424,9 @@ fun MediaDetailsScreen(
                 .background(
                     Brush.horizontalGradient(
                         colorStops = arrayOf(
-                            0f to Color(0xEB0B0C10),
-                            0.44f to Color(0xB80B0C10),
-                            0.74f to Color(0x360B0C10),
+                            0f to ArkBgDeep.copy(alpha = 0.92f),
+                            0.44f to ArkBgDeep.copy(alpha = 0.72f),
+                            0.74f to ArkBgDeep.copy(alpha = 0.21f),
                             1f to Color.Transparent,
                         ),
                     ),
@@ -422,8 +442,8 @@ fun MediaDetailsScreen(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
                             0f to Color.Transparent,
-                            0.55f to Color(0x990B0C10),
-                            1f to Color(0xF50B0C10),
+                            0.55f to ArkBgDeep.copy(alpha = 0.60f),
+                            1f to ArkBgDeep.copy(alpha = 0.96f),
                         ),
                     ),
                 ),
@@ -434,7 +454,7 @@ fun MediaDetailsScreen(
                 Modifier
                     .fillMaxSize()
                     .background(ambientColor.copy(alpha = scrollDim * 0.56f))
-                    .background(Color(0xFF0A0B0F).copy(alpha = scrollDim * 0.72f)),
+                    .background(ArkBgDeep.copy(alpha = scrollDim * 0.72f)),
             )
         }
 
@@ -446,7 +466,7 @@ fun MediaDetailsScreen(
                 )
             } else {
                 CircularProgressIndicator(
-                    color = Color(0x99FFFFFF),
+                    color = ArkTextPrimary.copy(alpha = 0.62f),
                     strokeWidth = 2.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -487,7 +507,7 @@ fun MediaDetailsScreen(
                             text = eyebrowText,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Medium,
-                            color = DetailsEyebrowBlue,
+                            color = DetailsAccentGold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -536,7 +556,7 @@ fun MediaDetailsScreen(
                         Text(
                             text = metaTextLine,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFD4D4D8),
+                            color = CineArkTextBody,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -578,10 +598,10 @@ fun MediaDetailsScreen(
                         Column(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (ovFocused) Color(0x28FFFFFF) else Color.Transparent)
+                                .background(if (ovFocused) CineArkGlassBorder else Color.Transparent)
                                 .border(
                                     width = if (ovFocused) 1.dp else 0.dp,
-                                    color = if (ovFocused) Color(0x4DFFFFFF) else Color.Transparent,
+                                    color = if (ovFocused) CineArkGlassBorderStrong else Color.Transparent,
                                     shape = RoundedCornerShape(10.dp),
                                 )
                                 .focusRequester(overviewBoxFocus)
@@ -592,14 +612,14 @@ fun MediaDetailsScreen(
                             Text(
                                 text = ovText,
                                 style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
-                                color = if (ovFocused) Color.White else Color(0xFFDEDEE4),
+                                color = if (ovFocused) Color.White else CineArkTextBody,
                                 maxLines = 3,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
                                 text = "展开全文 ›",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (ovFocused) DetailsEyebrowBlue else Color(0xFF9CA3AF),
+                                color = if (ovFocused) DetailsAccentGold else ArkTextSecondary,
                                 modifier = Modifier.padding(top = 2.dp),
                             )
                         }
@@ -663,19 +683,19 @@ fun MediaDetailsScreen(
                         DetailsIconButton(
                             icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                             contentDescription = "收藏",
-                            activeTint = if (isFavorite) Color(0xFFF87171) else null,
+                            activeTint = if (isFavorite) CineArkError else null,
                             onClick = onToggleFavorite,
                         )
                         DetailsIconButton(
                             icon = Icons.Filled.CheckCircle,
                             contentDescription = "已看",
-                            activeTint = if (isPlayed) Color(0xFF4ADE80) else null,
+                            activeTint = if (isPlayed) CineArkSuccess else null,
                             onClick = onTogglePlayed,
                         )
                         DetailsIconButton(
                             icon = Icons.AutoMirrored.Filled.ManageSearch,
                             contentDescription = "搜索其它版本",
-                            activeTint = if (showCrossServerPanel) DetailsEyebrowBlue else null,
+                            activeTint = if (showCrossServerPanel) DetailsAccentGold else null,
                             modifier = Modifier.focusRequester(crossServerButtonFocus),
                             onClick = {
                                 onSearchCrossServerVersions()
@@ -805,7 +825,7 @@ fun MediaDetailsScreen(
 
         // 右侧「选择视频版本」预选面板（仅更新预选态，回详情页可继续调音轨后再点立即观看）
         if (showVersionPanel) {
-            Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
                 DetailsVersionSidePanel(
                     header = "选择视频版本",
                     subtitle = displayTitle,
@@ -827,7 +847,7 @@ fun MediaDetailsScreen(
 
         // 右侧「选择音轨」预选面板
         if (showAudioPanel) {
-            Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
                 DetailsAudioSidePanel(
                     subtitle = activeVersion?.let(::formatVersionCapsuleLabel) ?: displayTitle,
                     tracks = availableAudioTracks,
@@ -844,7 +864,7 @@ fun MediaDetailsScreen(
 
         // 右侧「搜索其它版本」跨服务器搜索面板
         if (showCrossServerPanel) {
-            Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
                 DetailsCrossServerVersionPanel(
                     candidates = state.crossServerVersions,
                     isSearching = state.crossServerSearching,
@@ -863,7 +883,7 @@ fun MediaDetailsScreen(
             val epLabel = activeMenuEpisode.indexNumber?.let { "第 $it 集" } ?: activeMenuEpisode.name
             val isEpFavorite = state.itemFavoriteOverrides[activeMenuEpisode.id]
                 ?: (activeMenuEpisode.userDataFavorite || state.favorites.any { it.id == activeMenuEpisode.id })
-            Box(Modifier.fillMaxSize().background(Color(0x66000000))) {
+            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
                 if (menuEpisodeSubVersions) {
                     DetailsVersionSidePanel(
                         header = epLabel,
@@ -933,8 +953,8 @@ fun MediaDetailsScreen(
                 Modifier
                     .shadow(12.dp, RoundedCornerShape(50))
                     .clip(RoundedCornerShape(50))
-                    .background(Color(0xFA101218))
-                    .border(1.dp, Color(0x59FFFFFF), RoundedCornerShape(50))
+                    .background(CineArkGlassFillStrong)
+                    .border(1.dp, CineArkGlassBorderStrong, RoundedCornerShape(50))
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             ) {
                 Text(
@@ -977,7 +997,7 @@ internal fun buildRatingBadges(
             list += RatingBadgeModel(
                 source = "豆瓣",
                 scoreText = String.format(Locale.ROOT, "%.1f", score),
-                accentColor = Color(0xFF00B51D),
+                accentColor = CineArkPalette.Ratings.DoubanBg,
                 contentColor = Color.White,
             )
         }
@@ -987,8 +1007,8 @@ internal fun buildRatingBadges(
             list += RatingBadgeModel(
                 source = "IMDb",
                 scoreText = String.format(Locale.ROOT, "%.1f", score),
-                accentColor = Color(0xFFF5C518),
-                contentColor = Color(0xFF141414),
+                accentColor = CineArkPalette.Ratings.ImdbBg,
+                contentColor = CineArkPalette.Ratings.ImdbFg,
             )
         }
     }
@@ -997,7 +1017,7 @@ internal fun buildRatingBadges(
             list += RatingBadgeModel(
                 source = "TMDB",
                 scoreText = String.format(Locale.ROOT, "%.1f", score),
-                accentColor = Color(0xFF01B4E4),
+                accentColor = CineArkPalette.Ratings.TmdbBg,
                 contentColor = Color.White,
             )
         }
@@ -1007,7 +1027,7 @@ internal fun buildRatingBadges(
             list += RatingBadgeModel(
                 source = "烂番茄",
                 scoreText = "${score}%",
-                accentColor = Color(0xFFFA320A),
+                accentColor = CineArkPalette.Ratings.RottenTomatoesBg,
                 contentColor = Color.White,
             )
         }
@@ -1017,8 +1037,8 @@ internal fun buildRatingBadges(
             list += RatingBadgeModel(
                 source = "Bangumi",
                 scoreText = String.format(Locale.ROOT, "%.1f", score),
-                accentColor = Color(0xFFF09199),
-                contentColor = Color(0xFF18181B),
+                accentColor = CineArkPalette.Ratings.BangumiBg,
+                contentColor = CineArkPalette.Ratings.BangumiFg,
             )
         }
     }
@@ -1027,7 +1047,7 @@ internal fun buildRatingBadges(
             list += RatingBadgeModel(
                 source = "影评",
                 scoreText = "${score}%",
-                accentColor = Color(0xFFE11D48),
+                accentColor = CineArkPalette.Ratings.CriticBg,
                 contentColor = Color.White,
             )
         }
@@ -1043,8 +1063,8 @@ internal fun buildRatingBadges(
         list += RatingBadgeModel(
             source = "媒体库",
             scoreText = String.format(Locale.ROOT, "%.1f", serverScore),
-            accentColor = Color(0xFF4B5563),
-            contentColor = Color(0xFFF9FAFB),
+            accentColor = CineArkPalette.Ratings.ServerBg,
+            contentColor = ArkTextPrimary,
         )
     }
     return list.take(maxCount)
@@ -1058,8 +1078,8 @@ private fun DetailsSourceRatingBadge(badge: RatingBadgeModel) {
         modifier = Modifier
             .height(24.dp)
             .clip(shape)
-            .background(Color(0xA60E0E12))
-            .border(0.8.dp, Color(0x38FFFFFF), shape)
+            .background(CineArkBg.copy(alpha = 0.72f))
+            .border(0.8.dp, CineArkGlassBorder, shape)
             .padding(start = 3.dp, end = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1083,7 +1103,7 @@ private fun DetailsSourceRatingBadge(badge: RatingBadgeModel) {
             text = badge.scoreText,
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 14.sp),
             fontWeight = FontWeight.Bold,
-            color = Color(0xFFF9FAFB),
+            color = ArkTextPrimary,
             maxLines = 1,
         )
     }
@@ -1098,12 +1118,12 @@ private fun CreditMiniRow(label: String, value: String) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = Color(0xFF9CA3AF),
+            color = ArkTextSecondary,
         )
         Text(
             text = value,
             style = MaterialTheme.typography.bodySmall,
-            color = Color(0xFFD4D4D8),
+            color = CineArkTextBody,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1125,10 +1145,10 @@ private fun DetailsSelectorCapsule(
             .height(34.dp)
             .scale(if (focused) 1.05f else 1f)
             .clip(shape)
-            .background(if (focused) ArkFocusBg else Color(0x3014161C))
+            .background(if (focused) ArkFocusBg else CineArkGlassFill)
             .border(
                 width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) Color.White else Color(0x42FFFFFF),
+                color = if (focused) Color.White else CineArkGlassBorderStrong,
                 shape = shape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -1140,21 +1160,21 @@ private fun DetailsSelectorCapsule(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = if (focused) ArkFocusText else Color(0xFFE5E7EB),
+            tint = if (focused) ArkFocusText else ArkTextPrimary,
             modifier = Modifier.size(16.dp),
         )
         Text(
             text = text,
             style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else Color(0xFFF5F4F8),
+            color = if (focused) ArkFocusText else ArkTextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Icon(
             imageVector = Icons.Rounded.KeyboardArrowDown,
             contentDescription = null,
-            tint = if (focused) ArkFocusText else Color(0xFFB8B9BF),
+            tint = if (focused) ArkFocusText else ArkTextSecondary,
             modifier = Modifier.size(16.dp),
         )
     }
@@ -1168,8 +1188,8 @@ private fun DetailsGlassBadge(text: String) {
         Modifier
             .height(24.dp)
             .clip(shape)
-            .background(Color(0x26FFFFFF))
-            .border(0.8.dp, Color(0x42FFFFFF), shape)
+            .background(CineArkGlassHighlightStrong)
+            .border(0.8.dp, CineArkGlassBorderStrong, shape)
             .padding(horizontal = 9.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1177,7 +1197,7 @@ private fun DetailsGlassBadge(text: String) {
             text = text,
             style = MaterialTheme.typography.labelSmall,
             fontWeight = FontWeight.Medium,
-            color = Color(0xFFF3F4F6),
+            color = ArkTextPrimary,
         )
     }
 }
@@ -1199,14 +1219,14 @@ private fun DetailsPrimaryPill(
             .clip(shape)
             .background(
                 when {
-                    !enabled -> Color(0xFF393C3C)
+                    !enabled -> CineArkSurfaceDisabled
                     focused -> ArkFocusBg
-                    else -> Color(0x40FFFFFF)
+                    else -> CineArkGlassHighlightStrong
                 },
             )
             .border(
                 width = if (focused && enabled) 2.dp else 1.dp,
-                color = if (focused && enabled) Color.White else Color(0x52FFFFFF),
+                color = if (focused && enabled) Color.White else CineArkGlassBorderStrong,
                 shape = shape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -1322,7 +1342,7 @@ private fun OverviewReaderOverlay(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xF20B0C10))
+            .background(CineArkScrimHeavy)
             .padding(horizontal = 112.dp, vertical = 76.dp),
     ) {
         Row(
@@ -1346,7 +1366,7 @@ private fun OverviewReaderOverlay(
                 Text(
                     text = overview,
                     style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
-                    color = Color(0xFFE0E0E4),
+                    color = CineArkTextBody,
                 )
             }
             if (!posterUrl.isNullOrBlank()) {
@@ -1383,8 +1403,8 @@ private fun DetailsVersionSidePanel(
             .fillMaxHeight()
             .padding(24.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF518191D))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
             .padding(horizontal = 20.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1456,8 +1476,8 @@ private fun DetailsAudioSidePanel(
             .fillMaxHeight()
             .padding(24.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xFA16171B))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
             .padding(horizontal = 20.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1512,8 +1532,8 @@ private fun DetailsCrossServerVersionPanel(
             .fillMaxHeight()
             .padding(24.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF518191D))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
             .padding(horizontal = 20.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1538,10 +1558,10 @@ private fun DetailsCrossServerVersionPanel(
                 Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .background(if (focused) Color(0x24FFFFFF) else Color(0x14FFFFFF))
+                    .background(if (focused) CineArkGlassHighlightStrong else CineArkGlassHighlight)
                     .border(
                         width = if (focused) 1.dp else 0.dp,
-                        color = if (focused) Color(0x4DFFFFFF) else Color.Transparent,
+                        color = if (focused) CineArkGlassBorderStrong else Color.Transparent,
                         shape = RoundedCornerShape(10.dp),
                     )
                     .focusRequester(firstFocus)
@@ -1552,7 +1572,7 @@ private fun DetailsCrossServerVersionPanel(
                 Text(
                     text = emptyText,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (focused) Color(0xFFD4D4D8) else ArkTextSecondary,
+                    color = if (focused) CineArkTextBody else ArkTextSecondary,
                 )
             }
         } else {
@@ -1578,7 +1598,7 @@ private fun CrossServerCandidateRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) ArkFocusBg else Color(0x18FFFFFF))
+            .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
@@ -1597,14 +1617,14 @@ private fun CrossServerCandidateRow(
             text = candidate.resolutionSpec,
             style = MaterialTheme.typography.bodySmall,
             fontWeight = FontWeight.Medium,
-            color = if (focused) Color(0xFF2C2C30) else Color(0xFFD0D0D6),
+            color = if (focused) CineArkTextOnFocusMuted else CineArkTextBody,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
         Text(
             text = candidate.detailSpec,
             style = MaterialTheme.typography.bodySmall,
-            color = if (focused) Color(0xFF555555) else ArkTextSecondary,
+            color = if (focused) CineArkTextOnFocusMuted else ArkTextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -1633,8 +1653,8 @@ private fun DetailsEpisodeMenuSidePanel(
             .fillMaxHeight()
             .padding(24.dp)
             .clip(RoundedCornerShape(18.dp))
-            .background(Color(0xF518191D))
-            .border(1.dp, Color(0x28FFFFFF), RoundedCornerShape(18.dp))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(18.dp))
             .padding(horizontal = 18.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1700,7 +1720,7 @@ private fun EpisodeMenuRow(
             contentDescription = label,
             tint = when {
                 focused -> ArkFocusText
-                activeTint -> DetailsEyebrowBlue
+                activeTint -> DetailsAccentGold
                 else -> ArkTextPrimary
             },
             modifier = Modifier.size(20.dp),
@@ -1737,7 +1757,7 @@ private fun VersionPanelRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) ArkFocusBg else Color(0x18FFFFFF))
+            .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
@@ -1760,7 +1780,7 @@ private fun VersionPanelRow(
             Text(
                 text = secondary,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (focused) Color(0xFF444444) else ArkTextSecondary,
+                color = if (focused) CineArkTextOnFocusMuted else ArkTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1769,7 +1789,7 @@ private fun VersionPanelRow(
             Icon(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "已选中",
-                tint = if (focused) ArkFocusText else DetailsEyebrowBlue,
+                tint = if (focused) ArkFocusText else DetailsAccentGold,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -1847,7 +1867,7 @@ private fun DetailsCastRow(
                                     enableBreathing = cardBorderBreathingEnabled,
                                     dimmed = rowFocused && !focused,
                                 )
-                                .background(Color(0xFF1A1D29), CircleShape)
+                                .background(CardIdleBg, CircleShape)
                                 .clip(CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -1857,7 +1877,7 @@ private fun DetailsCastRow(
                                     text = member.name.take(1),
                                     style = MaterialTheme.typography.displaySmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF5A6180),
+                                    color = CineArkTextDim,
                                 )
                             }
                             if (member.profileUrl != null) {
@@ -1953,7 +1973,7 @@ private fun TrailerCard(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
         label = "trailerCaptionShift",
     )
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     val thumbUrl = "https://i.ytimg.com/vi/${t.key}/mqdefault.jpg"
     Column(
         Modifier.width(262.dp).zIndex(if (focused) 1f else 0f),
@@ -1979,7 +1999,7 @@ private fun TrailerCard(
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
-                .background(Color(0xFF1A1D29), shape)
+                .background(CardIdleBg, shape)
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -2048,7 +2068,7 @@ private fun DetailsSimilarRow(
             ) {
                 items(items, key = { it.id }) { sim ->
                     var focused by remember { mutableStateOf(false) }
-                    val shape = RoundedCornerShape(12.dp)
+                    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                     val thumbUrl = sim.backdropUrl ?: sim.imageTag
                     Column(
                         Modifier
@@ -2075,7 +2095,7 @@ private fun DetailsSimilarRow(
                                     enableBreathing = cardBorderBreathingEnabled,
                                     dimmed = rowFocused && !focused,
                                 )
-                                .background(Color(0xFF1A1D29), shape)
+                                .background(CardIdleBg, shape)
                                 .clip(shape),
                             contentAlignment = Alignment.Center,
                         ) {

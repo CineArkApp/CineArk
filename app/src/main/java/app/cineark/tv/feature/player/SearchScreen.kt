@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -63,6 +64,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -82,6 +85,17 @@ import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkSectionTitle
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
+import app.cineark.tv.core.ui.theme.CineArkControlHover
+import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -202,10 +216,10 @@ fun SearchScreen(
             Spacer(Modifier.height(26.dp))
             when {
                 state.loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Color(0xFFE8E8EA))
+                    CircularProgressIndicator(color = ArkAccentGold)
                 }
                 state.error != null -> Box(Modifier.fillMaxSize().padding(horizontal = 58.dp), contentAlignment = Alignment.Center) {
-                    Text(state.error!!, style = MaterialTheme.typography.bodyMedium, color = Color(0xFFE57373))
+                    Text(state.error!!, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
                 }
                 query.isBlank() -> SearchEmptyState()
                 state.serverSearchResults.isEmpty() && state.searchResults.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -213,14 +227,14 @@ fun SearchScreen(
                         Icon(
                             Icons.Filled.Search,
                             contentDescription = null,
-                            tint = Color(0xFF3A3C40),
+                            tint = CineArkBorderSubtle,
                             modifier = Modifier.size(72.dp),
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
                             "未找到相关结果",
                             style = MaterialTheme.typography.bodyLarge,
-                            color = Color(0xFF8E8E94),
+                            color = ArkHintGrey,
                         )
                     }
                 }
@@ -405,13 +419,13 @@ private fun FlowSearchField(
             .fillMaxWidth()
             .height(47.dp)
             .clip(shape)
-            .background(if (highlighted) Color(0xFF313132) else Color(0xFF212326))
+            .background(if (highlighted) CineArkControlHover else CineArkControlIdle)
             .border(
                 width = if (highlighted) 2.dp else 1.dp,
                 color = when {
-                    editing -> Color(0xFFA8C7FA)
-                    containerFocused -> Color(0xFFE3E3E3)
-                    else -> Color(0xFF434446)
+                    editing -> ArkAccentGold
+                    containerFocused -> ArkFocusBg
+                    else -> CineArkBorderStrong
                 },
                 shape = shape,
             )
@@ -421,7 +435,7 @@ private fun FlowSearchField(
         Icon(
             imageVector = Icons.Filled.Search,
             contentDescription = null,
-            tint = Color(0xFF8E8E94),
+            tint = if (highlighted) ArkAccentGold else ArkTextSecondary,
             modifier = Modifier.size(22.dp),
         )
         Spacer(Modifier.width(12.dp))
@@ -458,7 +472,7 @@ private fun FlowSearchField(
                 Text(
                     text = query.ifEmpty { "搜索电影、剧集..." },
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (query.isEmpty()) Color(0xFF636668) else Color(0xFFE8E8EA),
+                    color = if (query.isEmpty()) CineArkTextDim else ArkTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -467,7 +481,7 @@ private fun FlowSearchField(
                     Text(
                         text = "按确认键输入",
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color(0xFF9A9A9F),
+                        color = ArkHintGrey,
                     )
                 }
             } else {
@@ -475,8 +489,8 @@ private fun FlowSearchField(
                     value = query,
                     onValueChange = onValueChange,
                     singleLine = true,
-                    cursorBrush = SolidColor(Color(0xFFE8E8EA)),
-                    textStyle = MaterialTheme.typography.titleMedium.copy(color = Color(0xFFE8E8EA)),
+                    cursorBrush = SolidColor(ArkAccentGold),
+                    textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
                         onSearch = { exitEditing(afterExit = onSearch) },
@@ -488,7 +502,7 @@ private fun FlowSearchField(
                                 Text(
                                     "搜索电影、剧集...",
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = Color(0xFF636668),
+                                    color = CineArkTextDim,
                                 )
                             }
                             inner()
@@ -538,7 +552,7 @@ private fun FlowSearchField(
                     .height(30.dp)
                     .scale(if (searchBtnFocused) 1.06f else 1f)
                     .clip(RoundedCornerShape(50))
-                    .background(if (searchBtnFocused) ArkFocusBg else Color(0xFF3E4044))
+                    .background(if (searchBtnFocused) ArkFocusBg else CineArkControlHover)
                     .onFocusChanged { searchBtnFocused = it.isFocused || it.hasFocus }
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
@@ -561,7 +575,7 @@ private fun FlowSearchField(
                     text = "搜索",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = if (searchBtnFocused) FontWeight.Bold else FontWeight.Medium,
-                    color = if (searchBtnFocused) ArkFocusText else Color(0xFFE8E8EA),
+                    color = if (searchBtnFocused) ArkFocusText else ArkTextPrimary,
                 )
             }
             var clearFocused by remember { mutableStateOf(false) }
@@ -571,7 +585,7 @@ private fun FlowSearchField(
                     .size(30.dp)
                     .scale(if (clearFocused) 1.10f else 1f)
                     .clip(CircleShape)
-                    .background(if (clearFocused) ArkFocusBg else Color(0xFF545556))
+                    .background(if (clearFocused) ArkFocusBg else CineArkBorderStrong)
                     .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
                     .onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown) {
@@ -605,14 +619,14 @@ private fun SearchEmptyState() {
             Icon(
                 Icons.Filled.Search,
                 contentDescription = null,
-                tint = Color(0xFF33353A),
+                tint = CineArkBorderSubtle,
                 modifier = Modifier.size(96.dp),
             )
             Spacer(Modifier.height(18.dp))
             Text(
                 "搜索电影、剧集...",
                 style = MaterialTheme.typography.titleMedium,
-                color = Color(0xFF636668),
+                color = CineArkTextDim,
             )
         }
     }
@@ -665,7 +679,7 @@ private fun SearchLibraryBookshelfRow(
             ) {
                 items.forEachIndexed { idx, item ->
                     var focused by remember { mutableStateOf(false) }
-                    val shape = RoundedCornerShape(12.dp)
+                    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                     Column(
                         modifier = Modifier
                             .width(ArkCardMetrics.PortraitWidth)
@@ -692,7 +706,7 @@ private fun SearchLibraryBookshelfRow(
                                     enableBreathing = cardBorderBreathingEnabled,
                                     dimmed = rowFocused && !focused,
                                 )
-                                .background(Color(0xFF1A1D29), shape)
+                                .background(CardIdleBg, shape)
                                 .clip(shape),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -702,7 +716,7 @@ private fun SearchLibraryBookshelfRow(
                                     text = item.name.take(1),
                                     style = MaterialTheme.typography.displaySmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (focused) Color.White else Color(0xFF5A6180),
+                                    color = if (focused) CineArkGoldLight else CineArkTextDim,
                                     textAlign = TextAlign.Center,
                                 )
                             }
@@ -716,6 +730,19 @@ private fun SearchLibraryBookshelfRow(
                                         ImagePaletteExtractor.cacheFromCoilImageAsync(item.imageTag, success.result.image)
                                     },
                                     modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                            if (showCardWatchIndicators || showCardRatings) {
+                                Box(
+                                    Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .fillMaxHeight(0.36f)
+                                        .background(
+                                            Brush.verticalGradient(
+                                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.48f)),
+                                            ),
+                                        ),
                                 )
                             }
                             if (showCardWatchIndicators) {
@@ -822,7 +849,7 @@ private fun SearchPosterCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     Column(
         modifier = modifier
             .width(ArkCardMetrics.PortraitWidth)
@@ -849,7 +876,7 @@ private fun SearchPosterCard(
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
-                .background(Color(0xFF1A1D29), shape)
+                .background(CardIdleBg, shape)
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -859,7 +886,7 @@ private fun SearchPosterCard(
                     text = hit.title.take(1),
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (focused) Color(0xFFF5F4F8) else Color(0xFF5A6180),
+                    color = if (focused) CineArkGoldLight else CineArkTextDim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -873,6 +900,19 @@ private fun SearchPosterCard(
                         ImagePaletteExtractor.cacheFromCoilImageAsync(hit.posterUrl, success.result.image)
                     },
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (showCardRatings) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.34f)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.48f)),
+                            ),
+                        ),
                 )
             }
             if (showCardRatings) {

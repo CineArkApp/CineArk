@@ -68,8 +68,18 @@ import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardRatingText
 import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
+import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkPalette
+import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -106,7 +116,7 @@ fun PersonDetailsScreen(
     val hasEpisodes = !personState?.episodes.isNullOrEmpty()
     var focusedWorkImage by remember(member?.name) { mutableStateOf<String?>(null) }
     val context = LocalContext.current
-    var ambientColor by remember { mutableStateOf(Color(0xFF42282B)) }
+    var ambientColor by remember { mutableStateOf(CineArkPalette.Ambient.PersonDefault) }
     LaunchedEffect(focusedWorkImage) {
         val url = focusedWorkImage
         if (!url.isNullOrBlank()) {
@@ -128,7 +138,7 @@ fun PersonDetailsScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(Color(0xFF111111)),
+            .background(ArkBgDeep),
     ) {
         Box(
             Modifier
@@ -196,7 +206,7 @@ fun PersonDetailsScreen(
                         Text(
                             text = subtitleMeta,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFB8B8BE),
+                            color = ArkTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -206,13 +216,13 @@ fun PersonDetailsScreen(
                         Text(
                             text = bio,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = if (bioFocused) Color.White else Color(0xFFD0D0D6),
+                            color = if (bioFocused) ArkTextPrimary else CineArkTextBody,
                             maxLines = 3,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .fillMaxWidth(0.86f)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (bioFocused) Color(0x28FFFFFF) else Color.Transparent)
+                                .background(if (bioFocused) CineArkGlassHighlightStrong else Color.Transparent)
                                 .onFocusChanged { bioFocused = it.isFocused || it.hasFocus }
                                 .clickable { showBioOverlay = true }
                                 .focusable()
@@ -225,7 +235,7 @@ fun PersonDetailsScreen(
                     Modifier
                         .size(136.dp)
                         .clip(CircleShape)
-                        .background(Color(0x1AFFFFFF)),
+                        .background(CineArkGlassHighlight),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (!member.profileUrl.isNullOrBlank()) {
@@ -240,7 +250,7 @@ fun PersonDetailsScreen(
                             text = member.name.take(1),
                             style = MaterialTheme.typography.displayMedium,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0x66FFFFFF),
+                            color = CineArkTextDim,
                         )
                     }
                 }
@@ -349,7 +359,7 @@ fun PersonDetailsScreen(
                         text = "单集",
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                         fontWeight = FontWeight.Medium,
-                        color = if (epRowFocused) Color.White else Color(0xFFB4B4BA),
+                        color = if (epRowFocused) ArkTextPrimary else ArkTextSecondary,
                         modifier = Modifier.padding(start = ArkCardMetrics.PageMarginHorizontal, bottom = 4.dp),
                     )
                     CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) {
@@ -407,7 +417,7 @@ fun PersonDetailsScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0xF00E0E0F))
+                    .background(CineArkScrimHeavy)
                     .padding(horizontal = 120.dp, vertical = 84.dp),
             ) {
                 Row(
@@ -431,7 +441,7 @@ fun PersonDetailsScreen(
                         Text(
                             text = bio,
                             style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
-                            color = Color(0xFFE0E0E4),
+                            color = CineArkTextBody,
                         )
                     }
                     if (!member.profileUrl.isNullOrBlank()) {
@@ -474,7 +484,7 @@ private fun PersonWorkCard(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
         label = "personCaptionShift",
     )
-    val shape = RoundedCornerShape(12.dp)
+    val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     Column(
         Modifier
             .width(ArkCardMetrics.LandscapeWidth)
@@ -504,7 +514,7 @@ private fun PersonWorkCard(
                     enableBreathing = cardBorderBreathingEnabled,
                     dimmed = rowFocused && !focused,
                 )
-                .background(Color(0xFF1A1D29), shape)
+                .background(CardIdleBg, shape)
                 .clip(shape),
             contentAlignment = Alignment.Center,
         ) {
@@ -513,7 +523,7 @@ private fun PersonWorkCard(
                 Text(
                     text = title.take(1),
                     style = MaterialTheme.typography.titleLarge,
-                    color = ArkTextSecondary,
+                    color = if (focused) CineArkGoldLight else CineArkTextDim,
                 )
             }
             if (!imageUrl.isNullOrBlank()) {
@@ -526,6 +536,19 @@ private fun PersonWorkCard(
                         ImagePaletteExtractor.cacheFromCoilImageAsync(imageUrl, success.result.image)
                     },
                     modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (showCardWatchIndicators || showCardRatings) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.40f)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.50f)),
+                            ),
+                        ),
                 )
             }
             if (showCardWatchIndicators) {
@@ -553,7 +576,7 @@ private fun PersonWorkCard(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (focused) Color.White else Color(0xFFD6D6DC).copy(alpha = 0.78f),
+                color = if (focused) ArkTextPrimary else CineArkTextBody.copy(alpha = 0.78f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -563,7 +586,7 @@ private fun PersonWorkCard(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFFB8B8C0) else Color(0xFF8E8E94),
+                    color = if (focused) CineArkGoldLight.copy(alpha = 0.88f) else ArkHintGrey,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     textAlign = TextAlign.Center,

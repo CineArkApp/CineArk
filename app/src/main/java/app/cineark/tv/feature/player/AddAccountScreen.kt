@@ -59,9 +59,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkControlHover
+import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
+import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.TvCardBorder
 
 /**
  * 添加账号页。
@@ -308,13 +319,13 @@ private fun FlowField(
             .fillMaxWidth()
             .height(58.dp)
             .clip(shape)
-            .background(if (editing || containerFocused) Color(0xFF313132) else Color(0xFF212326))
+            .background(if (editing || containerFocused) CineArkControlHover else CineArkControlIdle)
             .border(
                 width = if (editing || containerFocused) 2.dp else 1.dp,
                 color = when {
-                    editing -> Color(0xFFA8C7FA)
-                    containerFocused -> Color(0xFFE3E3E3)
-                    else -> Color(0xFF434446)
+                    editing -> ArkAccentGold
+                    containerFocused -> ArkFocusBg
+                    else -> CineArkBorderStrong
                 },
                 shape = shape,
             )
@@ -335,7 +346,7 @@ private fun FlowField(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(icon, style = MaterialTheme.typography.titleMedium, color = Color(0xFF8E8E94))
+        Text(icon, style = MaterialTheme.typography.titleMedium, color = ArkTextSecondary)
         if (!editing) {
             Box(
                 modifier = Modifier.weight(1f),
@@ -344,7 +355,7 @@ private fun FlowField(
                 Text(
                     text = value.ifEmpty { placeholder },
                     style = MaterialTheme.typography.titleMedium,
-                    color = if (value.isEmpty()) Color(0xFF636668) else Color(0xFFE8E8EA),
+                    color = if (value.isEmpty()) CineArkTextDim else ArkTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -353,7 +364,7 @@ private fun FlowField(
                 Text(
                     text = "按确认键输入",
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFF9A9A9F),
+                    color = ArkHintGrey,
                 )
             }
         } else {
@@ -361,8 +372,8 @@ private fun FlowField(
                 value = value,
                 onValueChange = onValueChange,
                 singleLine = true,
-                cursorBrush = androidx.compose.ui.graphics.SolidColor(Color(0xFFE8E8EA)),
-                textStyle = MaterialTheme.typography.titleMedium.copy(color = Color(0xFFE8E8EA)),
+                cursorBrush = androidx.compose.ui.graphics.SolidColor(ArkAccentGold),
+                textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
                 keyboardOptions = KeyboardOptions(imeAction = ime),
                 keyboardActions = KeyboardActions(
                     onNext = { exitEditing(moveNext = true) },
@@ -374,7 +385,7 @@ private fun FlowField(
                             Text(
                                 placeholder,
                                 style = MaterialTheme.typography.titleMedium,
-                                color = Color(0xFF636668),
+                                color = CineArkTextDim,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -437,9 +448,9 @@ private fun AddAccountSubmitButton(
             .clip(shape)
             .background(
                 when {
-                    !enabled -> Color(0xFF393C3C)
-                    focused -> Color(0xFFECECEC)
-                    else -> Color(0xFFE3E3E3)
+                    !enabled -> CineArkSurfaceDisabled
+                    focused -> ArkFocusBg
+                    else -> ArkAccentGold
                 },
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -451,7 +462,7 @@ private fun AddAccountSubmitButton(
             text,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            color = if (enabled) Color(0xFF1E2024) else Color(0xFF8E8E94),
+            color = if (enabled) ArkFocusText else CineArkTextDim,
         )
     }
 }
@@ -470,8 +481,8 @@ private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
                 scaleY = s
             }
             .clip(shape)
-            .background(if (focused) Color(0xFFE3E3E3) else Color.Transparent)
-            .border(1.dp, if (focused) Color.Transparent else Color(0xFF636668), shape)
+            .background(if (focused) ArkFocusBg else Color.Transparent)
+            .border(1.dp, if (focused) Color.Transparent else CineArkBorderStrong, shape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
             .focusable()
@@ -481,7 +492,7 @@ private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
         Text(
             text,
             style = MaterialTheme.typography.titleSmall,
-            color = if (focused) Color(0xFF1E2024) else Color(0xFF9A9A9F),
+            color = if (focused) ArkFocusText else ArkTextSecondary,
         )
     }
 }
@@ -501,7 +512,7 @@ private fun QrCodeImage(content: String?, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .background(Color.White, shape)
-            .border(1.dp, Color(0xFF33394D), shape),
+            .border(1.dp, TvCardBorder, shape),
         contentAlignment = Alignment.Center,
     ) {
         val code = bitmap
@@ -512,7 +523,7 @@ private fun QrCodeImage(content: String?, modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
             )
         } else {
-            Text("二维码", color = Color(0xFF1A1D29), style = MaterialTheme.typography.bodySmall)
+            Text("二维码", color = CardIdleBg, style = MaterialTheme.typography.bodySmall)
         }
     }
 }

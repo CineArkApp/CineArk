@@ -68,11 +68,23 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -98,10 +110,10 @@ internal fun resolveEpisodeHeaderUpTarget(
     else -> EpisodeHeaderFocusTarget.MOVE_UP_OUT
 }
 
-private val EpAccentBlue = Color(0xFF8EC5FF)
-private val EpCurrentBadgeBg = Color(0xD92563EB)
-private val EpGlassBg = Color(0x24FFFFFF)
-private val EpGlassBorder = Color(0x33FFFFFF)
+private val EpAccentGold = ArkAccentGold
+private val EpCurrentBadgeBg = CineArkPrimary.copy(alpha = 0.90f)
+private val EpGlassBg = CineArkGlassHighlight
+private val EpGlassBorder = CineArkGlassBorder
 
 /**
  * 详情页与播放页抽屉共用的「多季 + 分段快翻区间 + 剧照/数字网格双视图」选集选择器。
@@ -240,7 +252,7 @@ fun SegmentedEpisodePicker(
                     Modifier
                         .width(1.dp)
                         .height(18.dp)
-                        .background(Color(0x38FFFFFF)),
+                        .background(CineArkGlassBorderStrong),
                 )
             } else if (!compactDrawerStyle) {
                 val seasonLabel = seasons.firstOrNull()?.let { s ->
@@ -291,7 +303,7 @@ fun SegmentedEpisodePicker(
                 Text(
                     text = hintText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFD0D3DC),
+                    color = CineArkTextBody,
                     maxLines = 1,
                 )
             }
@@ -367,7 +379,7 @@ private fun PickerMiniPill(
             .background(
                 when {
                     focused -> ArkFocusBg
-                    selected -> Color(0x47FFFFFF)
+                    selected -> CineArkGlassHighlightStrong
                     else -> EpGlassBg
                 },
             )
@@ -375,7 +387,7 @@ private fun PickerMiniPill(
                 width = 1.dp,
                 color = when {
                     focused -> Color.White
-                    selected -> Color(0x80FFFFFF)
+                    selected -> CineArkGoldLight.copy(alpha = 0.65f)
                     else -> EpGlassBorder
                 },
                 shape = shape,
@@ -403,7 +415,7 @@ private fun PickerMiniPill(
                 Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (focused) Color(0xFF2563EB) else EpAccentBlue),
+                    .background(if (focused) ArkFocusText else EpAccentGold),
             )
         }
     }
@@ -418,7 +430,7 @@ private fun EpisodeViewModeToggle(
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0x28FFFFFF))
+            .background(CineArkGlassHighlight)
             .border(1.dp, EpGlassBorder, RoundedCornerShape(50))
             .padding(3.dp),
         horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -456,7 +468,7 @@ private fun ModeSegmentButton(
             .background(
                 when {
                     focused -> ArkFocusBg
-                    selected -> Color(0x40FFFFFF)
+                    selected -> CineArkGlassHighlightStrong
                     else -> Color.Transparent
                 },
             )
@@ -543,7 +555,7 @@ private fun EpisodeCardsStrip(
                     animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
                     label = "pickerEpShift",
                 )
-                val shape = RoundedCornerShape(12.dp)
+                val shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
                 val run = ep.runTicks ?: 0L
                 val pos = ep.playbackPositionTicks ?: 0L
                 val progress = if (!ep.userDataPlayed && run > 0L && pos > 0L) {
@@ -575,7 +587,7 @@ private fun EpisodeCardsStrip(
                                 enableBreathing = cardBorderBreathingEnabled,
                                 dimmed = rowFocused && !focused && !compactDrawerStyle,
                             )
-                            .background(Color(0xFF1A1D29), shape)
+                            .background(CardIdleBg, shape)
                             .clip(shape),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -594,7 +606,7 @@ private fun EpisodeCardsStrip(
                                 text = ep.indexNumber?.let { "E$it" } ?: ep.name.take(1),
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF6B7280),
+                                color = CineArkTextDim,
                             )
                         }
                         if (isCurrent) {
@@ -610,7 +622,7 @@ private fun EpisodeCardsStrip(
                                     badgeTextForCurrent,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    color = ArkFocusText,
                                 )
                             }
                         } else if (ep.userDataPlayed) {
@@ -619,13 +631,13 @@ private fun EpisodeCardsStrip(
                                     .align(Alignment.TopEnd)
                                     .padding(8.dp)
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(Color(0xB314161C))
+                                    .background(CineArkGlassFillStrong)
                                     .padding(horizontal = 6.dp, vertical = 2.dp),
                             ) {
                                 Text(
                                     "已看",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFD1D5DB),
+                                    color = CineArkTextBody,
                                 )
                             }
                         }
@@ -637,13 +649,13 @@ private fun EpisodeCardsStrip(
                                     .padding(horizontal = 8.dp, vertical = 7.dp)
                                     .height(3.dp)
                                     .clip(RoundedCornerShape(2.dp))
-                                    .background(Color(0x55FFFFFF)),
+                                    .background(CineArkOnDark.copy(alpha = 0.32f)),
                             ) {
                                 Box(
                                     Modifier
                                         .fillMaxWidth(progress)
                                         .fillMaxHeight()
-                                        .background(Color.White),
+                                        .background(ArkAccentGold),
                                 )
                             }
                         }
@@ -660,7 +672,7 @@ private fun EpisodeCardsStrip(
                         Text(
                             text = "$epPrefix$durMin",
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (isCurrent) EpAccentBlue else ArkTextSecondary,
+                            color = if (isCurrent) EpAccentGold else ArkTextSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -681,9 +693,9 @@ private fun EpisodeCardsStrip(
                                     lineHeight = 16.sp,
                                 ),
                                 color = when {
-                                    epOverview.isBlank() -> Color(0xFF6B7280)
-                                    focused -> Color(0xFFD8DCE6)
-                                    else -> Color(0xFF9CA3AF)
+                                    epOverview.isBlank() -> CineArkTextDim
+                                    focused -> CineArkTextBody
+                                    else -> ArkTextSecondary
                                 },
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -751,8 +763,8 @@ private fun EpisodeNumberGrid(
                                 .background(
                                     when {
                                         focused -> ArkFocusBg
-                                        isCurrent -> Color(0x4D2563EB)
-                                        isPlayed -> Color(0x18FFFFFF)
+                                        isCurrent -> CineArkPrimary.copy(alpha = 0.22f)
+                                        isPlayed -> CineArkGlassHighlight
                                         else -> EpGlassBg
                                     },
                                 )
@@ -760,8 +772,8 @@ private fun EpisodeNumberGrid(
                                     width = if (focused) 2.dp else 1.dp,
                                     color = when {
                                         focused -> Color.White
-                                        isCurrent -> EpAccentBlue
-                                        else -> Color(0x26FFFFFF)
+                                        isCurrent -> EpAccentGold
+                                        else -> CineArkGlassHighlight
                                     },
                                     shape = shape,
                                 )
@@ -792,7 +804,7 @@ private fun EpisodeNumberGrid(
                                 color = when {
                                     focused -> ArkFocusText
                                     isCurrent -> Color.White
-                                    isPlayed -> Color(0xFF9CA3AF)
+                                    isPlayed -> ArkTextSecondary
                                     else -> ArkTextPrimary
                                 },
                             )
@@ -803,7 +815,7 @@ private fun EpisodeNumberGrid(
                                         .padding(6.dp)
                                         .size(6.dp)
                                         .clip(CircleShape)
-                                        .background(if (focused) Color(0xFF2563EB) else EpAccentBlue),
+                                        .background(if (focused) ArkFocusText else EpAccentGold),
                                 )
                             }
                         }
@@ -823,7 +835,7 @@ private fun EpisodeNumberGrid(
                     .fillMaxWidth()
                     .padding(top = 4.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(Color(0x26FFFFFF))
+                    .background(CineArkGlassHighlight)
                     .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
@@ -842,7 +854,7 @@ private fun EpisodeNumberGrid(
                             fontSize = 11.5.sp,
                             lineHeight = 16.sp,
                         ),
-                        color = Color(0xFFB8B9BF),
+                        color = ArkTextSecondary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )

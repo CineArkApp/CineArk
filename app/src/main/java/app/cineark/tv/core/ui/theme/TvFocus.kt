@@ -36,11 +36,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -77,6 +79,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shadow
@@ -112,60 +115,60 @@ import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-val TvFocusAccent = Color(0xFFF5A623)
-val TvFocusRing = Color(0xFFF5A623)
-val TvFocusTextOnAccent = Color(0xFF0B0D12)
-val TvCardBg = Color(0xFF151821)
-val TvCardFocusedBg = Color(0xFF24201C)
-val TvCardBorder = Color(0xFF2B303E)
-val TvPillBg = Color(0xFF1D212D)
-val TvSelectedBg = Color(0xFFF5A623)
+val TvFocusAccent = CineArkPrimary
+val TvFocusRing = CineArkPrimary
+val TvFocusTextOnAccent = CineArkTextOnFocus
+val TvCardBg = CineArkSurface
+val TvCardFocusedBg = CineArkSurfaceWarm
+val TvCardBorder = CineArkBorderSubtle
+val TvPillBg = CineArkControlIdle
+val TvSelectedBg = CineArkPrimary
 
-// —— CineArk 影院琥珀金主题色板 ——
+// —— CineArk 影院琥珀金主题色板（映射至 CineArkTheme 单一来源）——
 /** 全局背景（OLED 曜石黑）。 */
-val ArkBgDeep = Color(0xFF0B0D12)
+val ArkBgDeep = CineArkBg
 /** 主文字（瓷白）。 */
-val ArkTextPrimary = Color(0xFFF4F6FA)
+val ArkTextPrimary = CineArkOnDark
 /** 次级文字（柔和冷灰）。 */
-val ArkTextSecondary = Color(0xFF9AA3B2)
+val ArkTextSecondary = CineArkTextMuted
 /** 右下角操作提示灰字。 */
-val ArkHintGrey = Color(0xFF7B8394)
+val ArkHintGrey = CineArkTextSubtle
 /** 聚焦控件底（瓷白，配深字）。 */
-val ArkFocusBg = Color(0xFFF4F6FA)
+val ArkFocusBg = CineArkOnDark
 /** 亮底控件上的深字。 */
-val ArkFocusText = Color(0xFF0B0D12)
+val ArkFocusText = CineArkTextOnFocus
 /** 未聚焦控件底。 */
-val ArkBtnUnfocused = Color(0xFF252A36)
+val ArkBtnUnfocused = CineArkControlHover
 /** 顶栏选中标签药丸底。 */
-val ArkTabPillSelected = Color(0xFF2D271E)
+val ArkTabPillSelected = CineArkGlassFillWarm
 /** 顶栏未选中标签药丸底。 */
-val ArkTabPillUnselected = Color(0xFF1A1E28)
+val ArkTabPillUnselected = CineArkSurfaceElevated
 /** 账号/设置圆钮底。 */
-val ArkIconCircleBg = Color(0xFF1E222E)
+val ArkIconCircleBg = CineArkControlIdle
 /** 品牌强调色（放映机琥珀金）。 */
-val ArkAccentGold = Color(0xFFF5A623)
+val ArkAccentGold = CineArkPrimary
 
 // —— CineArk 焦点系统配色 ——
 /** 按钮/列表行/圆钮/Tab 胶囊聚焦：瓷白填充。 */
-val FocusFillBg = Color(0xFFF4F6FA)
+val FocusFillBg = CineArkOnDark
 /** 亮底上的深曜石文字/图标。 */
-val FocusFillText = Color(0xFF0B0D12)
+val FocusFillText = CineArkTextOnFocus
 /** 媒体卡片聚焦外描边环（琥珀金）。 */
-val CardFocusRing = Color(0xFFF5A623)
+val CardFocusRing = CineArkPrimary
 /** 媒体卡片聚焦暗色内留白缝隙（背景色）。 */
-val CardFocusGap = Color(0xFF0B0D12)
+val CardFocusGap = CineArkBg
 /** 未聚焦媒体卡底。 */
-val CardIdleBg = Color(0xFF151821)
+val CardIdleBg = CineArkSurface
 /** 悬空面板底。 */
-val PanelBg = Color(0xFF151821)
+val PanelBg = CineArkSurface
 /** 设置页深色画布。 */
-val SettingsCanvasBg = Color(0xFF11141C)
+val SettingsCanvasBg = CineArkCanvasElevated
 /** 顶栏胶囊底。 */
-val TopBarPillBg = Color(0xFF1D212D)
-/** 强调色（Switch 轨道 / 头像描边环）。 */
-val AccentBlue = Color(0xFFF5A623)
+val TopBarPillBg = CineArkControlIdle
+/** 强调色（兼容别名：Switch 轨道 / 头像描边环）。 */
+val AccentBlue = CineArkPrimary
 /** 弱灰字。 */
-val WeakGrey = Color(0xFF6B7280)
+val WeakGrey = CineArkTextDim
 
 /**
  * 卡片环境光晕 9-patch ALPHA_8 位图缓存：
@@ -239,6 +242,10 @@ object ArkCardMetrics {
     val CastAvatarSize: Dp = 134.dp
     val CastSpacing: Dp = 26.dp
     val EpisodeSpacing: Dp = 28.dp
+    val CardCornerRadius: Dp = 14.dp
+    val CompactCornerRadius: Dp = 10.dp
+    val DockCornerRadius: Dp = 16.dp
+    val DockItemCornerRadius: Dp = 12.dp
     const val DefaultCardScale: Float = 1.11f
     const val WideCardScale: Float = 1.09f
     const val CircleCardScale: Float = 1.12f
@@ -256,7 +263,7 @@ fun Modifier.arkCardFocus(
     focused: Boolean,
     scale: Float = ArkCardMetrics.DefaultCardScale,
     ringWidth: Dp = 2.5.dp,
-    shape: Shape = RoundedCornerShape(12.dp),
+    shape: Shape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius),
     imageUrl: String? = null,
     glowColor: Color? = null,
     enableGlow: Boolean = true,
@@ -392,8 +399,24 @@ fun Modifier.arkCardFocus(
                 }
                 else -> 12.dp.toPx().coerceAtMost(min(size.width, size.height) / 2f)
             }
-            val moatCorner = cornerPx + moatOutset
-            val ringCorner = cornerPx + outset
+            val moatCorner = (cornerPx + moatOutset).coerceAtLeast(0f)
+            val ringCorner = (cornerPx + outset).coerceAtLeast(0f)
+            val idleStrokePx = 1.dp.toPx()
+            val innerRimInset = 0.5.dp.toPx()
+            val innerRimCorner = (cornerPx - innerRimInset).coerceAtLeast(0f)
+            val ringBrush = Brush.linearGradient(
+                colors = listOf(CineArkGoldLight, CardFocusRing, CineArkAccent),
+                start = Offset(-outset, -outset),
+                end = Offset(size.width + outset, size.height + outset),
+            )
+            val idleBorderBrush = Brush.verticalGradient(
+                colors = listOf(
+                    CineArkOnDark.copy(alpha = 0.14f),
+                    CineArkBorderSubtle.copy(alpha = 0.55f),
+                ),
+                startY = 0f,
+                endY = size.height,
+            )
             onDrawWithContent {
                 drawContent()
                 val scrimAlpha = scrimAlphaState.value
@@ -415,8 +438,8 @@ fun Modifier.arkCardFocus(
                 }
                 val bAlpha = borderPresenceState.value * breathingFactor.value
                 if (bAlpha > 0.01f) {
-                    val moatColor = Color(0xDD0E0E0F).copy(alpha = 0.86f * bAlpha)
-                    val ringColor = CardFocusRing.copy(alpha = bAlpha)
+                    val moatColor = CardFocusGap.copy(alpha = 0.90f * bAlpha)
+                    val clampedAlpha = bAlpha.coerceIn(0f, 1f)
                     if (isCircle) {
                         val baseRadius = min(size.width, size.height) / 2f
                         drawCircle(
@@ -425,11 +448,22 @@ fun Modifier.arkCardFocus(
                             style = Stroke(width = gapPx),
                         )
                         drawCircle(
-                            color = ringColor,
+                            brush = ringBrush,
+                            alpha = clampedAlpha,
                             radius = baseRadius + outset,
                             style = Stroke(width = ringPx),
                         )
                     } else {
+                        drawRoundRect(
+                            color = CineArkGoldLight.copy(alpha = 0.28f * clampedAlpha),
+                            topLeft = Offset(innerRimInset, innerRimInset),
+                            size = Size(
+                                (size.width - innerRimInset * 2f).coerceAtLeast(0f),
+                                (size.height - innerRimInset * 2f).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(innerRimCorner, innerRimCorner),
+                            style = Stroke(width = idleStrokePx),
+                        )
                         drawRoundRect(
                             color = moatColor,
                             topLeft = Offset(-moatOutset, -moatOutset),
@@ -438,11 +472,31 @@ fun Modifier.arkCardFocus(
                             style = Stroke(width = gapPx),
                         )
                         drawRoundRect(
-                            color = ringColor,
+                            brush = ringBrush,
+                            alpha = clampedAlpha,
                             topLeft = Offset(-outset, -outset),
                             size = Size(size.width + outset * 2f, size.height + outset * 2f),
                             cornerRadius = CornerRadius(ringCorner, ringCorner),
                             style = Stroke(width = ringPx),
+                        )
+                    }
+                } else {
+                    if (isCircle) {
+                        drawCircle(
+                            brush = idleBorderBrush,
+                            radius = (min(size.width, size.height) / 2f - innerRimInset).coerceAtLeast(0f),
+                            style = Stroke(width = idleStrokePx),
+                        )
+                    } else {
+                        drawRoundRect(
+                            brush = idleBorderBrush,
+                            topLeft = Offset(innerRimInset, innerRimInset),
+                            size = Size(
+                                (size.width - innerRimInset * 2f).coerceAtLeast(0f),
+                                (size.height - innerRimInset * 2f).coerceAtLeast(0f),
+                            ),
+                            cornerRadius = CornerRadius(innerRimCorner, innerRimCorner),
+                            style = Stroke(width = idleStrokePx),
                         )
                     }
                 }
@@ -722,9 +776,8 @@ fun rememberArkPivotBringIntoViewSpec(
 }
 
 /**
- * 栏目标题组件：
- * 始终以固定 21sp 排版，通过 GPU graphicsLayer 做 0.86x ↔ 1.0x 缩放与 0.62 ↔ 1.0 透明度过渡，
- * 切换焦点行时零布局高度变化、精致克制。
+ * CineArk 影院栏目标题组件：
+ * 左侧嵌入放映机琥珀金→珊瑚橙竖向灯柱，文字固定 21sp 并通过 GPU graphicsLayer 做 0.88x ↔ 1.0x 缩放与透明度过渡。
  */
 @Composable
 fun ArkSectionTitle(
@@ -733,7 +786,7 @@ fun ArkSectionTitle(
     modifier: Modifier = Modifier,
 ) {
     val titleScale by animateFloatAsState(
-        targetValue = if (rowFocused) 1f else 0.86f,
+        targetValue = if (rowFocused) 1f else 0.88f,
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "arkSectionTitleScale",
     )
@@ -742,26 +795,57 @@ fun ArkSectionTitle(
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "arkSectionTitleAlpha",
     )
-    Text(
-        text = title,
-        style = MaterialTheme.typography.headlineLarge.copy(
-            fontSize = 21.sp,
-            lineHeight = 26.sp,
-        ),
-        fontWeight = FontWeight.Medium,
-        color = ArkTextPrimary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.graphicsLayer {
-            scaleX = titleScale
-            scaleY = titleScale
-            transformOrigin = TransformOrigin(0f, 0.85f)
-            alpha = titleAlpha
-        },
+    val pillarScaleY by animateFloatAsState(
+        targetValue = if (rowFocused) 1f else 0.72f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "arkSectionPillarScale",
     )
+    val pillarAlpha by animateFloatAsState(
+        targetValue = if (rowFocused) 1f else 0.42f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "arkSectionPillarAlpha",
+    )
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.5.dp)
+                .height(18.dp)
+                .graphicsLayer {
+                    scaleY = pillarScaleY
+                    alpha = pillarAlpha
+                }
+                .clip(RoundedCornerShape(2.dp))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(CineArkGoldLight, CineArkPrimary, CineArkAccent),
+                    ),
+                ),
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineLarge.copy(
+                fontSize = 21.sp,
+                lineHeight = 26.sp,
+            ),
+            fontWeight = if (rowFocused) FontWeight.SemiBold else FontWeight.Medium,
+            color = ArkTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.graphicsLayer {
+                scaleX = titleScale
+                scaleY = titleScale
+                transformOrigin = TransformOrigin(0f, 0.85f)
+                alpha = titleAlpha
+            },
+        )
+    }
 }
 
-/** 卡片右上角观看状态角标（已看显示 ✓，剧集未看显示剩余集数）。 */
+/** 卡片右上角观看状态角标（CineArk 曜石金边已看 ✓ / 琥珀金未看集数胶囊）。 */
 @Composable
 fun ArkCardWatchBadge(
     played: Boolean,
@@ -770,50 +854,67 @@ fun ArkCardWatchBadge(
 ) {
     val count = unplayedCount?.takeIf { it > 0 }
     if (!played && count == null) return
-    Box(
-        modifier = modifier
-            .padding(6.dp)
-            .size(24.dp)
-            .background(Color(0xFF0B57D0), CircleShape)
-            .border(1.dp, Color(0x1AC4C7C5), CircleShape),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (played) {
+    if (played) {
+        Box(
+            modifier = modifier
+                .padding(7.dp)
+                .size(22.dp)
+                .background(CineArkBg.copy(alpha = 0.84f), CircleShape)
+                .border(1.dp, CineArkPrimary.copy(alpha = 0.78f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
                 imageVector = Icons.Filled.Check,
                 contentDescription = "已完成",
-                tint = Color.White,
-                modifier = Modifier.size(15.dp),
+                tint = CineArkGoldLight,
+                modifier = Modifier.size(13.dp),
             )
-        } else if (count != null) {
+        }
+    } else if (count != null) {
+        val pillShape = RoundedCornerShape(7.dp)
+        Box(
+            modifier = modifier
+                .padding(7.dp)
+                .defaultMinSize(minWidth = 22.dp, minHeight = 20.dp)
+                .background(
+                    Brush.horizontalGradient(listOf(CineArkGoldLight, CineArkPrimary)),
+                    pillShape,
+                )
+                .border(0.8.dp, CineArkGoldLight.copy(alpha = 0.75f), pillShape)
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Text(
                 text = count.toString(),
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 10.sp,
                     lineHeight = 11.sp,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
                 ),
-                color = Color.White,
+                color = ArkFocusText,
                 maxLines = 1,
             )
         }
     }
 }
 
-/** 卡片右下角社区评分徽标：极简暗半透胶囊 + 暖金星标，确保浅色海报上清晰可辨。 */
+/** 卡片右下角社区评分徽标：磨砂曜石底 + 琥珀金细边 + 暖金星标。 */
 @Composable
 fun ArkCardRatingText(
     rating: Double?,
     modifier: Modifier = Modifier,
 ) {
     val score = rating?.takeIf { it > 0.0 } ?: return
+    val badgeShape = RoundedCornerShape(6.dp)
     Row(
         modifier = modifier
-            .padding(end = 6.dp, bottom = 6.dp)
-            .background(Color(0xBD0E0E0F), RoundedCornerShape(5.dp))
-            .padding(horizontal = 5.dp, vertical = 2.dp),
+            .padding(end = 7.dp, bottom = 7.dp)
+            .background(CineArkBg.copy(alpha = 0.82f), badgeShape)
+            .border(0.8.dp, CineArkPrimary.copy(alpha = 0.38f), badgeShape)
+            .padding(horizontal = 6.dp, vertical = 2.5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
     ) {
         Text(
             text = "★",
@@ -822,7 +923,7 @@ fun ArkCardRatingText(
                 lineHeight = 12.sp,
                 fontWeight = FontWeight.Bold,
             ),
-            color = Color(0xFFFBBF24),
+            color = CineArkGoldLight,
             maxLines = 1,
         )
         Text(
@@ -830,9 +931,10 @@ fun ArkCardRatingText(
             style = MaterialTheme.typography.labelSmall.copy(
                 fontSize = 11.sp,
                 lineHeight = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
             ),
-            color = Color.White.copy(alpha = 0.96f),
+            color = ArkTextPrimary,
             maxLines = 1,
         )
     }
@@ -903,7 +1005,7 @@ fun ArkCardCaption(
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp),
-                color = ArkTextPrimary.copy(alpha = 0.58f),
+                color = if (cardFocused) CineArkGoldLight.copy(alpha = 0.88f) else ArkTextSecondary.copy(alpha = 0.72f),
                 maxLines = subtitleMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
@@ -927,15 +1029,16 @@ fun TvButton(
     var focused by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(10.dp)
     val bg = when {
-        !enabled -> Color(0xFF252733)
+        !enabled -> CineArkSurfaceDisabled
         focused -> TvFocusAccent
         secondary -> TvPillBg
         else -> TvSelectedBg
     }
     val fg = when {
-        !enabled -> Color(0xFF777C91)
+        !enabled -> CineArkTextDim
         focused -> TvFocusTextOnAccent
-        else -> Color.White
+        secondary -> ArkTextPrimary
+        else -> TvFocusTextOnAccent
     }
     val border = when {
         focused -> BorderStroke(3.dp, TvFocusRing)
@@ -950,8 +1053,8 @@ fun TvButton(
         colors = ButtonDefaults.buttonColors(
             containerColor = bg,
             contentColor = fg,
-            disabledContainerColor = Color(0xFF252733),
-            disabledContentColor = Color(0xFF777C91),
+            disabledContainerColor = CineArkSurfaceDisabled,
+            disabledContentColor = CineArkTextDim,
         ),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
         modifier = modifier
@@ -977,7 +1080,7 @@ fun TvActionPill(
         selected -> TvSelectedBg
         else -> TvPillBg
     }
-    val fg = if (focused) TvFocusTextOnAccent else Color.White
+    val fg = if (focused || selected) TvFocusTextOnAccent else ArkTextPrimary
     val borderColor = when {
         focused -> TvFocusRing
         selected -> TvFocusAccent
@@ -1017,7 +1120,7 @@ fun TvCard(
         shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = if (focused) TvCardFocusedBg else TvCardBg,
-            contentColor = Color.White,
+            contentColor = ArkTextPrimary,
         ),
         border = BorderStroke(if (focused) 3.dp else 1.dp, if (focused) TvFocusAccent else TvCardBorder),
         modifier = modifier
@@ -1076,10 +1179,10 @@ fun TvTextField(
             .clip(shape)
             .border(
                 width = if (highlighted) 3.dp else 1.dp,
-                color = if (highlighted) TvFocusAccent else Color(0xFF474E6B),
+                color = if (highlighted) TvFocusAccent else TvCardBorder,
                 shape = shape,
             )
-            .background(if (highlighted) Color(0xFF212D44) else Color(0xFF151822))
+            .background(if (highlighted) TvCardFocusedBg else TvCardBg)
             .focusRequester(containerFocus)
             .onFocusChanged { containerFocused = it.isFocused }
             .onPreviewKeyEvent { ev ->
@@ -1099,7 +1202,7 @@ fun TvTextField(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (highlighted) TvFocusAccent else Color(0xFFB7BFE0),
+                color = if (highlighted) TvFocusAccent else ArkTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1113,7 +1216,7 @@ fun TvTextField(
                 Text(
                     text = value.ifEmpty { placeholder.orEmpty() },
                     style = MaterialTheme.typography.bodyLarge,
-                    color = if (value.isEmpty()) Color(0xFF8B93B0) else Color(0xFFE6EAF7),
+                    color = if (value.isEmpty()) ArkHintGrey else ArkTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
@@ -1131,7 +1234,7 @@ fun TvTextField(
                     onValueChange = onValueChange,
                     singleLine = true,
                     cursorBrush = SolidColor(TvFocusAccent),
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.White),
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = ArkTextPrimary),
                     keyboardOptions = keyboardOptions,
                     keyboardActions = KeyboardActions(
                         onDone = {
@@ -1165,7 +1268,7 @@ fun TvTextField(
                                 Text(
                                     text = placeholder,
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = Color(0xFF8B93B0),
+                                    color = ArkHintGrey,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -1233,7 +1336,7 @@ fun TvToggleRow(
             label,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Normal,
-            color = Color.White,
+            color = ArkTextPrimary,
         )
         Switch(checked = value, onCheckedChange = onChange)
     }

@@ -48,20 +48,29 @@ import androidx.compose.ui.zIndex
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkHintGrey
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
+import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.tvClickable
 
-/** 账号选择页色板。 */
-private val WhoBg = Color(0xFF0E0E0F)
-private val WhoTextPrimary = Color(0xFFF5F4F8)
-private val WhoTextSecondary = Color(0xFFB1B1B2)
-private val WhoHintColor = Color(0xFF8A8A8A)
-private val WhoIdleBg = Color(0xFF393C3C)
-private val WhoFocusBg = Color(0xFFE3E3E3)
-private val WhoFocusText = Color(0xFF1A1A1A)
-private val WhoDefaultGlow = Color(0xFF8399C8)
+/** 账号选择页色板（映射至 CineArkTheme 语义色板）。 */
+private val WhoBg = ArkBgDeep
+private val WhoTextPrimary = ArkTextPrimary
+private val WhoTextSecondary = ArkTextSecondary
+private val WhoHintColor = ArkHintGrey
+private val WhoIdleBg = ArkBtnUnfocused
+private val WhoFocusBg = ArkFocusBg
+private val WhoFocusText = ArkFocusText
+private val WhoDefaultGlow = CineArkPalette.Ambient.DefaultGlow
 
 /** 观看账号（含头像、用户名、服务器名与多线路）。 */
 data class WatchAccount(
@@ -124,7 +133,7 @@ fun WhoIsWatchingScreen(
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF141416), WhoBg),
+                    colors = listOf(CineArkCanvasElevated, WhoBg),
                 ),
             ),
     ) {

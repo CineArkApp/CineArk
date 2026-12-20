@@ -43,6 +43,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.CardFocusRing
+import app.cineark.tv.core.ui.theme.CineArkAccent
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkPalette
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkScrimMedium
+import app.cineark.tv.core.ui.theme.CineArkSuccess
+import app.cineark.tv.core.ui.theme.CineArkTextBody
 
 /** 右侧实时视觉预览 + 聚焦设置项说明舞台（纯展示，不可聚焦）。 */
 @Composable
@@ -238,7 +250,7 @@ private fun PosterCardPreview(
                 .fillMaxWidth()
                 .height(142.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(Color(0xFF0A0D14)),
+                .background(CineArkBg),
             contentAlignment = Alignment.Center,
         ) {
             if (settings.cardGlowEnabled) {
@@ -249,7 +261,7 @@ private fun PosterCardPreview(
                             Brush.radialGradient(
                                 colors = listOf(
                                     accent.copy(alpha = 0.42f),
-                                    Color(0xFF38BDF8).copy(alpha = 0.14f),
+                                    CineArkPalette.PreviewStage.AmbientSecondary.copy(alpha = 0.14f),
                                     Color.Transparent,
                                 ),
                             ),
@@ -259,12 +271,26 @@ private fun PosterCardPreview(
             Box(
                 modifier = Modifier
                     .size(width = cardWidth + 5.dp, height = cardHeight + 5.dp)
-                    .border(2.dp, Color.White.copy(alpha = ringAlpha), RoundedCornerShape(11.dp))
+                    .border(
+                        width = 2.dp,
+                        brush = Brush.linearGradient(
+                            colors = listOf(
+                                CineArkGoldLight.copy(alpha = ringAlpha),
+                                CardFocusRing.copy(alpha = ringAlpha),
+                                CineArkAccent.copy(alpha = ringAlpha),
+                            ),
+                        ),
+                        shape = RoundedCornerShape(11.dp),
+                    )
                     .padding(3.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF28355E), Color(0xFF17223B), Color(0xFF0E1320)),
+                            colors = listOf(
+                                CineArkPalette.PreviewStage.PosterTop,
+                                CineArkPalette.PreviewStage.PosterMid,
+                                CineArkPalette.PreviewStage.PosterBottom,
+                            ),
                         ),
                     ),
             ) {
@@ -284,7 +310,7 @@ private fun PosterCardPreview(
                     Text(
                         text = if (settings.landscapePoster) "2014 · 科幻" else "2014",
                         fontSize = 8.sp,
-                        color = Color(0xFFB7C2D9),
+                        color = CineArkTextBody,
                         maxLines = 1,
                         modifier = Modifier.padding(end = if (settings.showCardRatings) 38.dp else 0.dp),
                     )
@@ -295,14 +321,14 @@ private fun PosterCardPreview(
                             .align(Alignment.TopEnd)
                             .padding(5.dp)
                             .clip(RoundedCornerShape(5.dp))
-                            .background(accent.copy(alpha = 0.90f))
+                            .background(Brush.horizontalGradient(listOf(CineArkGoldLight, CineArkPrimary)))
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {
                         Text(
                             text = "未看 3",
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0B0D13),
+                            color = ArkFocusText,
                         )
                     }
                 }
@@ -312,7 +338,8 @@ private fun PosterCardPreview(
                             .align(Alignment.BottomEnd)
                             .padding(5.dp)
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Color(0xB3000000))
+                            .background(CineArkBg.copy(alpha = 0.82f))
+                            .border(0.6.dp, CineArkPrimary.copy(alpha = 0.45f), RoundedCornerShape(4.dp))
                             .padding(horizontal = 4.dp, vertical = 1.dp),
                     ) {
                         Text(
@@ -338,9 +365,9 @@ private fun PosterCardPreview(
 @Composable
 private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
     val subColor = when (settings.subtitleColor) {
-        "黄色" -> Color(0xFFFFD54F)
-        "浅灰" -> Color(0xFFCBD2DE)
-        else -> Color.White
+        "黄色" -> CineArkPalette.SubtitleSwatches.Yellow
+        "浅灰" -> CineArkPalette.SubtitleSwatches.LightGray
+        else -> CineArkPalette.SubtitleSwatches.White
     }
     val subSize = when (settings.subtitleSize) {
         "小" -> 11.sp
@@ -365,10 +392,10 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF1A2538), Color(0xFF0E1422), Color(0xFF090C14)),
+                        colors = listOf(CineArkPalette.PreviewStage.BackdropTop, CineArkPalette.PreviewStage.BackdropMid, CineArkPalette.PreviewStage.BackdropBottom),
                     ),
                 )
-                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(10.dp)),
+                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(10.dp)),
         ) {
             // 极简电影黑边暗示
             Box(
@@ -376,14 +403,14 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                     .fillMaxWidth()
                     .height(6.dp)
                     .align(Alignment.TopCenter)
-                    .background(Color(0x99000000)),
+                    .background(CineArkScrimMedium),
             )
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
                     .align(Alignment.BottomCenter)
-                    .background(Color(0x99000000)),
+                    .background(CineArkScrimMedium),
             )
             if (settings.subtitleEnabled) {
                 Box(
@@ -391,7 +418,7 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                         .align(Alignment.BottomCenter)
                         .padding(bottom = bottomPad, start = 8.dp, end = 8.dp)
                         .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0x66000000))
+                        .background(CineArkBg.copy(alpha = 0.45f))
                         .padding(horizontal = 6.dp, vertical = 2.dp),
                 ) {
                     Text(
@@ -415,7 +442,7 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                     modifier = Modifier
                         .align(Alignment.Center)
                         .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0x66000000))
+                        .background(CineArkBg.copy(alpha = 0.45f))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -447,10 +474,10 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF102422), Color(0xFF0C1418), Color(0xFF090C12)),
+                        colors = listOf(CineArkPalette.PreviewStage.TimelineTop, CineArkPalette.PreviewStage.TimelineMid, CineArkBg),
                     ),
                 )
-                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(10.dp))
+                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(10.dp))
                 .padding(10.dp),
         ) {
             Column(
@@ -461,8 +488,8 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x88000000))
-                        .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(8.dp))
+                        .background(CineArkScrimMedium)
+                        .border(1.dp, CineArkGlassBorder, RoundedCornerShape(8.dp))
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -493,7 +520,7 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                             text = "OP",
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF34D399),
+                            color = CineArkSuccess,
                             modifier = Modifier.padding(start = 18.dp),
                         )
                         Text(
@@ -510,7 +537,7 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                         .fillMaxWidth()
                         .height(5.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x40FFFFFF)),
+                        .background(CineArkGlassHighlight),
                 ) {
                     // 已播放进度
                     Box(
@@ -526,7 +553,7 @@ private fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                                 .fillMaxWidth(0.20f)
                                 .fillMaxHeight()
                                 .padding(start = 16.dp)
-                                .background(Color(0xFF34D399)),
+                                .background(CineArkSuccess),
                         )
                         // 片尾标记段 ED
                         Box(
@@ -581,10 +608,10 @@ private fun DanmakuCanvasPreview(
                 .clip(RoundedCornerShape(10.dp))
                 .background(
                     Brush.verticalGradient(
-                        colors = listOf(Color(0xFF1F1629), Color(0xFF111320), Color(0xFF090B12)),
+                        colors = listOf(CineArkPalette.PreviewStage.DanmakuTop, CineArkPalette.PreviewStage.DanmakuMid, CineArkBg),
                     ),
                 )
-                .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(10.dp)),
+                .border(1.dp, CineArkGlassBorder, RoundedCornerShape(10.dp)),
         ) {
             // 活跃弹幕区域蒙层与底界线
             Box(
@@ -618,7 +645,7 @@ private fun DanmakuCanvasPreview(
                 Text(
                     text = "高能预警 23333",
                     fontSize = fontSize,
-                    color = Color(0xFF93C5FD).copy(alpha = textAlpha),
+                    color = CineArkPalette.PreviewStage.DanmakuBlue.copy(alpha = textAlpha),
                     maxLines = 1,
                     modifier = Modifier.align(Alignment.End).padding(end = 4.dp),
                 )
@@ -626,7 +653,7 @@ private fun DanmakuCanvasPreview(
                     Text(
                         text = "配乐一起鸡皮疙瘩起来了",
                         fontSize = fontSize,
-                        color = Color(0xFFFDE68A).copy(alpha = textAlpha),
+                        color = CineArkPalette.PreviewStage.DanmakuGold.copy(alpha = textAlpha),
                         maxLines = 1,
                         modifier = Modifier.padding(start = 26.dp),
                     )
@@ -635,7 +662,7 @@ private fun DanmakuCanvasPreview(
                     Text(
                         text = "二刷打卡 · 经典神作",
                         fontSize = fontSize,
-                        color = Color(0xFFF9A8D4).copy(alpha = textAlpha),
+                        color = CineArkPalette.PreviewStage.DanmakuPink.copy(alpha = textAlpha),
                         maxLines = 1,
                         modifier = Modifier.align(Alignment.End).padding(end = 16.dp),
                     )
@@ -646,7 +673,7 @@ private fun DanmakuCanvasPreview(
                     modifier = Modifier
                         .align(Alignment.Center)
                         .clip(RoundedCornerShape(7.dp))
-                        .background(Color(0x99000000))
+                        .background(CineArkScrimMedium)
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
@@ -732,7 +759,7 @@ private fun DataHealthPreview(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(9.dp))
-                .background(Color(0x14FFFFFF))
+                .background(CineArkGlassBorder)
                 .padding(horizontal = 9.dp, vertical = 7.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
@@ -817,7 +844,7 @@ private fun PreviewMiniChip(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(7.dp))
-            .background(Color(0x14FFFFFF))
+            .background(CineArkGlassBorder)
             .padding(horizontal = 7.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {

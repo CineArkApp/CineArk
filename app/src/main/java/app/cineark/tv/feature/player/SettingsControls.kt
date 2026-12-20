@@ -60,25 +60,44 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkHintGrey
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
+import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
+import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
+import app.cineark.tv.core.ui.theme.CineArkSuccess
+import app.cineark.tv.core.ui.theme.CineArkSurface
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
+import app.cineark.tv.core.ui.theme.CineArkTextSubtle
+import app.cineark.tv.core.ui.theme.CineArkWarning
 
-/** 「Cinema Control Deck · 影院控制台」设置页专用色板。 */
+/** 「Cinema Control Deck · 影院控制台」设置页专用色板（映射至 CineArkTheme 语义色板）。 */
 internal object SettingsDeckPalette {
-    val CanvasBg = Color(0xFF0B0D13)
-    val HeaderGlassBg = Color(0xCC121621)
-    val CardBg = Color(0xFF141822)
-    val CardBorder = Color(0x16FFFFFF)
-    val StageBg = Color(0xFF10141E)
+    val CanvasBg = CineArkCanvasElevated
+    val HeaderGlassBg = CineArkGlassFill
+    val CardBg = CineArkSurface
+    val CardBorder = CineArkGlassBorder
+    val StageBg = CineArkBg
     val RowIdleBg = Color.Transparent
-    val RowFocusBg = Color(0xFFEDF1F8)
-    val RowFocusText = Color(0xFF10131A)
-    val RowFocusSubText = Color(0xFF475066)
-    val TextPrimary = Color(0xFFF3F5FA)
-    val TextSecondary = Color(0xFF9AA3B8)
-    val TextMuted = Color(0xFF6B7387)
-    val ChipBg = Color(0x1CFFFFFF)
-    val ChipFocusBg = Color(0x1810131A)
-    val StatusGreen = Color(0xFF4ADE80)
-    val StatusAmber = Color(0xFFFBBF24)
+    val RowFocusBg = ArkFocusBg
+    val RowFocusText = ArkFocusText
+    val RowFocusSubText = CineArkTextOnFocusMuted
+    val TextPrimary = ArkTextPrimary
+    val TextSecondary = ArkTextSecondary
+    val TextMuted = ArkHintGrey
+    val ChipBg = CineArkGlassHighlight
+    val ChipFocusBg = CineArkBg.copy(alpha = 0.12f)
+    val StatusGreen = CineArkSuccess
+    val StatusAmber = CineArkWarning
 }
 
 /** 右侧聚焦说明卡的数据模型。 */
@@ -321,11 +340,11 @@ internal fun SettingToggleRow(
                 .focusProperties { canFocus = false },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = if (focused) Color(0xFF1F2937) else accent,
+                checkedTrackColor = if (focused) CineArkSurfaceElevated else accent,
                 checkedBorderColor = Color.Transparent,
-                uncheckedThumbColor = if (focused) Color(0xFF64748B) else Color(0xFF94A3B8),
-                uncheckedTrackColor = if (focused) Color(0x2610131A) else Color(0xFF232938),
-                uncheckedBorderColor = if (focused) Color(0x3310131A) else Color(0x22FFFFFF),
+                uncheckedThumbColor = if (focused) CineArkTextSubtle else ArkTextSecondary,
+                uncheckedTrackColor = if (focused) CineArkBg.copy(alpha = 0.16f) else CineArkControlIdle,
+                uncheckedBorderColor = if (focused) CineArkBg.copy(alpha = 0.22f) else CineArkGlassBorder,
             ),
         )
     }
@@ -488,7 +507,7 @@ internal fun <T> SettingStepperRow(
                                         active && focused -> SettingsDeckPalette.RowFocusText
                                         active -> accent
                                         focused -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.22f)
-                                        else -> Color(0x33FFFFFF)
+                                        else -> CineArkGlassHighlightStrong
                                     },
                                 ),
                         )
@@ -837,7 +856,7 @@ internal fun SettingCompactActionButton(
     val bg = when {
         focused -> SettingsDeckPalette.RowFocusBg
         primary -> accent.copy(alpha = 0.20f)
-        else -> Color(0xFF1C2230)
+        else -> CineArkControlIdle
     }
     val borderColor = when {
         focused -> Color.Transparent
@@ -912,8 +931,8 @@ internal fun SettingInfoStrip(
             .fillMaxWidth()
             .padding(horizontal = 4.dp, vertical = 2.dp)
             .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xFF0E121B))
-            .border(1.dp, Color(0x0DFFFFFF), RoundedCornerShape(10.dp))
+            .background(CineArkBg)
+            .border(1.dp, CineArkBorderSubtle.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -942,7 +961,7 @@ internal fun SettingInfoStrip(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(0.5.dp)
-                        .background(Color(0x0FFFFFFF)),
+                        .background(CineArkGlassHighlight),
                 )
             }
         }

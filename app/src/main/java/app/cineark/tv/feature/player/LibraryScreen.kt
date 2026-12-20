@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
@@ -70,10 +71,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
+import app.cineark.tv.core.ui.theme.ArkAccentGold
+import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardRatingText
 import app.cineark.tv.core.ui.theme.ArkCardWatchBadge
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkControlHover
+import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkPalette
+import app.cineark.tv.core.ui.theme.CineArkScrimMedium
+import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.core.ui.theme.TopBarPillBg
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
@@ -311,7 +328,7 @@ fun LibraryScreen(
                     Modifier.fillMaxSize().padding(horizontal = 40.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(state.error!!, color = Color(0xFFE57373), style = MaterialTheme.typography.bodyLarge)
+                    Text(state.error!!, color = CineArkError, style = MaterialTheme.typography.bodyLarge)
                 }
                 displayed.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -422,7 +439,7 @@ fun LibraryScreen(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(Color(0x66000000)),
+                    .background(CineArkScrimMedium),
             ) {
                 LibraryRightPanel(
                     panel = panel,
@@ -465,12 +482,12 @@ fun LibraryScreen(
     }
 }
 
-private val LibraryBg = Color(0xFF0E0E0F)
-private val LibraryFg = Color(0xFFF5F4F8)
-private val LibrarySubFg = Color(0xFFB1B1B2)
-private val LibraryPillBg = Color(0xFF2A2D2F)
-private val LibraryFocusBg = Color(0xFFE3E3E3)
-private val LibraryFocusFg = Color(0xFF111111)
+private val LibraryBg = ArkBgDeep
+private val LibraryFg = ArkTextPrimary
+private val LibrarySubFg = ArkTextSecondary
+private val LibraryPillBg = TopBarPillBg
+private val LibraryFocusBg = ArkFocusBg
+private val LibraryFocusFg = ArkFocusText
 
 private fun itemTypeLabel(t: ItemType): String = when (t) {
     ItemType.MOVIE -> "电影"
@@ -569,7 +586,8 @@ private fun LibraryRightPanel(
             .fillMaxHeight()
             .padding(24.dp)
             .clip(RoundedCornerShape(17.dp))
-            .background(Color(0xF51C1C1E))
+            .background(CineArkGlassFillStrong)
+            .border(1.dp, CineArkGlassBorder, RoundedCornerShape(17.dp))
             .clickable(enabled = false) {}
             .padding(horizontal = 20.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
@@ -664,7 +682,7 @@ private fun LibraryPanelRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color(0xFFECECEC) else Color.Transparent)
+            .background(if (focused) ArkFocusBg else Color.Transparent)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(onClick = onClick)
@@ -683,7 +701,7 @@ private fun LibraryPanelRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFF444444) else LibrarySubFg,
+                    color = if (focused) CineArkTextOnFocusMuted else LibrarySubFg,
                     maxLines = 1,
                 )
             }
@@ -717,7 +735,7 @@ private fun LibraryPanelToggleRow(
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Color(0xFFECECEC) else Color.Transparent)
+            .background(if (focused) ArkFocusBg else Color.Transparent)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable { onToggle(!checked) }
             .focusable()
@@ -735,7 +753,7 @@ private fun LibraryPanelToggleRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFF444444) else LibrarySubFg,
+                    color = if (focused) CineArkTextOnFocusMuted else LibrarySubFg,
                     maxLines = 1,
                 )
             }
@@ -744,10 +762,10 @@ private fun LibraryPanelToggleRow(
             checked = checked,
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF5B8DEF),
-                uncheckedThumbColor = Color(0xFFB0B0B0),
-                uncheckedTrackColor = Color(0xFF2C2F33),
+                checkedThumbColor = ArkFocusText,
+                checkedTrackColor = ArkAccentGold,
+                uncheckedThumbColor = ArkTextSecondary,
+                uncheckedTrackColor = CineArkControlHover,
             ),
         )
     }
@@ -838,7 +856,7 @@ private fun LibraryPosterCard(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f),
         label = "libraryCaptionShift",
     )
-    val posterShape = RoundedCornerShape(12.dp)
+    val posterShape = RoundedCornerShape(ArkCardMetrics.CardCornerRadius)
     Column(modifier = modifier.fillMaxWidth().zIndex(if (focused) 1f else 0f)) {
         Box(
             Modifier
@@ -893,6 +911,19 @@ private fun LibraryPosterCard(
                     modifier = Modifier.fillMaxSize(),
                 )
             }
+            if (showCardWatchIndicators || showCardRatings) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.36f)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, CineArkBg.copy(alpha = 0.48f)),
+                            ),
+                        ),
+                )
+            }
             if (showCardWatchIndicators) {
                 ArkCardWatchBadge(
                     played = item.userDataPlayed,
@@ -927,7 +958,7 @@ private fun LibraryPosterCard(
                 Text(
                     text = sub,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFFB8B8C0) else Color(0xFF707076),
+                    color = if (focused) ArkTextSecondary else CineArkTextDim,
                     maxLines = 1,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.fillMaxWidth(),
@@ -938,10 +969,10 @@ private fun LibraryPosterCard(
 }
 
 private fun placeholderColor(t: ItemType): Color = when (t) {
-    ItemType.MOVIE -> Color(0xFF5B4B8A)
-    ItemType.EPISODE -> Color(0xFF3E6B8A)
-    ItemType.SEASON -> Color(0xFF8A6B3E)
-    ItemType.SERIES -> Color(0xFF3E8A6B)
-    ItemType.MUSIC -> Color(0xFF8A3E5B)
-    ItemType.OTHER -> Color(0xFF4A4D5C)
+    ItemType.MOVIE -> CineArkPalette.MediaPlaceholders.Movie
+    ItemType.EPISODE -> CineArkPalette.MediaPlaceholders.Episode
+    ItemType.SEASON -> CineArkPalette.MediaPlaceholders.Season
+    ItemType.SERIES -> CineArkPalette.MediaPlaceholders.Series
+    ItemType.MUSIC -> CineArkPalette.MediaPlaceholders.Music
+    ItemType.OTHER -> CineArkPalette.MediaPlaceholders.Other
 }
