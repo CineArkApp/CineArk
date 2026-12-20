@@ -35,29 +35,36 @@ class DanmakuRepositoryTest {
 
     @Test
     fun fetchForTitleUsesBestAnimeMatchName() = runBlocking {
-        val episodeUrls = mutableListOf<String>()
+        val episodeUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
         val http = mockHttp { req ->
             val url = req.url.toString()
-            if (url.contains("/search/animetitle")) {
-                200 to """
+            when {
+                url.contains("/search/animetitle") -> 200 to """
                     {"animas":[
                       {"anid":"a1","animeName":"进击的巨人 最终季","episodeCount":12},
                       {"anid":"a2","animeName":"进击的巨人","episodeCount":25}
                     ]}
                 """.trimIndent()
-            } else {
-                episodeUrls.add(url)
-                200 to """
-                    {"danmakuInfo":[
-                      {"mid":"m1","text":"前方高能","time":1200,"duration":4000,"mode":0,"color":16777215,"author":"u1"},
-                      {"mid":"m2","custom":"自定义","time":3000,"duration":5000,"mode":1}
-                    ]}
-                """.trimIndent()
+                url.contains("/danmuInfo") -> {
+                    episodeUrls.add(url)
+                    200 to """
+                        {"danmakuInfo":[
+                          {"mid":"m1","text":"前方高能","time":1200,"duration":4000,"mode":0,"color":16777215,"author":"u1"},
+                          {"mid":"m2","custom":"自定义","time":3000,"duration":5000,"mode":1}
+                        ]}
+                    """.trimIndent()
+                }
+                else -> 404 to "{}"
             }
         }
         val repo = DanmakuRepository(http)
 
-        val ep = repo.fetchForTitle("进击的巨人", episode = 3, durationMs = 1_400_000)
+        val ep = repo.fetchForTitle(
+            keyword = "进击的巨人",
+            episode = 3,
+            durationMs = 1_400_000,
+            sourceSetting = "弹弹play",
+        )
 
         assertTrue("应请求 dandanplay danmuInfo：$episodeUrls", episodeUrls.isNotEmpty())
         assertTrue(
@@ -75,19 +82,26 @@ class DanmakuRepositoryTest {
 
     @Test
     fun fetchForTitleFallsBackToRawKeywordWhenNoMatch() = runBlocking {
-        val episodeUrls = mutableListOf<String>()
+        val episodeUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
         val http = mockHttp { req ->
             val url = req.url.toString()
-            if (url.contains("/search/animetitle")) {
-                200 to """{"animas":[]}"""
-            } else {
-                episodeUrls.add(url)
-                200 to """{"danmakuInfo":[]}"""
+            when {
+                url.contains("/search/animetitle") -> 200 to """{"animas":[]}"""
+                url.contains("/danmuInfo") -> {
+                    episodeUrls.add(url)
+                    200 to """{"danmakuInfo":[]}"""
+                }
+                else -> 404 to "{}"
             }
         }
         val repo = DanmakuRepository(http)
 
-        val ep = repo.fetchForTitle("未知番剧名 XYZ", episode = 1, durationMs = 0)
+        val ep = repo.fetchForTitle(
+            keyword = "未知番剧名 XYZ",
+            episode = 1,
+            durationMs = 0,
+            sourceSetting = "弹弹play",
+        )
 
         assertTrue(
             "无命中应回退原始关键词：${episodeUrls[0]}",
