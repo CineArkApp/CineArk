@@ -56,13 +56,10 @@ data class AccountLibraryIcon(
 )
 
 object AccountAvatarPresets {
-    const val DEFAULT_AVATAR_CATALOG_URL =
-        "https://cdn.jsdelivr.net/gh/RebornQ/Emby-icon-collection@main/lige47/QuanX-icon-rule/lige-emby-icon.json"
+    /** 默认不内置第三方在线图标库地址；如需自定义图标目录可在调用方传入镜像列表。 */
+    const val DEFAULT_AVATAR_CATALOG_URL = ""
 
-    val CATALOG_MIRROR_URLS: List<String> = listOf(
-        DEFAULT_AVATAR_CATALOG_URL,
-        "https://raw.githubusercontent.com/RebornQ/Emby-icon-collection/refs/heads/main/lige47/QuanX-icon-rule/lige-emby-icon.json",
-    )
+    val CATALOG_MIRROR_URLS: List<String> = emptyList()
 
     /** CineArk 影院暖色与现代强调色 12 色板。 */
     val emojiColors: List<Long> = listOf(

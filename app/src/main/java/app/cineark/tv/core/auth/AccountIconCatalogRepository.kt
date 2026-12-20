@@ -17,12 +17,13 @@ import java.security.MessageDigest
 /**
  * 在线图标目录加载与本地头像缓存仓库。
  *
- * - 优先从内存/磁盘缓存秒出，再按需请求在线 JSON（带 jsdelivr / raw 镜像兜底）并去重。
+ * - 优先从内存/磁盘缓存秒出，再按需请求已配置的在线 JSON 目录并去重；未配置目录时不发起外部请求。
  * - 保存「图标库」头像时将图片落盘到 `filesDir/account-avatars/<safeName>`，离线也可展示。
  */
 class AccountIconCatalogRepository(
     private val http: OkHttpClient,
     private val filesDir: File? = null,
+    private val catalogUrls: List<String> = AccountAvatarPresets.CATALOG_MIRROR_URLS,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
@@ -45,7 +46,9 @@ class AccountIconCatalogRepository(
             }
             val loaded = withContext(Dispatchers.IO) { fetchFromMirrors() }
             memoryCache = loaded
-            writeCachedFile(loaded)
+            if (loaded.isNotEmpty()) {
+                writeCachedFile(loaded)
+            }
             loaded
         }
     }
@@ -78,8 +81,12 @@ class AccountIconCatalogRepository(
     }
 
     private fun fetchFromMirrors(): List<AccountLibraryIcon> {
+        val urls = catalogUrls.map { it.trim() }.filter { it.isNotEmpty() }
+        if (urls.isEmpty()) {
+            return readCachedFile().orEmpty()
+        }
         var lastError: Throwable? = null
-        for (url in AccountAvatarPresets.CATALOG_MIRROR_URLS) {
+        for (url in urls) {
             val result = runCatching {
                 val req = Request.Builder().url(url).build()
                 http.newCall(req).execute().use { resp ->

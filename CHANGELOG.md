@@ -21,7 +21,7 @@
 - **设置中心「开源许可与声明」子页**
   - 在「数据与关于 -> 应用更新与关于」中新增开源许可入口，展示 GPL-3.0 与 `assets/licenses/THIRD_PARTY_NOTICES.txt` 完整声明，支持遥控器 D-Pad 滚动阅读并返回恢复焦点。
 - **GitHub Actions CI / Release 与社区文档**
-  - 新增 `.github/workflows/ci.yml`（单元测试与 Debug APK 构建归档）与 `.github/workflows/release.yml`（`v*` 标签签名构建、SHA256 校验与发布）。
+  - 新增 `.github/workflows/ci.yml`（单元测试与 Debug APK 构建归档）与 `.github/workflows/release.yml`（`v*` 标签按 `arm64-v8a` / `armeabi-v7a` 分 ABI 签名构建、SHA256 校验与发布）。
   - 新增 `CONTRIBUTING.md`、`SECURITY.md`、Issue / PR 模板并完善 `README.md`。
 
 ### 变更
@@ -30,4 +30,3 @@
   - 评分来源默认启用：`TMDB`、`Bangumi`、`媒体库`（`豆瓣`、`IMDb`、`烂番茄` 仍保留在设置中供用户按需开启）。
   - 片头片尾时间轴来源默认启用：`本地手动`、`服务器标记`、`内嵌章节`、`TheIntroDB`、`AniSkip`（`TheOtherDB`、`Seekr` 仍保留供按需开启）。
   - 首页影视榜单（`homeRankings`）默认改为关闭，并在设置页标注开启后会请求 TMDB / 豆瓣公开接口。
-- **清理遗留配置**：移除已废弃的 `useGiteeUpdate` / `K_GITEE_UPDATE` 设置项。

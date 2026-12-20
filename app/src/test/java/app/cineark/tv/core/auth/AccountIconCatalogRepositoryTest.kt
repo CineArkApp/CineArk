@@ -1,6 +1,7 @@
 package app.cineark.tv.core.auth
 
 import app.cineark.tv.core.auth.model.AccountAvatar
+import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -50,7 +51,11 @@ class AccountIconCatalogRepositoryTest {
                 })
                 .build()
 
-            val repo = AccountIconCatalogRepository(http = http, filesDir = dir)
+            val repo = AccountIconCatalogRepository(
+                http = http,
+                filesDir = dir,
+                catalogUrls = listOf("https://cdn.test/catalog.json"),
+            )
             val list = repo.loadCatalog()
             assertEquals(2, list.size)
             assertEquals("Emby", list[0].name)
@@ -70,6 +75,30 @@ class AccountIconCatalogRepositoryTest {
             )
             assertTrue(saved.fileName.startsWith("icon_"))
             assertTrue(File(File(dir, "account-avatars"), saved.fileName).isFile)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun defaultCatalogMakesNoNetworkCallsAndReturnsEmpty() = runBlocking {
+        assertTrue(AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL.isEmpty())
+        assertTrue(AccountAvatarPresets.CATALOG_MIRROR_URLS.isEmpty())
+
+        val dir = Files.createTempDirectory("icon_cat_empty_test").toFile()
+        try {
+            var networkCalls = 0
+            val http = OkHttpClient.Builder()
+                .addInterceptor(Interceptor {
+                    networkCalls++
+                    throw AssertionError("Should not call network when no catalog URLs configured")
+                })
+                .build()
+
+            val repo = AccountIconCatalogRepository(http = http, filesDir = dir)
+            val result = repo.loadCatalog()
+            assertTrue(result.isEmpty())
+            assertEquals(0, networkCalls)
         } finally {
             dir.deleteRecursively()
         }

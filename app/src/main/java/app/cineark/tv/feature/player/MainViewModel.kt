@@ -646,7 +646,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 加载离歌 Emby 图标库（编辑显示资料 → 图标库）。 */
+    /** 加载已配置的在线头像图标库（编辑显示资料 → 图标库）。 */
     fun loadAccountIconCatalog(forceRefresh: Boolean = false) {
         if (_uiState.value.avatarCatalogLoading) return
         viewModelScope.launch {

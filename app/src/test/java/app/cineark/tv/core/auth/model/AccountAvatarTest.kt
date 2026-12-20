@@ -13,9 +13,10 @@ class AccountAvatarTest {
         val encodedEmoji = AccountAvatarPresets.encodeAvatarOverride(emoji)
         assertEquals(emoji, AccountAvatarPresets.decodeAvatarOverride(encodedEmoji))
 
+        assertEquals("", AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL)
         val lib = AccountAvatar.Library(
             fileName = "icon_abc.png",
-            catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
+            catalogUrl = "https://example.com/catalog.json",
             imageUrl = "https://example.com/emby.png",
             name = "测试图标",
         )

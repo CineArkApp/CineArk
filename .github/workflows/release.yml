@@ -53,20 +53,21 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease --no-daemon --stacktrace
+        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease -PsplitAbi=true --no-daemon --stacktrace
 
       - name: Stage release artifacts and SHA256SUMS
         run: |
           set -euo pipefail
-          APK_SRC="app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "${APK_SRC}" ]; then
-            echo "::error::Release APK not found at ${APK_SRC}"
-            exit 1
-          fi
           mkdir -p dist
-          APK_NAME="CineArk-${GITHUB_REF_NAME}-release.apk"
-          cp "${APK_SRC}" "dist/${APK_NAME}"
-          (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          for ABI in arm64-v8a armeabi-v7a; do
+            APK_SRC="app/build/outputs/apk/release/app-${ABI}-release.apk"
+            if [ ! -f "${APK_SRC}" ]; then
+              echo "::error::Release APK not found at ${APK_SRC}"
+              exit 1
+            fi
+            cp "${APK_SRC}" "dist/CineArk-${GITHUB_REF_NAME}-${ABI}.apk"
+          done
+          (cd dist && sha256sum "CineArk-${GITHUB_REF_NAME}-arm64-v8a.apk" "CineArk-${GITHUB_REF_NAME}-armeabi-v7a.apk" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Clean up release keystore
@@ -79,5 +80,6 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            dist/CineArk-${{ github.ref_name }}-release.apk
+            dist/CineArk-${{ github.ref_name }}-arm64-v8a.apk
+            dist/CineArk-${{ github.ref_name }}-armeabi-v7a.apk
             dist/SHA256SUMS.txt

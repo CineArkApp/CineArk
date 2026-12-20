@@ -34,6 +34,13 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
     file(releaseStoreFile).exists()
 
+val enableAbiSplit = (findProperty("splitAbi") as? String)?.toBooleanStrictOrNull()
+    ?: gradle.startParameter.taskNames.any {
+        it.contains("Release", ignoreCase = true) ||
+            it.equals("assemble", ignoreCase = true) ||
+            it.endsWith(":assemble", ignoreCase = true)
+    }
+
 android {
     namespace = "app.cineark.tv"
     compileSdk = 35
@@ -47,6 +54,15 @@ android {
         versionName = "0.1.0"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
         resourceConfigurations += listOf("zh", "zh-rTW", "en", "ja", "ko")
+    }
+
+    splits {
+        abi {
+            isEnable = enableAbiSplit
+            reset()
+            include("armeabi-v7a", "arm64-v8a")
+            isUniversalApk = false
+        }
     }
 
     signingConfigs {
@@ -73,12 +89,16 @@ android {
             } else {
                 signingConfigs.getByName("debug")
             }
-            ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+            if (!enableAbiSplit) {
+                ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
+            }
         }
         debug {
             isMinifyEnabled = false
             applicationIdSuffix = ".debug"
-            ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
+            if (!enableAbiSplit) {
+                ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
+            }
         }
     }
 

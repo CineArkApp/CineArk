@@ -83,9 +83,11 @@ CineArk 在默认状态下尽量减少不必要的外部网络请求；以下表
 # Windows：运行单元测试并构建 Debug APK
 .\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
 
-# Windows：运行单元测试并构建 Release APK
+# Windows：运行单元测试并分 ABI 构建 Release APK（输出 arm64-v8a 与 armeabi-v7a 两个独立包）
 .\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
 ```
+
+> Release 默认按 ABI 拆分输出：`app-arm64-v8a-release.apk`（64 位主流电视，推荐）与 `app-armeabi-v7a-release.apk`（32 位旧设备）。Debug 构建保留通用包并包含 `x86_64` 以兼容本机模拟器与 CI。
 
 ```bash
 # Linux / macOS
@@ -101,7 +103,7 @@ chmod +x gradlew
 ## GitHub Actions CI / Release
 
 - **CI（`.github/workflows/ci.yml`）**：在 `push main` 和 `pull_request` 时自动执行单元测试与 Debug 构建，归档测试报告和 Debug APK。
-- **Release（`.github/workflows/release.yml`）**：在推送 `v*` 标签时自动执行单元测试、签名构建 `CineArk-<tag>-release.apk`、生成 `SHA256SUMS.txt` 并发布 GitHub Release。
+- **Release（`.github/workflows/release.yml`）**：在推送 `v*` 标签时自动执行单元测试、分 ABI 签名构建 `CineArk-<tag>-arm64-v8a.apk`、`CineArk-<tag>-armeabi-v7a.apk` 与 `SHA256SUMS.txt`（64 位主流电视推荐 `arm64-v8a`，32 位旧设备选 `armeabi-v7a`），并发布 GitHub Release。
 
 发布正式包前，请在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下 Secrets：
 

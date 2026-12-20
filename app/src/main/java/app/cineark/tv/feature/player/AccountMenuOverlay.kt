@@ -347,7 +347,7 @@ private fun AccountMenuCapsule(
  * - 顶栏：左「编辑显示资料」；右「恢复默认」+「保存」。
  * - 左栏：圆形头像预览 + 实时昵称/服务器名；选中 Emoji 模式时下方展示 12 色「背景颜色」选择器。
  * - 竖线分隔。
- * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」三段胶囊（默认 / Emoji / 图标库）+ 对应选择列表。
+ * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」分段胶囊（默认 / Emoji；配置在线目录时支持图标库）+ 对应选择列表。
  */
 @Composable
 fun AccountEditProfileOverlay(
@@ -369,11 +369,12 @@ fun AccountEditProfileOverlay(
                 ?: AccountAvatarPresets.emojiColors.first(),
         )
     }
-    var activeTab by remember(account.id) {
+    val hasOnlineCatalog = AccountAvatarPresets.CATALOG_MIRROR_URLS.isNotEmpty() || iconCatalog.isNotEmpty()
+    var activeTab by remember(account.id, hasOnlineCatalog) {
         mutableIntStateOf(
             when (account.avatarOverride) {
                 is AccountAvatar.Emoji -> 1
-                is AccountAvatar.Library -> 2
+                is AccountAvatar.Library -> if (hasOnlineCatalog) 2 else 0
                 null -> 0
             },
         )
@@ -381,8 +382,8 @@ fun AccountEditProfileOverlay(
     var iconQuery by remember(account.id) { mutableStateOf("") }
     val nameFieldFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { nameFieldFocus.requestFocus() } }
-    LaunchedEffect(activeTab) {
-        if (activeTab == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+    LaunchedEffect(activeTab, hasOnlineCatalog) {
+        if (hasOnlineCatalog && activeTab == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
             onLoadIconCatalog()
         }
     }
@@ -531,7 +532,7 @@ fun AccountEditProfileOverlay(
                         .padding(bottom = 24.dp)
                         .background(CineArkGlassHighlight),
                 )
-                // 右栏：显示名称 / 服务器备注名 + 头像三段切换（默认 / Emoji / 图标库）+ 选择列表
+                // 右栏：显示名称 / 服务器备注名 + 头像分段切换（默认 / Emoji；配置在线目录时支持图标库）+ 选择列表
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -563,7 +564,8 @@ fun AccountEditProfileOverlay(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        listOf("默认", "Emoji", "图标库").forEachIndexed { idx, label ->
+                        val avatarTabs = if (hasOnlineCatalog) listOf("默认", "Emoji", "图标库") else listOf("默认", "Emoji")
+                        avatarTabs.forEachIndexed { idx, label ->
                             AvatarModeTab(
                                 text = label,
                                 selected = activeTab == idx,
@@ -660,7 +662,7 @@ fun AccountEditProfileOverlay(
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text("离歌 Emby 图标库", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                                            Text("在线图标库", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                                             Text(
                                                 text = if (iconCatalogLoading) "加载中…" else "${iconCatalog.size} 个图标",
                                                 style = MaterialTheme.typography.bodyMedium,
