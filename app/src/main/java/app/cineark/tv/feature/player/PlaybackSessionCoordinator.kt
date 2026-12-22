@@ -1,0 +1,747 @@
+package app.cineark.tv.feature.player
+
+import android.app.Application
+import app.cineark.tv.core.player.db.IntroManualMark
+import app.cineark.tv.core.player.db.IntroManualMarkDao
+import app.cineark.tv.core.player.db.PlaybackPositionDao
+import app.cineark.tv.core.player.db.buildIntroMarkScopeKey
+import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.danmaku.DanmakuRepository
+import app.cineark.tv.feature.intro.ChapterIntroParser
+import app.cineark.tv.feature.intro.IntroLookupRequest
+import app.cineark.tv.feature.intro.IntroRepository
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaAudioTrack
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.PlaySource
+import app.cineark.tv.feature.server.ServerRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import okhttp3.OkHttpClient
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 播放会话、控制器生命周期、媒体预取、重试、自动连播、手动片头片尾标记、窗口焦点及进度/停播上报协调器。
+ * 独占维护 `playbackJob`、`prefetchJob`、`mediaPrefetcher`、`windowFocusTracker`、`autoNextSuppressedItemId`
+ * 及独立的 `playbackReportScope`（保证切号或退出播放后原服务器的停止上报与已看标记不丢失）。
+ */
+internal class PlaybackSessionCoordinator(
+    private val appContext: Application,
+    private val httpClient: () -> OkHttpClient,
+    private val danmakuRepository: () -> DanmakuRepository,
+    private val introRepository: () -> IntroRepository,
+    private val serverRepository: () -> ServerRepository,
+    private val playbackPositionDao: () -> PlaybackPositionDao,
+    private val introManualMarkDao: () -> IntroManualMarkDao,
+    private val settingsState: () -> AppSettingsStore.Settings,
+    private val onEnableFfmpegAudioDecode: () -> Unit,
+    private val scope: CoroutineScope,
+    private val readState: () -> MainUiState,
+    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val currentEpoch: () -> Long,
+    private val detailServer: () -> MediaServer?,
+    private val onSetDetailServer: (MediaServer?) -> Unit,
+    private val onEnsureEpisodesLoaded: suspend (MediaServer, LibraryItem) -> Unit,
+    private val onRefreshResumeFromServer: suspend (MediaServer) -> Unit,
+    private val onRefreshSeriesEpisodesAfterPlayback: suspend (MediaServer, LibraryItem) -> Unit,
+) {
+    private val _currentSession = MutableStateFlow<PlayerSession?>(null)
+    val currentSession: StateFlow<PlayerSession?> = _currentSession.asStateFlow()
+
+    private val _controller = MutableStateFlow<PlayerController?>(null)
+    val controller: StateFlow<PlayerController?> = _controller.asStateFlow()
+
+    /** 一次性导航事件（深链播放就绪后请求跳到 Player 页）。 */
+    private val _navigateToPlayer = MutableStateFlow(0)
+    val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
+
+    /** 一次性事件（播放结束且无下一集可连播时通知退出播放页回到详情页）。 */
+    private val _playbackCompleted = MutableStateFlow(0)
+    val playbackCompleted: StateFlow<Int> = _playbackCompleted.asStateFlow()
+
+    private val windowFocusTracker = WindowFocusPlaybackTracker()
+    private var autoNextSuppressedItemId: String? = null
+    private val mediaPrefetcher by lazy { MediaPrefetcher(httpClient()) }
+    private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var playbackJob: Job? = null
+    private var prefetchJob: Job? = null
+
+    fun hasActivePlayback(): Boolean = _currentSession.value != null || playbackJob?.isActive == true
+
+    fun cancelPrefetch() {
+        prefetchJob?.cancel()
+    }
+
+    fun clearPrefetchCache() {
+        mediaPrefetcher.clear()
+    }
+
+    fun onAccountSwitched() {
+        prefetchJob?.cancel()
+        mediaPrefetcher.clear()
+    }
+
+    fun schedulePrefetch(server: MediaServer, item: LibraryItem) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            prefetchForItem(server, item)
+        }
+    }
+
+    /** 在指定服务器上起播条目（跨服务器候选版本起播由门面先设置详情服务器再调用）。 */
+    fun playOnServer(
+        server: MediaServer,
+        item: LibraryItem,
+        version: MediaVersion? = null,
+        preferredAudio: MediaAudioTrack? = null,
+    ) {
+        autoNextSuppressedItemId = null
+        _currentSession.value = PlayerSession(item = item, activeVersionId = version?.id)
+        playbackJob?.cancel()
+        playbackJob = scope.launch {
+            startPlayback(server, item, version, preferredAudio = preferredAudio)
+        }
+    }
+
+    /** 播放某条目（支持指定多版本 MediaVersion 与起播预选音轨）：注入外挂字幕 + 默认视频/字幕选流 + 服务端进度上报 + 剧集连播。 */
+    fun play(
+        item: LibraryItem,
+        version: MediaVersion? = null,
+        preferredAudio: MediaAudioTrack? = null,
+    ) {
+        val server = detailServer() ?: return
+        playOnServer(server, item, version, preferredAudio)
+    }
+
+    /** 播放页内切换视频版本，保留当前播放进度无感重载。 */
+    fun switchPlaybackVersion(version: MediaVersion) {
+        val item = _currentSession.value?.item ?: return
+        val server = detailServer() ?: return
+        val curPos = _controller.value?.player?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        autoNextSuppressedItemId = null
+        _currentSession.value = PlayerSession(item = item, activeVersionId = version.id)
+        playbackJob?.cancel()
+        playbackJob = scope.launch {
+            startPlayback(server, item, version, overrideResumeMs = curPos)
+        }
+    }
+
+    /** 播放失败时一键重试（可选强制 FFmpeg 音频软解）。 */
+    fun retryPlayback(preferFfmpeg: Boolean = false) {
+        if (preferFfmpeg) onEnableFfmpegAudioDecode()
+        val ctrl = _controller.value
+        if (ctrl != null) {
+            ctrl.retryLast(forceFfmpeg = preferFfmpeg)
+            return
+        }
+        val session = _currentSession.value ?: return
+        val ver = session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+        play(session.item, ver)
+    }
+
+    /** 用户在结尾倒计时卡片点击「取消」后，抑制当前集的自动连播。 */
+    fun setAutoNextSuppressed(itemId: String?) {
+        autoNextSuppressedItemId = itemId
+    }
+
+    /** cineark://open deep link。 */
+    fun deepLinkOpen(itemId: String) {
+        playbackJob?.cancel()
+        playbackJob = scope.launch {
+            val repo = serverRepository()
+            val server = readState().activeServer ?: repo.activeServer() ?: return@launch
+            val item = repo.itemDetail(server, itemId)
+                ?: runCatching { repo.browse(server).firstOrNull { it.id == itemId } }.getOrNull()
+                ?: return@launch
+            ensureActive()
+            onSetDetailServer(server)
+            if (readState().currentItem?.id != item.id) {
+                updateState { it.copy(currentItem = item) }
+            }
+            startPlayback(server, item)
+            _navigateToPlayer.value += 1
+        }
+    }
+
+    /** 播放一个外部视频 URL（预告片/IMDb）。 */
+    fun playExternal(url: String) {
+        playbackJob?.cancel()
+        val source = PlaySource("ext", url, "mp4", directPlay = true)
+        val ctrl = PlayerController(
+            context = appContext,
+            danmakuRepo = danmakuRepository(),
+            introRepo = introRepository(),
+            positionDao = playbackPositionDao(),
+            baseHttpClient = httpClient(),
+        )
+        ctrl.setOnPlaybackEnded { _playbackCompleted.value += 1 }
+        val isHls = source.streamUrl.contains(".m3u8", ignoreCase = true)
+        val bufferConfig = resolvePlaybackBufferConfig(
+            settings = settingsState(),
+            streamBitrateBps = null,
+            largeMemoryClassMb = queryLargeMemoryClassMb(appContext),
+            totalRamMb = queryTotalRamMb(appContext),
+            isHls = isHls,
+        )
+        ctrl.prepare(source = source, bufferConfig = bufferConfig)
+        val title = readState().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
+        publishPlayback(ctrl, LibraryItem("ext", title, ItemType.OTHER))
+    }
+
+    fun onWindowFocus(hasFocus: Boolean) {
+        val ctrl = _controller.value ?: return
+        val p = ctrl.player ?: return
+        if (hasFocus) {
+            if (windowFocusTracker.onFocusGained()) p.play()
+        } else {
+            if (windowFocusTracker.onFocusLost(p.playWhenReady)) p.pause()
+            ctrl.flushPausedProgress()
+        }
+    }
+
+    /** Activity 进入后台时暂停并立即补报当前播放进度。 */
+    fun onActivityStop() {
+        val ctrl = _controller.value ?: return
+        val p = ctrl.player
+        if (p != null && p.playWhenReady) {
+            windowFocusTracker.onFocusLost(true)
+            p.pause()
+        }
+        ctrl.flushPausedProgress()
+    }
+
+    /** 退出播放页时保存进度并释放 ExoPlayer，避免后台继续出声。 */
+    fun stopPlayback() {
+        if (playbackJob?.isActive == true) updateState { it.copy(loading = false) }
+        playbackJob?.cancel()
+        prefetchJob?.cancel()
+        windowFocusTracker.reset()
+        autoNextSuppressedItemId = null
+        _controller.value?.release()
+        _controller.value = null
+        _currentSession.value = null
+    }
+
+    /** 保存本地手动片头片尾标记（剧集按季共享并自动沿用；片尾按距结尾偏移存储以适配集长差异）。 */
+    fun saveManualIntroMark(
+        item: LibraryItem,
+        introStartMs: Long? = null,
+        introEndMs: Long? = null,
+        outroStartMs: Long? = null,
+        durationMs: Long,
+    ) {
+        val activeServerId = readState().activeServer?.id
+        val serverId = _currentSession.value?.playSource?.let { activeServerId } ?: activeServerId
+        val scopeKey = buildIntroMarkScopeKey(serverId, item)
+        val title = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name
+        scope.launch {
+            val dao = introManualMarkDao()
+            val prev = runCatching { dao.get(scopeKey) }.getOrNull()
+            val nextIntroStart = introStartMs ?: prev?.introStartMs ?: 0L
+            val nextIntroEnd = introEndMs ?: prev?.introEndMs
+            val nextOutroStart = outroStartMs ?: prev?.outroStartMs
+            val nextOutroOffset = if (outroStartMs != null && durationMs > outroStartMs) {
+                (durationMs - outroStartMs).coerceAtLeast(1L)
+            } else {
+                prev?.outroOffsetFromEndMs
+            }
+            val updated = IntroManualMark(
+                scopeKey = scopeKey,
+                title = title,
+                introStartMs = nextIntroStart,
+                introEndMs = nextIntroEnd,
+                outroOffsetFromEndMs = nextOutroOffset,
+                outroStartMs = nextOutroStart,
+                updatedAt = System.currentTimeMillis(),
+            )
+            runCatching { dao.upsert(updated) }
+            _controller.value?.applyManualIntroMark(updated, durationMs)
+        }
+    }
+
+    /** 清除当前季/片手动片头片尾标记并重新加载自动来源。 */
+    fun clearManualIntroMark(item: LibraryItem, durationMs: Long) {
+        val server = readState().activeServer
+        val scopeKey = buildIntroMarkScopeKey(server?.id, item)
+        scope.launch {
+            runCatching { introManualMarkDao().delete(scopeKey) }
+            val ctrl = _controller.value ?: return@launch
+            ctrl.applyManualIntroMark(null, durationMs)
+            if (server != null) {
+                loadIntroForController(server, ctrl, item, durationMs, settingsState().introDataSource)
+            }
+        }
+    }
+
+    private suspend fun resolvePlaySourceCached(
+        server: MediaServer,
+        item: LibraryItem,
+        chosenVersion: MediaVersion?,
+        consume: Boolean = false,
+    ): PlaySource {
+        val cached = if (consume) {
+            mediaPrefetcher.consumeSource(server.id, item.id, chosenVersion?.id)
+        } else {
+            mediaPrefetcher.getCachedSource(server.id, item.id, chosenVersion?.id)
+        }
+        if (cached != null) return cached
+        return serverRepository().playSource(
+            server = server,
+            itemId = item.id,
+            mediaSourceId = chosenVersion?.id,
+            externalSubtitles = chosenVersion?.externalSubtitles.orEmpty(),
+        ).also { src ->
+            if (!consume && settingsState().mediaPrefetch) {
+                mediaPrefetcher.putSource(server.id, item.id, chosenVersion?.id, src)
+            }
+        }
+    }
+
+    private suspend fun prefetchForItem(server: MediaServer, rawItem: LibraryItem) {
+        val repo = serverRepository()
+        val target: LibraryItem = when (rawItem.type) {
+            ItemType.MOVIE, ItemType.EPISODE -> rawItem
+            ItemType.SERIES -> {
+                val cur = readState()
+                val ep = resolveCurrentWatchingEpisode(cur.episodes, rawItem, cur.lastPlayedEpisodeId)
+                    ?: run {
+                        val firstSeason = runCatching { repo.seasons(server, rawItem.id) }.getOrNull()?.firstOrNull()
+                        if (firstSeason != null) {
+                            runCatching { repo.episodes(server, firstSeason.id, rawItem.id) }.getOrNull()?.firstOrNull()
+                        } else null
+                    }
+                    ?: return
+                if (ep.mediaVersions.isEmpty()) {
+                    runCatching { repo.itemDetail(server, ep.id) }.getOrNull() ?: ep
+                } else ep
+            }
+            else -> return
+        }
+        val chosenVersion = selectDefaultVideoVersion(
+            target.mediaVersions,
+            VideoVersionRule.fromSettings(settingsState()),
+        )
+        val source = runCatching { resolvePlaySourceCached(server, target, chosenVersion) }.getOrNull() ?: return
+        mediaPrefetcher.warmStreamHead(source)
+    }
+
+    private suspend fun startPlayback(
+        server: MediaServer,
+        rawItem: LibraryItem,
+        version: MediaVersion? = null,
+        overrideResumeMs: Long? = null,
+        preferredAudio: MediaAudioTrack? = null,
+    ) {
+        try {
+            val repo = serverRepository()
+            updateState { it.copy(loading = true, error = null) }
+            // 若传入的是剧集（Series）或季（Season），自动解析具体可播单集（优先有续播或未看首集），避免直接请求 Series ID 导致黑屏。
+            val resolvedItem = when (rawItem.type) {
+                ItemType.SERIES -> {
+                    val cur = readState()
+                    val candidate = resolveCurrentWatchingEpisode(cur.episodes, rawItem, cur.lastPlayedEpisodeId)
+                    if (candidate != null) {
+                        candidate
+                    } else {
+                        val seasons = runCatching { repo.seasons(server, rawItem.id) }.getOrDefault(emptyList())
+                        val firstSeason = seasons.firstOrNull()
+                        val eps = if (firstSeason != null) {
+                            runCatching { repo.episodes(server, firstSeason.id, rawItem.id) }.getOrDefault(emptyList())
+                        } else emptyList()
+                        if (seasons.isNotEmpty()) {
+                            updateState {
+                                it.copy(
+                                    seasons = seasons,
+                                    selectedSeasonId = firstSeason?.id,
+                                    episodes = eps,
+                                )
+                            }
+                        }
+                        resolveCurrentWatchingEpisode(eps, rawItem, readState().lastPlayedEpisodeId)
+                            ?: run {
+                                updateState { it.copy(loading = false, error = "未找到可播放的分集") }
+                                return
+                            }
+                    }
+                }
+                ItemType.SEASON -> {
+                    val eps = runCatching { repo.episodes(server, rawItem.id, rawItem.seriesId) }.getOrDefault(emptyList())
+                    eps.firstOrNull { !it.userDataPlayed } ?: eps.firstOrNull() ?: run {
+                        updateState { it.copy(loading = false, error = "该季暂无可播放分集") }
+                        return
+                    }
+                }
+                else -> rawItem
+            }
+            val item = if (resolvedItem.mediaVersions.isEmpty() ||
+                resolvedItem.chapters.isEmpty() ||
+                (resolvedItem.type == ItemType.EPISODE && resolvedItem.seasonId.isNullOrBlank() && resolvedItem.seriesId.isNullOrBlank())
+            ) {
+                runCatching { repo.itemDetail(server, resolvedItem.id) }.getOrNull() ?: resolvedItem
+            } else resolvedItem
+            if (item.type == ItemType.EPISODE) {
+                updateState { cur ->
+                    val sameSeries = cur.currentItem?.id == item.seriesId ||
+                        cur.currentItem?.seriesId == item.seriesId ||
+                        cur.currentItem?.id == item.id ||
+                        cur.episodes.any { it.id == item.id }
+                    if (!sameSeries) cur
+                    else {
+                        val curItem = cur.currentItem
+                        val nextCur = if (curItem != null && curItem.type == ItemType.EPISODE) {
+                            syncCurrentEpisodeMetadata(curItem, item)
+                        } else curItem
+                        val nextPreview = if (curItem?.type == ItemType.SERIES) item else cur.detailsPreviewEpisode
+                        cur.copy(
+                            currentItem = nextCur,
+                            lastPlayedEpisodeId = item.id,
+                            detailsPreviewEpisode = nextPreview,
+                        )
+                    }
+                }
+                scope.launch { onEnsureEpisodesLoaded(server, item) }
+            }
+            val s = settingsState()
+            // 按设置项多维度「默认视频版本」规则自动优选；若用户显式选择版本则优先生效。
+            val chosenVersion = version ?: selectDefaultVideoVersion(
+                item.mediaVersions,
+                VideoVersionRule.fromSettings(s),
+            )
+            val source = resolvePlaySourceCached(server, item, chosenVersion, consume = true)
+            val durationMs = (item.runTicks ?: 0L) / 10_000L
+            val localPos = runCatching { playbackPositionDao().get(server.id, item.id) }.getOrNull()
+            currentCoroutineContext().ensureActive()
+            val ctrl = PlayerController(
+                context = appContext,
+                danmakuRepo = danmakuRepository(),
+                introRepo = introRepository(),
+                positionDao = playbackPositionDao(),
+                baseHttpClient = httpClient(),
+            )
+            ctrl.setResumeIdentity(item.id, server.id, durationMs)
+            val serverResumeMs = (item.playbackPositionTicks ?: 0L) / 10_000L
+            val resumeMs = resolveResumePositionMs(
+                overrideResumeMs = overrideResumeMs,
+                serverPlayed = item.userDataPlayed,
+                serverResumeMs = serverResumeMs,
+                localPosition = localPos,
+                durationMs = durationMs,
+            )
+
+            // 接线服务端进度上报（严格串行，独立 IO 作用域保证退出/释放不丢最终 Stopped 与 setPlayed）。
+            val srcId = source.mediaSourceId?.takeIf { it.isNotBlank() }
+                ?: chosenVersion?.id
+                ?: item.mediaVersions.firstOrNull()?.id
+                ?: item.id
+            val playSessionId = source.playSessionId?.takeIf { it.isNotBlank() }
+                ?: UUID.randomUUID().toString().replace("-", "")
+            val reportMutex = Mutex()
+            val sessionStopped = AtomicBoolean(false)
+            val playbackEpoch = currentEpoch()
+            ctrl.setProgressReporter { posMs, durMs, isPaused, stopped, completed ->
+                val effectiveDur = if (durMs > 0L) durMs else durationMs
+                val watched = completed || (effectiveDur > 0L && posMs >= effectiveDur * 0.90)
+                val reportMs = if (watched && effectiveDur > 0L) maxOf(posMs, effectiveDur) else posMs.coerceAtLeast(0L)
+                val ticks = reportMs * 10_000L
+                if (stopped) {
+                    if (!sessionStopped.compareAndSet(false, true)) return@setProgressReporter
+                    if (playbackEpoch == currentEpoch()) {
+                        updateItemProgressLocally(item, posMs, effectiveDur, watched, server.id == readState().activeServer?.id)
+                    }
+                    playbackReportScope.launch {
+                        reportMutex.withLock {
+                            runCatching {
+                                repo.reportPlaybackStopped(server, item.id, srcId, ticks, playSessionId)
+                            }
+                            if (watched) {
+                                runCatching {
+                                    repo.setPlayed(server, item.id, true)
+                                }
+                            }
+                        }
+                        scope.launch refresh@{
+                            if (playbackEpoch != currentEpoch()) return@refresh
+                            if (server.id == readState().activeServer?.id) {
+                                onRefreshResumeFromServer(server)
+                            }
+                            onRefreshSeriesEpisodesAfterPlayback(server, item)
+                        }
+                    }
+                } else {
+                    if (sessionStopped.get()) return@setProgressReporter
+                    playbackReportScope.launch {
+                        reportMutex.withLock {
+                            if (!sessionStopped.get()) {
+                                runCatching {
+                                    repo.reportPlaybackProgress(server, item.id, srcId, ticks, isPaused, playSessionId)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            // 播放结束：先更新本地已看状态；剧集有下一集且未取消时自动连播，否则通知退出回详情页。
+            ctrl.setOnPlaybackEnded {
+                if (playbackEpoch != currentEpoch()) return@setOnPlaybackEnded
+                updateItemProgressLocally(item, durationMs, durationMs, watched = true, updateHome = server.id == readState().activeServer?.id)
+                val (action, nextEp) = resolvePlaybackEndedAction(
+                    currentItemId = item.id,
+                    episodes = readState().episodes,
+                    suppressedItemId = autoNextSuppressedItemId,
+                )
+                if (action == PlaybackEndedAction.AUTO_PLAY_NEXT && nextEp != null) {
+                    updateState { cur ->
+                        val curItem = cur.currentItem
+                        if (curItem?.type == ItemType.EPISODE) {
+                            cur.copy(
+                                currentItem = syncCurrentEpisodeMetadata(curItem, nextEp),
+                                lastPlayedEpisodeId = nextEp.id,
+                            )
+                        } else {
+                            cur.copy(
+                                lastPlayedEpisodeId = nextEp.id,
+                                detailsPreviewEpisode = if (curItem?.type == ItemType.SERIES) nextEp else cur.detailsPreviewEpisode,
+                            )
+                        }
+                    }
+                    play(nextEp)
+                } else {
+                    _playbackCompleted.value += 1
+                }
+            }
+
+            val isHls = source.container.equals("ts", ignoreCase = true) ||
+                source.container.equals("m3u8", ignoreCase = true) ||
+                source.streamUrl.contains(".m3u8", ignoreCase = true)
+            val bufferConfig = resolvePlaybackBufferConfig(
+                settings = s,
+                streamBitrateBps = chosenVersion?.bitrate,
+                largeMemoryClassMb = queryLargeMemoryClassMb(appContext),
+                totalRamMb = queryTotalRamMb(appContext),
+                isHls = isHls,
+            )
+            ctrl.prepare(
+                source = source,
+                resumeFromMs = resumeMs,
+                preferFfmpegAudio = s.ffmpegAudioDecode,
+                bufferConfig = bufferConfig,
+            )
+            if (preferredAudio != null) {
+                ctrl.setPreferredAudio(
+                    PreferredAudioSpec(
+                        audioOrderIndex = preferredAudio.audioOrderIndex,
+                        language = preferredAudio.language,
+                        channels = preferredAudio.channels,
+                        codec = preferredAudio.codec,
+                    ),
+                )
+            }
+            ctrl.setAssFontScaleForLabel(s.subtitleSize)
+            loadIntroForController(server, ctrl, item, durationMs, s.introDataSource)
+            playbackReportScope.launch {
+                reportMutex.withLock {
+                    if (!sessionStopped.get()) {
+                        runCatching {
+                            repo.reportPlaybackStart(server, item.id, srcId, resumeMs * 10_000L, playSessionId)
+                        }
+                    }
+                }
+            }
+            val autoSkip = s.introSkipBehavior == "自动跳过"
+            ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
+            ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
+            ctrl.setDanmakuEnabled(s.danmakuEnabled && s.danmakuAutoEnable)
+            ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
+            if (s.danmakuEnabled && s.danmakuAutoEnable) {
+                val ep = (item.indexNumber ?: 1)
+                ctrl.loadDanmaku(
+                    animeName = item.seriesName ?: item.name,
+                    episode = ep,
+                    durationMs = durationMs,
+                    sourceSetting = s.danmakuSource,
+                    customBaseUrl = s.danmakuCustomUrl,
+                    seasonNumber = item.parentIndexNumber,
+                    releaseYear = item.year,
+                )
+            }
+            publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)
+            // 若开启媒体预取，延迟 4s 避开首帧抢带宽，在后台预取下一集流头。
+            if (s.mediaPrefetch) {
+                val eps = readState().episodes
+                val nextIdx = eps.indexOfFirst { it.id == item.id } + 1
+                if (nextIdx in 1 until eps.size) {
+                    val nextEp = eps[nextIdx]
+                    prefetchJob?.cancel()
+                    prefetchJob = scope.launch {
+                        delay(4_000)
+                        prefetchForItem(server, nextEp)
+                    }
+                }
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val msg = "${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "加载播放源失败"}"
+            android.util.Log.e("CineArkPlayer", "startPlayback failed: $msg", t)
+            _currentSession.value = _currentSession.value?.copy(setupError = msg)
+            updateState { it.copy(loading = false, error = msg) }
+        }
+    }
+
+    private fun loadIntroForController(
+        server: MediaServer,
+        ctrl: PlayerController,
+        item: LibraryItem,
+        durationMs: Long,
+        preferredSource: String,
+    ) {
+        scope.launch {
+            val repo = serverRepository()
+            val scopeKey = buildIntroMarkScopeKey(server.id, item)
+            val manualMarkDeferred = async {
+                runCatching { introManualMarkDao().get(scopeKey) }.getOrNull()
+            }
+            val serverSegsDeferred = async {
+                runCatching { repo.mediaSegments(server, item.id, durationMs) }.getOrDefault(emptyList())
+            }
+            val seriesDetailDeferred = async {
+                if (item.type == ItemType.EPISODE && !item.seriesId.isNullOrBlank()) {
+                    val cur = readState().currentItem
+                    if (cur != null && cur.id == item.seriesId &&
+                        (!cur.tvdbId.isNullOrBlank() || !cur.tmdbId.isNullOrBlank() || !cur.imdbId.isNullOrBlank())
+                    ) {
+                        cur
+                    } else {
+                        runCatching { repo.itemDetail(server, item.seriesId) }.getOrNull()
+                    }
+                } else null
+            }
+
+            val manualMark = manualMarkDeferred.await()
+            val serverFromApi = serverSegsDeferred.await()
+            val seriesDetail = seriesDetailDeferred.await()
+
+            val markerChapters = ChapterIntroParser.parseServerMarkerChapters(item.chapters, durationMs)
+            val keywordChapters = ChapterIntroParser.parseKeywordChapters(item.chapters, durationMs)
+
+            val allGenres = (item.genres + seriesDetail?.genres.orEmpty()).map { it.lowercase() }
+            val isAnimeHint = allGenres.any { g ->
+                "anime" in g || "animation" in g || "动画" in g || "动漫" in g || "番剧" in g
+            }
+            val queryTitle = item.seriesName?.takeIf { it.isNotBlank() } ?: seriesDetail?.name?.takeIf { it.isNotBlank() } ?: item.name
+
+            val req = IntroLookupRequest(
+                itemId = item.id,
+                title = queryTitle,
+                seriesId = item.seriesId,
+                tvdbId = seriesDetail?.tvdbId?.takeIf { it.isNotBlank() } ?: item.tvdbId,
+                tmdbId = seriesDetail?.tmdbId?.takeIf { it.isNotBlank() } ?: item.tmdbId,
+                imdbId = seriesDetail?.imdbId?.takeIf { it.isNotBlank() } ?: item.imdbId,
+                seasonNumber = item.parentIndexNumber,
+                episodeNumber = item.indexNumber,
+                durationMs = durationMs,
+                isAnimeHint = isAnimeHint,
+                preferredSource = preferredSource,
+                manualSegments = manualMark?.toIntroSegments(durationMs).orEmpty(),
+                serverSegments = serverFromApi + markerChapters,
+                chapterSegments = keywordChapters,
+            )
+            ctrl.loadIntro(req)
+        }
+    }
+
+    private fun publishPlayback(
+        ctrl: PlayerController,
+        item: LibraryItem,
+        activeVersionId: String? = null,
+        source: PlaySource? = null,
+        server: MediaServer? = null,
+    ) {
+        _controller.value?.release()
+        windowFocusTracker.reset()
+        _currentSession.value = PlayerSession(
+            item = item,
+            activeVersionId = activeVersionId,
+            playSource = source,
+            server = server,
+        )
+        _controller.value = ctrl
+        updateState { it.copy(loading = false) }
+    }
+
+    /** 播完或中断停止后即时同步本地状态，返回详情页/选集立即可见准确已看与续播进度。 */
+    private fun updateItemProgressLocally(
+        item: LibraryItem,
+        positionMs: Long,
+        durationMs: Long,
+        watched: Boolean,
+        updateHome: Boolean,
+    ) {
+        if (item.type == ItemType.OTHER) return
+        val nextTicks = if (watched || positionMs <= 0L) null else positionMs * 10_000L
+        val mark: (LibraryItem) -> LibraryItem = { target ->
+            if (target.id == item.id) {
+                target.copy(
+                    userDataPlayed = watched || target.userDataPlayed,
+                    playbackPositionTicks = nextTicks,
+                    runTicks = target.runTicks ?: durationMs.takeIf { it > 0L }?.let { it * 10_000L },
+                )
+            } else target
+        }
+        updateState { cur ->
+            val nextEpisodes = cur.episodes.map(mark)
+            val nextResume = if (watched) {
+                cur.resumeItems.filterNot { it.id == item.id }
+            } else {
+                cur.resumeItems.map(mark)
+            }
+            val matchesCurrentSeries = item.type == ItemType.EPISODE && (
+                cur.currentItem?.id == item.seriesId ||
+                    cur.currentItem?.seriesId == item.seriesId ||
+                    cur.currentItem?.id == item.id ||
+                    cur.episodes.any { it.id == item.id }
+                )
+            val nextLastPlayedId = if (matchesCurrentSeries) item.id else cur.lastPlayedEpisodeId
+            val activeEp = if (matchesCurrentSeries) {
+                resolveCurrentWatchingEpisode(nextEpisodes, cur.currentItem?.let(mark), nextLastPlayedId)
+            } else null
+            val nextCurrentItem = if (matchesCurrentSeries && cur.currentItem?.type == ItemType.EPISODE && activeEp != null) {
+                syncCurrentEpisodeMetadata(cur.currentItem, activeEp)
+            } else {
+                cur.currentItem?.let(mark)
+            }
+            val nextPreview = if (matchesCurrentSeries && cur.currentItem?.type == ItemType.SERIES && activeEp != null) {
+                val prev = cur.detailsPreviewEpisode
+                if (prev != null && prev.id == activeEp.id && activeEp.mediaVersions.isEmpty()) {
+                    activeEp.copy(mediaVersions = prev.mediaVersions)
+                } else activeEp
+            } else {
+                cur.detailsPreviewEpisode?.let(mark)
+            }
+            cur.copy(
+                currentItem = nextCurrentItem,
+                items = if (updateHome) cur.items.map(mark) else cur.items,
+                episodes = nextEpisodes,
+                lastPlayedEpisodeId = nextLastPlayedId,
+                detailsPreviewEpisode = nextPreview,
+                resumeItems = if (updateHome) nextResume else cur.resumeItems,
+            )
+        }
+    }
+}
