@@ -82,13 +82,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var episodesJob: Job? = null
     private var accountEpoch = 0L
     private var playbackJob: Job? = null
-    private var searchJob: Job? = null
     private var prefetchJob: Job? = null
     private var chartsJob: Job? = null
     private var heroFocusJob: Job? = null
     private var personJob: Job? = null
     private var detailJob: Job? = null
-    private var crossServerVersionJob: Job? = null
     private var detailsNoticeTick = 0
     private var currentHeroFocusId: String? = null
     private var currentDetailServer: MediaServer? = null
@@ -252,6 +250,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         readState = { _uiState.value },
         updateState = { transform -> updateUiState(transform) },
+    )
+
+    private val crossServerAndSearchCoordinator = CrossServerAndSearchCoordinator(
+        serverRepository = { graph.serverRepository },
+        metadataRepository = { graph.metadataRepository },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { _uiState.value },
+        updateState = { transform -> updateUiState(transform) },
+        currentEpoch = { accountEpoch },
     )
 
     init {
@@ -421,9 +429,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (_currentSession.value != null || playbackJob?.isActive == true) stopPlayback()
             libraryBrowseCoordinator.onAccountSwitched()
             episodesJob?.cancel()
-            searchJob?.cancel()
+            crossServerAndSearchCoordinator.onAccountSwitched()
             heroFocusJob?.cancel()
-            crossServerVersionJob?.cancel()
             prefetchJob?.cancel()
             clearNavigationSnapshots()
             currentDetailServer = null
@@ -1067,10 +1074,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         item: LibraryItem,
         fromCrossServer: Boolean = true,
     ) {
-        searchJob?.cancel()
+        crossServerAndSearchCoordinator.cancelSearch()
         detailJob?.cancel()
         prefetchJob?.cancel()
-        crossServerVersionJob?.cancel()
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
         val server = targetServer ?: _uiState.value.activeServer
         episodesJob?.cancel()
         currentDetailServer = server
@@ -1389,105 +1396,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 跨服务器 + 同服务器其它媒体库「搜索其它版本」：按 ProviderIds + 标题/年份匹配同源可播副本。 */
     fun searchCrossServerVersions() {
-        val currentSrv = detailServer()
-        val item = _uiState.value.currentItem
-        val md = _uiState.value.metadata
-        val otherServers = _uiState.value.servers.filter { !it.accessToken.isNullOrBlank() && it.id != currentSrv?.id }
-        val targets = buildList {
-            if (currentSrv != null && !currentSrv.accessToken.isNullOrBlank()) add(currentSrv to true)
-            otherServers.forEach { add(it to false) }
-        }
-        crossServerVersionJob?.cancel()
-        if (targets.isEmpty() || (item == null && md == null)) {
-            _uiState.value = _uiState.value.copy(
-                crossServerVersions = emptyList(),
-                crossServerSearching = false,
-                crossServerServerCount = 0,
-            )
-            return
-        }
-        _uiState.value = _uiState.value.copy(
-            crossServerVersions = emptyList(),
-            crossServerSearching = true,
-            crossServerServerCount = targets.size,
-        )
-        crossServerVersionJob = viewModelScope.launch {
-            val isEpisode = item?.type == ItemType.EPISODE
-            val excludeSelfId = if (isEpisode) item?.seriesId?.takeIf { it.isNotBlank() } ?: item?.id else item?.id
-            val queryTitle = when {
-                isEpisode -> item?.seriesName?.takeIf { it.isNotBlank() } ?: md?.title ?: item?.name.orEmpty()
-                else -> md?.title?.takeIf { it.isNotBlank() } ?: item?.name.orEmpty()
-            }
-            val year = md?.year ?: item?.year
-            val providerQueries = buildProviderIdQueries(
-                tmdbId = if (isEpisode) null else (item?.tmdbId ?: md?.externalIds?.tmdb),
-                imdbId = if (isEpisode) null else (item?.imdbId ?: md?.externalIds?.imdb),
-                tvdbId = if (isEpisode) null else item?.tvdbId,
-            )
-            val queryTypes = when {
-                isEpisode || item?.type == ItemType.SERIES -> listOf(ItemType.SERIES)
-                item?.type == ItemType.MOVIE -> listOf(ItemType.MOVIE)
-                else -> listOf(ItemType.MOVIE, ItemType.SERIES)
-            }
-            val collected = coroutineScope {
-                targets.map { (srv, isLocalServer) ->
-                    async {
-                        runCatching {
-                            val providerHits = if (providerQueries.isNotEmpty()) {
-                                graph.serverRepository.itemsByProviderIds(srv, providerQueries, queryTypes, 12)
-                            } else emptyList()
-                            val rawCandidates = if (providerHits.isNotEmpty()) {
-                                providerHits
-                            } else if (queryTitle.isNotBlank()) {
-                                graph.serverRepository.search(srv, queryTitle, 15)
-                            } else emptyList()
-                            val candidates = if (isLocalServer) {
-                                rawCandidates.filterNot { it.id == excludeSelfId || it.id == item?.id }
-                            } else rawCandidates
-                            val matchedTop = matchCrossServerItem(
-                                title = queryTitle,
-                                originalTitle = md?.originalTitle,
-                                year = year,
-                                tmdbId = if (isEpisode) null else (item?.tmdbId ?: md?.externalIds?.tmdb),
-                                imdbId = if (isEpisode) null else (item?.imdbId ?: md?.externalIds?.imdb),
-                                expectedType = queryTypes.firstOrNull(),
-                                candidates = candidates,
-                            ) ?: return@runCatching emptyList()
-
-                            val resolvedPlayable = if (isEpisode && matchedTop.type == ItemType.SERIES) {
-                                resolveRemoteEpisode(srv, matchedTop.id, item!!.parentIndexNumber, item.indexNumber)
-                                    ?: return@runCatching emptyList()
-                            } else matchedTop
-
-                            val full = runCatching {
-                                graph.serverRepository.itemDetail(srv, resolvedPlayable.id)
-                            }.getOrNull() ?: resolvedPlayable
-
-                            buildCrossServerCandidates(srv, full, labelPrefix = if (isLocalServer) "本服 · " else "")
-                        }.getOrDefault(emptyList())
-                    }
-                }.awaitAll().flatten()
-            }
-            _uiState.value = _uiState.value.copy(
-                crossServerVersions = collected,
-                crossServerSearching = false,
-            )
-        }
-    }
-
-    private suspend fun resolveRemoteEpisode(
-        server: MediaServer,
-        seriesId: String,
-        seasonNumber: Int?,
-        episodeNumber: Int?,
-    ): LibraryItem? {
-        val seasons = runCatching { graph.serverRepository.seasons(server, seriesId) }.getOrDefault(emptyList())
-        if (seasons.isEmpty()) return null
-        val targetSeason = seasonNumber?.let { sn ->
-            seasons.firstOrNull { it.indexNumber == sn || it.parentIndexNumber == sn }
-        } ?: seasons.first()
-        val eps = runCatching { graph.serverRepository.episodes(server, targetSeason.id, seriesId) }.getOrDefault(emptyList())
-        return episodeNumber?.let { en -> eps.firstOrNull { it.indexNumber == en } } ?: eps.firstOrNull()
+        crossServerAndSearchCoordinator.searchCrossServerVersions(detailServer())
     }
 
     /** 播放跨服务器候选版本。 */
@@ -2203,94 +2112,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 清空搜索结果与进行中的搜索请求。 */
     fun clearSearch() {
-        searchJob?.cancel()
-        _uiState.value = _uiState.value.copy(
-            searchLoading = false,
-            lastSearchQuery = "",
-            error = null,
-            serverSearchResults = emptyList(),
-            crossServerSearchGroups = emptyList(),
-            searchResults = emptyList(),
-        )
+        crossServerAndSearchCoordinator.clearSearch()
     }
 
     /** 关键词实时搜索：保留上一帧结果防闪烁，并发增量刷新当前/全部已登录媒体库与 TMDB/外部源。 */
     fun search(query: String) {
-        val q = query.trim()
-        if (q.isEmpty()) {
-            clearSearch()
-            return
-        }
-        val st = settingsStore.state.value
-        val (useLibrarySearch, useTmdbSearch) = AppSettingsStore.parseSearchTargets(st.searchSource)
-        val crossServer = st.crossServerSearch
-        val active = _uiState.value.activeServer
-        val allServers = _uiState.value.servers
-        searchJob?.cancel()
-        searchJob = viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                searchLoading = true,
-                error = null,
-                serverSearchResults = if (useLibrarySearch) _uiState.value.serverSearchResults else emptyList(),
-                crossServerSearchGroups = if (useLibrarySearch && crossServer) _uiState.value.crossServerSearchGroups else emptyList(),
-                searchResults = if (useTmdbSearch) _uiState.value.searchResults else emptyList(),
-            )
-            coroutineScope {
-                if (useLibrarySearch) launch {
-                    val targets = if (crossServer) {
-                        val authed = allServers.filter { !it.accessToken.isNullOrBlank() }
-                        val ordered = if (active != null) {
-                            listOf(active) + authed.filterNot { it.id == active.id }
-                        } else authed
-                        ordered.ifEmpty { listOfNotNull(active) }
-                    } else {
-                        listOfNotNull(active)
-                    }
-                    if (targets.isNotEmpty()) {
-                        val perServer = targets.map { srv ->
-                            async {
-                                srv to runCatching { graph.serverRepository.search(srv, q, 30) }
-                                    .getOrDefault(emptyList())
-                            }
-                        }.awaitAll()
-                        ensureActive()
-                        val groups = perServer
-                            .filter { it.second.isNotEmpty() }
-                            .map { CrossServerSearchGroup(it.first, it.second) }
-                        val merged = groups.flatMap { it.items }.distinctBy { it.id }
-                        _uiState.value = _uiState.value.copy(
-                            serverSearchResults = merged,
-                            crossServerSearchGroups = if (crossServer) groups else emptyList(),
-                            lastSearchQuery = q,
-                        )
-                    } else {
-                        _uiState.value = _uiState.value.copy(
-                            serverSearchResults = emptyList(),
-                            crossServerSearchGroups = emptyList(),
-                            lastSearchQuery = q,
-                        )
-                    }
-                }
-                if (useTmdbSearch) launch {
-                    val hits = runCatching { graph.metadataRepository.search(q) }.getOrDefault(emptyList())
-                    ensureActive()
-                    _uiState.value = _uiState.value.copy(
-                        searchResults = hits,
-                        lastSearchQuery = q,
-                    )
-                }
-            }
-            ensureActive()
-            _uiState.value = _uiState.value.copy(
-                searchLoading = false,
-                lastSearchQuery = q,
-            )
-        }
+        crossServerAndSearchCoordinator.search(query)
     }
 
     /** 从搜索命中打开详情：拉聚合元数据。 */
     fun openSearchHit(hit: app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit) {
-        searchJob?.cancel()
+        crossServerAndSearchCoordinator.cancelSearch()
         detailJob?.cancel()
         prefetchJob?.cancel()
         currentDetailServer = _uiState.value.activeServer
@@ -2369,7 +2201,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * 1) 立即展示榜单基础元信息，2) 并发拉取完整 TMDB/豆瓣/维基详情，3) 自动在已配置服务器中匹配可播放条目。
      */
     fun openChartWork(work: ChartWork) {
-        searchJob?.cancel()
+        crossServerAndSearchCoordinator.cancelSearch()
         prefetchJob?.cancel()
         val active = _uiState.value.activeServer
         currentDetailServer = active
@@ -2388,7 +2220,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 douban = work.doubanId,
             ),
         )
-        crossServerVersionJob?.cancel()
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
         detailJob?.cancel()
         _uiState.value = _uiState.value.copy(
             currentItem = null,
