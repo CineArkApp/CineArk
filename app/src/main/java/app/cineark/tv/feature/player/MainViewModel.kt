@@ -29,7 +29,6 @@ import app.cineark.tv.core.startup.ServerDiscoveryInitializer
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
-import app.cineark.tv.feature.server.LibraryPage
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
@@ -84,7 +83,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val mediaPrefetcher by lazy { MediaPrefetcher(graph.httpClient) }
     private var homeJob: Job? = null
     private var episodesJob: Job? = null
-    private var libraryPageJob: Job? = null
     private var accountEpoch = 0L
     private var playbackJob: Job? = null
     private var searchJob: Job? = null
@@ -231,6 +229,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 一次性事件（播放结束且无下一集可连播时通知退出播放页回到详情页）。 */
     private val _playbackCompleted = MutableStateFlow(0)
     val playbackCompleted: StateFlow<Int> = _playbackCompleted.asStateFlow()
+
+    private inline fun updateUiState(transform: (MainUiState) -> MainUiState) {
+        _uiState.value = transform(_uiState.value)
+    }
+
+    private val libraryBrowseCoordinator = LibraryBrowseCoordinator(
+        appContext = app,
+        serverRepository = graph.serverRepository,
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { _uiState.value },
+        updateState = { transform -> updateUiState(transform) },
+        currentEpoch = { accountEpoch },
+        reportError = ::reportError,
+    )
 
     init {
         viewModelScope.launch {
@@ -438,8 +451,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl
         if (switched) {
             if (_currentSession.value != null || playbackJob?.isActive == true) stopPlayback()
-            libraryReloadJob?.cancel()
-            libraryPageJob?.cancel()
+            libraryBrowseCoordinator.onAccountSwitched()
             episodesJob?.cancel()
             searchJob?.cancel()
             heroFocusJob?.cancel()
@@ -448,12 +460,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             clearNavigationSnapshots()
             currentDetailServer = null
             currentHeroFocusId = null
-            activeLibraryCacheViewId = null
             _heroMetadata.value = null
             _heroTrailerUrl.value = null
             heroMetaCache.clear()
             heroTrailerCache.clear()
-            viewMemoryCache.clear()
             mediaPrefetcher.clear()
             _uiState.value = previous.forAccount(server)
         }
@@ -780,7 +790,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             mediaPrefetcher.clear()
             heroMetaCache.clear()
             heroTrailerCache.clear()
-            viewMemoryCache.clear()
+            libraryBrowseCoordinator.clearMemoryCache()
             runCatching {
                 val before = CacheStorageManager.measure(ctx, graph.danmakuDiskCache, graph.bifDiskCache)
                 CacheStorageManager.clearAll(
@@ -913,12 +923,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 载入收藏列表（首页「收藏」标签 / 收藏页）。 */
     fun loadFavorites() {
-        val server = _uiState.value.activeServer ?: return
-        val epoch = accountEpoch
-        viewModelScope.launch {
-            val fav = runCatching { graph.serverRepository.favorites(server) }.getOrNull() ?: return@launch
-            if (epoch == accountEpoch) _uiState.value = _uiState.value.copy(favorites = fav)
-        }
+        libraryBrowseCoordinator.loadFavorites()
     }
 
     /** 收藏/取消收藏当前条目（详情页 ♡ 按钮）；成功后刷新收藏列表。 */
@@ -1133,137 +1138,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadServerHome(server)
     }
 
-    private val viewMemoryCache = BoundedLruMap<String, LibraryPage>(24)
-    private var activeLibraryParentId: String? = null
-    private var activeLibraryTypes: List<ItemType> =
-        listOf(ItemType.MOVIE, ItemType.SERIES)
-    private var activeLibraryCacheViewId: String? = null
-    private var activeLibrarySortBy: String = "DateCreated"
-    private var activeLibrarySortOrder: String = "Descending"
-    private var activeLibraryCollapseBoxSet: Boolean = false
-    private var activeLibraryFilters: String? = null
-    private var libraryReloadJob: Job? = null
-
-    /**
-     * 打开指定媒体库视图或全库分页浏览：
-     * - `view != null`：打开对应 2:1 媒体库（如动画电影 723 / 外语电影 4079），首屏 100 条秒开 + 滚动分页加载全量。
-     * - `view == null`：打开全库或指定类型汇总，同样支持从服务端分页拉取全库（不再受首页 48 条预览限制）。
-     */
     /** 进入「媒体库」标签时若目录尚未拉取则按需补拉服务器全部媒体库视图。 */
     fun refreshLibraryViewsIfNeeded() {
-        val server = _uiState.value.activeServer ?: return
-        if (_uiState.value.libraryViews.isNotEmpty()) return
-        viewModelScope.launch {
-            val views = runCatching { graph.serverRepository.userViews(server) }.getOrDefault(emptyList())
-            if (views.isNotEmpty() && _uiState.value.activeServer?.id == server.id) {
-                _uiState.value = _uiState.value.copy(libraryViews = views)
-            }
-        }
+        libraryBrowseCoordinator.refreshLibraryViewsIfNeeded()
     }
 
+    /** 打开指定媒体库视图或全库分页浏览。 */
     fun openLibraryView(
         view: app.cineark.tv.feature.server.MediaLibraryView?,
         typeFilter: app.cineark.tv.feature.server.ItemType? = null,
     ) {
-        val server = _uiState.value.activeServer ?: return
-        val parentId = view?.id
-        val types = when {
-            view != null -> resolveLibraryViewTypes(view.collectionType)
-            typeFilter != null -> listOf(typeFilter)
-            else -> listOf(app.cineark.tv.feature.server.ItemType.MOVIE, app.cineark.tv.feature.server.ItemType.SERIES)
-        }
-        val (defaultSort, defaultDesc) = LibrarySortBy.fromSetting(settingsStore.state.value.libraryDefaultSort)
-        val sortByApi = defaultSort.apiValue
-        val sortOrderApi = if (defaultDesc) "Descending" else "Ascending"
-        val isDefaultAddedDesc = sortByApi == "DateCreated" && sortOrderApi == "Descending"
-        val cacheId = view?.id ?: "all_${types.joinToString("_") { it.name }}"
-        val cacheKey = "${server.id}:$cacheId:$sortByApi:$sortOrderApi"
-        activeLibraryParentId = parentId
-        activeLibraryTypes = types
-        activeLibraryCacheViewId = cacheId
-        activeLibrarySortBy = sortByApi
-        activeLibrarySortOrder = sortOrderApi
-        activeLibraryCollapseBoxSet = false
-        activeLibraryFilters = null
-
-        val memHit = viewMemoryCache[cacheKey]
-        libraryPageJob?.cancel()
-        libraryReloadJob?.cancel()
-        libraryReloadJob = viewModelScope.launch {
-            val ctx = getApplication<Application>()
-            val initial = memHit?.items ?: if (isDefaultAddedDesc) LibraryCache.readView(ctx, server.id, cacheId) else null
-            ensureActive()
-            if (!initial.isNullOrEmpty()) {
-                val initTotal = memHit?.totalCount ?: initial.size
-                _uiState.value = _uiState.value.copy(
-                    libraryViewItems = initial,
-                    libraryTotalCount = initTotal,
-                    libraryHasMore = initial.size < initTotal,
-                    libraryLoadingMore = false,
-                    loading = false,
-                    error = null,
-                )
-            } else {
-                _uiState.value = _uiState.value.copy(
-                    loading = true,
-                    error = null,
-                    libraryViewItems = emptyList(),
-                    libraryTotalCount = 0,
-                    libraryHasMore = false,
-                    libraryLoadingMore = false,
-                )
-            }
-            runCatching {
-                val firstPage = graph.serverRepository.browsePage(
-                    server = server,
-                    parentId = parentId,
-                    start = 0,
-                    limit = 100,
-                    types = types,
-                    sortBy = sortByApi,
-                    sortOrder = sortOrderApi,
-                )
-                // 非标准目录（如混合/合集/自定义视图）按指定类型查空时，自动回退拉取目录直属子项。
-                if (view != null && types.isNotEmpty() && firstPage.items.isEmpty()) {
-                    val directPage = graph.serverRepository.browsePage(
-                        server = server,
-                        parentId = parentId,
-                        start = 0,
-                        limit = 100,
-                        types = emptyList(),
-                        sortBy = sortByApi,
-                        sortOrder = sortOrderApi,
-                    )
-                    if (directPage.items.isNotEmpty()) {
-                        activeLibraryTypes = emptyList()
-                        directPage
-                    } else firstPage
-                } else firstPage
-            }
-                .onSuccess { page ->
-                    ensureActive()
-                    viewMemoryCache[cacheKey] = page
-                    _uiState.value = _uiState.value.copy(
-                        libraryViewItems = page.items,
-                        libraryTotalCount = page.totalCount,
-                        libraryHasMore = page.items.size < page.totalCount && page.items.isNotEmpty(),
-                        libraryLoadingMore = false,
-                        loading = false,
-                        error = null,
-                    )
-                    if (isDefaultAddedDesc) {
-                        LibraryCache.writeView(ctx, server.id, cacheId, page.items)
-                    }
-                }
-                .onFailure { e ->
-                    ensureActive()
-                    if (_uiState.value.libraryViewItems.isNullOrEmpty()) {
-                        _uiState.value = _uiState.value.copy(loading = false, error = reportError("openLibraryView", e))
-                    } else {
-                        _uiState.value = _uiState.value.copy(loading = false)
-                    }
-                }
-        }
+        libraryBrowseCoordinator.openLibraryView(view, typeFilter)
     }
 
     /** 媒体库排序 / 筛选 / 归组合集变更：向服务端全库重新拉取第 0 页，保证 4000+ 大库排序准确。 */
@@ -1274,100 +1159,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         filters: String?,
         typeOverride: app.cineark.tv.feature.server.ItemType? = null,
     ) {
-        val server = _uiState.value.activeServer ?: return
-        val parentId = activeLibraryParentId
-        val types = if (typeOverride != null) listOf(typeOverride) else activeLibraryTypes
-        val sortOrder = if (descending) "Descending" else "Ascending"
-        activeLibrarySortBy = sortBy
-        activeLibrarySortOrder = sortOrder
-        activeLibraryCollapseBoxSet = collapseBoxSetItems
-        activeLibraryFilters = filters
-        val cacheId = activeLibraryCacheViewId
-        libraryPageJob?.cancel()
-        libraryReloadJob?.cancel()
-        libraryReloadJob = viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                loading = true,
-                error = null,
-                libraryLoadingMore = false,
-            )
-            runCatching {
-                graph.serverRepository.browsePage(
-                    server = server,
-                    parentId = parentId,
-                    start = 0,
-                    limit = 100,
-                    types = types,
-                    sortBy = sortBy,
-                    sortOrder = sortOrder,
-                    collapseBoxSetItems = collapseBoxSetItems,
-                    filters = filters,
-                )
-            }.onSuccess { page ->
-                ensureActive()
-                if (_uiState.value.activeServer?.id != server.id || activeLibraryCacheViewId != cacheId) return@onSuccess
-                _uiState.value = _uiState.value.copy(
-                    libraryViewItems = page.items,
-                    libraryTotalCount = page.totalCount,
-                    libraryHasMore = page.items.size < page.totalCount && page.items.isNotEmpty(),
-                    libraryLoadingMore = false,
-                    loading = false,
-                    error = null,
-                )
-            }.onFailure { e ->
-                ensureActive()
-                _uiState.value = _uiState.value.copy(loading = false, error = reportError("reloadLibraryWithOptions", e))
-            }
-        }
+        libraryBrowseCoordinator.reloadLibraryWithOptions(
+            sortBy = sortBy,
+            descending = descending,
+            collapseBoxSetItems = collapseBoxSetItems,
+            filters = filters,
+            typeOverride = typeOverride,
+        )
     }
 
     /** 媒体库滚动触底加载下一页（每次追加 100 条直到拉完 TotalRecordCount）。 */
     fun loadMoreLibrary() {
-        val st = _uiState.value
-        val server = st.activeServer ?: return
-        if (st.loading || st.libraryLoadingMore || !st.libraryHasMore) return
-        val current = st.libraryViewItems ?: return
-        val parentId = activeLibraryParentId
-        val types = activeLibraryTypes
-        val cacheId = activeLibraryCacheViewId
-        val sortBy = activeLibrarySortBy
-        val sortOrder = activeLibrarySortOrder
-        val collapseBoxSet = activeLibraryCollapseBoxSet
-        val filters = activeLibraryFilters
-        libraryPageJob = viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(libraryLoadingMore = true)
-            runCatching {
-                graph.serverRepository.browsePage(
-                    server = server,
-                    parentId = parentId,
-                    start = current.size,
-                    limit = 100,
-                    types = types,
-                    sortBy = sortBy,
-                    sortOrder = sortOrder,
-                    collapseBoxSetItems = collapseBoxSet,
-                    filters = filters,
-                )
-            }.onSuccess { page ->
-                ensureActive()
-                if (_uiState.value.activeServer?.id != server.id || activeLibraryCacheViewId != cacheId) return@onSuccess
-                val merged = (current + page.items).distinctBy { it.id }
-                val total = maxOf(page.totalCount, merged.size)
-                val hasMore = page.items.isNotEmpty() && merged.size < total
-                if (cacheId != null && !collapseBoxSet && filters.isNullOrBlank()) {
-                    viewMemoryCache["${server.id}:$cacheId:$sortBy:$sortOrder"] = app.cineark.tv.feature.server.LibraryPage(merged, total)
-                }
-                _uiState.value = _uiState.value.copy(
-                    libraryViewItems = merged,
-                    libraryTotalCount = total,
-                    libraryHasMore = hasMore,
-                    libraryLoadingMore = false,
-                )
-            }.onFailure {
-                ensureActive()
-                _uiState.value = _uiState.value.copy(libraryLoadingMore = false)
-            }
-        }
+        libraryBrowseCoordinator.loadMoreLibrary()
     }
 
     /** 打开条目详情：并发拉取单条完整详情（4K/DV/音轨/演职员）+ TMDB 元数据 + 相似推荐；若开启媒体预取则后台预热流地址。 */
