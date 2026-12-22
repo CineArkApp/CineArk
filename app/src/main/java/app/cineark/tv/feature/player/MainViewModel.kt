@@ -4,11 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.cineark.tv.app.CineArkApplication
-import app.cineark.tv.core.data.cache.BoundedLruMap
-import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
-import app.cineark.tv.core.data.cache.TimedValue
 import app.cineark.tv.core.data.home.ChartMediaType
 import app.cineark.tv.core.data.home.ChartSource
 import app.cineark.tv.core.data.home.ChartWork
@@ -65,10 +61,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _uiState = MutableStateFlow(MainUiState())
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
-    private val _heroMetadata = MutableStateFlow<AggregatedMetadata?>(null)
-    val heroMetadata: StateFlow<AggregatedMetadata?> = _heroMetadata.asStateFlow()
-    private val _heroTrailerUrl = MutableStateFlow<String?>(null)
-    val heroTrailerUrl: StateFlow<String?> = _heroTrailerUrl.asStateFlow()
 
     private val _currentSession = MutableStateFlow<PlayerSession?>(null)
     val currentSession: StateFlow<PlayerSession?> = _currentSession.asStateFlow()
@@ -78,17 +70,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val windowFocusTracker = WindowFocusPlaybackTracker()
     private var autoNextSuppressedItemId: String? = null
     private val mediaPrefetcher by lazy { MediaPrefetcher(graph.httpClient) }
-    private var homeJob: Job? = null
+    private val externalVideoProvider by lazy { ExternalVideoProvider(graph.httpClient) }
     private var episodesJob: Job? = null
     private var accountEpoch = 0L
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
-    private var chartsJob: Job? = null
-    private var heroFocusJob: Job? = null
     private var personJob: Job? = null
     private var detailJob: Job? = null
     private var detailsNoticeTick = 0
-    private var currentHeroFocusId: String? = null
     private var currentDetailServer: MediaServer? = null
     private val detailBackStack = ArrayDeque<DetailSnapshot>()
     private val personBackStack = ArrayDeque<PersonDetailsState>()
@@ -180,38 +169,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailJob?.cancel()
     }
 
-    /** 若「继续观看」里的单集自身无评分，则从已加载的剧集/栏目列表中按 seriesId 继承剧集评分。 */
-    private fun enrichResumeRatings(
-        resume: List<LibraryItem>,
-        poolItems: List<LibraryItem>,
-        sections: List<app.cineark.tv.feature.server.HomeLibrarySection>,
-    ): List<LibraryItem> {
-        if (resume.isEmpty()) return resume
-        val seriesRatingMap = HashMap<String, Pair<Double?, Int?>>()
-        fun collect(item: LibraryItem) {
-            if (item.type == ItemType.SERIES && (item.communityRating != null || item.criticRating != null)) {
-                seriesRatingMap.putIfAbsent(item.id, item.communityRating to item.criticRating)
-            }
-        }
-        poolItems.forEach(::collect)
-        sections.forEach { sec -> sec.items.forEach(::collect) }
-        return resume.map { ep ->
-            if (ep.type == ItemType.EPISODE && (ep.communityRating == null || ep.criticRating == null)) {
-                val sid = ep.seriesId
-                val inherited = if (!sid.isNullOrBlank()) seriesRatingMap[sid] else null
-                if (inherited != null) {
-                    ep.copy(
-                        communityRating = ep.communityRating ?: inherited.first,
-                        criticRating = ep.criticRating ?: inherited.second,
-                    )
-                } else ep
-            } else ep
-        }
-    }
-
     private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val heroMetaCache = BoundedLruMap<String, AggregatedMetadata>(100)
-    private val heroTrailerCache = BoundedLruMap<String, TimedValue<String>>(64)
 
     /** 一次性导航事件（深链播放就绪后请求跳到 Player 页）。 */
     private val _navigateToPlayer = MutableStateFlow(0)
@@ -262,6 +220,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         currentEpoch = { accountEpoch },
     )
 
+    private val homeAndAccountCoordinator = HomeAndAccountCoordinator(
+        appContext = app,
+        serverRepository = { graph.serverRepository },
+        accountIconCatalogRepository = { graph.accountIconCatalogRepository },
+        homeChartsRepository = { graph.homeChartsRepository },
+        metadataRepository = { graph.metadataRepository },
+        externalVideoProvider = { externalVideoProvider },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { _uiState.value },
+        updateState = { transform -> updateUiState(transform) },
+        currentEpoch = { accountEpoch },
+        onReloadServerHome = { server -> loadServerHome(server) },
+        reportError = ::reportError,
+    )
+
+    val heroMetadata: StateFlow<AggregatedMetadata?> get() = homeAndAccountCoordinator.heroMetadata
+    val heroTrailerUrl: StateFlow<String?> get() = homeAndAccountCoordinator.heroTrailerUrl
+
     init {
         viewModelScope.launch {
             val st = settingsStore.state.value
@@ -276,7 +253,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (startupEpoch != accountEpoch) return@launch
             val active = servers.firstOrNull()
             if (active != null && cached != null && cached.items.isNotEmpty()) {
-                val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
+                val cachedHero = homeAndAccountCoordinator.buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
                 _uiState.value = _uiState.value.copy(
                     servers = servers,
                     serversLoaded = true,
@@ -308,7 +285,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
             // 后台静默同步所有账号的真实用户名、服务器名与头像（不阻塞首页渲染）。
-            launch { syncAllAccountProfiles(servers) }
+            launch { homeAndAccountCoordinator.syncAllAccountProfiles(servers) }
             // 首页公共榜单（TMDB / 豆瓣）：不依赖服务器列表，按设置项开关并行拉取。
             if (st.homeRankings) {
                 loadHomeCharts()
@@ -320,108 +297,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             appMaintenanceCoordinator.scheduleStartupMaintenance(autoCheckUpdate = st.autoCheckUpdate)
         }
         // 监听设置项变动（隐藏首页推荐、首页推荐过滤、首页影视榜单、TMDB Key、元数据语言）实时联动业务状态。
-        viewModelScope.launch {
-            val initial = settingsStore.state.value
-            var lastRecFilter = initial.homeRecFilter
-            var lastHideHero = initial.hideHomeRecommendations
-            var lastChartsKey = Triple(initial.homeRankings, initial.tmdbApiKey.trim(), initial.preferredMetadataLang)
-            var lastRatingSources = initial.ratingSources
-            settingsStore.state.collect { st ->
-                val ratingSourcesChanged = st.ratingSources != lastRatingSources
-                if (ratingSourcesChanged) {
-                    lastRatingSources = st.ratingSources
-                    heroMetaCache.clear()
-                    val curHeroId = currentHeroFocusId
-                    val curHero = _uiState.value.heroItems.firstOrNull { it.id == curHeroId }
-                        ?: _uiState.value.heroItems.firstOrNull()
-                    if (!st.hideHomeRecommendations && curHero != null) {
-                        onHeroItemFocused(curHero)
-                    }
-                }
-                val filterChanged = st.homeRecFilter != lastRecFilter
-                val hideChanged = st.hideHomeRecommendations != lastHideHero
-                if (filterChanged || hideChanged) {
-                    lastRecFilter = st.homeRecFilter
-                    lastHideHero = st.hideHomeRecommendations
-                    val pool = _uiState.value.items
-                    if (pool.isNotEmpty()) {
-                        val nextHero = buildDailyHeroItems(pool, st.homeRecFilter, _uiState.value.librarySections)
-                        _uiState.value = _uiState.value.copy(heroItems = nextHero)
-                        if (st.hideHomeRecommendations) {
-                            heroFocusJob?.cancel()
-                            _heroTrailerUrl.value = null
-                        } else if (filterChanged || _heroMetadata.value == null) {
-                            nextHero.firstOrNull()?.let { onHeroItemFocused(it) }
-                        }
-                    }
-                }
-                val chartsKey = Triple(st.homeRankings, st.tmdbApiKey.trim(), st.preferredMetadataLang)
-                if (chartsKey != lastChartsKey) {
-                    lastChartsKey = chartsKey
-                    if (!st.homeRankings) {
-                        chartsJob?.cancel()
-                        _uiState.value = _uiState.value.copy(homeCharts = emptyList())
-                    } else {
-                        loadHomeCharts(forceRefresh = true)
-                    }
-                }
-            }
-        }
+        homeAndAccountCoordinator.startSettingsObserver(settingsStore.state)
     }
 
     private fun detailServer(): MediaServer? = currentDetailServer ?: _uiState.value.activeServer
 
     /** 拉取首页 TMDB / 豆瓣公共影视榜单（SWR：先秒出硬过期内缓存，仅后台静默刷新软过期榜单）。 */
     fun loadHomeCharts(forceRefresh: Boolean = false) {
-        if (!settingsStore.state.value.homeRankings) {
-            _uiState.value = _uiState.value.copy(homeCharts = emptyList())
-            return
-        }
-        chartsJob?.cancel()
-        chartsJob = viewModelScope.launch {
-            if (!forceRefresh) {
-                val swr = graph.homeChartsRepository.readCachedSnapshot()
-                if (swr != null) {
-                    _uiState.value = _uiState.value.copy(homeCharts = swr.rows)
-                    if (swr.staleCharts.isEmpty()) return@launch
-                }
-            }
-            val rows = runCatching { graph.homeChartsRepository.loadCharts(forceRefresh = forceRefresh) }
-                .getOrDefault(emptyList())
-            if (settingsStore.state.value.homeRankings && rows.isNotEmpty()) {
-                _uiState.value = _uiState.value.copy(homeCharts = rows)
-            }
-        }
-    }
-
-    /** 静默从服务器同步用户名（User.Name）、服务器名（ServerName）与头像 tag。 */
-    private suspend fun syncAllAccountProfiles(servers: List<MediaServer>) {
-        var changed = false
-        for (srv in servers) {
-            if (srv.accessToken.isNullOrBlank() || srv.userId.isNullOrBlank()) continue
-            val synced = runCatching { graph.serverRepository.syncAccountProfile(srv) }.getOrNull()
-            if (synced != null && synced != srv) changed = true
-        }
-        if (changed) {
-            val fresh = graph.serverRepository.servers()
-            val curId = _uiState.value.activeServer?.id
-            val freshActive = curId?.let { id -> fresh.firstOrNull { it.id == id } } ?: _uiState.value.activeServer
-            _uiState.value = _uiState.value.copy(servers = fresh, activeServer = freshActive)
-        }
+        homeAndAccountCoordinator.loadHomeCharts(forceRefresh)
     }
 
     /** 进入「谁在看」时按需刷新账号资料与头像。 */
     fun refreshAccountProfiles() {
-        viewModelScope.launch {
-            syncAllAccountProfiles(_uiState.value.servers)
-        }
+        homeAndAccountCoordinator.refreshAccountProfiles()
     }
 
     /** 拉取首页全量数据：媒体条目 + 专用续播列表（/Items/Resume）+ 2:1 媒体库视图（/Views）。 */
     private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false) {
         // 主线程先使所有旧请求失效。即使 A → B → A，也不能接受第一次 A 的结果。
         accountEpoch++
-        homeJob?.cancel()
+        homeAndAccountCoordinator.cancelHomeLoad()
         val previous = _uiState.value
         val switched = server == null || previous.activeServer?.id != server.id ||
             previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl
@@ -430,216 +325,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             libraryBrowseCoordinator.onAccountSwitched()
             episodesJob?.cancel()
             crossServerAndSearchCoordinator.onAccountSwitched()
-            heroFocusJob?.cancel()
+            homeAndAccountCoordinator.onAccountSwitched()
             prefetchJob?.cancel()
             clearNavigationSnapshots()
             currentDetailServer = null
-            currentHeroFocusId = null
-            _heroMetadata.value = null
-            _heroTrailerUrl.value = null
-            heroMetaCache.clear()
-            heroTrailerCache.clear()
             mediaPrefetcher.clear()
             _uiState.value = previous.forAccount(server)
         }
         if (server == null) return
-        homeJob = viewModelScope.launch { fetchServerHome(server, skipCacheRead) }
-    }
-
-    private suspend fun fetchServerHome(server: MediaServer, skipCacheRead: Boolean) {
-        val st = settingsStore.state.value
-        val ctx = getApplication<Application>()
-        if (!skipCacheRead) {
-            // 冷启动秒开：先展示上次缓存的首页数据，再后台刷新（服务器响应慢时不再长时间空等）。
-            val cached = LibraryCache.read(ctx, server.id)
-            currentCoroutineContext().ensureActive()
-            if (cached != null && cached.items.isNotEmpty()) {
-                val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
-                _uiState.value = _uiState.value.copy(
-                    activeServer = server,
-                    items = cached.items,
-                    heroItems = cachedHero,
-                    resumeItems = cached.resumeItems,
-                    libraryViews = cached.libraryViews,
-                    librarySections = cached.librarySections,
-                    loading = false,
-                    error = null,
-                    libraryViewItems = null,
-                )
-                if (!st.hideHomeRecommendations) {
-                    cachedHero.firstOrNull()?.let { onHeroItemFocused(it) }
-                }
-            } else {
-                _heroMetadata.value = null
-                _heroTrailerUrl.value = null
-                _uiState.value = _uiState.value.copy(
-                    loading = true,
-                    error = null,
-                    activeServer = server,
-                    heroItems = emptyList(),
-                    librarySections = emptyList(),
-                    libraryViewItems = null,
-                )
-            }
-        } else if (_uiState.value.items.isEmpty()) {
-            _uiState.value = _uiState.value.copy(loading = true, error = null, activeServer = server)
-        }
-        coroutineScope {
-            // 四个请求互不依赖并行：电影 + 剧集（Series）各自拉最新 24 条（附带 Hero 简介/类型/评分/ProviderIds 字段）。
-            val resumeDeferred = async { runCatching { graph.serverRepository.resumeItems(server, 20) }.getOrDefault(emptyList()) }
-            val viewsDeferred = async { runCatching { graph.serverRepository.userViews(server) }.getOrDefault(emptyList()) }
-            val moviesDeferred = async {
-                runCatching {
-                    graph.serverRepository.browse(
-                        server,
-                        limit = 24,
-                        types = listOf(app.cineark.tv.feature.server.ItemType.MOVIE),
-                        includeHeroFields = true,
-                    )
-                }
-            }
-            val seriesDeferred = async {
-                runCatching {
-                    graph.serverRepository.browse(
-                        server,
-                        limit = 24,
-                        types = listOf(app.cineark.tv.feature.server.ItemType.SERIES),
-                        includeHeroFields = true,
-                    )
-                }.getOrDefault(emptyList())
-            }
-            val moviesRes = moviesDeferred.await()
-            val seriesList = seriesDeferred.await()
-            ensureActive()
-            val moviesList = moviesRes.getOrDefault(emptyList())
-            val combined = (moviesList + seriesList).distinctBy { it.id }
-            if (moviesRes.isSuccess || seriesList.isNotEmpty()) {
-                val fallbackResume = combined
-                    .filter { !it.userDataPlayed && (it.playbackPositionTicks ?: 0) > 0 }
-                    .sortedByDescending { it.playbackPositionTicks ?: 0 }
-                    .take(20)
-                val dailyHero = buildDailyHeroItems(combined, settingsStore.state.value.homeRecFilter, _uiState.value.librarySections)
-                _uiState.value = _uiState.value.copy(
-                    items = combined,
-                    heroItems = dailyHero,
-                    loading = false,
-                    error = null,
-                )
-                if (!settingsStore.state.value.hideHomeRecommendations) {
-                    dailyHero.firstOrNull()?.let { onHeroItemFocused(it) }
-                }
-                val apiResume = resumeDeferred.await()
-                val views = viewsDeferred.await()
-                ensureActive()
-                val resume = enrichResumeRatings(apiResume.ifEmpty { fallbackResume }, combined, _uiState.value.librarySections)
-                _uiState.value = _uiState.value.copy(
-                    resumeItems = resume,
-                    libraryViews = views,
-                )
-                LibraryCache.write(
-                    ctx,
-                    server.id,
-                    CachedHome(
-                        items = combined,
-                        resumeItems = resume,
-                        libraryViews = views,
-                        librarySections = _uiState.value.librarySections,
-                    ),
-                )
-                // 按媒体库分类（/Views）分批并发拉取每个库的最新入库横栏，首屏 4 个秒出，其余分批补齐。
-                if (views.isNotEmpty()) {
-                    val sectionMap = java.util.concurrent.ConcurrentHashMap<String, app.cineark.tv.feature.server.HomeLibrarySection>()
-                    for (batch in views.chunked(4)) {
-                        if (_uiState.value.activeServer?.id != server.id) break
-                        batch.map { view ->
-                            async {
-                                val fallbackTypes = when (view.collectionType?.lowercase()) {
-                                    "movies" -> listOf(app.cineark.tv.feature.server.ItemType.MOVIE)
-                                    "tvshows" -> listOf(app.cineark.tv.feature.server.ItemType.SERIES)
-                                    else -> listOf(app.cineark.tv.feature.server.ItemType.MOVIE, app.cineark.tv.feature.server.ItemType.SERIES)
-                                }
-                                val latest = runCatching {
-                                    graph.serverRepository.latestItems(server, parentId = view.id, limit = 14, fallbackTypes = fallbackTypes)
-                                }.getOrDefault(emptyList())
-                                if (latest.isNotEmpty()) {
-                                    sectionMap[view.id] = app.cineark.tv.feature.server.HomeLibrarySection(view, latest)
-                                }
-                            }
-                        }.awaitAll()
-                        ensureActive()
-                        val ordered = views.mapNotNull { sectionMap[it.id] }
-                        if (_uiState.value.activeServer?.id == server.id && ordered.isNotEmpty()) {
-                            _uiState.value = _uiState.value.copy(librarySections = ordered)
-                        }
-                    }
-                    val finalSections = views.mapNotNull { sectionMap[it.id] }
-                    if (_uiState.value.activeServer?.id == server.id && finalSections.isNotEmpty()) {
-                        val curFilter = settingsStore.state.value.homeRecFilter
-                        val refreshedHero = if (curFilter != "未设置") {
-                            buildDailyHeroItems(combined, curFilter, finalSections)
-                        } else {
-                            _uiState.value.heroItems
-                        }
-                        _uiState.value = _uiState.value.copy(
-                            librarySections = finalSections,
-                            heroItems = refreshedHero,
-                            resumeItems = enrichResumeRatings(_uiState.value.resumeItems, combined, finalSections),
-                        )
-                        LibraryCache.write(
-                            ctx,
-                            server.id,
-                            CachedHome(
-                                items = combined,
-                                resumeItems = resume,
-                                libraryViews = views,
-                                librarySections = finalSections,
-                            ),
-                        )
-                    }
-                }
-            } else {
-                resumeDeferred.cancel()
-                viewsDeferred.cancel()
-                val e = moviesRes.exceptionOrNull()
-                if (_uiState.value.items.isEmpty()) {
-                    _uiState.value = _uiState.value.copy(loading = false, error = reportError("openServer", e ?: RuntimeException("browse failed")))
-                }
-            }
-        }
+        homeAndAccountCoordinator.startHomeLoad(server, skipCacheRead, epoch = accountEpoch)
     }
 
     /** 移除服务器账号（长按菜单「移除账号」）。 */
     fun removeServer(server: app.cineark.tv.feature.server.MediaServer) {
-        viewModelScope.launch {
-            runCatching { graph.serverRepository.removeByServerId(server.id) }
-            val next = graph.serverRepository.servers()
-            _uiState.value = _uiState.value.copy(servers = next)
-            if (_uiState.value.activeServer?.id == server.id && next.none { it.id == server.id }) {
-                loadServerHome(next.firstOrNull())
-            }
-        }
+        homeAndAccountCoordinator.removeServer(server)
     }
 
     /** 加载已配置的在线头像图标库（编辑显示资料 → 图标库）。 */
     fun loadAccountIconCatalog(forceRefresh: Boolean = false) {
-        if (_uiState.value.avatarCatalogLoading) return
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(avatarCatalogLoading = true, avatarCatalogError = null)
-            runCatching { graph.accountIconCatalogRepository.loadCatalog(forceRefresh = forceRefresh) }
-                .onSuccess { icons ->
-                    _uiState.value = _uiState.value.copy(
-                        avatarCatalog = icons,
-                        avatarCatalogLoading = false,
-                        avatarCatalogError = null,
-                    )
-                }
-                .onFailure { e ->
-                    _uiState.value = _uiState.value.copy(
-                        avatarCatalogLoading = false,
-                        avatarCatalogError = e.message ?: "图标库加载失败",
-                    )
-                }
-        }
+        homeAndAccountCoordinator.loadAccountIconCatalog(forceRefresh)
     }
 
     /** 更新账号显示资料（服务器显示名 + 用户昵称 + 头像覆盖）。 */
@@ -650,99 +354,37 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         avatarOverride: app.cineark.tv.core.auth.model.AccountAvatar? = null,
         updateAvatar: Boolean = false,
     ) {
-        viewModelScope.launch {
-            val finalAvatar = if (updateAvatar && avatarOverride is app.cineark.tv.core.auth.model.AccountAvatar.Library) {
-                graph.accountIconCatalogRepository.cacheLibraryAvatar(avatarOverride)
-            } else {
-                avatarOverride
-            }
-            val updated = runCatching {
-                graph.serverRepository.updateProfile(
-                    serverId = serverId,
-                    displayName = displayName,
-                    username = username,
-                    avatarOverride = finalAvatar,
-                    updateAvatar = updateAvatar,
-                )
-            }.getOrNull()
-            val list = graph.serverRepository.servers()
-            val active = if (_uiState.value.activeServer?.id == serverId && updated != null) updated else _uiState.value.activeServer
-            _uiState.value = _uiState.value.copy(servers = list, activeServer = active)
-        }
+        homeAndAccountCoordinator.updateAccountProfile(serverId, displayName, username, avatarOverride, updateAvatar)
     }
 
     /** 更新服务器连接线路（直接修改 baseUrl）。 */
     fun updateAccountRoute(serverId: String, newBaseUrl: String) {
-        viewModelScope.launch {
-            val updated = runCatching {
-                graph.serverRepository.updateBaseUrl(serverId, newBaseUrl)
-            }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
-        }
+        homeAndAccountCoordinator.updateAccountRoute(serverId, newBaseUrl)
     }
 
     /** 新增自定义服务器线路并切换为当前生效线路。 */
     fun addServerRoute(serverId: String, routeName: String, routeUrl: String) {
-        viewModelScope.launch {
-            val updated = runCatching {
-                graph.serverRepository.addServerRoute(serverId, routeName, routeUrl, select = true)
-            }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
-        }
+        homeAndAccountCoordinator.addServerRoute(serverId, routeName, routeUrl)
     }
 
     /** 切换服务器线路（`routeUrl == null` 切回默认线路）。 */
     fun selectServerRoute(serverId: String, routeUrl: String?) {
-        viewModelScope.launch {
-            val updated = runCatching {
-                graph.serverRepository.selectServerRoute(serverId, routeUrl)
-            }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
-        }
+        homeAndAccountCoordinator.selectServerRoute(serverId, routeUrl)
     }
 
     /** 编辑自定义服务器线路。 */
     fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) {
-        viewModelScope.launch {
-            val updated = runCatching {
-                graph.serverRepository.updateServerRoute(serverId, routeId, routeName, routeUrl)
-            }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
-        }
+        homeAndAccountCoordinator.updateServerRoute(serverId, routeId, routeName, routeUrl)
     }
 
     /** 删除自定义服务器线路。 */
     fun deleteServerRoute(serverId: String, routeId: String) {
-        viewModelScope.launch {
-            val updated = runCatching {
-                graph.serverRepository.deleteServerRoute(serverId, routeId)
-            }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
-        }
-    }
-
-    private suspend fun applyServerListUpdate(
-        serverId: String,
-        updated: MediaServer?,
-        reloadIfActive: Boolean,
-    ) {
-        val list = graph.serverRepository.servers()
-        val wasActive = _uiState.value.activeServer?.id == serverId
-        val active = if (wasActive && updated != null) updated else _uiState.value.activeServer
-        if (reloadIfActive && wasActive && updated != null) {
-            _uiState.value = _uiState.value.copy(servers = list)
-            loadServerHome(updated)
-        } else {
-            _uiState.value = _uiState.value.copy(servers = list, activeServer = active)
-        }
+        homeAndAccountCoordinator.deleteServerRoute(serverId, routeId)
     }
 
     /** 将账号置顶到「谁在看」列表首位。 */
     fun promoteAccount(serverId: String) {
-        viewModelScope.launch {
-            runCatching { graph.serverRepository.promoteToTop(serverId) }
-            _uiState.value = _uiState.value.copy(servers = graph.serverRepository.servers())
-        }
+        homeAndAccountCoordinator.promoteAccount(serverId)
     }
 
     /** 统计当前本地缓存占用并刷新设置页展示。 */
@@ -753,8 +395,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 彻底清除本地缓存（元数据、榜单、首页/视图快照、在线弹幕、BIF 缩略图与 Coil 图片缓存）。 */
     fun clearMediaCache() {
         mediaPrefetcher.clear()
-        heroMetaCache.clear()
-        heroTrailerCache.clear()
+        homeAndAccountCoordinator.clearMemoryCaches()
         libraryBrowseCoordinator.clearMemoryCache()
         appMaintenanceCoordinator.clearDiskCache()
     }
@@ -977,43 +618,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 添加服务器账号（先存未登录占位，登录在 loginServer 完成）。 */
     fun addServer(name: String, baseUrl: String, type: app.cineark.tv.core.auth.store.db.ServerType, onDone: () -> Unit = {}) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(error = null)
-            runCatching {
-                val serverId = "srv-${System.currentTimeMillis()}"
-                graph.serverRepository.addServer(
-                    app.cineark.tv.core.auth.store.db.ServerAccount(
-                        serverId = serverId,
-                        userId = "",
-                        name = name.ifBlank { baseUrl },
-                        baseUrl = baseUrl.trimEnd('/'),
-                        accessToken = "",
-                        type = type,
-                    )
-                )
-                _uiState.value = _uiState.value.copy(servers = graph.serverRepository.servers())
-            }.onSuccess { onDone() }
-             .onFailure { e -> _uiState.value = _uiState.value.copy(error = reportError("addServer", e)) }
-        }
+        homeAndAccountCoordinator.addServer(name, baseUrl, type, onDone)
     }
 
     /** 登录服务器：登录前自动探测 Emby vs Jellyfin 类型，成功则同步资料并设为活动。 */
     fun loginServer(server: MediaServer, username: String, password: String, onDone: (MediaServer) -> Unit = {}) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(loading = true, error = null)
-            val detectedType = runCatching {
-                graph.serverRepository.detectServerType(server.baseUrl, server.type)
-            }.getOrDefault(server.type)
-            val target = server.copy(type = detectedType)
-            runCatching { graph.serverRepository.login(target, username, password) }
-                .onSuccess { logged ->
-                    val synced = runCatching { graph.serverRepository.syncAccountProfile(logged) }.getOrNull() ?: logged
-                    val accounts = graph.serverRepository.servers()
-                    _uiState.value = _uiState.value.copy(loading = false, error = null, servers = accounts)
-                    onDone(synced)
-                }
-                .onFailure { e -> _uiState.value = _uiState.value.copy(loading = false, error = reportError("loginServer", e)) }
-        }
+        homeAndAccountCoordinator.loginServer(server, username, password, onDone)
     }
 
     /** 选中服务器 → 拉库 + Resume + Views。 */
@@ -1437,23 +1047,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 刷新服务端「继续观看」列表并同步首页磁盘缓存。 */
     private suspend fun refreshResumeFromServer(server: MediaServer) {
-        val epoch = accountEpoch
-        if (_uiState.value.activeServer?.id != server.id) return
-        val apiResume = runCatching { graph.serverRepository.resumeItems(server, 20) }.getOrNull() ?: return
-        val snapshot = _uiState.value
-        if (epoch != accountEpoch || snapshot.activeServer?.id != server.id) return
-        val enrichedResume = enrichResumeRatings(apiResume, snapshot.items, snapshot.librarySections)
-        _uiState.value = snapshot.copy(resumeItems = enrichedResume)
-        LibraryCache.write(
-            getApplication(),
-            server.id,
-            CachedHome(
-                items = snapshot.items,
-                resumeItems = enrichedResume,
-                libraryViews = snapshot.libraryViews,
-                librarySections = snapshot.librarySections,
-            ),
-        )
+        homeAndAccountCoordinator.refreshResumeFromServer(server)
     }
 
     /** 播放某条目（支持指定多版本 MediaVersion 与起播预选音轨）：注入外挂字幕 + 默认视频/字幕选流 + 服务端进度上报 + 剧集连播。 */
@@ -2344,117 +1938,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private val externalVideoProvider by lazy { ExternalVideoProvider(graph.httpClient) }
-
-    /**
-     * 生成「每日推荐」Hero 精选条目：
-     * 按设置项「首页推荐过滤」筛选后，优先挑选具备高清 Backdrop + 简介的电影/剧集，并按当日日期种子轮换排序。
-     */
-    private fun buildDailyHeroItems(
-        pool: List<LibraryItem>,
-        filter: String = settingsStore.state.value.homeRecFilter,
-        sections: List<app.cineark.tv.feature.server.HomeLibrarySection> = _uiState.value.librarySections,
-    ): List<LibraryItem> {
-        val excludedIds = computeExcludedViewItemIds(sections, filter)
-        val filtered = filterHeroCandidates(pool, filter, excludedIds)
-        if (filtered.isEmpty()) return emptyList()
-        val withBackdrop = filtered.filter { !it.backdropUrl.isNullOrBlank() }
-        val base = (withBackdrop.ifEmpty { filtered }).distinctBy { it.id }
-        val rich = base.filter { !it.overview.isNullOrBlank() || !it.logoUrl.isNullOrBlank() }
-        val ordered = if (rich.size >= 6) rich else base
-        val daySeed = java.time.LocalDate.now().toEpochDay()
-        return ordered.shuffled(java.util.Random(daySeed)).take(12)
-    }
-
     /**
      * Hero 缩略图焦点切换：防抖 700ms 后自动拉取 IMDb/TMDB 评分聚合信息，
      * 并解析本地预告片 / RemoteTrailers / IMDb / 豆瓣直链宣传片用于背景自动静默播发。
      */
     fun onHeroItemFocused(item: LibraryItem) {
-        if (settingsStore.state.value.hideHomeRecommendations) return
-        currentHeroFocusId = item.id
-        heroFocusJob?.cancel()
-        val cachedMeta = heroMetaCache[item.id]
-        val cachedTrailerEntry = heroTrailerCache[item.id]
-        val cachedTrailer = cachedTrailerEntry?.takeIf {
-            System.currentTimeMillis() - it.storedAtMs < CachePolicy.TRAILER_MEMORY_TTL_MS
-        }?.value
-        if (cachedTrailerEntry != null && cachedTrailer == null) {
-            heroTrailerCache.remove(item.id)
-        }
-        _heroMetadata.value = cachedMeta
-        _heroTrailerUrl.value = cachedTrailer
-        val server = _uiState.value.activeServer
-        heroFocusJob = viewModelScope.launch {
-            kotlinx.coroutines.delay(700)
-            if (currentHeroFocusId != item.id) return@launch
-            val queryName = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name
-            val isTv = item.type == ItemType.SERIES || item.type == ItemType.EPISODE || item.type == ItemType.SEASON
-            val enabledSources = AppSettingsStore.parseRatingSources(settingsStore.state.value.ratingSources)
-            val md = cachedMeta ?: runCatching {
-                graph.metadataRepository.fetchForItem(
-                    title = queryName,
-                    year = item.year,
-                    isTv = isTv,
-                    imdbId = item.imdbId,
-                    tmdbId = item.tmdbId?.toLongOrNull(),
-                    doubanId = item.doubanId,
-                    genres = item.genres,
-                    enabledRatingSources = enabledSources,
-                )
-            }.getOrNull()
-            ensureActive()
-            if (md != null) heroMetaCache[item.id] = md
-            if (currentHeroFocusId != item.id) return@launch
-            if (md != null) {
-                _heroMetadata.value = md
-            }
-            if (cachedTrailer != null) return@launch
-            val trailerUrl = resolveTrailerUrl(server, item, md)
-            ensureActive()
-            if (trailerUrl != null) {
-                heroTrailerCache[item.id] = TimedValue(trailerUrl, System.currentTimeMillis())
-                if (currentHeroFocusId == item.id) {
-                    _heroTrailerUrl.value = trailerUrl
-                }
-            }
-        }
-    }
-
-    private suspend fun resolveTrailerUrl(
-        server: MediaServer?,
-        item: LibraryItem,
-        md: AggregatedMetadata?,
-    ): String? {
-        val directRemote = item.remoteTrailerUrl?.takeIf { isPlayableDirectUrl(it) }
-        if (directRemote != null) return directRemote
-        if (server != null) {
-            val local = runCatching { graph.serverRepository.localTrailers(server, item.id) }.getOrDefault(emptyList())
-            val firstLocal = local.firstOrNull()
-            if (firstLocal != null) {
-                val src = runCatching { graph.serverRepository.playSource(server, firstLocal.id) }.getOrNull()
-                if (src != null && src.streamUrl.isNotBlank()) return src.streamUrl
-            }
-        }
-        val imdbId = item.imdbId ?: md?.externalIds?.imdb
-        if (!imdbId.isNullOrBlank()) {
-            val imdbVideos = runCatching { externalVideoProvider.imdbPlayback(imdbId) }.getOrDefault(emptyList())
-            val direct = imdbVideos.firstOrNull { isPlayableDirectUrl(it.url) }?.url ?: imdbVideos.firstOrNull()?.url
-            if (!direct.isNullOrBlank()) return direct
-        }
-        val doubanId = md?.externalIds?.douban
-        if (!doubanId.isNullOrBlank()) {
-            val dbVideos = runCatching { externalVideoProvider.doubanTrailers(doubanId) }.getOrDefault(emptyList())
-            val direct = dbVideos.firstOrNull { it.url.isNotBlank() }?.url
-            if (!direct.isNullOrBlank()) return direct
-        }
-        return null
-    }
-
-    private fun isPlayableDirectUrl(url: String): Boolean {
-        val lower = url.lowercase()
-        if ("youtube.com" in lower || "youtu.be" in lower || "bilibili.com" in lower) return false
-        return lower.startsWith("http://") || lower.startsWith("https://")
+        homeAndAccountCoordinator.onHeroItemFocused(item)
     }
 
     /** 载入外部视频（当前条目的 IMDb tt 播放源 / 豆瓣预告片）。 */
