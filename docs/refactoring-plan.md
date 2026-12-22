@@ -1,6 +1,6 @@
 # CineArk 大文件拆分方案（P2 维护性治理）
 
-**状态**　审核修订版，待实施。以 0.1.5 工作区为参考，实际基线在 Phase 0 固定。
+**状态**　已完成代码拆分、双端单测/设备回归、Lint 与 Debug/Release 分 ABI 构建验收（基线 `c9a65e8`，最终代码提交 `7a9b165`；第 6.3 节真机/交互手工走查待验证）。
 
 **目标**　让页面组件、业务规则和异步任务各有明确的维护位置。移动端和 TV 端的界面、焦点、导航、播放行为及对外接口保持一致。验收以行为和测试结果为准，文件行数只用于定位维护成本。
 
@@ -225,7 +225,20 @@
 
 | 阶段 | 提交或快照 | 设备与变体 | 测试、Lint 与构建结果 | 交互走查及遗留问题 |
 | --- | --- | --- | --- | --- |
-| Phase 0 | 待建立 | 待记录 | 待执行 | 待走查 |
+| Phase 0（基线快照） | `c9a65e8` | `flow_tv_1080p` AVD (`sdk_google_atv64_x86_64`, API 36)；`tvDebug` / `mobileDebug` / `tvRelease` / `mobileRelease` (`-PsplitAbi=true`) | JVM 每端 271/271；设备测试每端 6/6；Lint 每端 0 错误、191 警告（4 提示，共 195 项，已存基线快照）；2 Debug + 4 未签名 Release 分 ABI 包均成功 | 仅本机含 TV 模拟器，无物理手机/手机 AVD；移动端设备测试以 `mobileDebug` 变体（`IS_TV_FLAVOR=false` + 手机/紧凑配置）在 `flow_tv_1080p` 上实跑；6.3 真机交互走查待验证 |
+| Phase 1a（模型与纯函数） | `73b6386` | `tvDebug` / `mobileDebug`（A 组） | JVM 每端 271/271（0 失败 0 跳过）；双端 Debug 构建通过；54 处调用全部迁至 `MediaMatchingRules.kt` | 无新增问题 |
+| Phase 1b（设置页拆分） | `3611a66` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 271/271；设备测试每端 6/6；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过（`SettingsScreenV2.kt` 2,345 → 735 行） | 6.3 设置页双端交互走查待验证 |
+| Phase 2a（详情页拆分） | `742ed83` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278（含工作区同期未提交的移动端备份新增 7 条单测，原 271 条全过）；设备测试每端 6/6；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过（`MediaDetailsScreen.kt` 2,586 → 861 行） | 已原样保留工作区未提交的 `MobileBackup*` 外部改动未混入提交；6.3 详情页双端交互走查待验证 |
+| Phase 2b（首页拆分） | `0db6711` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 6/6；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过（`DashboardScreen.kt` 3,872 → 1,242 行） | 6.3 首页双端交互走查待验证 |
+| Phase 2c（播放器独立组件拆分） | `09ba212` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 6/6；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过（`PlayerScreen.kt` 2,711 → 1,304 行） | 6.3 播放器双端交互走查待验证 |
+| Phase 3 前置补测（6.2 五项场景） | `35900b0` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | 在原 `MainViewModel` 实现上新增 5 项高风险设备回归（A→B→A、同服刷新、停播与切号交错含已看/未看双分支、详情与预取竞争、连续切集）：JVM 每端 278/278；设备测试每端 11/11；Lint `DIFF: NONE` | 独立测试提交，未改动业务实现 |
+| Phase 3 #1（`LibraryBrowseCoordinator`） | `c4de592` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过 | 接管 `libraryPageJob`、`libraryReloadJob`、`viewMemoryCache` 与 `activeLibrary*` |
+| Phase 3 #2（`AppMaintenanceCoordinator`） | `dcf790f` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过 | 接管 `updateJob`、缓存统计清理、备份恢复、TMDB 测试与更新检查 |
+| Phase 3 #3（`CrossServerAndSearchCoordinator`） | `c5c5957` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过 | 接管 `searchJob`、`crossServerVersionJob` |
+| Phase 3 #4（`HomeAndAccountCoordinator`） | `7eac71a` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过 | 接管 `homeJob`、`chartsJob`、`heroFocusJob` 与 `isPlayableDirectUrl`；`loadServerHome` 代次与切号留门面 |
+| Phase 3 #5（`DetailsNavigationCoordinator`） | `6d39f65` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过 | 接管 `detailJob`、`personJob`、`episodesJob`、导航栈与季集；跨域取消顺序留门面 |
+| Phase 3 #6（`PlaybackSessionCoordinator`） | `7a9b165` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过（`MainViewModel.kt` 3,592 → 550 行） | 接管 `playbackJob`、`prefetchJob` 与独立 `playbackReportScope` |
+| 最终验收（A+B+C 全量） | `7a9b165`（本记录随后提交） | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug` / `tvRelease` / `mobileRelease` (`-PsplitAbi=true`) | JVM 每端 278/278（6.1 全部 10 个重点测试类 0 失败 0 跳过）；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；2 个 Debug 包（`app-tv-debug.apk` 42.97 MB、`app-mobile-debug.apk` 42.97 MB）+ 4 个未签名 Release 分 ABI 包（`tv-arm64-v8a` 9.76 MB、`tv-armeabi-v7a` 8.38 MB、`mobile-arm64-v8a` 9.35 MB、`mobile-armeabi-v7a` 7.98 MB）及 `lintVital` 全部通过 | 物理 TV 与物理移动端 6.3 人工交互走查待验证；移动端 `connectedMobileDebugAndroidTest` 在 `flow_tv_1080p` 上完成（无物理手机/手机 AVD），后续真机验证后补记 |
 
 ## 7. 后续单独评审
 
