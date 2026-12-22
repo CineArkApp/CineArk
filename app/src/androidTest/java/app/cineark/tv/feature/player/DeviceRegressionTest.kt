@@ -24,12 +24,24 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.core.data.cache.db.MetadataCache
+import app.cineark.tv.core.data.home.ChartMediaType
+import app.cineark.tv.core.data.home.ChartSource
+import app.cineark.tv.core.data.home.ChartWork
+import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackStateDatabase
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
+import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
+import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
+import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.metadata.Ratings
+import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.runBlocking
@@ -41,6 +53,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -50,6 +63,8 @@ import java.nio.ByteOrder
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class DeviceRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -254,6 +269,650 @@ class DeviceRegressionTest {
             assertTrue(controller.playerError ?: "没有收到播放完成回调", completed)
         } finally {
             instrumentation.runOnMainSync { controller.release() }
+        }
+    }
+
+    private fun buildSilentWav(durationSec: Int): ByteArray {
+        val sampleRate = 8000
+        val dataSize = sampleRate * 2 * durationSec
+        return ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+            put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray()).putInt(16)
+            putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
+            put("data".toByteArray()).putInt(dataSize)
+        }.array()
+    }
+
+    private fun wavMockResponse(wav: ByteArray): MockResponse =
+        MockResponse()
+            .setResponseCode(200)
+            .addHeader("Content-Type", "audio/wav")
+            .addHeader("Content-Length", wav.size.toString())
+            .setBody(Buffer().write(wav))
+
+    @Test
+    fun accountSwitchAToBToAIgnoresDelayedFirstAResponse() {
+        val firstAStarted = CountDownLatch(1)
+        val releaseFirstA = CountDownLatch(1)
+        val firstAFinished = CountDownLatch(1)
+        val secondAActive = AtomicBoolean(false)
+        val prefix = UUID.randomUUID().toString()
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    if ("/Views" in path) return MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                    if ("/Users/A/" in path) {
+                        return if (!secondAActive.get()) {
+                            firstAStarted.countDown()
+                            releaseFirstA.await(10, TimeUnit.SECONDS)
+                            firstAFinished.countDown()
+                            MockResponse().setBody(
+                                """{"Items":[{"Id":"a1","Type":"Movie","Name":"A1","UserData":{"PlaybackPositionTicks":50000000}}],"TotalRecordCount":1}""",
+                            )
+                        } else {
+                            MockResponse().setBody(
+                                """{"Items":[{"Id":"a2","Type":"Movie","Name":"A2","UserData":{"PlaybackPositionTicks":80000000}}],"TotalRecordCount":1}""",
+                            )
+                        }
+                    }
+                    return MockResponse().setBody(
+                        """{"Items":[{"Id":"b1","Type":"Movie","Name":"B","UserData":{"PlaybackPositionTicks":30000000}}],"TotalRecordCount":1}""",
+                    )
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val endpoint = "http://127.0.0.1:${server.port}"
+            fun account(id: String) = MediaServer(
+                id = prefix + id, name = id, userId = id, type = ServerType.JELLYFIN,
+                baseUrl = endpoint, accessToken = "test",
+            )
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+            try {
+                compose.runOnIdle { vm.openServer(account("A")) }
+                assertTrue(firstAStarted.await(5, TimeUnit.SECONDS))
+                compose.runOnIdle { vm.openServer(account("B")) }
+                compose.waitUntil(5000) {
+                    vm.uiState.value.items.firstOrNull()?.name == "B" &&
+                        vm.uiState.value.resumeItems.firstOrNull()?.name == "B"
+                }
+                secondAActive.set(true)
+                compose.runOnIdle { vm.openServer(account("A")) }
+                compose.waitUntil(5000) {
+                    vm.uiState.value.items.firstOrNull()?.name == "A2" &&
+                        vm.uiState.value.resumeItems.firstOrNull()?.name == "A2" &&
+                        runBlocking { LibraryCache.read(context, prefix + "A") }?.items?.firstOrNull()?.name == "A2"
+                }
+                releaseFirstA.countDown()
+                assertTrue(firstAFinished.await(5, TimeUnit.SECONDS))
+                server.shutdown()
+                compose.waitForIdle()
+                assertEquals("A2", vm.uiState.value.items.single().name)
+                assertEquals("A2", vm.uiState.value.resumeItems.single().name)
+                val cachedA = runBlocking { LibraryCache.read(context, prefix + "A") }
+                assertEquals("A2", cachedA?.items?.single()?.name)
+                assertEquals("A2", cachedA?.resumeItems?.single()?.name)
+            } finally {
+                releaseFirstA.countDown()
+                for (owner in listOf("A", "B")) {
+                    File(context.filesDir, "home_cache/$prefix$owner.json").delete()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun sameServerRefreshInvalidatesOldHomeWithoutStoppingPlayback() {
+        val firstHomeStarted = CountDownLatch(1)
+        val releaseFirstHome = CountDownLatch(1)
+        val firstHomeFinished = CountDownLatch(1)
+        val secondHomeActive = AtomicBoolean(false)
+        val wav10s = buildSilentWav(10)
+        val prefix = UUID.randomUUID().toString()
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        "/Videos/m1/stream" in path -> wavMockResponse(wav10s)
+                        "/Items/m1/PlaybackInfo" in path -> MockResponse().setResponseCode(404)
+                        "/Users/S/Items/m1" in path -> MockResponse().setBody(
+                            """{"Id":"m1","Type":"Movie","Name":"Movie 1","RunTimeTicks":100000000,"MediaSources":[{"Id":"src1","Name":"Direct","Container":"wav"}]}""",
+                        )
+                        "/Sessions/Playing" in path -> MockResponse().setResponseCode(204)
+                        "/MediaSegments/" in path || "/IntroTimestamps" in path || "/IntroSkipperSegments" in path ->
+                            MockResponse().setResponseCode(404)
+                        "/Views" in path -> MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                        "/Users/S/Items" in path -> {
+                            if (!secondHomeActive.get()) {
+                                firstHomeStarted.countDown()
+                                releaseFirstHome.await(10, TimeUnit.SECONDS)
+                                firstHomeFinished.countDown()
+                                MockResponse().setBody(
+                                    """{"Items":[{"Id":"old1","Type":"Movie","Name":"Home-Old"}],"TotalRecordCount":1}""",
+                                )
+                            } else {
+                                MockResponse().setBody(
+                                    """{"Items":[{"Id":"new1","Type":"Movie","Name":"Home-New"}],"TotalRecordCount":1}""",
+                                )
+                            }
+                        }
+                        else -> MockResponse().setResponseCode(404)
+                    }
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val srv = MediaServer(
+                id = prefix + "S", name = "S", userId = "S", type = ServerType.JELLYFIN,
+                baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
+            )
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+            try {
+                compose.runOnIdle { vm.openServer(srv) }
+                assertTrue(firstHomeStarted.await(5, TimeUnit.SECONDS))
+                compose.runOnIdle {
+                    vm.play(LibraryItem(id = "m1", name = "Movie 1", type = ItemType.MOVIE, runTicks = 100_000_000L))
+                }
+                compose.waitUntil(10_000) {
+                    vm.controller.value?.player != null && vm.currentSession.value?.item?.id == "m1"
+                }
+                val activeController = vm.controller.value!!
+                secondHomeActive.set(true)
+                compose.runOnIdle { vm.openServer(srv) }
+                compose.waitUntil(5000) { vm.uiState.value.items.firstOrNull()?.name == "Home-New" }
+                releaseFirstHome.countDown()
+                assertTrue(firstHomeFinished.await(5, TimeUnit.SECONDS))
+                compose.waitForIdle()
+                assertEquals("Home-New", vm.uiState.value.items.single().name)
+                assertSame(activeController, vm.controller.value)
+                assertEquals("m1", vm.currentSession.value?.item?.id)
+                assertNotNull(vm.controller.value?.player)
+            } finally {
+                releaseFirstHome.countDown()
+                compose.runOnIdle { vm.stopPlayback() }
+                File(context.filesDir, "home_cache/${prefix}S.json").delete()
+            }
+        }
+    }
+
+    @Test
+    fun stopPlaybackReportCompletesOnOldServerAfterAccountSwitchWithoutDuplicateOrLeakingProgress() {
+        val wav1s = buildSilentWav(1)
+        val wav10s = buildSilentWav(10)
+        val prefix = UUID.randomUUID().toString()
+        val graph = (context.applicationContext as CineArkApplication).graph
+
+        // Case 1: 完播（watched=true）时延迟停止上报 + 切号 + 重复停止调用 → 原服仅收 1 次 Stopped 且置已看，新账号无旧进度
+        run {
+            val stopStarted = CountDownLatch(1)
+            val releaseStop = CountDownLatch(1)
+            val setPlayedDone = CountDownLatch(1)
+            val serverAStopCount = AtomicInteger(0)
+            val serverASetPlayedCount = AtomicInteger(0)
+            val serverBPlaybackReports = AtomicInteger(0)
+
+            MockWebServer().use { serverA ->
+                MockWebServer().use { serverB ->
+                    serverA.dispatcher = object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse {
+                            val path = request.path.orEmpty()
+                            return when {
+                                "/Videos/mA/stream" in path -> wavMockResponse(wav1s)
+                                "/Items/mA/PlaybackInfo" in path -> MockResponse().setResponseCode(404)
+                                "/Users/A/Items/mA" in path -> MockResponse().setBody(
+                                    """{"Id":"mA","Type":"Movie","Name":"MovieA","RunTimeTicks":10000000,"MediaSources":[{"Id":"srcA","Name":"Direct","Container":"wav"}]}""",
+                                )
+                                "/Sessions/Playing/Stopped" in path -> {
+                                    serverAStopCount.incrementAndGet()
+                                    stopStarted.countDown()
+                                    releaseStop.await(10, TimeUnit.SECONDS)
+                                    MockResponse().setResponseCode(204)
+                                }
+                                "/Sessions/Playing" in path -> MockResponse().setResponseCode(204)
+                                "/Users/A/PlayedItems/mA" in path -> {
+                                    serverASetPlayedCount.incrementAndGet()
+                                    setPlayedDone.countDown()
+                                    MockResponse().setResponseCode(200)
+                                }
+                                "/Users/A/Items/Resume" in path -> MockResponse().setBody(
+                                    """{"Items":[{"Id":"mA","Type":"Movie","Name":"MovieA","UserData":{"PlaybackPositionTicks":5000000}}],"TotalRecordCount":1}""",
+                                )
+                                "/Views" in path -> MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                                "/Users/A/Items" in path -> MockResponse().setBody(
+                                    """{"Items":[{"Id":"mA","Type":"Movie","Name":"MovieA","RunTimeTicks":10000000}],"TotalRecordCount":1}""",
+                                )
+                                else -> MockResponse().setResponseCode(404)
+                            }
+                        }
+                    }
+                    serverB.dispatcher = object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse {
+                            val path = request.path.orEmpty()
+                            return when {
+                                "/Sessions/Playing" in path || "/PlayedItems/" in path -> {
+                                    serverBPlaybackReports.incrementAndGet()
+                                    MockResponse().setResponseCode(204)
+                                }
+                                "/Users/B/Items/Resume" in path || "/Views" in path ->
+                                    MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                                "/Users/B/Items" in path -> MockResponse().setBody(
+                                    """{"Items":[{"Id":"mB","Type":"Movie","Name":"MovieB"}],"TotalRecordCount":1}""",
+                                )
+                                else -> MockResponse().setResponseCode(404)
+                            }
+                        }
+                    }
+                    serverA.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                    serverB.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                    val accA = MediaServer(
+                        id = "${prefix}A1", name = "A1", userId = "A", type = ServerType.JELLYFIN,
+                        baseUrl = "http://127.0.0.1:${serverA.port}", accessToken = "test",
+                    )
+                    val accB = MediaServer(
+                        id = "${prefix}B1", name = "B1", userId = "B", type = ServerType.JELLYFIN,
+                        baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
+                    )
+                    val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                    compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+                    try {
+                        compose.runOnIdle { vm.openServer(accA) }
+                        compose.waitUntil(5000) { vm.uiState.value.items.firstOrNull()?.name == "MovieA" }
+                        compose.runOnIdle {
+                            vm.play(LibraryItem(id = "mA", name = "MovieA", type = ItemType.MOVIE, runTicks = 10_000_000L))
+                        }
+                        assertTrue("未收到 A 服停止上报", stopStarted.await(15, TimeUnit.SECONDS))
+                        compose.runOnIdle {
+                            vm.openServer(accB)
+                            vm.stopPlayback()
+                        }
+                        compose.waitUntil(5000) {
+                            vm.uiState.value.activeServer?.id == accB.id &&
+                                vm.uiState.value.items.firstOrNull()?.name == "MovieB"
+                        }
+                        releaseStop.countDown()
+                        assertTrue("切号后原服未收到 setPlayed", setPlayedDone.await(10, TimeUnit.SECONDS))
+                        Thread.sleep(250)
+                        compose.waitForIdle()
+                        assertEquals(1, serverAStopCount.get())
+                        assertEquals(1, serverASetPlayedCount.get())
+                        assertEquals(0, serverBPlaybackReports.get())
+                        assertEquals(accB.id, vm.uiState.value.activeServer?.id)
+                        assertEquals("MovieB", vm.uiState.value.items.single().name)
+                        assertTrue(vm.uiState.value.resumeItems.isEmpty())
+                        assertNull(vm.uiState.value.items.single().playbackPositionTicks)
+                        assertFalse(vm.uiState.value.items.single().userDataPlayed)
+                    } finally {
+                        releaseStop.countDown()
+                        compose.runOnIdle { vm.stopPlayback() }
+                        runBlocking { graph.playbackPositionDao.delete(accA.id, "mA") }
+                        File(context.filesDir, "home_cache/${accA.id}.json").delete()
+                        File(context.filesDir, "home_cache/${accB.id}.json").delete()
+                    }
+                }
+            }
+        }
+
+        // Case 2: 未完播（<90%）中途切号停止 → 原服仅收 1 次 Stopped 且不误标已看
+        run {
+            val stopStarted = CountDownLatch(1)
+            val releaseStop = CountDownLatch(1)
+            val stopFinished = CountDownLatch(1)
+            val serverAStopCount = AtomicInteger(0)
+            val serverASetPlayedCount = AtomicInteger(0)
+
+            MockWebServer().use { serverA ->
+                MockWebServer().use { serverB ->
+                    serverA.dispatcher = object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse {
+                            val path = request.path.orEmpty()
+                            return when {
+                                "/Videos/mEarly/stream" in path -> wavMockResponse(wav10s)
+                                "/Items/mEarly/PlaybackInfo" in path -> MockResponse().setResponseCode(404)
+                                "/Users/A/Items/mEarly" in path -> MockResponse().setBody(
+                                    """{"Id":"mEarly","Type":"Movie","Name":"EarlyA","RunTimeTicks":100000000,"MediaSources":[{"Id":"srcE","Name":"Direct","Container":"wav"}]}""",
+                                )
+                                "/Sessions/Playing/Stopped" in path -> {
+                                    serverAStopCount.incrementAndGet()
+                                    stopStarted.countDown()
+                                    releaseStop.await(10, TimeUnit.SECONDS)
+                                    stopFinished.countDown()
+                                    MockResponse().setResponseCode(204)
+                                }
+                                "/Sessions/Playing" in path -> MockResponse().setResponseCode(204)
+                                "/Users/A/PlayedItems/" in path -> {
+                                    serverASetPlayedCount.incrementAndGet()
+                                    MockResponse().setResponseCode(200)
+                                }
+                                "/Views" in path || "/Resume" in path ->
+                                    MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                                "/Users/A/Items" in path -> MockResponse().setBody(
+                                    """{"Items":[{"Id":"mEarly","Type":"Movie","Name":"EarlyA","RunTimeTicks":100000000}],"TotalRecordCount":1}""",
+                                )
+                                else -> MockResponse().setResponseCode(404)
+                            }
+                        }
+                    }
+                    serverB.dispatcher = object : Dispatcher() {
+                        override fun dispatch(request: RecordedRequest): MockResponse {
+                            val path = request.path.orEmpty()
+                            return when {
+                                "/Views" in path || "/Resume" in path ->
+                                    MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                                "/Users/B/Items" in path -> MockResponse().setBody(
+                                    """{"Items":[{"Id":"mB2","Type":"Movie","Name":"MovieB2"}],"TotalRecordCount":1}""",
+                                )
+                                else -> MockResponse().setResponseCode(404)
+                            }
+                        }
+                    }
+                    serverA.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                    serverB.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                    val accA = MediaServer(
+                        id = "${prefix}A2", name = "A2", userId = "A", type = ServerType.JELLYFIN,
+                        baseUrl = "http://127.0.0.1:${serverA.port}", accessToken = "test",
+                    )
+                    val accB = MediaServer(
+                        id = "${prefix}B2", name = "B2", userId = "B", type = ServerType.JELLYFIN,
+                        baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
+                    )
+                    val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                    try {
+                        compose.runOnIdle { vm.openServer(accA) }
+                        compose.waitUntil(5000) { vm.uiState.value.items.firstOrNull()?.name == "EarlyA" }
+                        compose.runOnIdle {
+                            vm.play(LibraryItem(id = "mEarly", name = "EarlyA", type = ItemType.MOVIE, runTicks = 100_000_000L))
+                        }
+                        compose.waitUntil(10_000) {
+                            vm.controller.value?.player != null && vm.currentSession.value?.item?.id == "mEarly"
+                        }
+                        compose.runOnIdle {
+                            vm.openServer(accB)
+                            vm.stopPlayback()
+                        }
+                        assertTrue(stopStarted.await(10, TimeUnit.SECONDS))
+                        compose.waitUntil(5000) { vm.uiState.value.items.firstOrNull()?.name == "MovieB2" }
+                        releaseStop.countDown()
+                        assertTrue(stopFinished.await(10, TimeUnit.SECONDS))
+                        Thread.sleep(250)
+                        assertEquals(1, serverAStopCount.get())
+                        assertEquals(0, serverASetPlayedCount.get())
+                    } finally {
+                        releaseStop.countDown()
+                        compose.runOnIdle { vm.stopPlayback() }
+                        runBlocking { graph.playbackPositionDao.delete(accA.id, "mEarly") }
+                        File(context.filesDir, "home_cache/${accA.id}.json").delete()
+                        File(context.filesDir, "home_cache/${accB.id}.json").delete()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun rapidDetailSwitchesKeepFinalDetailPrefetchAndPlaybackServerConsistent() {
+        val oldDetailStarted = CountDownLatch(1)
+        val releaseOldDetail = CountDownLatch(1)
+        val oldDetailFinished = CountDownLatch(1)
+        val serverBPrefetchDone = CountDownLatch(1)
+        val serverAPrefetchOrPlayCount = AtomicInteger(0)
+        val serverBPrefetchCount = AtomicInteger(0)
+        val wav10s = buildSilentWav(10)
+        val prefix = UUID.randomUUID().toString()
+        val graph = (context.applicationContext as CineArkApplication).graph
+        val prevPrefetch = graph.settingsStore.state.value.mediaPrefetch
+        val prevRatingSources = graph.settingsStore.state.value.ratingSources
+
+        // 预写入负缓存并关闭外部评分拉取，确保测试完全离线且快速执行到 prefetch 阶段。
+        val lang = AppGraph.resolveTmdbLanguage(graph.settingsStore.state.value.preferredMetadataLang)
+        val now = System.currentTimeMillis()
+        runBlocking {
+            for (mode in listOf("wiki", "tmdb")) {
+                graph.metadataCacheDao.put(
+                    MetadataCache(
+                        provider = MetadataRepository.PROVIDER_BASE,
+                        key = "$lang|$mode|movie||||FinalB|",
+                        payload = "",
+                        cachedAt = now,
+                        ttlMs = 3_600_000L,
+                        staleAt = now + 3_600_000L,
+                        expireAt = now + 3_600_000L,
+                        isNegative = true,
+                    ),
+                )
+            }
+        }
+        graph.settingsStore.setRatingSources("媒体库")
+        graph.settingsStore.setMediaPrefetch(true)
+
+        MockWebServer().use { serverA ->
+            MockWebServer().use { serverB ->
+                serverA.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            "/Users/A/Items/oldA" in path -> {
+                                oldDetailStarted.countDown()
+                                releaseOldDetail.await(10, TimeUnit.SECONDS)
+                                oldDetailFinished.countDown()
+                                MockResponse().setBody(
+                                    """{"Id":"oldA","Type":"Movie","Name":"OldA","Overview":"OldA overview","MediaSources":[{"Id":"srcOldA","Name":"Direct","Container":"wav"}]}""",
+                                )
+                            }
+                            "/PlaybackInfo" in path || "/Videos/" in path -> {
+                                serverAPrefetchOrPlayCount.incrementAndGet()
+                                wavMockResponse(wav10s)
+                            }
+                            "/Similar" in path || "/Views" in path || "/Resume" in path ->
+                                MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                            "/Users/A/Items" in path -> MockResponse().setBody(
+                                """{"Items":[{"Id":"oldA","Type":"Movie","Name":"OldA"}],"TotalRecordCount":1}""",
+                            )
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+                serverB.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        val path = request.path.orEmpty()
+                        return when {
+                            "/Users/B/Items/finalB" in path -> MockResponse().setBody(
+                                """{"Id":"finalB","Type":"Movie","Name":"FinalB","Overview":"FinalB overview","RunTimeTicks":100000000,"MediaSources":[{"Id":"srcFinalB","Name":"4K","Container":"wav"}]}""",
+                            )
+                            "/Items/finalB/PlaybackInfo" in path -> {
+                                serverBPrefetchCount.incrementAndGet()
+                                MockResponse().setResponseCode(404)
+                            }
+                            "/Videos/finalB/stream" in path -> {
+                                serverBPrefetchDone.countDown()
+                                wavMockResponse(wav10s)
+                            }
+                            "/Sessions/Playing" in path -> MockResponse().setResponseCode(204)
+                            "/Similar" in path || "/Users/B/Items" in path ->
+                                MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+                serverA.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                serverB.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+                val accA = MediaServer(
+                    id = "${prefix}A", name = "ServerA", userId = "A", type = ServerType.JELLYFIN,
+                    baseUrl = "http://127.0.0.1:${serverA.port}", accessToken = "test",
+                )
+                val accB = MediaServer(
+                    id = "${prefix}B", name = "ServerB", userId = "B", type = ServerType.JELLYFIN,
+                    baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
+                )
+                val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+                try {
+                    compose.runOnIdle { vm.openServer(accA) }
+                    compose.waitUntil(5000) { vm.uiState.value.activeServer?.id == accA.id }
+                    compose.runOnIdle {
+                        vm.openItemOnServer(
+                            accA,
+                            LibraryItem(id = "oldA", name = "OldA", type = ItemType.MOVIE),
+                            fromCrossServer = false,
+                        )
+                    }
+                    assertTrue(oldDetailStarted.await(5, TimeUnit.SECONDS))
+                    compose.runOnIdle {
+                        vm.openSearchHit(
+                            TmdbProvider.SearchHit(
+                                id = 0L, title = "", year = null, tmdbRating = null,
+                                posterUrl = null, overview = null, mediaType = "wiki",
+                            ),
+                        )
+                        vm.openChartWork(
+                            ChartWork(
+                                source = ChartSource.TMDB, mediaType = ChartMediaType.MOVIE,
+                                id = "cw1", title = "",
+                            ),
+                        )
+                        vm.openItemOnServer(
+                            accB,
+                            LibraryItem(id = "finalB", name = "FinalB", type = ItemType.MOVIE, overview = "FinalB overview"),
+                            fromCrossServer = true,
+                        )
+                    }
+                    compose.waitUntil(10_000) {
+                        vm.uiState.value.currentItem?.id == "finalB" && !vm.uiState.value.loading
+                    }
+                    assertTrue("未触发目标服 B 的媒体预取", serverBPrefetchDone.await(10, TimeUnit.SECONDS))
+                    releaseOldDetail.countDown()
+                    assertTrue(oldDetailFinished.await(5, TimeUnit.SECONDS))
+                    compose.waitForIdle()
+                    assertEquals("finalB", vm.uiState.value.currentItem?.id)
+                    assertEquals("FinalB", vm.uiState.value.currentItem?.name)
+                    assertEquals(0, serverAPrefetchOrPlayCount.get())
+                    assertTrue(serverBPrefetchCount.get() >= 1)
+
+                    compose.runOnIdle { vm.play(vm.uiState.value.currentItem!!) }
+                    compose.waitUntil(10_000) {
+                        vm.currentSession.value?.server != null && vm.controller.value != null
+                    }
+                    assertEquals(accB.id, vm.currentSession.value?.server?.id)
+                    assertEquals("finalB", vm.currentSession.value?.item?.id)
+                    assertEquals(0, serverAPrefetchOrPlayCount.get())
+                } finally {
+                    releaseOldDetail.countDown()
+                    compose.runOnIdle { vm.stopPlayback() }
+                    graph.settingsStore.setMediaPrefetch(prevPrefetch)
+                    graph.settingsStore.setRatingSources(prevRatingSources)
+                    File(context.filesDir, "home_cache/${accA.id}.json").delete()
+                    File(context.filesDir, "home_cache/${accB.id}.json").delete()
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun switchingEpisodesResetsPerEpisodeFlagsWhilePreservingScreenState() {
+        val tv = BuildConfig.IS_TV_FLAVOR
+        val profile = resolveArkUiProfile(tv, windowWidthDp = if (tv) 960 else 800, windowHeightDp = 480)
+        val wav70s = buildSilentWav(70)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").header("Content-Type", "audio/wav")
+                .header("Content-Length", wav70s.size.toString()).body(wav70s.toResponseBody()).build()
+        }.build()
+        val graph = (context.applicationContext as CineArkApplication).graph
+        val prevSkipBehavior = graph.settingsStore.state.value.introSkipBehavior
+        val prevSkipIntro = graph.settingsStore.state.value.skipIntro
+        graph.settingsStore.setIntroSkipBehavior("仅提示")
+        graph.settingsStore.setSkipIntro(true)
+
+        val ep1 = LibraryItem(id = "ep1", name = "第一集", type = ItemType.EPISODE, seriesId = "s1", seriesName = "测试剧", parentIndexNumber = 1, indexNumber = 1, runTicks = 700_000_000L)
+        val ep2 = LibraryItem(id = "ep2", name = "第二集", type = ItemType.EPISODE, seriesId = "s1", seriesName = "测试剧", parentIndexNumber = 1, indexNumber = 2, runTicks = 700_000_000L)
+        val ep3 = LibraryItem(id = "ep3", name = "第三集", type = ItemType.EPISODE, seriesId = "s1", seriesName = "测试剧", parentIndexNumber = 1, indexNumber = 3, runTicks = 700_000_000L)
+        val cancelledIds = mutableListOf<String>()
+        val introMark = IntroManualMark(
+            scopeKey = "test_ep_switch",
+            title = "测试剧",
+            introStartMs = 0L,
+            introEndMs = 20_000L,
+            outroOffsetFromEndMs = null,
+            outroStartMs = null,
+            updatedAt = System.currentTimeMillis(),
+        )
+        lateinit var controller: PlayerController
+        instrumentation.runOnMainSync {
+            controller = PlayerController(context, graph.danmakuRepository, graph.introRepository, baseHttpClient = client)
+            controller.applyUserPrefs(skipIntro = false, skipOutro = false, danmakuOpacity = 1f)
+            controller.prepare(PlaySource("ep1", "https://example.test/ep.wav", "wav", true))
+            controller.applyManualIntroMark(introMark, 70_000L)
+        }
+        val activeSession = mutableStateOf(PlayerSession(item = ep1))
+        val testBackHost = object : ArkBackHandlerHost {
+            @androidx.compose.runtime.Composable
+            override fun Register(enabled: Boolean, onBack: () -> Unit) {
+                androidx.activity.compose.BackHandler(enabled = enabled, onBack = onBack)
+            }
+        }
+        try {
+            compose.setContent {
+                CompositionLocalProvider(
+                    LocalArkUiProfile provides profile,
+                    LocalArkBackHandlerHost provides testBackHost,
+                ) {
+                    PlayerScreen(
+                        session = activeSession.value,
+                        controller = controller,
+                        settingsStore = graph.settingsStore,
+                        episodes = listOf(ep1, ep2, ep3),
+                        onCancelAutoNext = { cancelledIds += it },
+                        onBack = {},
+                    )
+                }
+            }
+            // 1) 第 1 集进入片头区间，出现「跳过片头」提示；按返回键仅关闭当前集跳过提示。
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("跳过片头").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("跳过片头").fetchSemanticsNodes().isEmpty()
+            }
+
+            // 2) 开启页面级状态 showInfoHud，并切到第 1 集末尾 12s 取消自动连播。
+            compose.onAllNodes(isFocusable()).onFirst()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+                .performKeyInput { pressKey(Key.Info) }
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("播放信息").fetchSemanticsNodes().isNotEmpty()
+            }
+            instrumentation.runOnMainSync { controller.player?.seekTo(58_000L) }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("取消").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("取消").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodesWithText("取消").fetchSemanticsNodes().isEmpty()
+            }
+            assertEquals(listOf("ep1"), cancelledIds)
+
+            // 3) 切换到第 2 集并回到片头：按集重置的 dismissedSkipSegmentKey 不串集，页面级 showInfoHud 保持显示。
+            instrumentation.runOnMainSync {
+                controller.player?.seekTo(1_000L)
+                activeSession.value = PlayerSession(item = ep2)
+            }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("跳过片头").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("播放信息").assertIsDisplayed()
+
+            // 4) 第 2 集进入末尾 12s：按集重置的 autoNextCancelledForId 不串集，重新展示下一集倒计时。
+            instrumentation.runOnMainSync { controller.player?.seekTo(58_000L) }
+            compose.waitUntil(10_000) {
+                compose.onAllNodesWithText("第 3 集 · 第三集").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithText("播放信息").assertIsDisplayed()
+        } finally {
+            instrumentation.runOnMainSync { controller.release() }
+            graph.settingsStore.setIntroSkipBehavior(prevSkipBehavior)
+            graph.settingsStore.setSkipIntro(prevSkipIntro)
         }
     }
 }
