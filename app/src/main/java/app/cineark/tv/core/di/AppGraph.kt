@@ -5,6 +5,8 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
 import app.cineark.tv.core.auth.store.db.AuthDatabase
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.core.data.cache.db.ContentCacheDatabase
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.data.home.HomeChartsRepository
@@ -12,9 +14,15 @@ import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.player.db.PlaybackStateDatabase
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.danmaku.DanmakuRepository
+import app.cineark.tv.feature.intro.IntroRepository
 import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.server.ServerRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
@@ -54,6 +62,8 @@ class AppGraph(private val ctx: Context) {
             .build()
     }
 
+    private val cacheSwrScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val authDb: AuthDatabase by lazy { AuthDatabase.get(ctx) }
     val cacheDb: ContentCacheDatabase by lazy { ContentCacheDatabase.get(ctx) }
     val playbackDb: PlaybackStateDatabase by lazy { PlaybackStateDatabase.get(ctx) }
@@ -63,6 +73,33 @@ class AppGraph(private val ctx: Context) {
     val metadataCacheDao: MetadataCacheDao by lazy { cacheDb.metadataCacheDao() }
     val playbackPositionDao: PlaybackPositionDao by lazy { playbackDb.playbackPositionDao() }
     val introManualMarkDao: IntroManualMarkDao by lazy { playbackDb.introManualMarkDao() }
+
+    val danmakuDiskCache: DiskLruFileCache by lazy {
+        DiskLruFileCache(
+            dir = File(ctx.cacheDir, "danmaku_cache"),
+            maxBytes = CachePolicy.DANMAKU_DISK_CACHE_MAX_BYTES,
+            fileExt = "dm.gz",
+        )
+    }
+    val bifDiskCache: DiskLruFileCache by lazy {
+        DiskLruFileCache(
+            dir = File(ctx.cacheDir, "bif_cache"),
+            maxBytes = CachePolicy.BIF_DISK_CACHE_MAX_BYTES,
+            fileExt = "bif",
+        )
+    }
+    val danmakuRepository: DanmakuRepository by lazy {
+        DanmakuRepository(
+            http = httpClient,
+            diskCache = danmakuDiskCache,
+        )
+    }
+    val introRepository: IntroRepository by lazy {
+        IntroRepository(
+            http = httpClient,
+            cache = metadataCacheDao,
+        )
+    }
 
     val serverRepository: ServerRepository by lazy { ServerRepository(serverAccountDao, httpClient, ctx.filesDir) }
     val accountIconCatalogRepository: AccountIconCatalogRepository by lazy {
@@ -78,6 +115,7 @@ class AppGraph(private val ctx: Context) {
             languageProvider = {
                 resolveTmdbLanguage(settingsStore.state.value.preferredMetadataLang)
             },
+            swrScope = cacheSwrScope,
         )
     }
     val homeChartsRepository: HomeChartsRepository by lazy {

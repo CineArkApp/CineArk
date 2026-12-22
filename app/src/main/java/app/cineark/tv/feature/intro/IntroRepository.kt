@@ -1,11 +1,16 @@
 package app.cineark.tv.feature.intro
 
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.db.MetadataCache
+import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.feature.intro.providers.AniSkipProvider
 import app.cineark.tv.feature.intro.providers.IntroDbProvider
 import app.cineark.tv.feature.intro.providers.SeekrProvider
 import app.cineark.tv.feature.intro.providers.TheOtherDbProvider
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
 
 /**
@@ -15,11 +20,17 @@ import okhttp3.OkHttpClient
  */
 class IntroRepository(
     private val http: OkHttpClient = OkHttpClient(),
+    private val cache: MetadataCacheDao? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val introDb: IntroDbProvider = IntroDbProvider(http),
-    private val aniSkip: AniSkipProvider = AniSkipProvider(http),
+    private val aniSkip: AniSkipProvider = AniSkipProvider(http, cache = cache, clockMs = clockMs),
     private val otherDb: TheOtherDbProvider = TheOtherDbProvider(http),
     private val seekr: SeekrProvider = SeekrProvider(http),
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
+
+    @Serializable
+    private data class CachedIntroPayload(val segments: List<IntroSegment>)
 
     /** 兼容旧 5 参数签名。 */
     suspend fun build(
@@ -68,22 +79,25 @@ class IntroRepository(
                     if (isEnabled("introdb")) {
                         val hasExtId = !req.tvdbId.isNullOrBlank() || !req.tmdbId.isNullOrBlank() || !req.imdbId.isNullOrBlank()
                         if (hasExtId) {
+                            val key = "v4|${req.tvdbId.orEmpty()}|${req.tmdbId.orEmpty()}|${req.imdbId.orEmpty()}|s${req.seasonNumber ?: ""}|e${req.episodeNumber ?: ""}"
                             add(
                                 async {
-                                    introDb.mediaSegments(
-                                        tvdbId = req.tvdbId,
-                                        tmdbId = req.tmdbId,
-                                        imdbId = req.imdbId,
-                                        season = req.seasonNumber,
-                                        episode = req.episodeNumber,
-                                        durationMs = req.durationMs,
-                                    )
+                                    cachedCloudSegments(PROVIDER_INTRODB, key) {
+                                        introDb.mediaSegments(
+                                            tvdbId = req.tvdbId,
+                                            tmdbId = req.tmdbId,
+                                            imdbId = req.imdbId,
+                                            season = req.seasonNumber,
+                                            episode = req.episodeNumber,
+                                            durationMs = req.durationMs,
+                                        )
+                                    }
                                 },
                             )
                         }
                         if (!req.anilistId.isNullOrBlank()) {
-                            add(async { introDb.intros(req.anilistId, 0) })
-                            add(async { introDb.intros(req.anilistId, 1) })
+                            add(async { cachedCloudSegments(PROVIDER_INTRODB, "ani|${req.anilistId}|0") { introDb.intros(req.anilistId, 0) } })
+                            add(async { cachedCloudSegments(PROVIDER_INTRODB, "ani|${req.anilistId}|1") { introDb.intros(req.anilistId, 1) } })
                         }
                     }
                     if (isEnabled("aniskip") && req.episodeNumber != null && req.episodeNumber > 0) {
@@ -91,25 +105,29 @@ class IntroRepository(
                             !req.anilistId.isNullOrBlank() ||
                             (req.isAnimeHint && !req.title.isNullOrBlank())
                         if (canQueryAniSkip) {
+                            val key = "as|${req.malId.orEmpty()}|${req.anilistId.orEmpty()}|${req.title.orEmpty().trim().lowercase()}|e${req.episodeNumber}"
                             add(
                                 async {
-                                    aniSkip.skipTimes(
-                                        malId = req.malId,
-                                        anilistId = req.anilistId,
-                                        title = if (req.isAnimeHint) req.title else null,
-                                        episode = req.episodeNumber,
-                                        durationMs = req.durationMs,
-                                    )
+                                    cachedCloudSegments(PROVIDER_ANISKIP, key) {
+                                        aniSkip.skipTimes(
+                                            malId = req.malId,
+                                            anilistId = req.anilistId,
+                                            title = if (req.isAnimeHint) req.title else null,
+                                            episode = req.episodeNumber,
+                                            durationMs = req.durationMs,
+                                        )
+                                    }
                                 },
                             )
                         }
                     }
                     if (isEnabled("theotherdb")) {
-                        add(async { otherDb.introMap(req.itemId, IntroKind.OP) })
-                        add(async { otherDb.introMap(req.itemId, IntroKind.ED) })
+                        add(async { cachedCloudSegments(PROVIDER_OTHERDB, "op|${req.itemId}") { otherDb.introMap(req.itemId, IntroKind.OP) } })
+                        add(async { cachedCloudSegments(PROVIDER_OTHERDB, "ed|${req.itemId}") { otherDb.introMap(req.itemId, IntroKind.ED) } })
                     }
                     if (isEnabled("seekr") && !req.fileHash.isNullOrBlank() && req.durationMs > 0L) {
-                        add(async { seekr.skipPoints(req.fileHash, req.durationMs) })
+                        val key = "sk|${req.fileHash}|${req.durationMs}"
+                        add(async { cachedCloudSegments(PROVIDER_SEEKR, key) { seekr.skipPoints(req.fileHash, req.durationMs) } })
                     }
                 }
                 jobs.flatMap { it.await() }
@@ -125,7 +143,59 @@ class IntroRepository(
         )
     }
 
+    private suspend fun cachedCloudSegments(
+        provider: String,
+        key: String,
+        fetcher: suspend () -> List<IntroSegment>,
+    ): List<IntroSegment> {
+        val dao = cache
+        if (dao != null) {
+            val now = clockMs()
+            val entry = runCatching { dao.get(provider, key) }.getOrNull()
+            if (entry != null && now < entry.expireAt) {
+                if (entry.isNegative) return emptyList()
+                val decoded = runCatching {
+                    json.decodeFromString(CachedIntroPayload.serializer(), entry.payload).segments
+                }.getOrNull()
+                if (decoded != null) return decoded
+            }
+        }
+        val fetched = fetcher()
+        if (dao != null) {
+            val writeNow = clockMs()
+            val entry = if (fetched.isNotEmpty()) {
+                MetadataCache(
+                    provider = provider,
+                    key = key,
+                    payload = json.encodeToString(CachedIntroPayload.serializer(), CachedIntroPayload(fetched)),
+                    cachedAt = writeNow,
+                    ttlMs = CachePolicy.INTRO_HIT_SOFT_TTL_MS,
+                    staleAt = writeNow + CachePolicy.INTRO_HIT_SOFT_TTL_MS,
+                    expireAt = writeNow + CachePolicy.INTRO_HIT_HARD_TTL_MS,
+                    isNegative = false,
+                )
+            } else {
+                MetadataCache(
+                    provider = provider,
+                    key = key,
+                    payload = "",
+                    cachedAt = writeNow,
+                    ttlMs = CachePolicy.INTRO_MISS_TTL_MS,
+                    staleAt = writeNow + CachePolicy.INTRO_MISS_TTL_MS,
+                    expireAt = writeNow + CachePolicy.INTRO_MISS_TTL_MS,
+                    isNegative = true,
+                )
+            }
+            runCatching { dao.put(entry) }
+        }
+        return fetched
+    }
+
     companion object {
+        internal const val PROVIDER_INTRODB = "intro_introdb_v1"
+        internal const val PROVIDER_ANISKIP = "intro_aniskip_v1"
+        internal const val PROVIDER_OTHERDB = "intro_otherdb_v1"
+        internal const val PROVIDER_SEEKR = "intro_seekr_v1"
         private val SOURCE_TIERS = mapOf(
             "manual" to 0,
             "server" to 1,

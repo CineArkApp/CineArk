@@ -460,6 +460,7 @@ internal fun computeSegmentMarkerRanges(
 }
 
 /** 播放页画面比例模式。 */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 enum class PlayerAspectMode(
     val label: String,
     val shortLabel: String,
@@ -568,6 +569,7 @@ internal fun disambiguateTrackLabels(rawLabels: List<String>): List<String> {
 
 /** 播放页返回键分层动作（确保子面板先退回父面板，不越级退出播放器）。 */
 internal enum class PlayerBackAction {
+    BLOCKED_BY_LOCK,
     POP_PANEL_SUB,
     CLOSE_PANEL,
     CLOSE_EPISODES,
@@ -587,7 +589,9 @@ internal fun resolvePlayerBackAction(
     osdVisible: Boolean,
     panelOpenedDirectlyToSub: Boolean = false,
     skipPromptVisible: Boolean = false,
+    screenLocked: Boolean = false,
 ): PlayerBackAction = when {
+    screenLocked -> PlayerBackAction.BLOCKED_BY_LOCK
     hasPanelSub && !panelOpenedDirectlyToSub -> PlayerBackAction.POP_PANEL_SUB
     hasPanel -> PlayerBackAction.CLOSE_PANEL
     episodeDrawerVisible -> PlayerBackAction.CLOSE_EPISODES

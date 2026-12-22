@@ -11,7 +11,10 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.util.LruCache
 import android.view.inputmethod.InputMethodManager
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkInputMode
+import app.cineark.tv.core.ui.adaptive.ArkTextField
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
@@ -31,6 +34,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -511,6 +515,7 @@ internal class DpadRepeatThrottler(private val repeatIntervalMs: Long = 130L) {
 /** 横向卡片行挂载：仅对长按左右连发（repeatCount > 0）做 130ms 节流，单点 0ms 瞬响。 */
 @Composable
 fun Modifier.arkHorizontalKeyThrottle(repeatIntervalMs: Long = 130L): Modifier {
+    if (LocalArkUiProfile.current.inputMode != ArkInputMode.DPAD) return this
     val throttler = remember(repeatIntervalMs) { DpadRepeatThrottler(repeatIntervalMs) }
     return this.onPreviewKeyEvent { ev ->
         val k = ev.key
@@ -524,6 +529,31 @@ fun Modifier.arkHorizontalKeyThrottle(repeatIntervalMs: Long = 130L): Modifier {
             repeatCount = native.repeatCount,
             nowMs = now,
         )
+    }
+}
+
+/** 纵向页面根容器挂载：共享单一节流器按 225ms 步进长按上下连发（repeatCount > 0），单点 0ms 瞬响，确保每行枢轴弹簧完整落定。 */
+@Composable
+fun Modifier.arkVerticalKeyThrottle(
+    repeatIntervalMs: Long = 225L,
+    enabled: () -> Boolean = { true },
+): Modifier {
+    if (LocalArkUiProfile.current.inputMode != ArkInputMode.DPAD) return this
+    val throttler = remember(repeatIntervalMs) { DpadRepeatThrottler(repeatIntervalMs) }
+    val currentEnabled by rememberUpdatedState(enabled)
+    return this.onPreviewKeyEvent { ev ->
+        val k = ev.key
+        if (k != Key.DirectionUp && k != Key.DirectionDown) return@onPreviewKeyEvent false
+        val native = ev.nativeKeyEvent
+        val isDown = ev.type == KeyEventType.KeyDown
+        val now = native.eventTime.takeIf { it > 0L } ?: SystemClock.uptimeMillis()
+        val consumed = throttler.shouldConsumeRepeat(
+            keyCode = native.keyCode,
+            isKeyDown = isDown,
+            repeatCount = native.repeatCount,
+            nowMs = now,
+        )
+        if (!isDown || !currentEnabled()) false else consumed
     }
 }
 
@@ -817,6 +847,7 @@ fun rememberArkPivotBringIntoViewSpec(
     endBoundsPaddingDp: Dp = boundsPaddingDp,
     enabled: () -> Boolean = { true },
 ): BringIntoViewSpec {
+    if (!LocalArkUiProfile.current.usePivotScroll) return LocalBringIntoViewSpec.current
     val density = LocalDensity.current
     val pivotPx = with(density) { pivotOffsetDp.toPx() }
     val boundsPaddingPx = with(density) { boundsPaddingDp.toPx() }
@@ -1056,6 +1087,8 @@ fun ArkCardCaption(
     subtitleMaxLines: Int = 1,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
+    val isCompactMobile = profile.isCompact && !profile.isTv
     val density = LocalDensity.current
     val captionAlphaState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else if (alwaysShow) 0.86f else 0f,
@@ -1066,7 +1099,7 @@ fun ArkCardCaption(
         label = "arkCardCaptionAlpha",
     )
     val titleAlphaState = animateFloatAsState(
-        targetValue = if (cardFocused) 1f else 0.56f,
+        targetValue = if (cardFocused) 1f else if (!profile.useFocusZoom) 0.94f else 0.56f,
         animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
         label = "arkCardTitleAlpha",
     )
@@ -1075,9 +1108,15 @@ fun ArkCardCaption(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1100f),
         label = "arkCardCaptionShift",
     )
-    val minHeight = if (twoLines) {
-        if (subtitleMaxLines > 1) 74.dp else 62.dp
-    } else 40.dp
+    val minHeight = if (isCompactMobile) {
+        if (twoLines) {
+            if (subtitleMaxLines > 1) 58.dp else 44.dp
+        } else 28.dp
+    } else {
+        if (twoLines) {
+            if (subtitleMaxLines > 1) 74.dp else 62.dp
+        } else 40.dp
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -1086,7 +1125,7 @@ fun ArkCardCaption(
                 alpha = captionAlphaState.value
                 translationY = shiftPxState.value
             }
-            .padding(top = 10.dp),
+            .padding(top = if (isCompactMobile) 6.dp else 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -1354,7 +1393,7 @@ fun TvDeferredTextField(
         }
     }
 
-    BackHandler(enabled = phase != TvDeferredInputPhase.BROWSING) { requestExitEdit() }
+    ArkBackHandler(enabled = phase != TvDeferredInputPhase.BROWSING) { requestExitEdit() }
 
     LaunchedEffect(phase == TvDeferredInputPhase.ENTERING_EDIT) {
         if (phase != TvDeferredInputPhase.ENTERING_EDIT) return@LaunchedEffect
@@ -1618,7 +1657,7 @@ fun TvTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
-    TvDeferredTextField(
+    ArkTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,

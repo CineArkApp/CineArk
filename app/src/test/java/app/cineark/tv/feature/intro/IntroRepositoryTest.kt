@@ -1,5 +1,7 @@
 package app.cineark.tv.feature.intro
 
+import app.cineark.tv.core.data.cache.db.MetadataCache
+import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.buildIntroMarkScopeKey
 import app.cineark.tv.feature.intro.providers.AniSkipProvider
@@ -250,5 +252,61 @@ class IntroRepositoryTest {
         assertFalse(networkCalled)
         assertTrue(res.segments.all { it.source == "manual" })
         assertEquals(2, res.segments.size)
+    }
+
+    @Test
+    fun cloudIntroHitsAndMalIdPersistAndMissesAreNegativeCached() = runBlocking {
+        val store = LinkedHashMap<Pair<String, String>, MetadataCache>()
+        val dao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+            override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+            override suspend fun prune(cutoff: Long) { store.entries.removeAll { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeAll { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeAll { it.key.first == p } }
+            override suspend fun clearAllTables() { store.clear() }
+        }
+        var nowMs = 1_767_225_600_000L
+        var networkCalls = 0
+        val http = mockHttp { req ->
+            networkCalls++
+            when {
+                req.url.host.contains("anilist") -> 200 to """{"data":{"Media":{"idMal":9253}}}"""
+                req.url.host.contains("aniskip") -> 200 to """
+                    {"found":true,"results":[{"interval":{"startTime":80.0,"endTime":170.0},"skipType":"op"}]}
+                """.trimIndent()
+                req.url.host.contains("introdb") && req.url.queryParameter("tvdb_id") == "999" -> 200 to """{}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo1 = IntroRepository(http = http, cache = dao, clockMs = { nowMs })
+        val req = IntroLookupRequest(
+            itemId = "ep1",
+            title = "Steins;Gate",
+            episodeNumber = 1,
+            durationMs = 1_440_000L,
+            isAnimeHint = true,
+            preferredSource = "AniSkip",
+        )
+        val first = repo1.build(req)
+        assertEquals(1, first.segments.size)
+        assertEquals(2, networkCalls) // AniList + AniSkip
+
+        // 新建仓库实例仍能复用持久化缓存（零网络）
+        val repo2 = IntroRepository(http = http, cache = dao, clockMs = { nowMs })
+        val second = repo2.build(req)
+        assertEquals(first.segments, second.segments)
+        assertEquals(2, networkCalls)
+
+        // 空结果写入负缓存：第二次查询零网络
+        val missReq = IntroLookupRequest(itemId = "ep2", tvdbId = "999", seasonNumber = 1, episodeNumber = 1, preferredSource = "TheIntroDB")
+        assertTrue(repo2.build(missReq).segments.isEmpty())
+        val callsAfterMiss = networkCalls
+        assertTrue(repo2.build(missReq).segments.isEmpty())
+        assertEquals(callsAfterMiss, networkCalls)
+
+        // 超过 24h 后负缓存失效允许重试
+        nowMs += 25L * 3_600_000L
+        repo2.build(missReq)
+        assertTrue(networkCalls > callsAfterMiss)
     }
 }

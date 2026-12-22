@@ -1,6 +1,12 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -16,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -94,9 +101,13 @@ fun PersonDetailsScreen(
     modifier: Modifier = Modifier,
 ) {
     var showBioOverlay by remember { mutableStateOf(false) }
-    BackHandler(enabled = showBioOverlay) { showBioOverlay = false }
-    BackHandler(enabled = !showBioOverlay) { onBack() }
+    ArkBackHandler(enabled = showBioOverlay) { showBioOverlay = false }
+    ArkBackHandler(enabled = !showBioOverlay) { onBack() }
 
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = profile.isMobileLayout
+    val sideMargin = dimens.pageMarginHorizontal
     val member = personState?.member
     val firstWorkFocus = remember { FocusRequester() }
     val hasServerWorks = !personState?.works.isNullOrEmpty()
@@ -117,8 +128,8 @@ fun PersonDetailsScreen(
         label = "personAmbient",
     )
 
-    LaunchedEffect(personState?.loading, hasServerWorks, hasTmdbCredits, hasEpisodes) {
-        if (personState != null && !personState.loading && (hasServerWorks || hasTmdbCredits || hasEpisodes)) {
+    LaunchedEffect(personState?.loading, hasServerWorks, hasTmdbCredits, hasEpisodes, profile.isTv) {
+        if (profile.isTv && personState != null && !personState.loading && (hasServerWorks || hasTmdbCredits || hasEpisodes)) {
             runCatching { firstWorkFocus.requestFocus() }
         }
     }
@@ -172,14 +183,91 @@ fun PersonDetailsScreen(
         Column(
             Modifier
                 .fillMaxSize()
+                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
                 .verticalScroll(rememberScrollState())
                 .padding(bottom = 48.dp),
         ) {
-            // 顶部信息区：左名称/出生/简介 + 右 136dp 圆形头像
+            // 顶部信息区：手机竖屏纵向紧凑布局，TV/宽屏左信息右 136dp 圆形头像
+            if (isCompactMobile) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = sideMargin, end = sideMargin, top = rememberCompactTopSafePadding(extra = 12.dp), bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(76.dp)
+                                .clip(CircleShape)
+                                .background(CineArkGlassHighlight),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (!avatarModel.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = avatarModel,
+                                    contentDescription = member.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                Text(
+                                    text = member.name.take(1),
+                                    style = MaterialTheme.typography.headlineMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CineArkTextDim,
+                                )
+                            }
+                        }
+                        Column(
+                            Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = member.name,
+                                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 22.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArkTextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (subtitleMeta.isNotBlank()) {
+                                Text(
+                                    text = subtitleMeta,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = ArkTextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    personState.biography?.takeIf { it.isNotBlank() }?.let { bio ->
+                        Text(
+                            text = bio,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = CineArkTextBody,
+                            maxLines = 4,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(PersonBioShape)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                ) { showBioOverlay = true }
+                                .padding(vertical = 4.dp),
+                        )
+                    }
+                }
+            } else {
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(start = 58.dp, end = 58.dp, top = 46.dp, bottom = 26.dp),
+                    .padding(start = sideMargin, end = sideMargin, top = 46.dp, bottom = 26.dp),
                 horizontalArrangement = Arrangement.spacedBy(40.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -251,6 +339,7 @@ fun PersonDetailsScreen(
                     }
                 }
             }
+            }
 
             if (personState.loading && !hasServerWorks && !hasEpisodes && !hasTmdbCredits) {
                 Box(
@@ -276,21 +365,21 @@ fun PersonDetailsScreen(
                 }
             } else {
                 val personPivotSpec = rememberArkPivotBringIntoViewSpec(
-                    pivotOffsetDp = 58.dp,
+                    pivotOffsetDp = sideMargin,
                     keepWithinBounds = unpinLeftFocus,
-                    boundsPaddingDp = 58.dp,
+                    boundsPaddingDp = sideMargin,
                 )
                 // 电影与剧集主作品横栏
                 if (hasServerWorks) {
                     var worksRowFocused by remember { mutableStateOf(false) }
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) {
+                    val worksRowContent: @Composable () -> Unit = {
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
+                            horizontalArrangement = Arrangement.spacedBy(dimens.landscapeSpacing),
                             contentPadding = PaddingValues(
-                                start = ArkCardMetrics.PageMarginHorizontal,
-                                end = ArkCardMetrics.PageMarginHorizontal,
-                                top = ArkCardMetrics.RowTopPadding,
-                                bottom = ArkCardMetrics.RowBottomPadding,
+                                start = sideMargin,
+                                end = sideMargin,
+                                top = dimens.rowTopPadding,
+                                bottom = dimens.rowBottomPadding,
                             ),
                             modifier = Modifier
                                 .arkHorizontalKeyThrottle()
@@ -316,16 +405,21 @@ fun PersonDetailsScreen(
                             }
                         }
                     }
+                    if (profile.usePivotScroll) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { worksRowContent() }
+                    } else {
+                        worksRowContent()
+                    }
                 } else if (hasTmdbCredits) {
                     var tmdbRowFocused by remember { mutableStateOf(false) }
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) {
+                    val tmdbRowContent: @Composable () -> Unit = {
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
+                            horizontalArrangement = Arrangement.spacedBy(dimens.landscapeSpacing),
                             contentPadding = PaddingValues(
-                                start = ArkCardMetrics.PageMarginHorizontal,
-                                end = ArkCardMetrics.PageMarginHorizontal,
-                                top = ArkCardMetrics.RowTopPadding,
-                                bottom = ArkCardMetrics.RowBottomPadding,
+                                start = sideMargin,
+                                end = sideMargin,
+                                top = dimens.rowTopPadding,
+                                bottom = dimens.rowBottomPadding,
                             ),
                             modifier = Modifier
                                 .arkHorizontalKeyThrottle()
@@ -349,27 +443,32 @@ fun PersonDetailsScreen(
                             }
                         }
                     }
+                    if (profile.usePivotScroll) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { tmdbRowContent() }
+                    } else {
+                        tmdbRowContent()
+                    }
                 }
 
                 // 「单集」横栏
                 if (hasEpisodes) {
                     var epRowFocused by remember { mutableStateOf(false) }
-                    Spacer(Modifier.height(28.dp))
+                    Spacer(Modifier.height(if (isCompactMobile) 18.dp else 28.dp))
                     Text(
                         text = "单集",
                         style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
                         fontWeight = FontWeight.Medium,
-                        color = if (epRowFocused) ArkTextPrimary else ArkTextSecondary,
-                        modifier = Modifier.padding(start = ArkCardMetrics.PageMarginHorizontal, bottom = 4.dp),
+                        color = if (epRowFocused || !profile.useFocusZoom) ArkTextPrimary else ArkTextSecondary,
+                        modifier = Modifier.padding(start = sideMargin, bottom = 4.dp),
                     )
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) {
+                    val epRowContent: @Composable () -> Unit = {
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.LandscapeSpacing),
+                            horizontalArrangement = Arrangement.spacedBy(dimens.landscapeSpacing),
                             contentPadding = PaddingValues(
-                                start = ArkCardMetrics.PageMarginHorizontal,
-                                end = ArkCardMetrics.PageMarginHorizontal,
-                                top = ArkCardMetrics.RowTopPadding,
-                                bottom = ArkCardMetrics.RowBottomPadding,
+                                start = sideMargin,
+                                end = sideMargin,
+                                top = dimens.rowTopPadding,
+                                bottom = dimens.rowBottomPadding,
                             ),
                             modifier = Modifier
                                 .arkHorizontalKeyThrottle()
@@ -408,17 +507,69 @@ fun PersonDetailsScreen(
                             }
                         }
                     }
+                    if (profile.usePivotScroll) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { epRowContent() }
+                    } else {
+                        epRowContent()
+                    }
                 }
             }
         }
 
+        if (resolveShouldShowPageBackButton(profile) && !showBioOverlay) {
+            ArkCompactBackButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = sideMargin, top = 12.dp),
+            )
+        }
+
         val bio = personState.biography
         if (showBioOverlay && !bio.isNullOrBlank()) {
+            if (isCompactMobile) {
+                val compactTopSafe = rememberCompactTopSafePadding(extra = 8.dp)
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimHeavy)
+                        .horizontalDisplayCutoutPadding()
+                        .navigationBarsPadding()
+                        .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        if (resolveShouldShowPageBackButton(profile)) {
+                            ArkCompactBackButton(onClick = { showBioOverlay = false })
+                        }
+                        Text(
+                            text = member.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = ArkTextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Text(
+                        text = bio,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                        color = CineArkTextBody,
+                        modifier = Modifier
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState()),
+                    )
+                }
+            } else {
             Box(
                 Modifier
                     .fillMaxSize()
                     .background(CineArkScrimHeavy)
-                    .padding(horizontal = 120.dp, vertical = 84.dp),
+                    .padding(horizontal = if (profile.isTv) 120.dp else 56.dp, vertical = if (profile.isTv) 84.dp else 48.dp),
             ) {
                 Row(
                     Modifier.fillMaxSize(),
@@ -456,6 +607,7 @@ fun PersonDetailsScreen(
                     }
                 }
             }
+            }
         }
     }
 }
@@ -482,7 +634,7 @@ private fun PersonWorkCard(
         subtitle = subtitle,
         imageUrl = imageUrl,
         aspectRatio = 16f / 9f,
-        cardWidth = ArkCardMetrics.LandscapeWidth,
+        cardWidth = LocalArkDimens.current.landscapeCardWidth,
         placeholderColor = CardIdleBg,
         optimizeMaxWidth = 640,
         played = played,

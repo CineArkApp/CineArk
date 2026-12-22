@@ -373,4 +373,39 @@ class DanmakuRepositoryTest {
         assertTrue(onlyLocal.items.isEmpty())
         assertTrue("仅本地不应触发任何网络请求", hitUrls.isEmpty())
     }
+
+    @Test
+    fun diskCachePersistsGzippedDanmakuAndHonorsForceRefresh() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("danmaku-disk-cache").toFile()
+        try {
+            var calls = 0
+            val http = mockHttp { req ->
+                calls++
+                val url = req.url.toString()
+                when {
+                    url.contains("/search/animetitle") -> 200 to """{"animas":[{"anid":"a1","animeName":"缓存测试番","episodeCount":12}]}"""
+                    url.contains("/danmuInfo") -> 200 to """{"danmakuInfo":[{"mid":"m1","text":"第${calls}次抓取","time":1000}]}"""
+                    else -> 404 to "{}"
+                }
+            }
+            val disk = app.cineark.tv.core.data.cache.DiskLruFileCache(dir, maxBytes = 1024 * 1024, fileExt = "dm.gz")
+            val repo = DanmakuRepository(http = http, diskCache = disk)
+
+            val first = repo.fetchForTitle("缓存测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play", releaseYear = 2018)
+            assertEquals(1, first.items.size)
+            val callsAfterFirst = calls
+
+            // 第二次命中 GZIP 磁盘缓存（零网络）
+            val cached = repo.fetchForTitle("缓存测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play", releaseYear = 2018)
+            assertEquals(first.items, cached.items)
+            assertEquals(callsAfterFirst, calls)
+
+            // forceRefresh=true 跳过缓存重新拉取并覆盖旧缓存
+            val refreshed = repo.fetchForTitle("缓存测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play", releaseYear = 2018, forceRefresh = true)
+            assertTrue(calls > callsAfterFirst)
+            assertTrue(refreshed.items.first().text != first.items.first().text)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

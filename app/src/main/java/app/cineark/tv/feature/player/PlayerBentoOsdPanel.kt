@@ -15,15 +15,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -181,6 +185,34 @@ internal fun formatDanmakuTileStatus(
     else -> "未命中弹幕" to true
 }
 
+/** 从字幕轨道文案中提取 ASS/外挂徽章并清洗重复词，避免列表标题与左侧徽章重复出现。 */
+internal fun parseSubtitleTrackDisplay(rawLabel: String): Pair<String, List<String>> {
+    val hasAss = Regex("""\bASS\b""", RegexOption.IGNORE_CASE).containsMatchIn(rawLabel)
+    val hasExternal = rawLabel.contains("外挂")
+    val badges = buildList {
+        if (hasAss) add("ASS")
+        if (hasExternal) add("外挂")
+    }
+    var cleaned = rawLabel
+        .replace(Regex("""[（(\[]\s*(?:外挂\s*[/·]\s*)?ASS\s*(?:[/·]\s*外挂)?\s*[）)\]]""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""[（(\[]\s*外挂\s*[）)\]]"""), " ")
+        .replace(Regex("""外挂\s*/\s*ASS|ASS\s*/\s*外挂""", RegexOption.IGNORE_CASE), " ")
+        .replace(Regex("""\bASS\b""", RegexOption.IGNORE_CASE), " ")
+        .replace("外挂", " ")
+        .replace(Regex("""\s*/\s*"""), " ")
+        .replace(Regex("""(\s*·\s*)+"""), " · ")
+        .replace(Regex("""^\s*·\s*|\s*·\s*$"""), "")
+        .replace(Regex("""\s{2,}"""), " ")
+        .trim()
+    cleaned = cleaned
+        .replace(Regex("""\s+·\s+(#\d+)$"""), " $1")
+        .trim()
+    if (cleaned.isBlank() || Regex("""^#\d+$""").matches(cleaned)) {
+        cleaned = if (cleaned.isBlank()) "字幕" else "字幕 $cleaned"
+    }
+    return cleaned to badges
+}
+
 /** 方案 C：右下角 Bento 磨砂磁贴浮窗（自适应内容高度，零空黑区）。 */
 @Composable
 internal fun PlayerBentoOsdPanel(
@@ -209,6 +241,7 @@ internal fun PlayerBentoOsdPanel(
     onClosePanel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
     val tracksRev = controller.tracksRevision
     val currentSpeed = controller.playbackSpeed
     val dmState = controller.danmakuState
@@ -222,14 +255,16 @@ internal fun PlayerBentoOsdPanel(
     var prevSubRoute by remember { mutableStateOf(subRoute) }
 
     LaunchedEffect(Unit) {
-        delay(32)
-        runCatching { firstContentFocus.requestFocus() }
+        if (profile.isTv) {
+            delay(32)
+            runCatching { firstContentFocus.requestFocus() }
+        }
     }
     LaunchedEffect(subRoute) {
         if (subRoute != prevSubRoute) {
             val exitedSub = prevSubRoute
             prevSubRoute = subRoute
-            if (!tabBarFocused) {
+            if (profile.isTv && !tabBarFocused) {
                 delay(32)
                 val target = if (subRoute == null && exitedSub == PlaybackSubPanel.VERSION && session.item.mediaVersions.size > 1) {
                     versionRowFocus
@@ -251,15 +286,42 @@ internal fun PlayerBentoOsdPanel(
         runCatching { tabFocusMap.getValue(activeTab).requestFocus() }
     }
 
-    Column(
-        modifier = modifier
+    val panelSizing = when {
+        profile.isTv -> Modifier
             .padding(end = 26.dp, bottom = 22.dp)
             .width(412.dp)
             .wrapContentHeight()
             .heightIn(max = 560.dp)
+        profile.isLandscape -> Modifier
+            .displayCutoutPadding()
+            .padding(end = 12.dp, top = 12.dp, bottom = 12.dp)
+            .widthIn(max = 340.dp)
+            .fillMaxWidth(0.52f)
+            .fillMaxHeight()
+        else -> Modifier
+            .navigationBarsPadding()
+            .padding(horizontal = 12.dp, vertical = 12.dp)
+            .fillMaxWidth()
+            .wrapContentHeight()
+            .heightIn(max = 420.dp)
+    }
+    Column(
+        modifier = modifier
+            .then(panelSizing)
             .clip(BentoPanelShape)
             .background(BentoGlassBrush)
             .border(1.dp, BentoRimBrush, BentoPanelShape)
+            .then(
+                if (!profile.isTv) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .padding(16.dp),
     ) {
         // 顶部 4 标签磨砂胶囊栏：字幕 | 音轨 | 弹幕 | 设置
@@ -405,6 +467,8 @@ internal fun PlayerBentoOsdPanel(
                                     sourceSetting = settings.danmakuSource,
                                     customBaseUrl = settings.danmakuCustomUrl,
                                     seasonNumber = session.item.parentIndexNumber,
+                                    forceRefresh = true,
+                                    releaseYear = session.item.year,
                                 )
                             },
                             modifier = Modifier
@@ -529,12 +593,9 @@ internal fun PlayerBentoOsdPanel(
                             },
                         )
                         subTracks.forEach { (idx, label) ->
-                            val badges = buildList {
-                                if (label.contains("ASS", ignoreCase = true)) add("ASS")
-                                if (label.contains("外挂")) add("外挂")
-                            }
+                            val (cleanTitle, badges) = parseSubtitleTrackDisplay(label)
                             BentoListCard(
-                                title = label,
+                                title = cleanTitle,
                                 badges = badges,
                                 selected = selectedSub == idx,
                                 onMoveLeft = onClosePanel,
@@ -707,7 +768,7 @@ internal fun PlayerBentoOsdPanel(
                         }
                     }
                     BentoBackTile(
-                        label = if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
+                        label = if (!profile.isTv) "返回" else if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
                         onClick = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
                     )
                 }
@@ -746,7 +807,7 @@ internal fun PlayerBentoOsdPanel(
                         }
                     }
                     BentoBackTile(
-                        label = if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
+                        label = if (!profile.isTv) "返回" else if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
                         onClick = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
                     )
                 }
@@ -820,7 +881,7 @@ internal fun PlayerBentoOsdPanel(
                         )
                     }
                     BentoBackTile(
-                        label = "← 返回设置",
+                        label = if (!profile.isTv) "返回" else "← 返回设置",
                         onClick = { onSubRouteChange(null) },
                     )
                 }
@@ -963,24 +1024,26 @@ internal fun PlayerBentoOsdPanel(
             }
         }
 
-        Spacer(Modifier.height(10.dp))
-        val backHint = if (returnToOsd) "返回回控制栏" else "返回收起"
-        val hintText = when {
-            activeTab == OsdPanel.DANMAKU || activeTab == OsdPanel.SUBTITLE ->
-                "↑ 切分类 · 滑条 ←→ 调档 · 确定切换 · $backHint"
-            else ->
-                "↑ 切分类 · 方向键切换 · 确定 · $backHint"
+        if (profile.isTv) {
+            Spacer(Modifier.height(10.dp))
+            val backHint = if (returnToOsd) "返回回控制栏" else "返回收起"
+            val hintText = when {
+                activeTab == OsdPanel.DANMAKU || activeTab == OsdPanel.SUBTITLE ->
+                    "↑ 切分类 · 滑条 ←→ 调档 · 确定切换 · $backHint"
+                else ->
+                    "↑ 切分类 · 方向键切换 · 确定 · $backHint"
+            }
+            Text(
+                text = hintText,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                color = CineArkOnDark.copy(alpha = 0.47f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        Text(
-            text = hintText,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 11.sp,
-            color = CineArkOnDark.copy(alpha = 0.47f),
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 }
 
@@ -997,7 +1060,7 @@ private fun BentoTileContainer(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.028f else 1f,
+        targetValue = if (focused && LocalArkUiProfile.current.useFocusZoom) 1.028f else 1f,
         animationSpec = BentoScaleSpring,
         label = "bentoScale",
     )

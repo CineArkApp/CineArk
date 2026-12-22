@@ -1,6 +1,12 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -17,9 +23,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -55,6 +65,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -130,6 +141,12 @@ fun SearchScreen(
     onQueryChange: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = profile.isMobileLayout
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val showMobileBottomDock = isCompactMobile && !imeVisible
     var localQuery by remember { mutableStateOf("") }
     val query = externalQuery ?: localQuery
     val setQuery: (String) -> Unit = { next ->
@@ -159,8 +176,9 @@ fun SearchScreen(
         delay(320L)
         onSearch(trimmed)
     }
-    // 首次进入无结果时聚焦输入框；从详情页返回且已有结果时保留焦点落在结果区域。
-    LaunchedEffect(Unit) {
+    // 首次进入无结果时仅在 TV 端自动聚焦输入框；触屏端由用户点击直输避免突然弹键盘。
+    LaunchedEffect(profile.isTv) {
+        if (!profile.isTv) return@LaunchedEffect
         if (query.isBlank() || (state.serverSearchResults.isEmpty() && state.searchResults.isEmpty())) {
             runCatching { focusRequester.requestFocus() }
         } else {
@@ -172,69 +190,114 @@ fun SearchScreen(
             .fillMaxSize()
             .background(ArkBgDeep),
     ) {
-        // 共享三段式无框影院顶栏（右侧搜索胶囊呈高亮选中态）。
-        DashboardTopBar(
-            selectedTab = null,
-            searchSelected = true,
-            accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() },
-            accountAvatarUrl = state.activeServer?.avatarUrl,
-            onTabSelected = onTabSelected,
-            onLibraryClick = onLibraryClick,
-            onSearchClick = { runCatching { focusRequester.requestFocus() } },
-            onSettingsClick = onSettingsClick,
-            onAccountClick = onAccountClick,
-            itemFocusRequesters = topBarRequesters,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .padding(horizontal = 58.dp, vertical = 18.dp)
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                        runCatching { focusRequester.requestFocus() }.isSuccess
-                    } else false
-                },
-        )
+        if (!isCompactMobile) {
+            // 共享三段式无框影院顶栏（右侧搜索胶囊呈高亮选中态）。
+            DashboardTopBar(
+                selectedTab = null,
+                searchSelected = true,
+                accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() },
+                accountAvatarUrl = state.activeServer?.avatarUrl,
+                onTabSelected = onTabSelected,
+                onLibraryClick = onLibraryClick,
+                onSearchClick = { runCatching { focusRequester.requestFocus() } },
+                onSettingsClick = onSettingsClick,
+                onAccountClick = onAccountClick,
+                itemFocusRequesters = topBarRequesters,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = dimens.pageMarginHorizontal, vertical = 18.dp)
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
+                            runCatching { focusRequester.requestFocus() }.isSuccess
+                        } else false
+                    },
+            )
+        }
         Column(
             Modifier
                 .fillMaxSize()
-                .padding(top = 110.dp),
+                .padding(top = if (isCompactMobile) 0.dp else 110.dp),
         ) {
-            ArkSearchField(
-                query = query,
-                searching = state.searchLoading,
-                focusRequester = focusRequester,
-                onValueChange = setQuery,
-                onSearch = submitSearch,
-                onClear = {
-                    setQuery("")
-                    onClearSearch()
-                },
-                onMoveUp = {
-                    keyboardController?.hide()
-                    runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() }
-                },
-                onMoveDown = {
-                    keyboardController?.hide()
-                    runCatching { firstResultFocus.requestFocus() }
-                },
-                modifier = Modifier.padding(horizontal = 58.dp),
-            )
-            Spacer(Modifier.height(26.dp))
+            if (isCompactMobile) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalDisplayCutoutPadding()
+                        .padding(
+                            start = dimens.pageMarginHorizontal,
+                            end = dimens.pageMarginHorizontal,
+                            top = rememberCompactTopSafePadding(extra = 8.dp),
+                            bottom = 10.dp,
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (resolveShouldShowPageBackButton(profile)) {
+                        ArkCompactBackButton(onClick = onBack)
+                    }
+                    ArkSearchField(
+                        query = query,
+                        searching = state.searchLoading,
+                        focusRequester = focusRequester,
+                        onValueChange = setQuery,
+                        onSearch = submitSearch,
+                        onClear = {
+                            setQuery("")
+                            onClearSearch()
+                        },
+                        onMoveUp = {},
+                        onMoveDown = {
+                            keyboardController?.hide()
+                            runCatching { firstResultFocus.requestFocus() }
+                        },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+            } else {
+                ArkSearchField(
+                    query = query,
+                    searching = state.searchLoading,
+                    focusRequester = focusRequester,
+                    onValueChange = setQuery,
+                    onSearch = submitSearch,
+                    onClear = {
+                        setQuery("")
+                        onClearSearch()
+                    },
+                    onMoveUp = {
+                        keyboardController?.hide()
+                        runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() }
+                    },
+                    onMoveDown = {
+                        keyboardController?.hide()
+                        runCatching { firstResultFocus.requestFocus() }
+                    },
+                    modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal),
+                )
+                Spacer(Modifier.height(26.dp))
+            }
             val trimmedQuery = query.trim()
             val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
             val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
             when {
-                trimmedQuery.isEmpty() -> SearchEmptyState()
+                trimmedQuery.isEmpty() -> SearchEmptyState(bottomPadding = if (showMobileBottomDock) 94.dp + navBarBottom else 0.dp)
                 state.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
                 }
-                state.error != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = 58.dp), contentAlignment = Alignment.Center) {
+                state.error != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = dimens.pageMarginHorizontal), contentAlignment = Alignment.Center) {
                     Text(state.error!!, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
                 }
                 !hasResults && isSearchingCurrent -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
                 }
-                !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                !hasResults -> Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = if (showMobileBottomDock) 94.dp + navBarBottom else 0.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
                             Icons.Filled.Search,
@@ -309,7 +372,7 @@ fun SearchScreen(
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(bottom = 32.dp),
+                        contentPadding = PaddingValues(bottom = if (showMobileBottomDock) 112.dp + navBarBottom else 32.dp),
                     ) {
                         itemsIndexed(allRows, key = { _, row -> row.key }) { rowIdx, row ->
                             SearchPosterBookshelfRow(
@@ -337,6 +400,16 @@ fun SearchScreen(
                 }
             }
         }
+        if (showMobileBottomDock) {
+            DashboardMobileBottomBar(
+                selectedTab = null,
+                searchSelected = true,
+                onTabSelected = onTabSelected,
+                onLibraryClick = onLibraryClick,
+                onSearchClick = { runCatching { focusRequester.requestFocus() } },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
     }
 }
 
@@ -353,6 +426,7 @@ private fun ArkSearchField(
     onMoveDown: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val useDeferred = LocalArkUiProfile.current.useDeferredTextInput
     val inputFocus = remember { FocusRequester() }
     var containerFocused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
@@ -371,7 +445,92 @@ private fun ArkSearchField(
         }
     }
 
-    BackHandler(enabled = editing) { exitEditing() }
+    if (!useDeferred) {
+        Row(
+            modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(SearchFieldShape)
+                .background(if (containerFocused) CineArkControlHover else CineArkControlIdle)
+                .border(
+                    width = if (containerFocused) 1.5.dp else 1.dp,
+                    color = if (containerFocused) ArkAccentGold else CineArkBorderStrong,
+                    shape = SearchFieldShape,
+                )
+                .padding(start = 14.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = null,
+                tint = if (containerFocused) ArkAccentGold else ArkTextSecondary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(10.dp))
+            BasicTextField(
+                value = query,
+                onValueChange = onValueChange,
+                singleLine = true,
+                cursorBrush = SolidColor(ArkAccentGold),
+                textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onSearch() },
+                    onDone = { onSearch() },
+                ),
+                decorationBox = { inner ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                "搜索电影、剧集...",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = CineArkTextDim,
+                            )
+                        }
+                        inner()
+                    }
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { containerFocused = it.isFocused },
+            )
+            if (searching) {
+                CircularProgressIndicator(
+                    color = ArkAccentGold,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier
+                        .padding(horizontal = 6.dp)
+                        .size(16.dp),
+                )
+            }
+            if (query.isNotEmpty()) {
+                Box(
+                    Modifier
+                        .padding(horizontal = 4.dp)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(CineArkBorderStrong)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onClear,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "清除",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+        return
+    }
+
+    ArkBackHandler(enabled = editing) { exitEditing() }
 
     LaunchedEffect(editing) {
         if (editing) {
@@ -449,7 +608,7 @@ private fun ArkSearchField(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                if (containerFocused) {
+                if (containerFocused && LocalArkUiProfile.current.isTv) {
                     Text(
                         text = "按确认键输入",
                         style = MaterialTheme.typography.labelSmall,
@@ -620,8 +779,8 @@ private fun ArkSearchField(
 
 /** 空态：正中大号暗灰放大镜 + 提示文字。 */
 @Composable
-private fun SearchEmptyState() {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+private fun SearchEmptyState(bottomPadding: androidx.compose.ui.unit.Dp = 0.dp) {
+    Box(Modifier.fillMaxSize().padding(bottom = bottomPadding), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Icon(
                 Icons.Filled.Search,
@@ -697,17 +856,18 @@ private fun SearchPosterBookshelfRow(
     firstCardFocus: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
+    val dimens = LocalArkDimens.current
     val searchPivot = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = 58.dp,
+        pivotOffsetDp = dimens.pageMarginHorizontal,
         keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = 58.dp,
+        boundsPaddingDp = dimens.pageMarginHorizontal,
     )
     ArkMediaBookshelfRow(
         title = title,
         items = cards,
         itemKey = { it.key },
         modifier = modifier,
-        spacing = ArkCardMetrics.PortraitSpacing,
+        spacing = dimens.portraitSpacing,
         topPadding = 6.dp,
         pivotSpec = searchPivot,
         firstCardFocusRequester = firstCardFocus,
@@ -717,7 +877,7 @@ private fun SearchPosterBookshelfRow(
             subtitle = card.subtitle,
             imageUrl = card.imageUrl,
             aspectRatio = 2f / 3f,
-            cardWidth = ArkCardMetrics.PortraitWidth,
+            cardWidth = dimens.portraitCardWidth,
             placeholderColor = CardIdleBg,
             optimizeMaxWidth = 400,
             played = card.played,

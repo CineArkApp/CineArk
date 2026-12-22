@@ -53,21 +53,35 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: ./gradlew :app:testDebugUnitTest :app:assembleRelease -PsplitAbi=true --no-daemon --stacktrace
+        run: ./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleRelease -PsplitAbi=true -PrequireReleaseSigning=true --no-daemon --stacktrace
 
       - name: Stage release artifacts and SHA256SUMS
         run: |
           set -euo pipefail
           mkdir -p dist
-          for ABI in arm64-v8a armeabi-v7a; do
-            APK_SRC="app/build/outputs/apk/release/app-${ABI}-release.apk"
-            if [ ! -f "${APK_SRC}" ]; then
-              echo "::error::Release APK not found at ${APK_SRC}"
-              exit 1
-            fi
-            cp "${APK_SRC}" "dist/CineArk-${GITHUB_REF_NAME}-${ABI}.apk"
+          FILES=()
+          for FLAVOR in tv mobile; do
+            for ABI in arm64-v8a armeabi-v7a; do
+              APK_SRC="app/build/outputs/apk/${FLAVOR}/release/app-${FLAVOR}-${ABI}-release.apk"
+              if [ ! -f "${APK_SRC}" ]; then
+                echo "::error::Release APK not found at ${APK_SRC}"
+                exit 1
+              fi
+              # v0.1.4 TV matches the first filename containing its full device ABI.
+              SUFFIX="$ABI"
+              if [ "$FLAVOR" = mobile ]; then
+                case "$ABI" in
+                  arm64-v8a) SUFFIX=aarch64 ;;
+                  armeabi-v7a) SUFFIX=armv7 ;;
+                  *) exit 1 ;;
+                esac
+              fi
+              DEST="CineArk-$GITHUB_REF_NAME-$FLAVOR-$SUFFIX.apk"
+              cp "${APK_SRC}" "dist/${DEST}"
+              FILES+=("${DEST}")
+            done
           done
-          (cd dist && sha256sum "CineArk-${GITHUB_REF_NAME}-arm64-v8a.apk" "CineArk-${GITHUB_REF_NAME}-armeabi-v7a.apk" > SHA256SUMS.txt)
+          (cd dist && sha256sum "${FILES[@]}" > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
 
       - name: Clean up release keystore
@@ -80,6 +94,8 @@ jobs:
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
-            dist/CineArk-${{ github.ref_name }}-arm64-v8a.apk
-            dist/CineArk-${{ github.ref_name }}-armeabi-v7a.apk
+            dist/CineArk-${{ github.ref_name }}-tv-arm64-v8a.apk
+            dist/CineArk-${{ github.ref_name }}-tv-armeabi-v7a.apk
+            dist/CineArk-${{ github.ref_name }}-mobile-aarch64.apk
+            dist/CineArk-${{ github.ref_name }}-mobile-armv7.apk
             dist/SHA256SUMS.txt

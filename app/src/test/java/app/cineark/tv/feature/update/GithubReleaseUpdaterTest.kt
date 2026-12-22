@@ -62,16 +62,16 @@ class GithubReleaseUpdaterTest {
         )
         assertEquals(
             "CineArk-v0.2.0-arm64-v8a.apk",
-            GithubReleaseUpdater.selectApkAsset(assets, listOf("arm64-v8a", "armeabi-v7a"))?.name,
+            GithubReleaseUpdater.selectApkAsset(assets, listOf("arm64-v8a", "armeabi-v7a"), flavorTag = "tv")?.name,
         )
         assertEquals(
             "CineArk-v0.2.0-armeabi-v7a.apk",
-            GithubReleaseUpdater.selectApkAsset(assets, listOf("armeabi-v7a"))?.name,
+            GithubReleaseUpdater.selectApkAsset(assets, listOf("armeabi-v7a"), flavorTag = "tv")?.name,
         )
         val withUniversal = assets + GithubReleaseUpdater.ReleaseAsset("CineArk-v0.2.0.apk", "https://dl/uni.apk", 300L)
         assertEquals(
             "CineArk-v0.2.0.apk",
-            GithubReleaseUpdater.selectApkAsset(withUniversal, listOf("x86_64"))?.name,
+            GithubReleaseUpdater.selectApkAsset(withUniversal, listOf("x86_64"), flavorTag = "tv")?.name,
         )
         assertNull(GithubReleaseUpdater.selectApkAsset(listOf(assets[2]), listOf("arm64-v8a")))
     }
@@ -99,7 +99,7 @@ class GithubReleaseUpdaterTest {
               ]
             }
         """.trimIndent()
-        val parsed = GithubReleaseUpdater.parseReleaseJson(json, listOf("arm64-v8a"), sums)
+        val parsed = GithubReleaseUpdater.parseReleaseJson(json, listOf("arm64-v8a"), sums, flavorTag = "tv")
         assertNotNull(parsed)
         assertEquals("v0.2.0", parsed?.tag)
         assertEquals("https://dl/arm64.apk", parsed?.apkUrl)
@@ -107,7 +107,7 @@ class GithubReleaseUpdaterTest {
         assertEquals("Bug fixes", parsed?.notes)
 
         val draftJson = json.replace("\"draft\": false", "\"draft\": true")
-        assertNull(GithubReleaseUpdater.parseReleaseJson(draftJson, listOf("arm64-v8a"), sums))
+        assertNull(GithubReleaseUpdater.parseReleaseJson(draftJson, listOf("arm64-v8a"), sums, flavorTag = "tv"))
     }
 
     @Test
@@ -134,10 +134,61 @@ class GithubReleaseUpdaterTest {
             http = http,
             supportedAbis = listOf("arm64-v8a"),
             apiUrl = "https://api.example.test/latest",
+            flavorTag = "tv",
         )
         assertNotNull(rel)
         assertEquals("v1.0.0", rel?.tag)
         assertEquals("CineArk-v1.0.0-arm64-v8a.apk", rel?.assetName)
         assertEquals(hash, rel?.sha256)
+    }
+
+    @Test
+    fun publishedAssetsAreUnambiguousForLegacyTvAndBothCurrentFlavors() {
+        fun apk(name: String) = GithubReleaseUpdater.ReleaseAsset("CineArk-v0.1.5-$name.apk", "https://dl/$name", 1)
+        val assets = listOf(apk("mobile-aarch64"), apk("mobile-armv7"), apk("tv-armeabi-v7a"), apk("tv-arm64-v8a"))
+        for ((abi, alias) in listOf("arm64-v8a" to "aarch64", "armeabi-v7a" to "armv7")) {
+            assertEquals(apk("tv-$abi"), assets.first { it.name.contains(abi) })
+            assertEquals(apk("tv-$abi"), GithubReleaseUpdater.selectApkAsset(assets, listOf(abi), "tv"))
+            assertEquals(apk("mobile-$alias"), GithubReleaseUpdater.selectApkAsset(assets, listOf(abi), "mobile"))
+        }
+        assertNull(GithubReleaseUpdater.selectApkAsset(listOf(apk("arm64-v8a")), listOf("arm64-v8a"), "mobile"))
+        assertNull(GithubReleaseUpdater.selectApkAsset(assets, listOf("x86_64"), "tv"))
+        assertNull(GithubReleaseUpdater.selectApkAsset(listOf(apk("tv-x86_64")), listOf("x86"), "tv"))
+    }
+
+    @Test
+    fun selectApkAssetMatchesFlavorTagAndRefusesCrossFlavorApk() {
+        assertEquals("tv", GithubReleaseUpdater.detectAssetFlavorTag("CineArk-v0.2.0-tv-arm64-v8a.apk"))
+        assertEquals("mobile", GithubReleaseUpdater.detectAssetFlavorTag("CineArk-v0.2.0-mobile-arm64-v8a.apk"))
+        assertEquals("mobile", GithubReleaseUpdater.detectAssetFlavorTag("CineArk-v0.2.0-app-armeabi-v7a.apk"))
+        assertNull(GithubReleaseUpdater.detectAssetFlavorTag("CineArk-v0.2.0-arm64-v8a.apk"))
+
+        val assets = listOf(
+            GithubReleaseUpdater.ReleaseAsset("CineArk-v0.2.0-tv-arm64-v8a.apk", "https://dl/tv-arm64.apk", 100L),
+            GithubReleaseUpdater.ReleaseAsset("CineArk-v0.2.0-tv-armeabi-v7a.apk", "https://dl/tv-v7a.apk", 90L),
+            GithubReleaseUpdater.ReleaseAsset("CineArk-v0.2.0-mobile-arm64-v8a.apk", "https://dl/m-arm64.apk", 100L),
+            GithubReleaseUpdater.ReleaseAsset("CineArk-v0.2.0-mobile-armeabi-v7a.apk", "https://dl/m-v7a.apk", 90L),
+        )
+        assertEquals(
+            "CineArk-v0.2.0-tv-arm64-v8a.apk",
+            GithubReleaseUpdater.selectApkAsset(assets, listOf("arm64-v8a"), flavorTag = "tv")?.name,
+        )
+        assertEquals(
+            "CineArk-v0.2.0-tv-armeabi-v7a.apk",
+            GithubReleaseUpdater.selectApkAsset(assets, listOf("armeabi-v7a"), flavorTag = "tv")?.name,
+        )
+        assertEquals(
+            "CineArk-v0.2.0-mobile-arm64-v8a.apk",
+            GithubReleaseUpdater.selectApkAsset(assets, listOf("arm64-v8a"), flavorTag = "mobile")?.name,
+        )
+        assertEquals(
+            "CineArk-v0.2.0-mobile-armeabi-v7a.apk",
+            GithubReleaseUpdater.selectApkAsset(assets, listOf("armeabi-v7a"), flavorTag = "mobile")?.name,
+        )
+
+        val tvOnly = assets.filter { it.name.contains("-tv-") }
+        val mobileOnly = assets.filter { it.name.contains("-mobile-") }
+        assertNull(GithubReleaseUpdater.selectApkAsset(tvOnly, listOf("arm64-v8a"), flavorTag = "mobile"))
+        assertNull(GithubReleaseUpdater.selectApkAsset(mobileOnly, listOf("arm64-v8a"), flavorTag = "tv"))
     }
 }

@@ -225,14 +225,21 @@ class ServerRepository(
             }
         }
         val cleanUser = username.trim()
-        val updated = (account ?: ServerAccount(
-            serverId = server.id, userId = cred.first, name = server.name,
+        // 局域网发现的物理服务器 ID 可能相同，不允许用另一个用户覆盖已有账号和缓存。
+        val sameAccount = account?.takeIf { it.userId.isBlank() || it.userId == cred.first }
+            ?: dao.all().firstOrNull {
+                it.type == server.type && it.userId == cred.first &&
+                    it.effectiveDefaultBaseUrl() == normalizeBaseUrl(server.baseUrl)
+            }
+        val updated = (sameAccount ?: ServerAccount(
+            serverId = if (account == null) server.id else "srv-" + java.util.UUID.randomUUID(),
+            userId = cred.first, name = server.name,
             baseUrl = server.baseUrl, accessToken = cred.second, type = server.type,
             username = cleanUser,
         )).copy(
             userId = cred.first,
             accessToken = cred.second,
-            username = cleanUser.ifBlank { account?.username.orEmpty() },
+            username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
             lastUsed = System.currentTimeMillis(),
         )
         dao.upsert(updated)

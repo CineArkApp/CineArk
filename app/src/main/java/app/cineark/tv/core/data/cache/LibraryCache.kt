@@ -20,14 +20,17 @@ data class CachedHome(
     val resumeItems: List<LibraryItem> = emptyList(),
     val libraryViews: List<MediaLibraryView> = emptyList(),
     val librarySections: List<HomeLibrarySection> = emptyList(),
+    val cachedAtMs: Long = 0L,
 )
 
 object LibraryCache {
     private val json = Json { ignoreUnknownKeys = true }
+    private const val CHARTS_FILE_NAME = "home_charts.json"
+
+    private fun safeKey(raw: String): String = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     private fun file(ctx: Context, serverId: String): File {
-        val safe = serverId.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        return File(File(ctx.filesDir, "home_cache"), "$safe.json")
+        return File(File(ctx.filesDir, "home_cache"), "${safeKey(serverId)}.json")
     }
 
     private fun normalizeUrl(url: String?): String? = url?.replace(Regex("^(?i)(https?)://")) {
@@ -64,13 +67,14 @@ object LibraryCache {
         runCatching {
             val f = file(ctx, serverId)
             f.parentFile?.mkdirs()
-            f.writeText(json.encodeToString(CachedHome.serializer(), home))
+            val stamped = if (home.cachedAtMs > 0L) home else home.copy(cachedAtMs = System.currentTimeMillis())
+            f.writeText(json.encodeToString(CachedHome.serializer(), stamped))
         }
         Unit
     }
 
     private fun viewFile(ctx: Context, serverId: String, viewId: String): File {
-        val safe = "${serverId}_${viewId}".replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val safe = safeKey("${serverId}_${viewId}")
         return File(File(ctx.filesDir, "view_cache"), "$safe.json")
     }
 
@@ -86,8 +90,75 @@ object LibraryCache {
         runCatching {
             val f = viewFile(ctx, serverId, viewId)
             f.parentFile?.mkdirs()
-            f.writeText(json.encodeToString(CachedHome.serializer(), CachedHome(items = items)))
+            val payload = CachedHome(items = items, cachedAtMs = System.currentTimeMillis())
+            f.writeText(json.encodeToString(CachedHome.serializer(), payload))
         }
         Unit
+    }
+
+    /** 清理已删除账号遗留的孤儿缓存及超期视图快照（保留 home_charts.json）。 */
+    suspend fun prune(
+        ctx: Context,
+        validServerIds: Set<String>,
+        maxAgeMs: Long = CachePolicy.LIBRARY_CACHE_MAX_AGE_MS,
+        nowMs: Long = System.currentTimeMillis(),
+    ) = withContext(Dispatchers.IO) {
+        val validSafeIds = validServerIds.map(::safeKey).toSet()
+        val homeDir = File(ctx.filesDir, "home_cache")
+        if (homeDir.isDirectory) {
+            homeDir.listFiles()?.forEach { f ->
+                if (!f.isFile || !f.name.endsWith(".json", ignoreCase = true)) return@forEach
+                if (f.name == CHARTS_FILE_NAME) return@forEach
+                val base = f.name.removeSuffix(".json")
+                if (base !in validSafeIds && f.lastModified() < nowMs) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+        val viewDir = File(ctx.filesDir, "view_cache")
+        if (viewDir.isDirectory) {
+            val cutoff = nowMs - maxAgeMs
+            viewDir.listFiles()?.forEach { f ->
+                if (!f.isFile || !f.name.endsWith(".json", ignoreCase = true)) return@forEach
+                val belongsToValid = validSafeIds.any { f.name.startsWith("${it}_") }
+                if ((!belongsToValid && f.lastModified() < nowMs) || f.lastModified() < cutoff) {
+                    runCatching { f.delete() }
+                }
+            }
+        }
+    }
+
+    /** 清除所有首页与视图快照（不删除 home_charts.json，由 HomeChartsRepository 独立管理）。 */
+    suspend fun clearAll(ctx: Context) = withContext(Dispatchers.IO) {
+        val homeDir = File(ctx.filesDir, "home_cache")
+        if (homeDir.isDirectory) {
+            homeDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name != CHARTS_FILE_NAME) runCatching { f.delete() }
+            }
+        }
+        val viewDir = File(ctx.filesDir, "view_cache")
+        if (viewDir.isDirectory) {
+            viewDir.listFiles()?.forEach { f ->
+                if (f.isFile) runCatching { f.delete() }
+            }
+        }
+    }
+
+    /** 统计首页与视图快照磁盘占用字节数（不含 home_charts.json）。 */
+    fun totalBytes(ctx: Context): Long {
+        var total = 0L
+        val homeDir = File(ctx.filesDir, "home_cache")
+        if (homeDir.isDirectory) {
+            homeDir.listFiles()?.forEach { f ->
+                if (f.isFile && f.name != CHARTS_FILE_NAME) total += f.length()
+            }
+        }
+        val viewDir = File(ctx.filesDir, "view_cache")
+        if (viewDir.isDirectory) {
+            viewDir.listFiles()?.forEach { f ->
+                if (f.isFile) total += f.length()
+            }
+        }
+        return total
     }
 }

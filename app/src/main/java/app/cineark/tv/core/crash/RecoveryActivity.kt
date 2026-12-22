@@ -24,11 +24,13 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.app.MainActivity
 import androidx.lifecycle.lifecycleScope
+import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.core.data.cache.db.ContentCacheDatabase
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 /**
  * 连续启动异常时展示的恢复界面（exported=false, excludeFromRecents, noHistory）。
@@ -46,6 +48,9 @@ class RecoveryActivity : ComponentActivity() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { ContentCacheDatabase.get(this@RecoveryActivity).metadataCacheDao().clearAllTables() }
+                runCatching { LibraryCache.clearAll(this@RecoveryActivity) }
+                runCatching { File(cacheDir, "danmaku_cache").deleteRecursively() }
+                runCatching { File(cacheDir, "bif_cache").deleteRecursively() }
             }
             StartupGuard.recoveryMode = false
             StartupGuard.recoveryCount = 0

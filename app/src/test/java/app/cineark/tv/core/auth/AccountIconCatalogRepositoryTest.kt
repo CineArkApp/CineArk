@@ -103,4 +103,49 @@ class AccountIconCatalogRepositoryTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun catalogRefreshesAfterTtlAndFallsBackToStaleOnError() = runBlocking {
+        val dir = Files.createTempDirectory("icon_cat_ttl_test").toFile()
+        try {
+            var nowMs = 1_767_225_600_000L
+            var shouldFail = false
+            var calls = 0
+            val http = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    calls++
+                    val code = if (shouldFail) 500 else 200
+                    val body = """{"icons":[{"name":"V$calls","url":"https://cdn.test/$calls.png"}]}"""
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(code)
+                        .message("OK")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+            val repo = AccountIconCatalogRepository(
+                http = http,
+                filesDir = dir,
+                catalogUrls = listOf("https://cdn.test/catalog.json"),
+                clockMs = { nowMs },
+            )
+            assertEquals("V1", repo.loadCatalog().first().name)
+            // 3 天内命中缓存
+            nowMs += 3L * 86_400_000L
+            assertEquals("V1", repo.loadCatalog().first().name)
+            assertEquals(1, calls)
+            // 8 天后软过期触发网络刷新，若失败回退旧缓存
+            nowMs += 5L * 86_400_000L
+            shouldFail = true
+            assertEquals("V1", repo.loadCatalog().first().name)
+            assertEquals(2, calls)
+            // 网络恢复后更新到新版本
+            shouldFail = false
+            assertEquals("V3", repo.loadCatalog().first().name)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -170,19 +170,65 @@ class HomeChartsRepositoryTest {
 
         val tmdbRow = HomeChartRow(HomeChart.TRENDING_MOVIES.name, "今日热门电影", true, listOf(tmdbWork))
         assertEquals(ChartSource.TMDB, tmdbRow.resolveEffectiveSource())
-        assertEquals("数据来源：TMDB", formatChartSourceLabel(tmdbRow))
+        assertEquals("TMDB", formatChartSourceLabel(tmdbRow))
 
         // TMDB 榜单在无 Key 回退豆瓣时，数据来源应准确反映实际作品来源
         val fallbackRow = HomeChartRow(HomeChart.TRENDING_MOVIES.name, "今日热门电影", false, listOf(doubanWork))
         assertEquals(ChartSource.DOUBAN, fallbackRow.resolveEffectiveSource())
-        assertEquals("数据来源：豆瓣", formatChartSourceLabel(fallbackRow))
+        assertEquals("豆瓣", formatChartSourceLabel(fallbackRow))
 
         val emptyKnownRow = HomeChartRow(HomeChart.DOMESTIC_SERIES.name, "热门国产剧", false, emptyList())
         assertEquals(ChartSource.DOUBAN, emptyKnownRow.resolveEffectiveSource())
-        assertEquals("数据来源：豆瓣", formatChartSourceLabel(emptyKnownRow))
+        assertEquals("豆瓣", formatChartSourceLabel(emptyKnownRow))
 
         val emptyUnknownRow = HomeChartRow("UNKNOWN_CHART", "未知榜单", false, emptyList())
         assertNull(emptyUnknownRow.resolveEffectiveSource())
         assertNull(formatChartSourceLabel(emptyUnknownRow))
+    }
+
+    @Test
+    fun perChartTtlAndSwrFallbackServeStaleDataWhenRefreshFails() = runBlocking {
+        val tempDir = Files.createTempDirectory("home_charts_swr_test").toFile()
+        try {
+            var nowMs = 1_767_225_600_000L
+            var failHot = false
+            val requested = java.util.concurrent.ConcurrentLinkedQueue<String>()
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                requested += url
+                when {
+                    failHot && ("trending/" in url || "tv_domestic" in url || "tv_animation" in url) -> 500 to "{}"
+                    "trending/movie/day" in url -> 200 to """{"results":[{"id":1,"title":"热映电影","poster_path":"/p.jpg"}]}"""
+                    "trending/tv/day" in url -> 200 to """{"results":[{"id":2,"name":"热映剧集","poster_path":"/p.jpg"}]}"""
+                    "discover/movie" in url -> 200 to """{"results":[{"id":3,"title":"高分电影","poster_path":"/p.jpg"}]}"""
+                    "discover/tv" in url -> 200 to """{"results":[{"id":4,"name":"高分剧集","poster_path":"/p.jpg"}]}"""
+                    "tv_domestic" in url -> 200 to """{"subject_collection_items":[{"id":"11","type":"tv","title":"国产剧","pic":{"large":"https://img/a.jpg"}}]}"""
+                    "tv_animation" in url -> 200 to """{"subject_collection_items":[{"id":"12","type":"tv","title":"动画","pic":{"large":"https://img/b.jpg"}}]}"""
+                    else -> 404 to "{}"
+                }
+            }
+            val repo = HomeChartsRepository(http, { "k" }, { "zh-CN" }, cacheDir = tempDir, clockMs = { nowMs })
+            val initial = repo.loadCharts()
+            assertEquals(6, initial.size)
+
+            // 推进 8 小时：热门榜软过期需刷新，高分榜（48h TTL）仍新鲜不发请求
+            nowMs += 8L * 3_600_000L
+            val swr = repo.readCachedSnapshot()
+            assertTrue(swr != null)
+            assertEquals(6, swr!!.rows.size)
+            assertTrue(HomeChart.TRENDING_MOVIES in swr.staleCharts)
+            assertFalse(HomeChart.TOP_RATED_MOVIES in swr.staleCharts)
+            assertFalse(HomeChart.TOP_RATED_SERIES in swr.staleCharts)
+
+            // 热门榜刷新失败时，自动回退硬过期内旧缓存而不返回空列表
+            requested.clear()
+            failHot = true
+            val afterFail = repo.loadCharts()
+            assertEquals(6, afterFail.size)
+            assertTrue(requested.none { "discover/movie" in it || "discover/tv" in it })
+            assertTrue(afterFail.any { it.key == HomeChart.TRENDING_MOVIES.name && it.works.first().title == "热映电影" })
+        } finally {
+            tempDir.deleteRecursively()
+        }
     }
 }

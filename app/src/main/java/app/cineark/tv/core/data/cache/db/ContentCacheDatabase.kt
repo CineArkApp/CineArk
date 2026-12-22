@@ -17,11 +17,14 @@ import androidx.room.Room
  */
 @Entity(tableName = "metadata_cache", primaryKeys = ["provider", "key"])
 data class MetadataCache(
-    val provider: String,                 // tmdb | imdb | douban | rottentomatoes
+    val provider: String,                 // meta_base_v4 | rating_* | person_tmdb_v1 | intro_* | aniskip_mal_v1
     val key: String,                      // 归一化查询键
-    @ColumnInfo(name = "payload") val payload: String,   // JSON 响应体
+    @ColumnInfo(name = "payload") val payload: String,   // JSON 响应体（负缓存为空串）
     @ColumnInfo(name = "cached_at") val cachedAt: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "ttl_ms") val ttlMs: Long = 6 * 3600_000L,
+    @ColumnInfo(name = "stale_at") val staleAt: Long = cachedAt + ttlMs,
+    @ColumnInfo(name = "expire_at") val expireAt: Long = cachedAt + ttlMs,
+    @ColumnInfo(name = "is_negative") val isNegative: Boolean = false,
 )
 
 @Dao
@@ -35,11 +38,17 @@ interface MetadataCacheDao {
     @Query("DELETE FROM metadata_cache WHERE cached_at < :cutoff")
     suspend fun prune(cutoff: Long)
 
+    @Query("DELETE FROM metadata_cache WHERE expire_at < :nowMs")
+    suspend fun pruneExpired(nowMs: Long)
+
+    @Query("DELETE FROM metadata_cache WHERE provider = :p")
+    suspend fun clearProvider(p: String)
+
     @Query("DELETE FROM metadata_cache")
     suspend fun clearAllTables()
 }
 
-@Database(entities = [MetadataCache::class], version = 1, exportSchema = false)
+@Database(entities = [MetadataCache::class], version = 2, exportSchema = false)
 abstract class ContentCacheDatabase : androidx.room.RoomDatabase() {
     abstract fun metadataCacheDao(): MetadataCacheDao
 

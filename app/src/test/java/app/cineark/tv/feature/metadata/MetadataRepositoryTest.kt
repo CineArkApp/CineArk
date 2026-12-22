@@ -24,6 +24,8 @@ class MetadataRepositoryTest {
         override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
         override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
         override suspend fun prune(cutoff: Long) { store.entries.removeAll { it.value.cachedAt < cutoff } }
+        override suspend fun pruneExpired(nowMs: Long) { store.entries.removeAll { it.value.expireAt < nowMs } }
+        override suspend fun clearProvider(p: String) { store.entries.removeAll { it.key.first == p } }
         override suspend fun clearAllTables() { store.clear() }
     }
 
@@ -412,5 +414,70 @@ class MetadataRepositoryTest {
         assertNotNull(md)
         assertEquals("35689244", md?.externalIds?.douban)
         assertEquals(8.7, md?.ratings?.douban ?: 0.0, 1e-6)
+    }
+
+    @Test
+    fun decoupledBaseAndRatingCacheRespectsLanguageTtlAndNegativeCache() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        var nowMs = 1_767_225_600_000L // 2026-01-01T00:00:00Z
+        var lang = "zh-CN"
+        val urls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            urls += u
+            when {
+                "/3/movie/100" in u && "language=zh-CN" in u -> 200 to """
+                    {"id":100,"title":"盗梦空间","original_title":"Inception","release_date":"2010-07-16","vote_average":8.4,"genres":[{"name":"Sci-Fi"}]}
+                """.trimIndent()
+                "/3/movie/100" in u && "language=en-US" in u -> 200 to """
+                    {"id":100,"title":"Inception","original_title":"Inception","release_date":"2010-07-16","vote_average":8.4,"genres":[{"name":"Sci-Fi"}]}
+                """.trimIndent()
+                "m.douban.com/rexxar/api/v2/search/weixin" in u -> 200 to """
+                    {"items":[{"layout":"subject","target_type":"movie","target":{"id":"3541415","title":"盗梦空间","year":"2010","rating":{"value":9.4,"count":2000000}}}]}
+                """.trimIndent()
+                "/3/person/6193" in u -> 200 to """
+                    {"id":6193,"name":"Leonardo DiCaprio","biography":"Actor","birthday":"1974-11-11","combined_credits":{"cast":[]}}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "k" }, languageProvider = { lang }, clockMs = { nowMs })
+
+        // 1. 仅启 TMDB 拉取一次老片（2010）：写入 30d/90d 长期基础资料缓存
+        val onlyTmdb = repo.fetchByTmdbId(100L, isTv = false, fallbackTitle = "盗梦空间", year = 2010, enabledRatingSources = setOf("TMDB"))
+        assertEquals("盗梦空间", onlyTmdb?.title)
+        assertEquals(1, urls.count { "/3/movie/100" in it })
+
+        // 2. 随后开启豆瓣评分：必须复用 TMDB 基础缓存（不再重拉 /3/movie/100）
+        val withDouban = repo.fetchByTmdbId(100L, isTv = false, fallbackTitle = "盗梦空间", year = 2010, enabledRatingSources = setOf("TMDB", "豆瓣"))
+        assertEquals(1, urls.count { "/3/movie/100" in it })
+        assertEquals(9.4, withDouban?.ratings?.douban ?: 0.0, 1e-6)
+        assertEquals(1, urls.count { "douban.com" in it })
+
+        // 3. 切换语言到 en-US：基础资料按语言隔离重新拉取，但豆瓣评分缓存仍保持独立
+        lang = "en-US"
+        val enMeta = repo.fetchByTmdbId(100L, isTv = false, fallbackTitle = "盗梦空间", year = 2010, enabledRatingSources = setOf("TMDB"))
+        assertEquals("Inception", enMeta?.title)
+        assertEquals(2, urls.count { "/3/movie/100" in it })
+
+        // 4. 未命中片名写入 12h 负缓存，短时间二次请求不打网络
+        urls.clear()
+        assertNull(repo.fetchForItem(title = "不存在的冷门片XYZ", year = 2025, isTv = false, enabledRatingSources = setOf("TMDB")))
+        val callsAfterMiss = urls.size
+        assertTrue(callsAfterMiss > 0)
+        assertNull(repo.fetchForItem(title = "不存在的冷门片XYZ", year = 2025, isTv = false, enabledRatingSources = setOf("TMDB")))
+        assertEquals(callsAfterMiss, urls.size)
+
+        // 5. 推进 13h 后负缓存失效，但 2010 年老片基础缓存依然命中
+        nowMs += 13L * 3_600_000L
+        assertEquals("Inception", repo.fetchByTmdbId(100L, isTv = false, fallbackTitle = "盗梦空间", year = 2010, enabledRatingSources = setOf("TMDB"))?.title)
+        assertEquals(0, urls.count { "/3/movie/100" in it })
+
+        // 6. 演员档案长期缓存
+        val p1 = repo.fetchPersonDetail(6193L, "Leonardo DiCaprio")
+        val p2 = repo.fetchPersonDetail(6193L, "Leonardo DiCaprio")
+        assertEquals("Leonardo DiCaprio", p1?.name)
+        assertEquals(p1, p2)
+        assertEquals(1, urls.count { "/3/person/6193" in it })
     }
 }

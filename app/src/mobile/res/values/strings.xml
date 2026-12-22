@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">CineArk</string>
+    <string name="app_description">Jellyfin / Emby 移动媒体播放器（CineArk 影舟）</string>
+</resources>

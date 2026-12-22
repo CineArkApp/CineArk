@@ -5,7 +5,7 @@
 <h1 align="center">CineArk（影舟）</h1>
 
 <p align="center">
-  面向 Android TV 的开源 Jellyfin / Emby 媒体播放器（Kotlin · Jetpack Compose · Media3 · GPL-3.0）
+  面向 Android TV、手机和平板的开源 Jellyfin / Emby 媒体播放器（Kotlin · Jetpack Compose · Media3 · GPL-3.0）
 </p>
 
 <p align="center">
@@ -81,29 +81,36 @@ CineArk 在默认状态下尽量减少不必要的外部网络请求；以下表
 
 ```powershell
 # Windows：运行单元测试并构建 Debug APK
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
 
-# Windows：运行单元测试并分 ABI 构建 Release APK（输出 arm64-v8a 与 armeabi-v7a 两个独立包）
-.\gradlew.bat :app:testDebugUnitTest :app:assembleRelease
+# Windows：运行单元测试并构建 TV 和移动端的四个 Release 分包
+.\gradlew.bat :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleRelease
 ```
 
-> Release 默认按 ABI 拆分输出：`app-arm64-v8a-release.apk`（64 位主流电视，推荐）与 `app-armeabi-v7a-release.apk`（32 位旧设备）。Debug 构建保留通用包并包含 `x86_64` 以兼容本机模拟器与 CI。
+> TV 和移动端的 Release 包各含一种 ARM 架构，分别输出到 app/build/outputs/apk/tv/release/ 和 app/build/outputs/apk/mobile/release/。Debug 构建含 x86_64，可用于模拟器回归。
 
 ```bash
 # Linux / macOS
 chmod +x gradlew
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
+```
+
+接入空白测试设备后可运行以下命令，覆盖遥控器与触控密码输入、窄屏多来源评分、播放进度迁移、缓存清理及离线播放。测试会安装 Debug 应用。
+
+```powershell
+.\gradlew.bat :app:connectedTvDebugAndroidTest :app:connectedMobileDebugAndroidTest
+.\gradlew.bat :app:lintTvDebug :app:lintMobileDebug
 ```
 
 ### 可选本地配置
 
 - **TMDB API Key**：可在应用内设置填写，或在构建时通过 `local.properties`（`tmdb.api.key=...`）或环境变量 `TMDB_API_KEY` 注入。
-- **Release 签名**：默认未配置正式签名时回退为本地 debug 签名；发布正式包请在根目录创建被 `.gitignore` 忽略的 `keystore.properties`（包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或通过环境变量 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 传入。
+- **Release 签名**：未配置时仅生成 -unsigned.apk 文件。正式发布使用 -PrequireReleaseSigning=true 强制检查签名配置。发布正式包请在根目录创建被 `.gitignore` 忽略的 `keystore.properties`（包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或通过环境变量 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 传入。
 
 ## GitHub Actions CI / Release
 
-- **CI（`.github/workflows/ci.yml`）**：在 `push main` 和 `pull_request` 时自动执行单元测试与 Debug 构建，归档测试报告和 Debug APK。
-- **Release（`.github/workflows/release.yml`）**：在推送 `v*` 标签时自动执行单元测试、分 ABI 签名构建 `CineArk-<tag>-arm64-v8a.apk`、`CineArk-<tag>-armeabi-v7a.apk` 与 `SHA256SUMS.txt`（64 位主流电视推荐 `arm64-v8a`，32 位旧设备选 `armeabi-v7a`），并发布 GitHub Release。
+- **CI（`.github/workflows/ci.yml`）**：在 `push main` 和 `pull_request` 时自动执行双端单元测试、Lint 与 Debug 构建，归档测试报告和 Debug APK。
+- **Release** 在推送 v* 标签时构建两端的四个签名 APK 与 SHA256SUMS.txt。电视包后缀为 tv-arm64-v8a 或 tv-armeabi-v7a，移动包后缀为 mobile-aarch64 或 mobile-armv7，以避免旧版 TV 按完整 ABI 子串选错包。
 
 发布正式包前，请在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下 Secrets：
 

@@ -7,7 +7,10 @@ import android.graphics.Typeface
 import android.os.SystemClock
 import android.util.TypedValue
 import android.view.WindowManager
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkFormFactor
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,10 +29,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -105,6 +110,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
+import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
@@ -148,6 +154,7 @@ import java.util.Locale
  * - 净画面 BACK：2 秒双击返回防误触退出（设置页签可关），精准回到详情页
  */
 @Composable
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 fun PlayerScreen(
     session: PlayerSession?,
     controller: PlayerController? = null,
@@ -165,9 +172,15 @@ fun PlayerScreen(
     onMarkIntroEnd: (LibraryItem, Long, Long) -> Unit = { _, _, _ -> },
     onMarkOutroStart: (LibraryItem, Long, Long) -> Unit = { _, _, _ -> },
     onClearIntroMark: (LibraryItem, Long) -> Unit = { _, _ -> },
+    onOpenItemDetails: (() -> Unit)? = null,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
+    val windowChrome = LocalArkWindowChrome.current
+    val chromeMode = resolvePlayerChromeMode(profile)
+    val isMobileTouch = chromeMode == PlayerChromeMode.MOBILE_TOUCH
+
     val fallbackSettings = remember {
         kotlinx.coroutines.flow.MutableStateFlow(AppSettingsStore.Settings())
     }
@@ -183,6 +196,11 @@ fun PlayerScreen(
     var episodeViewMode by remember { mutableStateOf(EpisodeViewMode.CARDS) }
     var showInfoHud by remember { mutableStateOf(false) }
     var aspectMode by remember { mutableStateOf(PlayerAspectMode.FIT) }
+    var screenLocked by remember { mutableStateOf(false) }
+    var lockOverlayVisible by remember { mutableStateOf(false) }
+    var lockOverlayTick by remember { mutableIntStateOf(0) }
+    var isTouchScrubbing by remember { mutableStateOf(false) }
+    var preBoostSpeed by remember { mutableStateOf<Float?>(null) }
     var statusToast by remember { mutableStateOf<String?>(null) }
     var statusToastTick by remember { mutableIntStateOf(0) }
     var autoNextCancelledForId by remember(session?.item?.id) { mutableStateOf(false) }
@@ -217,11 +235,16 @@ fun PlayerScreen(
     var consecutiveSeekCount by remember { mutableIntStateOf(0) }
     var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
+    val thumbnailContext = LocalContext.current
+    val bifDiskCache = remember(thumbnailContext) {
+        (thumbnailContext.applicationContext as? CineArkApplication)?.graph?.bifDiskCache
+    }
     val thumbnailSession = remember(
         session?.server?.id,
         session?.item?.id,
         session?.playSource?.mediaSourceId,
         httpClient,
+        bifDiskCache,
     ) {
         val srv = session?.server
         val it = session?.item
@@ -231,6 +254,7 @@ fun PlayerScreen(
                 item = it,
                 mediaSourceId = session.playSource?.mediaSourceId,
                 http = httpClient,
+                bifCache = bifDiskCache,
             )
         } else null
     }
@@ -250,7 +274,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(seekPreviewMs, seekPreviewTick, settings.seekDelaySec) {
+    LaunchedEffect(seekPreviewMs, seekPreviewTick, settings.seekDelaySec, isTouchScrubbing) {
+        if (isTouchScrubbing) return@LaunchedEffect
         val pending = seekPreviewMs ?: return@LaunchedEffect
         val autoCommitMs = resolveSeekAutoCommitDelayMs(settings.seekDelaySec)
         if (autoCommitMs > 0L) {
@@ -259,6 +284,13 @@ fun PlayerScreen(
             seekPreviewMs = null
             seekOriginMs = null
             consecutiveSeekCount = 0
+        }
+    }
+
+    LaunchedEffect(screenLocked, lockOverlayVisible, lockOverlayTick) {
+        if (screenLocked && lockOverlayVisible) {
+            delay(3500)
+            lockOverlayVisible = false
         }
     }
 
@@ -392,8 +424,15 @@ fun PlayerScreen(
                 osdVisible = osdVisible,
                 panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
                 skipPromptVisible = showSkipPill,
+                screenLocked = isMobileTouch && screenLocked,
             )
         ) {
+            PlayerBackAction.BLOCKED_BY_LOCK -> {
+                lockOverlayVisible = true
+                lockOverlayTick += 1
+                statusToast = "屏幕已锁定，请先点击左侧解锁"
+                statusToastTick += 1
+            }
             PlayerBackAction.POP_PANEL_SUB -> {
                 panelSubRoute = null
                 doubleBackGuard.reset()
@@ -445,12 +484,12 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler(enabled = true) {
+    ArkBackHandler(enabled = true) {
         handleBack()
     }
 
-    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard, isBuffering) {
-        if (session != null && !osdVisible && !hasModalOverlay) {
+    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard, isBuffering, isMobileTouch) {
+        if (!isMobileTouch && session != null && !osdVisible && !hasModalOverlay) {
             if (showSkipPill) {
                 for (attempt in 0 until 8) {
                     yield()
@@ -463,16 +502,25 @@ fun PlayerScreen(
         }
     }
 
-    val hostContext = LocalContext.current
-    DisposableEffect(hostContext, isPaused) {
-        val window = hostContext.findActivity()?.window
-        if (!isPaused) {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        } else {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    DisposableEffect(windowChrome, isPaused) {
+        windowChrome.setKeepScreenOn(!isPaused)
+        onDispose {
+            windowChrome.setKeepScreenOn(false)
+        }
+    }
+    DisposableEffect(windowChrome, isMobileTouch, profile.formFactor) {
+        if (isMobileTouch) {
+            windowChrome.setImmersiveFullscreen(true)
+            if (profile.formFactor == ArkFormFactor.PHONE) {
+                windowChrome.requestOrientation(true)
+            }
         }
         onDispose {
-            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (isMobileTouch) {
+                windowChrome.resetBrightness()
+                windowChrome.setImmersiveFullscreen(false)
+                windowChrome.requestOrientation(null)
+            }
         }
     }
 
@@ -596,11 +644,11 @@ fun PlayerScreen(
             else -> SubtitleBottomMode.NORMAL
         }
         var lastAppliedSubKey by remember { mutableStateOf<String?>(null) }
-        var assHost by remember { mutableStateOf<CineArkAssOverlayHost?>(null) }
+        val assHostRef = remember { arrayOfNulls<CineArkAssOverlayHost>(1) }
         DisposableEffect(Unit) {
             onDispose {
-                assHost?.release()
-                assHost = null
+                assHostRef[0]?.release()
+                assHostRef[0] = null
             }
         }
         LaunchedEffect(controller, settings.subtitleSize) {
@@ -615,7 +663,7 @@ fun PlayerScreen(
                     keepScreenOn = true
                     isFocusable = false
                     isFocusableInTouchMode = false
-                    assHost = CineArkAssOverlayHost(this)
+                    assHostRef[0] = CineArkAssOverlayHost(this)
                 }
             },
             update = { view ->
@@ -629,7 +677,7 @@ fun PlayerScreen(
                     lastAppliedSubKey = subKey
                     applySubtitleViewStyle(view, settings, subtitleBottomMode, assActive)
                 }
-                assHost?.bind(currentAssHandler, assActive)
+                assHostRef[0]?.bind(currentAssHandler, assActive)
             },
             modifier = Modifier
                 .fillMaxSize()
@@ -681,7 +729,84 @@ fun PlayerScreen(
 
         controller?.let { DanmakuOverlay(it) }
 
-        val err = controller?.playerError
+        if (isMobileTouch && !hasModalOverlay && !hasError && controller != null) {
+            PlayerTouchGestureLayer(
+                screenLocked = screenLocked,
+                isPlaying = controller.playWhenReady && controller.playerError == null,
+                positionMsProvider = { controller.player?.currentPosition?.coerceAtLeast(0L) ?: 0L },
+                durationMsProvider = { controller.player?.duration?.coerceAtLeast(0L) ?: 0L },
+                windowChrome = windowChrome,
+                onToggleOsd = {
+                    if (osdVisible) {
+                        osdVisible = false
+                    } else {
+                        osdVisible = true
+                        osdHideTick += 1
+                    }
+                },
+                onTapWhileLocked = {
+                    lockOverlayVisible = !lockOverlayVisible
+                    if (lockOverlayVisible) lockOverlayTick += 1
+                },
+                onTogglePlayPause = {
+                    val p = controller.player ?: return@PlayerTouchGestureLayer
+                    if (p.playWhenReady) p.pause() else p.play()
+                },
+                onQuickSeekDelta = { deltaMs ->
+                    val p = controller.player ?: return@PlayerTouchGestureLayer
+                    if (p.duration > 0L) {
+                        val target = (p.currentPosition.coerceAtLeast(0L) + deltaMs).coerceIn(0L, p.duration)
+                        p.seekTo(target)
+                    }
+                },
+                onStartSpeedBoost = {
+                    val cur = controller.playbackSpeed
+                    preBoostSpeed = cur
+                    val boost = resolveTouchLongPressBoostSpeed(cur)
+                    controller.setPlaybackSpeed(boost)
+                    boost
+                },
+                onEndSpeedBoost = {
+                    val prev = preBoostSpeed
+                    preBoostSpeed = null
+                    if (prev != null) {
+                        controller.setPlaybackSpeed(prev)
+                    }
+                },
+                onTouchSeekPreview = { originMs, targetMs ->
+                    isTouchScrubbing = true
+                    osdVisible = false
+                    seekOriginMs = originMs
+                    seekPreviewMs = targetMs
+                },
+                onTouchSeekCommit = { targetMs ->
+                    isTouchScrubbing = false
+                    controller.player?.seekTo(targetMs)
+                    seekPreviewMs = null
+                    seekOriginMs = null
+                },
+                onTouchSeekCancel = {
+                    isTouchScrubbing = false
+                    seekPreviewMs = null
+                    seekOriginMs = null
+                },
+            )
+        }
+
+        if (isMobileTouch && screenLocked) {
+            MobilePlayerLockOverlay(
+                visible = lockOverlayVisible,
+                onUnlock = {
+                    screenLocked = false
+                    lockOverlayVisible = false
+                    statusToast = "已解锁屏幕"
+                    statusToastTick += 1
+                },
+                modifier = Modifier.align(Alignment.TopStart),
+            )
+        }
+
+        val err = controller?.playerError ?: session.setupError
         if (err != null) {
             PlayerErrorOverlay(
                 errorMessage = err,
@@ -700,9 +825,9 @@ fun PlayerScreen(
             )
         }
 
-        // 纯净暂停态：居中矢量暂停圆徽 + 底部极简非抢焦进度细条（再按 OK 秒恢复，按 ↓ 开控制栏）
+        // 纯净暂停态：居中矢量暂停圆徽 + 底部极简非抢焦进度细条（仅 TV / 非触屏模式展示）
         AnimatedVisibility(
-            visible = isPaused && seekPreviewMs == null && !osdVisible && !hasModalOverlay,
+            visible = !isMobileTouch && isPaused && seekPreviewMs == null && !osdVisible && !hasModalOverlay,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
@@ -740,7 +865,8 @@ fun PlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .padding(top = 34.dp),
+                .then(if (isMobileTouch) Modifier.displayCutoutPadding() else Modifier)
+                .padding(top = if (isMobileTouch) 18.dp else 34.dp),
         ) {
             Box(
                 Modifier
@@ -760,7 +886,8 @@ fun PlayerScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 52.dp),
+                .then(if (isMobileTouch) Modifier.navigationBarsPadding() else Modifier)
+                .padding(bottom = if (isMobileTouch) 28.dp else 52.dp),
         ) {
             Box(
                 Modifier
@@ -777,20 +904,30 @@ fun PlayerScreen(
             }
         }
 
-        // 左上角播放信息 HUD（↑ 键快捷呼出）
+        // 左上角播放信息 HUD（↑ 键或移动端顶栏信息按钮呼出）
         AnimatedVisibility(
             visible = showInfoHud && controller != null && !hasError,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 36.dp, top = 28.dp),
+                .then(
+                    if (isMobileTouch) {
+                        Modifier
+                            .displayCutoutPadding()
+                            .padding(start = 16.dp, top = 56.dp, end = 16.dp)
+                    } else {
+                        Modifier.padding(start = 36.dp, top = 28.dp)
+                    },
+                ),
         ) {
             if (controller != null) {
                 PlayerInfoHud(
                     title = displayTitle,
                     controller = controller,
                     aspectMode = aspectMode,
+                    isMobileTouch = isMobileTouch,
+                    onDismiss = { showInfoHud = false },
                 )
             }
         }
@@ -807,11 +944,14 @@ fun PlayerScreen(
                 totalDurMs = totalDur,
                 deltaMs = delta,
                 delayLabel = when {
+                    isTouchScrubbing -> "松手立即跳转"
                     settings.seekDelaySec <= 0 -> "已跳转"
-                    else -> "按确定立刻跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
+                    profile.isTv -> "按确定立刻跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
+                    else -> ""
                 },
                 introSegments = if (settings.markIntroOnBar) controller.introSegments else emptyList(),
                 previewBitmap = previewBitmap,
+                isMobileTouch = isMobileTouch,
             )
         }
 
@@ -843,7 +983,11 @@ fun PlayerScreen(
                 onSeekStep = triggerSeekStep,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 44.dp, bottom = 44.dp),
+                    .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
+                    .padding(
+                        end = if (isMobileTouch) 20.dp else 44.dp,
+                        bottom = if (isMobileTouch) 92.dp else 44.dp,
+                    ),
             )
         }
 
@@ -859,96 +1003,196 @@ fun PlayerScreen(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 44.dp, bottom = 44.dp),
+                    .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
+                    .padding(
+                        end = if (isMobileTouch) 20.dp else 44.dp,
+                        bottom = if (isMobileTouch) 24.dp else 44.dp,
+                    ),
             )
         }
 
-        // 底部播控栏 V2：6 颗清晰图文胶囊（图标 + 中文名称）+ 可拖动进度条，再按 ↓ 直达分段选集抽屉！
+        // 底部播控栏：手机/平板使用方案 A 极简影院浮动双层坞；TV 保持现有 6 颗图文胶囊控制栏 V2
         if (osdVisible && seekPreviewMs == null && !hasModalOverlay && controller != null) {
-            OsdBottomBarV2(
-                session = session,
-                title = displayTitle,
-                controller = controller,
-                aspectMode = aspectMode,
-                seekStepMs = if (settings.seekStepMs == 30_000L) 15_000L else settings.seekStepMs,
-                markIntroOnBar = settings.markIntroOnBar,
-                hasEpisodes = episodes.isNotEmpty(),
-                initialFocusTarget = osdRestoreFocusTarget,
-                activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
-                    ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
-                        (promptSeg.kind == IntroKind.ED && settings.skipOutro))
-                ) promptSeg else null,
-                onUserInteraction = { osdHideTick += 1 },
-                onTogglePlayPause = {
-                    val p = controller.player ?: return@OsdBottomBarV2
-                    if (p.playWhenReady) p.pause() else p.play()
-                    osdHideTick += 1
-                },
-                onOpenEpisodes = {
-                    if (episodes.isNotEmpty()) {
-                        osdRestoreFocusTarget = OsdPillTarget.EPISODES
-                        returnToOsdOnOverlayClose = true
+            if (isMobileTouch) {
+                MobilePlayerOsdOverlay(
+                    session = session,
+                    title = displayTitle,
+                    controller = controller,
+                    isLandscape = profile.isLandscape,
+                    showInfoHud = showInfoHud,
+                    markIntroOnBar = settings.markIntroOnBar,
+                    hasEpisodes = episodes.isNotEmpty(),
+                    hasNextEpisode = nextEpisode != null,
+                    activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
+                        ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
+                            (promptSeg.kind == IntroKind.ED && settings.skipOutro))
+                    ) promptSeg else null,
+                    onUserInteraction = { osdHideTick += 1 },
+                    onScrubStateChange = { scrubbing ->
+                        isTouchScrubbing = scrubbing
+                        if (scrubbing) osdHideTick += 1
+                    },
+                    onExitPlayer = onBack,
+                    onTogglePlayPause = {
+                        val p = controller.player ?: return@MobilePlayerOsdOverlay
+                        if (p.playWhenReady) p.pause() else p.play()
+                        osdHideTick += 1
+                    },
+                    onQuickSeekDelta = { deltaMs ->
+                        val p = controller.player ?: return@MobilePlayerOsdOverlay
+                        if (p.duration > 0L) {
+                            val target = (p.currentPosition.coerceAtLeast(0L) + deltaMs).coerceIn(0L, p.duration)
+                            p.seekTo(target)
+                        }
+                        osdHideTick += 1
+                    },
+                    onNextEpisode = {
+                        nextEpisode?.let(onSelectEpisode)
+                    },
+                    onOpenEpisodes = {
+                        if (episodes.isNotEmpty()) {
+                            osdRestoreFocusTarget = OsdPillTarget.EPISODES
+                            returnToOsdOnOverlayClose = true
+                            osdVisible = false
+                            episodeDrawerVisible = true
+                        }
+                    },
+                    onSkipIntro = { seg ->
+                        controller.player?.seekTo(seg.endMs)
+                        osdHideTick += 1
+                    },
+                    onOpenPanelTab = { target, sub ->
+                        openPanel(target, sub, true, null)
+                    },
+                    onToggleInfoHud = { showInfoHud = !showInfoHud },
+                    onLockScreen = {
+                        screenLocked = true
                         osdVisible = false
-                        episodeDrawerVisible = true
-                    } else {
+                        lockOverlayVisible = true
+                        lockOverlayTick += 1
+                    },
+                    onToggleOrientation = {
+                        windowChrome.requestOrientation(
+                            resolveNextPlayerLandscapeTarget(profile.isLandscape),
+                        )
+                    },
+                )
+            } else {
+                OsdBottomBarV2(
+                    session = session,
+                    title = displayTitle,
+                    controller = controller,
+                    aspectMode = aspectMode,
+                    seekStepMs = if (settings.seekStepMs == 30_000L) 15_000L else settings.seekStepMs,
+                    markIntroOnBar = settings.markIntroOnBar,
+                    hasEpisodes = episodes.isNotEmpty(),
+                    initialFocusTarget = osdRestoreFocusTarget,
+                    activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
+                        ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
+                            (promptSeg.kind == IntroKind.ED && settings.skipOutro))
+                    ) promptSeg else null,
+                    onUserInteraction = { osdHideTick += 1 },
+                    onTogglePlayPause = {
+                        val p = controller.player ?: return@OsdBottomBarV2
+                        if (p.playWhenReady) p.pause() else p.play()
+                        osdHideTick += 1
+                    },
+                    onOpenEpisodes = {
+                        if (episodes.isNotEmpty()) {
+                            osdRestoreFocusTarget = OsdPillTarget.EPISODES
+                            returnToOsdOnOverlayClose = true
+                            osdVisible = false
+                            episodeDrawerVisible = true
+                        } else {
+                            osdVisible = false
+                            osdRestoreFocusTarget = null
+                        }
+                    },
+                    onSkipIntro = { seg ->
+                        controller.player?.seekTo(seg.endMs)
+                        osdHideTick += 1
+                    },
+                    onOpenPanelTab = { target, sub, pill -> openPanel(target, sub, true, pill) },
+                    onDismissOsd = {
                         osdVisible = false
-                        osdRestoreFocusTarget = null
-                    }
-                },
-                onSkipIntro = { seg ->
-                    controller.player?.seekTo(seg.endMs)
-                    osdHideTick += 1
-                },
-                onOpenPanelTab = { target, sub, pill -> openPanel(target, sub, true, pill) },
-                onDismissOsd = {
-                    osdVisible = false
-                    returnToOsdOnOverlayClose = false
-                    osdRestoreFocusTarget = null
-                },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-        }
-
-        // 分段快翻选集抽屉 V2（多季 + 1-20/21-40/41-60 分段 + 剧照/数字网格双模式）
-        if (episodeDrawerVisible && episodes.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .background(PlayerDrawerScrimBrush)
-                    .padding(top = 52.dp, bottom = 22.dp),
-            ) {
-                SegmentedEpisodePicker(
-                    episodes = episodes,
-                    currentItemId = session.item.id,
-                    seasons = seasons,
-                    selectedSeasonId = selectedSeasonId,
-                    onSelectSeason = onSelectSeason,
-                    viewMode = episodeViewMode,
-                    onViewModeChange = { episodeViewMode = it },
-                    onSelectEpisode = { ep ->
                         returnToOsdOnOverlayClose = false
                         osdRestoreFocusTarget = null
-                        episodeDrawerVisible = false
-                        if (ep.id != session.item.id) onSelectEpisode(ep)
                     },
-                    horizontalPadding = 48.dp,
-                    badgeTextForCurrent = "当前播放",
-                    hintText = when {
-                        episodes.size > 15 -> "CH± 翻段 · ↑ 切分段"
-                        returnToOsdOnOverlayClose -> "↑ 返回控制栏"
-                        else -> "↑ 关闭"
-                    },
-                    compactDrawerStyle = true,
-                    unpinLeftFocus = settings.expUnpinLeftFocus,
-                    initialFocusOnCurrent = true,
-                    initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
-                    onMoveUpOut = closeEpisodeDrawer,
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
         }
 
-        // 方案 C：右下角 Bento 磨砂磁贴浮窗（字幕 | 音轨 | 弹幕 | 设置）
+        // 分段快翻选集抽屉 V2（触屏模式点空白视频区可关闭）
+        if (episodeDrawerVisible && episodes.isNotEmpty()) {
+            val drawerBody: @Composable () -> Unit = {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(PlayerDrawerScrimBrush)
+                        .then(
+                            if (isMobileTouch) {
+                                Modifier
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                        onClick = {},
+                                    )
+                                    .displayCutoutPadding()
+                                    .navigationBarsPadding()
+                            } else Modifier,
+                        )
+                        .padding(top = if (isMobileTouch) 18.dp else 52.dp, bottom = if (isMobileTouch) 14.dp else 22.dp),
+                ) {
+                    SegmentedEpisodePicker(
+                        episodes = episodes,
+                        currentItemId = session.item.id,
+                        seasons = seasons,
+                        selectedSeasonId = selectedSeasonId,
+                        onSelectSeason = onSelectSeason,
+                        viewMode = episodeViewMode,
+                        onViewModeChange = { episodeViewMode = it },
+                        onSelectEpisode = { ep ->
+                            returnToOsdOnOverlayClose = false
+                            osdRestoreFocusTarget = null
+                            episodeDrawerVisible = false
+                            if (ep.id != session.item.id) onSelectEpisode(ep)
+                        },
+                        horizontalPadding = if (isMobileTouch) 16.dp else 48.dp,
+                        badgeTextForCurrent = "当前播放",
+                        hintText = when {
+                            isMobileTouch -> null
+                            episodes.size > 15 -> "CH± 翻段 · ↑ 切分段"
+                            returnToOsdOnOverlayClose -> "↑ 返回控制栏"
+                            else -> "↑ 关闭"
+                        },
+                        compactDrawerStyle = true,
+                        unpinLeftFocus = settings.expUnpinLeftFocus,
+                        initialFocusOnCurrent = !isMobileTouch,
+                        initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
+                        onMoveUpOut = closeEpisodeDrawer,
+                    )
+                }
+            }
+            if (isMobileTouch) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = closeEpisodeDrawer,
+                        ),
+                ) {
+                    drawerBody()
+                }
+            } else {
+                drawerBody()
+            }
+        }
+
+        // 方案 C：右下角 Bento 磨砂磁贴浮窗（字幕 | 音轨 | 弹幕 | 设置；触屏模式点空白区关闭）
         val panelKind = panel
         if (panelKind != null && controller != null) {
             val panelProgress by produceState(initialValue = 0L to 0L, player) {
@@ -958,75 +1202,167 @@ fun PlayerScreen(
                     delay(500)
                 }
             }
-            PlayerBentoOsdPanel(
-                activeTab = panelKind,
-                onTabChange = { next ->
-                    panel = next
-                    panelSubRoute = null
-                    panelOpenedDirectlyToSub = false
-                },
-                subRoute = panelSubRoute,
-                onSubRouteChange = { next ->
-                    panelSubRoute = next
-                    if (next == null) panelOpenedDirectlyToSub = false
-                },
-                openedDirectlyToSub = panelOpenedDirectlyToSub,
-                returnToOsd = returnToOsdOnOverlayClose,
-                session = session,
-                controller = controller,
-                settings = settings,
-                settingsStore = settingsStore,
-                aspectMode = aspectMode,
-                onAspectModeChange = { next ->
-                    aspectMode = next
-                    statusToast = "画面比例：${next.label}"
-                    statusToastTick += 1
-                },
-                onSpeedChanged = { sp ->
-                    statusToast = "播放速度：${formatSpeedLabel(sp)}"
-                    statusToastTick += 1
-                },
-                showInfoHud = showInfoHud,
-                onToggleInfoHud = { showInfoHud = !showInfoHud },
-                onSwitchVersion = { ver ->
-                    panel = null
-                    panelSubRoute = null
-                    panelOpenedDirectlyToSub = false
-                    returnToOsdOnOverlayClose = false
-                    osdRestoreFocusTarget = null
-                    onSwitchVersion(ver)
-                },
-                livePosMs = panelProgress.first,
-                liveDurMs = panelProgress.second,
-                onMarkIntroStart = { pos, dur ->
-                    onMarkIntroStart(session.item, pos, dur)
-                    statusToast = if (session.item.seriesId != null) {
-                        "已记为本季片头起点 ${fmtMs(pos)}"
-                    } else "已记为片头起点 ${fmtMs(pos)}"
-                    statusToastTick += 1
-                },
-                onMarkIntroEnd = { pos, dur ->
-                    onMarkIntroEnd(session.item, pos, dur)
-                    statusToast = if (session.item.seriesId != null) {
-                        "已记为本季片头结束 ${fmtMs(pos)}（同季沿用）"
-                    } else "已记为片头结束 ${fmtMs(pos)}"
-                    statusToastTick += 1
-                },
-                onMarkOutroStart = { pos, dur ->
-                    onMarkOutroStart(session.item, pos, dur)
-                    statusToast = if (session.item.seriesId != null) {
-                        "已记为本季片尾开始 ${fmtMs(pos)}（同季沿用）"
-                    } else "已记为片尾开始 ${fmtMs(pos)}"
-                    statusToastTick += 1
-                },
-                onClearIntroMark = { dur ->
-                    onClearIntroMark(session.item, dur)
-                    statusToast = "已清除手动片头片尾标记"
-                    statusToastTick += 1
-                },
-                onClosePanel = closeSidePanelOneStep,
-                modifier = Modifier.align(Alignment.BottomEnd),
-            )
+            val panelOverlay: @Composable () -> Unit = {
+                if (isMobileTouch) {
+                    MobilePlayerSheetPanel(
+                        activeTab = panelKind,
+                        onTabChange = { next ->
+                            panel = next
+                            panelSubRoute = null
+                            panelOpenedDirectlyToSub = false
+                        },
+                        subRoute = panelSubRoute,
+                        onSubRouteChange = { next ->
+                            panelSubRoute = next
+                            if (next == null) panelOpenedDirectlyToSub = false
+                        },
+                        session = session,
+                        controller = controller,
+                        settings = settings,
+                        settingsStore = settingsStore,
+                        isLandscape = profile.isLandscape,
+                        aspectMode = aspectMode,
+                        onAspectModeChange = { next ->
+                            aspectMode = next
+                            statusToast = "画面比例：${next.label}"
+                            statusToastTick += 1
+                        },
+                        onSpeedChanged = { sp ->
+                            statusToast = "播放速度：${formatSpeedLabel(sp)}"
+                            statusToastTick += 1
+                        },
+                        showInfoHud = showInfoHud,
+                        onToggleInfoHud = { showInfoHud = !showInfoHud },
+                        onOpenItemDetails = onOpenItemDetails,
+                        onSwitchVersion = { ver ->
+                            panel = null
+                            panelSubRoute = null
+                            panelOpenedDirectlyToSub = false
+                            returnToOsdOnOverlayClose = false
+                            osdRestoreFocusTarget = null
+                            onSwitchVersion(ver)
+                        },
+                        livePosMs = panelProgress.first,
+                        liveDurMs = panelProgress.second,
+                        onMarkIntroStart = { pos, dur ->
+                            onMarkIntroStart(session.item, pos, dur)
+                            statusToast = if (session.item.seriesId != null) {
+                                "已记为本季片头起点 ${fmtMs(pos)}"
+                            } else "已记为片头起点 ${fmtMs(pos)}"
+                            statusToastTick += 1
+                        },
+                        onMarkIntroEnd = { pos, dur ->
+                            onMarkIntroEnd(session.item, pos, dur)
+                            statusToast = if (session.item.seriesId != null) {
+                                "已记为本季片头结束 ${fmtMs(pos)}（同季沿用）"
+                            } else "已记为片头结束 ${fmtMs(pos)}"
+                            statusToastTick += 1
+                        },
+                        onMarkOutroStart = { pos, dur ->
+                            onMarkOutroStart(session.item, pos, dur)
+                            statusToast = if (session.item.seriesId != null) {
+                                "已记为本季片尾开始 ${fmtMs(pos)}（同季沿用）"
+                            } else "已记为片尾开始 ${fmtMs(pos)}"
+                            statusToastTick += 1
+                        },
+                        onClearIntroMark = { dur ->
+                            onClearIntroMark(session.item, dur)
+                            statusToast = "已清除手动片头片尾标记"
+                            statusToastTick += 1
+                        },
+                        onClosePanel = closeSidePanelOneStep,
+                        modifier = Modifier.align(
+                            if (profile.isLandscape) Alignment.CenterEnd else Alignment.BottomCenter,
+                        ),
+                    )
+                } else {
+                    PlayerBentoOsdPanel(
+                        activeTab = panelKind,
+                        onTabChange = { next ->
+                            panel = next
+                            panelSubRoute = null
+                            panelOpenedDirectlyToSub = false
+                        },
+                        subRoute = panelSubRoute,
+                        onSubRouteChange = { next ->
+                            panelSubRoute = next
+                            if (next == null) panelOpenedDirectlyToSub = false
+                        },
+                        openedDirectlyToSub = panelOpenedDirectlyToSub,
+                        returnToOsd = returnToOsdOnOverlayClose,
+                        session = session,
+                        controller = controller,
+                        settings = settings,
+                        settingsStore = settingsStore,
+                        aspectMode = aspectMode,
+                        onAspectModeChange = { next ->
+                            aspectMode = next
+                            statusToast = "画面比例：${next.label}"
+                            statusToastTick += 1
+                        },
+                        onSpeedChanged = { sp ->
+                            statusToast = "播放速度：${formatSpeedLabel(sp)}"
+                            statusToastTick += 1
+                        },
+                        showInfoHud = showInfoHud,
+                        onToggleInfoHud = { showInfoHud = !showInfoHud },
+                        onSwitchVersion = { ver ->
+                            panel = null
+                            panelSubRoute = null
+                            panelOpenedDirectlyToSub = false
+                            returnToOsdOnOverlayClose = false
+                            osdRestoreFocusTarget = null
+                            onSwitchVersion(ver)
+                        },
+                        livePosMs = panelProgress.first,
+                        liveDurMs = panelProgress.second,
+                        onMarkIntroStart = { pos, dur ->
+                            onMarkIntroStart(session.item, pos, dur)
+                            statusToast = if (session.item.seriesId != null) {
+                                "已记为本季片头起点 ${fmtMs(pos)}"
+                            } else "已记为片头起点 ${fmtMs(pos)}"
+                            statusToastTick += 1
+                        },
+                        onMarkIntroEnd = { pos, dur ->
+                            onMarkIntroEnd(session.item, pos, dur)
+                            statusToast = if (session.item.seriesId != null) {
+                                "已记为本季片头结束 ${fmtMs(pos)}（同季沿用）"
+                            } else "已记为片头结束 ${fmtMs(pos)}"
+                            statusToastTick += 1
+                        },
+                        onMarkOutroStart = { pos, dur ->
+                            onMarkOutroStart(session.item, pos, dur)
+                            statusToast = if (session.item.seriesId != null) {
+                                "已记为本季片尾开始 ${fmtMs(pos)}（同季沿用）"
+                            } else "已记为片尾开始 ${fmtMs(pos)}"
+                            statusToastTick += 1
+                        },
+                        onClearIntroMark = { dur ->
+                            onClearIntroMark(session.item, dur)
+                            statusToast = "已清除手动片头片尾标记"
+                            statusToastTick += 1
+                        },
+                        onClosePanel = closeSidePanelOneStep,
+                        modifier = Modifier.align(Alignment.BottomEnd),
+                    )
+                }
+            }
+            if (isMobileTouch) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = closeSidePanelOneStep,
+                        ),
+                ) {
+                    panelOverlay()
+                }
+            } else {
+                panelOverlay()
+            }
         }
     }
 }
@@ -1034,12 +1370,13 @@ fun PlayerScreen(
 private enum class SubtitleBottomMode { NORMAL, SEEK_BAR, OSD, EPISODE_DRAWER }
 
 internal fun subtitleFractionalTextSize(sizeLabel: String): Float = when (sizeLabel) {
-    "小" -> 0.048f
-    "大" -> 0.078f
-    "特大" -> 0.094f
-    else -> 0.064f // 4K / 1080p 电视默认清晰可读字号（约 69px@1080p / 138px@4K）
+    "小" -> 0.046f
+    "大" -> 0.066f
+    "特大" -> 0.080f
+    else -> 0.055f // 4K / 1080p 电视默认舒适字号（约 59px@1080p / 119px@4K）
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun applySubtitleViewStyle(
     view: PlayerView,
     settings: AppSettingsStore.Settings,
@@ -1786,6 +2123,7 @@ private fun PlayerLoadingOverlay(
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun PlayerErrorOverlay(
     errorMessage: String,
     onRetry: () -> Unit,
@@ -1793,28 +2131,40 @@ private fun PlayerErrorOverlay(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { retryFocus.requestFocus() } }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { retryFocus.requestFocus() }
+    }
     Column(
         modifier = modifier
-            .widthIn(min = 380.dp, max = 560.dp)
+            .then(
+                if (profile.isTv) {
+                    Modifier.widthIn(min = 380.dp, max = 560.dp)
+                } else {
+                    Modifier.fillMaxWidth(0.90f).widthIn(max = 460.dp)
+                },
+            )
             .clip(PlayerCardShape18)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, PlayerCardShape18)
-            .padding(horizontal = 28.dp, vertical = 24.dp),
+            .padding(horizontal = if (profile.isTv) 28.dp else 20.dp, vertical = if (profile.isTv) 24.dp else 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("视频播放失败", style = MaterialTheme.typography.titleLarge, color = Color.White)
         Text(
             errorMessage,
             style = MaterialTheme.typography.bodySmall,
             color = OsdTextSecondary,
-            maxLines = 4,
+            maxLines = if (profile.isTv) 4 else 6,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        androidx.compose.foundation.layout.FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             PlayerPillButton(label = "重试", icon = Icons.Rounded.Refresh, focusRequester = retryFocus, onClick = onRetry)
             PlayerPillButton(label = "FFmpeg 软解重试", onClick = onRetryFfmpeg)
             PlayerPillButton(label = "返回", onClick = onBack)
@@ -1955,14 +2305,23 @@ private fun NextEpisodeCountdownCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
     val playNowFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) {
-        delay(32)
-        runCatching { playNowFocus.requestFocus() }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) {
+            delay(32)
+            runCatching { playNowFocus.requestFocus() }
+        }
     }
     Column(
         modifier = modifier
-            .width(310.dp)
+            .then(
+                if (profile.isTv) {
+                    Modifier.width(310.dp)
+                } else {
+                    Modifier.fillMaxWidth(0.88f).widthIn(max = 310.dp)
+                },
+            )
             .clip(PlayerCardShape16)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, PlayerCardShape16)
@@ -1990,6 +2349,8 @@ private fun PlayerInfoHud(
     title: String,
     controller: PlayerController,
     aspectMode: PlayerAspectMode,
+    isMobileTouch: Boolean = false,
+    onDismiss: (() -> Unit)? = null,
 ) {
     val stats = controller.mediaStats
     val dm = controller.danmakuState
@@ -2022,19 +2383,45 @@ private fun PlayerInfoHud(
 
     Column(
         modifier = Modifier
-            .width(340.dp)
+            .then(if (isMobileTouch) Modifier.widthIn(max = 316.dp) else Modifier.width(340.dp))
             .clip(PlayerCardShape14)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
+            .then(
+                if (isMobileTouch && onDismiss != null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    )
+                } else Modifier,
+            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Text("播放信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OsdAccentGold)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("播放信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OsdAccentGold)
+            if (isMobileTouch) {
+                Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
+            }
+        }
         InfoHudRow("片名", title)
         InfoHudRow("视频", videoLine)
         InfoHudRow("音频", audioLine)
         InfoHudRow("解码", decoderLine)
         InfoHudRow("串流", streamLine)
+        InfoHudRow(
+            "缓冲 / 速率",
+            formatBufferHudText(
+                bufferedAheadMs = controller.bufferedAheadMs,
+                downloadBytesPerSec = controller.downloadBytesPerSec,
+                readAheadMb = controller.activeReadAheadMb,
+            ),
+        )
         InfoHudRow("字幕", subStatus)
         InfoHudRow("片头片尾", formatIntroHudText(controller.introSegments))
         InfoHudRow("弹幕", danmakuLine)
@@ -2069,6 +2456,7 @@ private fun SeekPreviewHud(
     delayLabel: String,
     introSegments: List<IntroSegment>,
     previewBitmap: ImageBitmap? = null,
+    isMobileTouch: Boolean = false,
 ) {
     Box(Modifier.fillMaxSize()) {
         val abs = kotlin.math.abs(deltaMs) / 1000
@@ -2158,15 +2546,17 @@ private fun SeekPreviewHud(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Box(
-                Modifier
-                    .clip(PlayerPillShape)
-                    .background(CineArkScrimSolid.copy(alpha = 0.76f))
-                    .border(1.dp, CineArkGlassBorder, PlayerPillShape)
-                    .padding(horizontal = 16.dp, vertical = 5.dp),
-            ) {
-                Text(delayLabel, style = MaterialTheme.typography.bodySmall, color = ArkTextPrimary)
+            if (delayLabel.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Box(
+                    Modifier
+                        .clip(PlayerPillShape)
+                        .background(CineArkScrimSolid.copy(alpha = 0.76f))
+                        .border(1.dp, CineArkGlassBorder, PlayerPillShape)
+                        .padding(horizontal = 16.dp, vertical = 5.dp),
+                ) {
+                    Text(delayLabel, style = MaterialTheme.typography.bodySmall, color = ArkTextPrimary)
+                }
             }
         }
         val curFrac = (currentPosMs.toFloat() / totalDurMs).coerceIn(0f, 1f)
@@ -2178,7 +2568,8 @@ private fun SeekPreviewHud(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(PlayerSeekBarScrimBrush)
-                .padding(horizontal = 48.dp, vertical = 26.dp),
+                .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
+                .padding(horizontal = if (isMobileTouch) 20.dp else 48.dp, vertical = if (isMobileTouch) 16.dp else 26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -2205,7 +2596,7 @@ private fun SeekPreviewHud(
 }
 
 @Composable
-private fun ProgressBarIntroMarkers(
+internal fun ProgressBarIntroMarkers(
     segments: List<IntroSegment>,
     durationMs: Long,
     modifier: Modifier = Modifier,

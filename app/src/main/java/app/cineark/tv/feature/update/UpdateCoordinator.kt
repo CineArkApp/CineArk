@@ -37,6 +37,8 @@ object UpdateCoordinator {
         http: OkHttpClient? = null,
         onProgress: ((Int) -> Unit)? = null,
     ): UpdateInstallOutcome {
+        val expectedSha = release.sha256?.trim()?.takeIf { it.isNotEmpty() }
+            ?: error("缺少安装包校验信息，请稍后重试")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
             val permIntent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -50,7 +52,7 @@ object UpdateCoordinator {
             .followSslRedirects(true)
             .readTimeout(60, TimeUnit.SECONDS)
             .build()
-        val apk = withContext(Dispatchers.IO) { download(ctx, release, client, onProgress) }
+        val apk = withContext(Dispatchers.IO) { download(ctx, release, expectedSha, client, onProgress) }
         install(ctx, apk)
         return UpdateInstallOutcome.LAUNCHED_INSTALLER
     }
@@ -58,6 +60,7 @@ object UpdateCoordinator {
     private fun download(
         ctx: Context,
         release: GithubReleaseUpdater.Release,
+        expectedSha: String,
         client: OkHttpClient,
         onProgress: ((Int) -> Unit)?,
     ): File {
@@ -99,16 +102,16 @@ object UpdateCoordinator {
                     }
                 }
             }
-            val expectedSha = release.sha256?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
-            if (expectedSha != null) {
-                val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualSha.equals(expectedSha, ignoreCase = true)) {
-                    tmp.delete()
-                    throw IllegalStateException("安装包完整性校验失败")
-                }
-            }
+            val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
+            check(actualSha.equals(expectedSha, ignoreCase = true)) { "安装包完整性校验失败" }
             if (target.exists()) target.delete()
             check(tmp.renameTo(target)) { "保存安装包失败" }
+            @Suppress("DEPRECATION")
+            val archive = ctx.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
+            if (archive?.packageName != ctx.packageName) {
+                target.delete()
+                error("安装包与当前应用不匹配")
+            }
             return target
         } catch (t: Throwable) {
             if (tmp.exists()) tmp.delete()

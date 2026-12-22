@@ -2,5 +2,4 @@
 <full-backup-content>
     <include domain="database" path="auth.db" />
     <include domain="database" path="playback_state.db" />
-    <exclude domain="database" path="content_cache.db" />
 </full-backup-content>

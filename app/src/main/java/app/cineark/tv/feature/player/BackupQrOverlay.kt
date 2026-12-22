@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -15,12 +15,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -48,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.data.backup.BackupTransferServer
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
 import app.cineark.tv.core.ui.theme.ArkFocusBg
@@ -100,7 +107,7 @@ fun BackupQrOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler { onDismiss() }
+    ArkBackHandler { onDismiss() }
     val scope = rememberCoroutineScope()
     var sessionTick by remember { mutableIntStateOf(0) }
     var uiState by remember { mutableStateOf<BackupQrUiState>(BackupQrUiState.Starting) }
@@ -180,24 +187,35 @@ fun BackupQrOverlay(
         onDispose { server.shutdown() }
     }
 
+    val profile = LocalArkUiProfile.current
     val primaryFocus = remember { FocusRequester() }
-    LaunchedEffect(uiState::class) {
-        runCatching { primaryFocus.requestFocus() }
+    LaunchedEffect(uiState::class, profile.isTv) {
+        if (profile.isTv) runCatching { primaryFocus.requestFocus() }
     }
 
     Box(
         modifier
             .fillMaxSize()
-            .background(CineArkScrimHeavy),
+            .background(CineArkScrimHeavy)
+            .displayCutoutPadding()
+            .navigationBarsPadding()
+            .padding(vertical = if (profile.isTv) 0.dp else 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             modifier = Modifier
-                .width(520.dp)
+                .then(
+                    if (profile.isTv) {
+                        Modifier.width(520.dp)
+                    } else {
+                        Modifier.fillMaxWidth(0.92f).widthIn(max = 460.dp)
+                    },
+                )
                 .clip(BackupDialogShape)
                 .background(PanelBg)
                 .border(1.dp, CineArkGlassBorder, BackupDialogShape)
-                .padding(horizontal = 36.dp, vertical = 32.dp),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = if (profile.isTv) 36.dp else 22.dp, vertical = if (profile.isTv) 32.dp else 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {

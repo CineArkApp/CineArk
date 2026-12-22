@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -14,6 +14,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,10 +23,13 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -113,7 +118,11 @@ import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.PanelBg
-import app.cineark.tv.core.ui.theme.TvDeferredTextField
+import app.cineark.tv.core.ui.adaptive.ArkTextField
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.core.ui.theme.tvClickable
 import kotlinx.coroutines.Dispatchers
@@ -278,8 +287,62 @@ fun AccountMenuOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
     val firstCapsuleFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstCapsuleFocus.requestFocus() } }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
+    }
+    if (profile.isMobileLayout) {
+        val compactTopSafe = rememberCompactTopSafePadding(extra = 12.dp)
+        Box(
+            modifier
+                .fillMaxSize()
+                .background(AccountOverlayBgBrush)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalDisplayCutoutPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 24.dp, end = 24.dp, top = compactTopSafe, bottom = 24.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AccountAvatarStage(
+                    account = account,
+                    modifier = Modifier.widthIn(max = 260.dp),
+                )
+                Spacer(Modifier.height(4.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AccountMenuActions.forEach { (label, action) ->
+                        AccountMenuCapsule(
+                            text = label,
+                            onClick = { onAction(action) },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
     Box(
         modifier
             .fillMaxSize()
@@ -404,6 +467,7 @@ private fun AccountMenuCapsule(
  * - 竖线分隔。
  * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」分段胶囊（默认 / Emoji；配置在线目录时支持图标库）+ 对应选择列表。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountEditProfileOverlay(
     account: WatchAccount,
@@ -415,6 +479,8 @@ fun AccountEditProfileOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
+    val isMobileLayout = profile.isMobileLayout
     var userInput by remember(account.id) { mutableStateOf(account.userName) }
     var serverInput by remember(account.id) { mutableStateOf(account.serverName) }
     var selectedAvatar by remember(account.id) { mutableStateOf(account.avatarOverride) }
@@ -436,7 +502,9 @@ fun AccountEditProfileOverlay(
     }
     var iconQuery by remember(account.id) { mutableStateOf("") }
     val nameFieldFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { nameFieldFocus.requestFocus() } }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { nameFieldFocus.requestFocus() }
+    }
     LaunchedEffect(activeTab, hasOnlineCatalog) {
         if (hasOnlineCatalog && activeTab == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
             onLoadIconCatalog()
@@ -449,6 +517,320 @@ fun AccountEditProfileOverlay(
             is AccountAvatar.Emoji -> AccountAvatarPresets.emojiAvatarUri(ov.character, ov.color)
             is AccountAvatar.Library -> ov.imageUrl
         }
+    }
+
+    if (isMobileLayout) {
+        val compactTopSafe = rememberCompactTopSafePadding(extra = 8.dp)
+        val filteredIconRows = remember(iconCatalog, iconQuery) {
+            val trimmed = iconQuery.trim()
+            val filtered = if (trimmed.isEmpty()) {
+                iconCatalog
+            } else {
+                iconCatalog.filter { it.name.contains(trimmed, ignoreCase = true) }
+            }
+            filtered.chunked(4)
+        }
+        val iconContext = LocalContext.current
+        Column(
+            modifier = modifier
+                .fillMaxSize()
+                .background(ArkBgDeep)
+                .horizontalDisplayCutoutPadding()
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = compactTopSafe),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "编辑显示资料",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                AppearanceActionButton(
+                    text = "保存",
+                    primary = true,
+                    onClick = { onSave(serverInput, userInput, selectedAvatar) },
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                AppearanceActionButton(
+                    text = "恢复默认",
+                    primary = false,
+                    onClick = {
+                        userInput = account.userName
+                        serverInput = account.serverName
+                        selectedAvatar = null
+                        activeTab = 0
+                    },
+                )
+                AppearanceActionButton(
+                    text = "取消",
+                    primary = false,
+                    onClick = onDismiss,
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                item(key = "mobile-preview") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Box(
+                            Modifier
+                                .size(76.dp)
+                                .border(1.dp, CineArkBorderSubtle, CircleShape)
+                                .padding(3.dp)
+                                .clip(CircleShape)
+                                .background(CineArkControlIdle),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AccountAvatarCircleContent(
+                                avatarUrl = previewAvatarUrl,
+                                avatarOverride = selectedAvatar,
+                                fallbackInitial = userInput.trim().ifBlank { serverInput }.take(1).uppercase(),
+                                serverType = account.serverType,
+                                emojiSizeSp = 34,
+                                showBrandFallback = selectedAvatar == null,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = userInput.trim().ifBlank { account.userName },
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArkTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = serverInput.trim().ifBlank { account.serverName },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ArkTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                item(key = "mobile-fields") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("显示名称", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                        AppearanceTextField(
+                            value = userInput,
+                            onValueChange = { userInput = it },
+                            placeholder = account.userName,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text("服务器备注名", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                        AppearanceTextField(
+                            value = serverInput,
+                            onValueChange = { serverInput = it },
+                            placeholder = account.serverName,
+                        )
+                    }
+                }
+                item(key = "mobile-avatar-tabs") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("头像", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                        Row(
+                            modifier = Modifier
+                                .clip(PillShape)
+                                .background(PanelBg)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            val avatarTabs = if (hasOnlineCatalog) AVATAR_TABS_WITH_CATALOG else AVATAR_TABS_BASIC
+                            avatarTabs.forEachIndexed { idx, label ->
+                                AvatarModeTab(
+                                    text = label,
+                                    selected = activeTab == idx,
+                                    onClick = {
+                                        activeTab = idx
+                                        if (idx == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+                                            onLoadIconCatalog()
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        if (iconCatalogError != null && activeTab == 2) {
+                            Text(
+                                text = iconCatalogError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CineArkError,
+                            )
+                        }
+                    }
+                }
+                when (activeTab) {
+                    0 -> {
+                        item(key = "default-avatar") {
+                            DefaultAvatarOptionRow(
+                                defaultAvatarUrl = account.defaultAvatarUrl,
+                                serverType = account.serverType,
+                                fallbackInitial = userInput.trim().ifBlank { account.userName }.take(1).uppercase(),
+                                selected = selectedAvatar == null,
+                                onClick = { selectedAvatar = null },
+                            )
+                        }
+                    }
+                    1 -> {
+                        item(key = "mobile-emoji-colors") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("背景颜色", style = MaterialTheme.typography.labelMedium, color = ArkTextSecondary)
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    AccountAvatarPresets.emojiColors.forEach { colorLong ->
+                                        EmojiColorSwatch(
+                                            color = Color(colorLong.toInt()),
+                                            selected = selectedEmojiColor == colorLong,
+                                            onClick = {
+                                                selectedEmojiColor = colorLong
+                                                val curEmoji = selectedAvatar as? AccountAvatar.Emoji
+                                                selectedAvatar = curEmoji?.copy(color = colorLong)
+                                                    ?: AccountAvatar.Emoji("😀", colorLong)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        val currentEmojiChar = (selectedAvatar as? AccountAvatar.Emoji)?.character
+                        EMOJI_CATEGORY_CHUNKS.forEach { (categoryName, chunks) ->
+                            item(key = "mobile-emoji-$categoryName") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(categoryName, style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        chunks.flatten().forEach { emoji ->
+                                            AvatarPickerCircleTile(
+                                                selected = currentEmojiChar == emoji,
+                                                sizeDp = 46,
+                                                onClick = {
+                                                    selectedAvatar = AccountAvatar.Emoji(
+                                                        character = emoji,
+                                                        color = selectedEmojiColor,
+                                                    )
+                                                },
+                                            ) {
+                                                Text(text = emoji, fontSize = 22.sp, textAlign = TextAlign.Center)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    else -> {
+                        item(key = "mobile-lib-search") {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                AppearanceTextField(
+                                    value = iconQuery,
+                                    onValueChange = { iconQuery = it },
+                                    placeholder = "搜索图标名称",
+                                    leadingIcon = Icons.Filled.Search,
+                                )
+                                if (iconCatalogLoading) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = ArkTextPrimary,
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Text("正在加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+                                    }
+                                } else if (iconCatalog.isEmpty()) {
+                                    AppearanceActionButton(text = "重新加载", primary = false, onClick = onLoadIconCatalog)
+                                }
+                            }
+                        }
+                        if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
+                            item(key = "mobile-lib-empty") {
+                                Text("没有匹配的图标", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                            }
+                        } else {
+                            val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
+                            itemsIndexed(filteredIconRows, key = { idx, row -> "m-lib-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    rowIcons.forEach { icon ->
+                                        val iconRequest = remember(icon.url) {
+                                            ImageRequest.Builder(iconContext).data(icon.url).size(128).build()
+                                        }
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                        ) {
+                                            AvatarPickerCircleTile(
+                                                selected = selectedLibUrl == icon.url,
+                                                sizeDp = 50,
+                                                onClick = {
+                                                    selectedAvatar = AccountAvatar.Library(
+                                                        fileName = "",
+                                                        catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
+                                                        imageUrl = icon.url,
+                                                        name = icon.name,
+                                                    )
+                                                },
+                                            ) {
+                                                AsyncImage(
+                                                    model = iconRequest,
+                                                    contentDescription = icon.name,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            }
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = icon.name,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = ArkTextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center,
+                                            )
+                                        }
+                                    }
+                                    repeat((4 - rowIcons.size).coerceAtLeast(0)) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
     }
 
     Box(
@@ -1116,7 +1498,7 @@ private fun AppearanceTextField(
     focusRequester: FocusRequester? = null,
     tag: String? = null,
 ) {
-    TvDeferredTextField(
+    ArkTextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,
@@ -1173,8 +1555,8 @@ fun AccountServerRouteOverlay(
     var showAddRoute by remember { mutableStateOf(false) }
     var actionRouteTarget by remember { mutableStateOf<ServerRoute?>(null) }
 
-    BackHandler(enabled = actionRouteTarget != null) { actionRouteTarget = null }
-    BackHandler(enabled = actionRouteTarget == null && (showAddRoute || editingRoute != null)) {
+    ArkBackHandler(enabled = actionRouteTarget != null) { actionRouteTarget = null }
+    ArkBackHandler(enabled = actionRouteTarget == null && (showAddRoute || editingRoute != null)) {
         showAddRoute = false
         editingRoute = null
     }
@@ -1203,8 +1585,11 @@ fun AccountServerRouteOverlay(
         return
     }
 
+    val profile = LocalArkUiProfile.current
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { firstFocus.requestFocus() }
+    }
     val activeDefault = account.selectedRouteUrl.isNullOrBlank()
     val defaultUrlDisplay = account.defaultBaseUrl.ifBlank { account.baseUrl }
 
@@ -1219,18 +1604,15 @@ fun AccountServerRouteOverlay(
                 .fillMaxSize()
                 .background(RouteOverlayGlowBrush),
         )
-        Row(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 80.dp, vertical = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AccountAvatarStage(account = account)
-            Spacer(Modifier.width(96.dp))
+        if (profile.isMobileLayout) {
+            val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
             Column(
                 modifier = Modifier
-                    .width(340.dp)
-                    .verticalScroll(rememberScrollState()),
+                    .fillMaxSize()
+                    .horizontalDisplayCutoutPadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -1244,13 +1626,13 @@ fun AccountServerRouteOverlay(
                     style = MaterialTheme.typography.bodySmall,
                     color = ArkTextSecondary,
                 )
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(2.dp))
                 AccountMenuCapsule(
                     text = "默认线路",
                     subtitle = defaultUrlDisplay,
                     trailing = if (activeDefault) "✓" else null,
-                    focusRequester = firstFocus,
                     onClick = { onSelectRoute(null) },
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 account.routes.forEach { route ->
                     val isSelected = !activeDefault &&
@@ -1262,6 +1644,7 @@ fun AccountServerRouteOverlay(
                         onClick = { onSelectRoute(route.url) },
                         onLongClick = { actionRouteTarget = route },
                         onLongClickLabel = "线路操作",
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -1269,7 +1652,62 @@ fun AccountServerRouteOverlay(
                     text = "添加线路",
                     leadingIcon = Icons.Filled.Add,
                     onClick = { showAddRoute = true },
+                    modifier = Modifier.fillMaxWidth(),
                 )
+            }
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 80.dp, vertical = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AccountAvatarStage(account = account)
+                Spacer(Modifier.width(96.dp))
+                Column(
+                    modifier = Modifier
+                        .width(340.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "服务器线路",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ArkTextPrimary,
+                    )
+                    Text(
+                        text = "点击切换当前生效线路；长按自定义线路可编辑或删除。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArkTextSecondary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    AccountMenuCapsule(
+                        text = "默认线路",
+                        subtitle = defaultUrlDisplay,
+                        trailing = if (activeDefault) "✓" else null,
+                        focusRequester = firstFocus,
+                        onClick = { onSelectRoute(null) },
+                    )
+                    account.routes.forEach { route ->
+                        val isSelected = !activeDefault &&
+                            account.selectedRouteUrl.equals(route.url, ignoreCase = true)
+                        AccountMenuCapsule(
+                            text = route.name,
+                            subtitle = route.url,
+                            trailing = if (isSelected) "✓" else null,
+                            onClick = { onSelectRoute(route.url) },
+                            onLongClick = { actionRouteTarget = route },
+                            onLongClickLabel = "线路操作",
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    AccountMenuCapsule(
+                        text = "添加线路",
+                        leadingIcon = Icons.Filled.Add,
+                        onClick = { showAddRoute = true },
+                    )
+                }
             }
         }
         GlobalHintText(
@@ -1287,10 +1725,18 @@ fun AccountServerRouteOverlay(
                 contentAlignment = Alignment.Center,
             ) {
                 val editFocus = remember { FocusRequester() }
-                LaunchedEffect(targetRoute.id) { runCatching { editFocus.requestFocus() } }
+                LaunchedEffect(targetRoute.id, profile.isTv) {
+                    if (profile.isTv) runCatching { editFocus.requestFocus() }
+                }
                 Column(
                     Modifier
-                        .width(320.dp)
+                        .then(
+                            if (profile.isTv) {
+                                Modifier.width(320.dp)
+                            } else {
+                                Modifier.fillMaxWidth(0.90f).widthIn(max = 320.dp)
+                            },
+                        )
                         .clip(RouteDialogShape)
                         .background(PanelBg)
                         .padding(24.dp),
@@ -1406,14 +1852,17 @@ fun AccountAddRouteOverlay(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BackHandler { onCancel() }
+    ArkBackHandler { onCancel() }
+    val profile = LocalArkUiProfile.current
+    val showQr = resolveShouldShowQrLogin(profile)
     var urlInput by remember(initialUrl) { mutableStateOf(initialUrl) }
     var nameInput by remember(initialName) { mutableStateOf(initialName) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var qrUrl by remember { mutableStateOf<String?>(null) }
 
     val qrServer = remember { QrAddRouteServer() }
-    LaunchedEffect(initialUrl, initialName, isEdit) {
+    LaunchedEffect(showQr, initialUrl, initialName, isEdit) {
+        if (!showQr) return@LaunchedEffect
         val startedUrl = withContext(Dispatchers.IO) {
             qrServer.start(
                 initialUrl = initialUrl,
@@ -1425,15 +1874,83 @@ fun AccountAddRouteOverlay(
         }
         qrUrl = startedUrl.takeIf { it.isNotBlank() }
     }
-    DisposableEffect(initialUrl, initialName, isEdit) {
-        onDispose { qrServer.stop() }
+    DisposableEffect(showQr, initialUrl, initialName, isEdit) {
+        onDispose { if (showQr) qrServer.stop() }
     }
     DisposableEffect(Unit) {
         onDispose { qrServer.shutdown() }
     }
 
     val urlFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { urlFocus.requestFocus() } }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { urlFocus.requestFocus() }
+    }
+
+    if (profile.isMobileLayout) {
+        val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
+        Column(
+            modifier
+                .fillMaxSize()
+                .background(ArkBgDeep)
+                .horizontalDisplayCutoutPadding()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 24.dp)
+                .testTag("add_route_root"),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text(
+                text = if (isEdit) "编辑线路" else "添加线路",
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary,
+            )
+            RouteFormField(
+                value = urlInput,
+                onValueChange = { urlInput = it; errorMsg = null },
+                placeholder = "线路地址（例: https://example.com:8096）",
+                icon = Icons.Filled.Dns,
+                focusRequester = urlFocus,
+                tag = "add_route_url_field",
+            )
+            RouteFormField(
+                value = nameInput,
+                onValueChange = { nameInput = it; errorMsg = null },
+                placeholder = "名称",
+                icon = Icons.AutoMirrored.Filled.Label,
+                tag = "add_route_name_field",
+            )
+            errorMsg?.let { err ->
+                Text(text = err, style = MaterialTheme.typography.bodySmall, color = CineArkError)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val submitEnabled = urlInput.isNotBlank() && nameInput.isNotBlank()
+                RouteSubmitPill(
+                    text = if (isEdit) "保存修改" else "添加线路",
+                    enabled = submitEnabled,
+                    primary = true,
+                    onClick = {
+                        val u = urlInput.trim()
+                        val n = nameInput.trim()
+                        when {
+                            u.isEmpty() -> errorMsg = "请填写线路地址。"
+                            n.isEmpty() -> errorMsg = "请填写名称。"
+                            else -> onSubmit(n, u)
+                        }
+                    },
+                    modifier = Modifier.testTag("add_route_submit_button"),
+                )
+                RouteSubmitPill(
+                    text = "取消",
+                    enabled = true,
+                    primary = false,
+                    onClick = onCancel,
+                )
+            }
+        }
+        return
+    }
 
     Box(
         modifier
@@ -1556,7 +2073,7 @@ private fun RouteFormField(
     focusRequester: FocusRequester? = null,
     tag: String? = null,
 ) {
-    TvDeferredTextField(
+    ArkTextField(
         value = value,
         onValueChange = onValueChange,
         placeholder = placeholder,

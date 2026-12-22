@@ -10,6 +10,7 @@ import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.ExternalIds
 import app.cineark.tv.feature.metadata.Ratings
 import app.cineark.tv.feature.metadata.Trailer
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -325,6 +326,7 @@ class TmdbProvider(
         }.getOrDefault(emptyList())
     }
 
+    @Serializable
     data class PersonTmdbDetail(
         val id: Long,
         val name: String,

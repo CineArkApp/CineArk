@@ -1,6 +1,7 @@
 package app.cineark.tv.core.data.home
 
 import android.content.Context
+import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.feature.metadata.providers.DoubanProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import kotlinx.coroutines.Dispatchers
@@ -14,19 +15,16 @@ import okhttp3.OkHttpClient
 import java.io.File
 
 /**
- * 首页公共影视榜单仓库（TMDB + 豆瓣聚合 + 磁盘 6h SWR 缓存）：
- * - 今日热门电影（TMDB trending/movie/day，无 Key/失败回退豆瓣实时热门 movie_real_time_hotest）
- * - 热门国产剧（豆瓣 tv_domestic，2:3 竖版）
- * - 今日热门剧集（TMDB trending/tv/day，无 Key/失败回退豆瓣热门剧集 tv_hot）
- * - 高分电影（TMDB discover/movie，无 Key/失败回退豆瓣 Top250 movie_top250）
- * - 热门动画（豆瓣 tv_animation，2:3 竖版）
- * - 高分剧集（TMDB discover/tv）
+ * 首页公共影视榜单仓库（TMDB + 豆瓣聚合 + 分榜差异化 TTL & SWR 缓存）：
+ * - 热门榜（今日热门电影/剧集、热门国产剧、热门动画）：6h 软过期 SWR，72h 硬过期。
+ * - 高分榜（高分电影 Top250、高分剧集）：48h 软过期 SWR，7天硬过期。
  */
 class HomeChartsRepository(
     http: OkHttpClient,
     private val tmdbKeyProvider: () -> String,
     private val languageProvider: () -> String = { "zh-CN" },
     private val cacheDir: File? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val tmdb = TmdbProvider(http, tmdbKeyProvider)
     private val douban = DoubanProvider(http)
@@ -38,60 +36,147 @@ class HomeChartsRepository(
         val hasTmdbKey: Boolean,
         val language: String,
         val rows: List<HomeChartRow>,
+        val chartFetchedAtMs: Map<String, Long> = emptyMap(),
+    )
+
+    data class ChartsCacheSnapshot(
+        val rows: List<HomeChartRow>,
+        val staleCharts: Set<HomeChart>,
     )
 
     private fun cacheFile(): File? = cacheDir?.let { File(File(it, "home_cache"), "home_charts.json") }
 
-    suspend fun readCached(ttlMs: Long = CACHE_TTL_MS): List<HomeChartRow>? = withContext(Dispatchers.IO) {
+    private fun softTtlFor(chart: HomeChart): Long = when (chart) {
+        HomeChart.TOP_RATED_MOVIES, HomeChart.TOP_RATED_SERIES -> CachePolicy.CHART_TOP_SOFT_TTL_MS
+        else -> CachePolicy.CHART_HOT_SOFT_TTL_MS
+    }
+
+    private fun hardTtlFor(chart: HomeChart): Long = when (chart) {
+        HomeChart.TOP_RATED_MOVIES, HomeChart.TOP_RATED_SERIES -> CachePolicy.CHART_TOP_HARD_TTL_MS
+        else -> CachePolicy.CHART_HOT_HARD_TTL_MS
+    }
+
+    private suspend fun readRawSnapshot(): CachedChartsSnapshot? = withContext(Dispatchers.IO) {
         val file = cacheFile() ?: return@withContext null
         if (!file.exists()) return@withContext null
         runCatching {
             val snap = json.decodeFromString(CachedChartsSnapshot.serializer(), file.readText())
             val hasKey = tmdbKeyProvider().trim().isNotEmpty()
             val lang = languageProvider()
-            val fresh = System.currentTimeMillis() - snap.fetchedAtMs < ttlMs &&
-                snap.hasTmdbKey == hasKey &&
-                snap.language == lang
-            if (fresh && snap.rows.isNotEmpty()) snap.rows else null
+            if (snap.hasTmdbKey == hasKey && snap.language == lang && snap.rows.isNotEmpty()) snap else null
         }.getOrNull()
     }
 
-    private suspend fun writeCache(rows: List<HomeChartRow>, hasTmdbKey: Boolean, lang: String) =
-        withContext(Dispatchers.IO) {
-            val file = cacheFile() ?: return@withContext
-            runCatching {
-                file.parentFile?.mkdirs()
-                val payload = CachedChartsSnapshot(
-                    fetchedAtMs = System.currentTimeMillis(),
-                    hasTmdbKey = hasTmdbKey,
-                    language = lang,
-                    rows = rows,
-                )
-                file.writeText(json.encodeToString(CachedChartsSnapshot.serializer(), payload))
+    /** 读取 SWR 快照：返回仍在硬过期内的全部榜单及需要后台刷新的软过期榜单集合。 */
+    suspend fun readCachedSnapshot(): ChartsCacheSnapshot? {
+        val snap = readRawSnapshot() ?: return null
+        val now = clockMs()
+        val hasKey = tmdbKeyProvider().trim().isNotEmpty()
+        val rowByKey = snap.rows.associateBy { it.key }
+        val hardValidRows = mutableListOf<HomeChartRow>()
+        val staleCharts = linkedSetOf<HomeChart>()
+
+        for (chart in HomeChart.entries) {
+            if (chart == HomeChart.TOP_RATED_SERIES && !hasKey) continue
+            val row = rowByKey[chart.name]
+            val fetchedAt = snap.chartFetchedAtMs[chart.name] ?: snap.fetchedAtMs
+            val age = now - fetchedAt
+            if (row != null && age < hardTtlFor(chart)) {
+                hardValidRows += row
+                if (age >= softTtlFor(chart)) staleCharts += chart
+            } else {
+                staleCharts += chart
             }
         }
+        return if (hardValidRows.isEmpty()) null else ChartsCacheSnapshot(hardValidRows, staleCharts)
+    }
+
+    /** 兼容旧签名：仅当存在有效缓存且均未超出软过期（或指定 ttlMs）时返回。 */
+    suspend fun readCached(ttlMs: Long = CACHE_TTL_MS): List<HomeChartRow>? {
+        val snap = readRawSnapshot() ?: return null
+        val now = clockMs()
+        if (ttlMs != CACHE_TTL_MS) {
+            return if (now - snap.fetchedAtMs < ttlMs) snap.rows else null
+        }
+        val swr = readCachedSnapshot() ?: return null
+        return if (swr.staleCharts.isEmpty()) swr.rows else null
+    }
+
+    private suspend fun writeCache(
+        rows: List<HomeChartRow>,
+        hasTmdbKey: Boolean,
+        lang: String,
+        chartTimestamps: Map<String, Long>,
+    ) = withContext(Dispatchers.IO) {
+        val file = cacheFile() ?: return@withContext
+        runCatching {
+            file.parentFile?.mkdirs()
+            val payload = CachedChartsSnapshot(
+                fetchedAtMs = clockMs(),
+                hasTmdbKey = hasTmdbKey,
+                language = lang,
+                rows = rows,
+                chartFetchedAtMs = chartTimestamps,
+            )
+            file.writeText(json.encodeToString(CachedChartsSnapshot.serializer(), payload))
+        }
+    }
 
     suspend fun clearCache() = withContext(Dispatchers.IO) {
         runCatching { cacheFile()?.delete() }
         Unit
     }
 
-    /** 加载首页 6 个公共榜单；命中有效缓存直接返回，否则并发拉取并落盘。 */
+    /**
+     * 加载首页 6 个公共榜单：
+     * - 未软过期直接返回缓存（零网络）。
+     * - 仅刷新已软过期的榜单，未过期榜单直接复用。
+     * - 若网络刷新某榜失败或返回空，自动回退仍在硬过期内的旧缓存，避免白屏。
+     */
     suspend fun loadCharts(forceRefresh: Boolean = false): List<HomeChartRow> {
-        if (!forceRefresh) {
-            readCached()?.let { return it }
-        }
         val hasKey = tmdbKeyProvider().trim().isNotEmpty()
         val lang = languageProvider()
-        val rows = coroutineScope {
-            HomeChart.entries.map { chart ->
-                async { fetchOne(chart, hasKey, lang) }
-            }.awaitAll().filterNotNull()
+        val now = clockMs()
+
+        val rawSnap = if (!forceRefresh) readRawSnapshot() else null
+        val swrSnap = if (!forceRefresh) readCachedSnapshot() else null
+        if (swrSnap != null && swrSnap.staleCharts.isEmpty()) {
+            return swrSnap.rows
         }
-        if (rows.isNotEmpty()) {
-            writeCache(rows, hasKey, lang)
+
+        val chartsToFetch = if (!forceRefresh && swrSnap != null) {
+            swrSnap.staleCharts.toList()
+        } else {
+            HomeChart.entries
         }
-        return rows
+        val fetchedMap = coroutineScope {
+            chartsToFetch.map { chart ->
+                async { chart.name to fetchOne(chart, hasKey, lang) }
+            }.awaitAll().toMap()
+        }
+
+        val oldRowByKey = rawSnap?.rows?.associateBy { it.key }.orEmpty()
+        val mergedRows = mutableListOf<HomeChartRow>()
+        val nextTimestamps = LinkedHashMap<String, Long>()
+        for (chart in HomeChart.entries) {
+            val key = chart.name
+            val fresh = fetchedMap[key]
+            if (fresh != null) {
+                mergedRows += fresh
+                nextTimestamps[key] = now
+            } else {
+                val fallback = oldRowByKey[key]
+                val oldTs = rawSnap?.chartFetchedAtMs?.get(key) ?: rawSnap?.fetchedAtMs ?: 0L
+                if (fallback != null && !forceRefresh && now - oldTs < hardTtlFor(chart)) {
+                    mergedRows += fallback
+                    nextTimestamps[key] = oldTs
+                }
+            }
+        }
+        if (mergedRows.isNotEmpty()) {
+            writeCache(mergedRows, hasKey, lang, nextTimestamps)
+        }
+        return mergedRows
     }
 
     private suspend fun fetchOne(chart: HomeChart, hasKey: Boolean, lang: String): HomeChartRow? {
@@ -141,7 +226,7 @@ class HomeChartsRepository(
     }
 
     companion object {
-        const val CACHE_TTL_MS = 6L * 60L * 60L * 1000L
+        const val CACHE_TTL_MS = CachePolicy.CHART_HOT_SOFT_TTL_MS
 
         fun fromContext(
             ctx: Context,

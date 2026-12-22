@@ -54,7 +54,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         authedBuilder(url).header("Authorization", jellyfinAuthHeader())
 
     private fun jellyfinAuthHeader(): String =
-        "MediaBrowser Client=\"CineArk\", Device=\"Android TV\", DeviceId=\"cineark-tv\", Version=\"${BuildConfig.VERSION_NAME}\", Token=\"${token.orEmpty()}\""
+        "MediaBrowser Client=\"CineArk\", Device=\"${BuildConfig.EMBY_DEVICE_NAME}\", DeviceId=\"${BuildConfig.EMBY_DEVICE_ID}\", Version=\"${BuildConfig.VERSION_NAME}\", Token=\"${token.orEmpty()}\""
 
     suspend fun authenticate(username: String, password: String): AuthResult {
         val body = buildJsonObject {
@@ -97,7 +97,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         externalSubtitles = externalSubtitles,
     )
 
-    /** 解析播放源：优先直连，支持指定 MediaSourceId 与附带外挂字幕。 */
+    /** 解析播放源：auto 模式优先请求 PlaybackInfo 解析 .strm 直链与 RequiredHttpHeaders，失败回退静态直连流。 */
     suspend fun playSource(
         id: String,
         deviceProfile: String,
@@ -107,11 +107,57 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         val srcPart = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "&MediaSourceId=$it" }.orEmpty()
         val stream = "$base/Videos/$id/stream?api_key=$token&static=true$srcPart"
         val hls = "$base/videos/$id/master.m3u8?api_key=$token$srcPart"
-        return if (deviceProfile == "auto") {
-            PlaySource(id, stream, "mp4", directPlay = true, listOf("deviceProfile=$deviceProfile"), mediaSourceId, externalSubtitles)
-        } else {
-            PlaySource(id, hls, "ts", directPlay = false, mediaSourceId = mediaSourceId, externalSubtitles = externalSubtitles)
+        val streamAuthHeaders = buildMap {
+            token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
+            put("Authorization", jellyfinAuthHeader())
         }
+        if (deviceProfile != "auto") {
+            return PlaySource(
+                id,
+                hls,
+                "ts",
+                directPlay = false,
+                mediaSourceId = mediaSourceId,
+                externalSubtitles = externalSubtitles,
+                requestHeaders = streamAuthHeaders,
+            )
+        }
+        val uid = userIdOrNull()
+        val pbUrl = buildString {
+            append("$base/Items/$id/PlaybackInfo")
+            if (uid != null) append("?UserId=$uid")
+        }
+        val resolved = runCatching {
+            val req = mutationBuilder(pbUrl)
+                .header("Content-Type", "application/json")
+                .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+                .post(buildDirectPlayPlaybackInfoBody(mediaSourceId, userId = uid).toJsonRequestBody())
+                .build()
+            http.execute(req) { resp ->
+                if (!resp.isSuccessful) return@execute null
+                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+                parsePlaybackInfoPlaySource(
+                    root = root,
+                    itemId = id,
+                    baseUrl = base,
+                    apiRoot = apiRoot,
+                    token = token,
+                    mediaSourceId = mediaSourceId,
+                    externalSubtitles = externalSubtitles,
+                    serverAuthHeaders = streamAuthHeaders,
+                )
+            }
+        }.getOrNull()
+        return resolved ?: PlaySource(
+            id,
+            stream,
+            "mp4",
+            directPlay = true,
+            listOf("deviceProfile=$deviceProfile"),
+            mediaSourceId,
+            externalSubtitles,
+            requestHeaders = streamAuthHeaders,
+        )
     }
 
     /** 拉取 Jellyfin 原生 MediaSegments (10.10+) 或兼容旧版 Intro-Skipper 插件接口。 */

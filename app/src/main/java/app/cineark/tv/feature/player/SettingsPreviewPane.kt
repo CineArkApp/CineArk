@@ -416,9 +416,9 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
     }
     val subSize = when (settings.subtitleSize) {
         "小" -> 11.sp
-        "大" -> 17.sp
-        "特大" -> 20.sp
-        else -> 14.sp
+        "大" -> 15.5.sp
+        "特大" -> 18.sp
+        else -> 13.sp
     }
     val bottomPad = when (settings.subtitlePosition) {
         "底部" -> 8.dp
@@ -492,6 +492,13 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
         ) {
             PreviewMiniChip("解码：${if (settings.ffmpegAudioDecode) "FFmpeg" else "系统"}", Modifier.weight(1f))
             PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings)}")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s", Modifier.weight(1f))
+            PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}")
         }
     }
 }

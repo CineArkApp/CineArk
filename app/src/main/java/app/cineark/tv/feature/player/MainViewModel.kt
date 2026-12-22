@@ -5,8 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
+import app.cineark.tv.core.data.cache.BoundedLruMap
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.CacheStorageManager
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.core.data.cache.TimedValue
 import app.cineark.tv.core.data.home.ChartMediaType
 import app.cineark.tv.core.data.home.ChartSource
 import app.cineark.tv.core.data.home.ChartWork
@@ -109,6 +113,7 @@ data class MainUiState(
     val seasons: List<LibraryItem> = emptyList(),
     val episodes: List<LibraryItem> = emptyList(),
     val selectedSeasonId: String? = null,
+    val lastPlayedEpisodeId: String? = null,
     val detailsPreviewEpisode: LibraryItem? = null,
     val detailsNotice: Pair<Int, String>? = null,
     val externalVideos: List<app.cineark.tv.feature.metadata.providers.ExternalVideoProvider.ExternalVideo> = emptyList(),
@@ -138,6 +143,23 @@ data class MainUiState(
     val avatarCatalogError: String? = null,
 )
 
+/** 切换时只继承与账号无关的设置和公共榜单，避免无缓存或离线时显示上一账号的媒体。 */
+internal fun MainUiState.forAccount(server: MediaServer?) = MainUiState(
+    servers = servers,
+    serversLoaded = true,
+    activeServer = server,
+    loading = server != null,
+    homeCharts = homeCharts,
+    backupStatus = backupStatus,
+    cacheStatus = cacheStatus,
+    updateStatus = updateStatus,
+    availableUpdateTag = availableUpdateTag,
+    tmdbTestStatus = tmdbTestStatus,
+    avatarCatalog = avatarCatalog,
+    avatarCatalogLoading = avatarCatalogLoading,
+    avatarCatalogError = avatarCatalogError,
+)
+
 /** 播放结束后的下一步动作：自动连播下一集或退出回到详情页。 */
 internal enum class PlaybackEndedAction { AUTO_PLAY_NEXT, EXIT_TO_DETAILS }
 
@@ -162,6 +184,7 @@ data class PlayerSession(
     val activeVersionId: String? = null,
     val playSource: PlaySource? = null,
     val server: MediaServer? = null,
+    val setupError: String? = null,
 )
 
 /**
@@ -171,8 +194,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val graph = (app as CineArkApplication).graph
     val httpClient: okhttp3.OkHttpClient get() = graph.httpClient
-    private val danmakuRepo by lazy { DanmakuRepository() }
-    private val introRepo by lazy { IntroRepository(graph.httpClient) }
+    private val danmakuRepo get() = graph.danmakuRepository
+    private val introRepo get() = graph.introRepository
     val settingsStore get() = graph.settingsStore
     val discovered = androidx.startup.AppInitializer.getInstance(app)
         .initializeComponent(ServerDiscoveryInitializer::class.java).found
@@ -192,6 +215,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val windowFocusTracker = WindowFocusPlaybackTracker()
     private var autoNextSuppressedItemId: String? = null
     private val mediaPrefetcher by lazy { MediaPrefetcher(graph.httpClient) }
+    private var homeJob: Job? = null
+    private var episodesJob: Job? = null
+    private var libraryPageJob: Job? = null
+    private var accountEpoch = 0L
     private var playbackJob: Job? = null
     private var searchJob: Job? = null
     private var prefetchJob: Job? = null
@@ -216,6 +243,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val seasons: List<LibraryItem>,
         val episodes: List<LibraryItem>,
         val selectedSeasonId: String?,
+        val lastPlayedEpisodeId: String? = null,
         val detailsPreviewEpisode: LibraryItem?,
         val externalVideos: List<app.cineark.tv.feature.metadata.providers.ExternalVideoProvider.ExternalVideo>,
     )
@@ -234,6 +262,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 seasons = st.seasons,
                 episodes = st.episodes,
                 selectedSeasonId = st.selectedSeasonId,
+                lastPlayedEpisodeId = st.lastPlayedEpisodeId,
                 detailsPreviewEpisode = st.detailsPreviewEpisode,
                 externalVideos = st.externalVideos,
             ),
@@ -253,6 +282,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             seasons = snap.seasons,
             episodes = snap.episodes,
             selectedSeasonId = snap.selectedSeasonId,
+            lastPlayedEpisodeId = snap.lastPlayedEpisodeId,
             detailsPreviewEpisode = snap.detailsPreviewEpisode,
             externalVideos = snap.externalVideos,
             crossServerVersions = emptyList(),
@@ -323,8 +353,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun mergeLibraryItemPreservingExisting(base: LibraryItem, fresh: LibraryItem): LibraryItem =
         Companion.mergeLibraryItemPreservingExisting(base, fresh)
     private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val heroMetaCache = java.util.concurrent.ConcurrentHashMap<String, AggregatedMetadata>()
-    private val heroTrailerCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val heroMetaCache = BoundedLruMap<String, AggregatedMetadata>(100)
+    private val heroTrailerCache = BoundedLruMap<String, TimedValue<String>>(64)
+    private val cacheMetaPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("cineark_cache_meta", android.content.Context.MODE_PRIVATE)
+    }
 
     /** 一次性导航事件（深链播放就绪后请求跳到 Player 页）。 */
     private val _navigateToPlayer = MutableStateFlow(0)
@@ -339,11 +372,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val st = settingsStore.state.value
             val ctx = getApplication<Application>()
             // 单次 IO 读取账号列表与首服首页缓存，原子化落定首屏路由与每日推荐 Hero，彻底消除闪烁登录页。
+            val startupEpoch = accountEpoch
             val (servers, cached) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 val srvs = graph.serverRepository.servers()
                 val firstCache = srvs.firstOrNull()?.let { LibraryCache.read(ctx, it.id) }
                 srvs to firstCache
             }
+            if (startupEpoch != accountEpoch) return@launch
             val active = servers.firstOrNull()
             if (active != null && cached != null && cached.items.isNotEmpty()) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
@@ -387,10 +422,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (active != null) {
                 loadServerHome(active, skipCacheRead = true)
             }
-            // 启动后延迟静默检查 GitHub Releases 最新正式版（不抢占首屏网络与带宽）。
+            // 启动后延迟 15s 清理过期缓存与已删除账号遗留的孤儿文件（不抢占首屏 IO 与带宽）。
+            launch(Dispatchers.IO) {
+                delay(15_000)
+                // 在清理时重新读账号，保留查询开始后刚写入的快照。
+                val snapshotTime = System.currentTimeMillis()
+                val liveServers = runCatching { graph.serverRepository.servers() }.getOrNull() ?: return@launch
+                CacheStorageManager.pruneAll(
+                    ctx = ctx,
+                    metadataDao = graph.metadataCacheDao,
+                    danmakuCache = graph.danmakuDiskCache,
+                    bifCache = graph.bifDiskCache,
+                    validServerIds = liveServers.map { it.id }.toSet(),
+                    nowMs = snapshotTime,
+                )
+            }
+            // 启动后延迟静默检查 GitHub Releases 最新正式版（12 小时节流，避免每次冷启动重复请求）。
             if (st.autoCheckUpdate && GithubReleaseUpdater.isConfigured()) {
                 launch {
                     delay(4_000)
+                    val nowMs = System.currentTimeMillis()
+                    val lastCheckMs = cacheMetaPrefs.getLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, 0L)
+                    if (nowMs - lastCheckMs < CachePolicy.AUTO_UPDATE_CHECK_INTERVAL_MS) {
+                        return@launch
+                    }
+                    cacheMetaPrefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, nowMs).apply()
                     val rel = runCatching {
                         GithubReleaseUpdater.latestRelease(http = graph.httpClient)
                     }.getOrNull()
@@ -461,7 +517,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun detailServer(): MediaServer? = currentDetailServer ?: _uiState.value.activeServer
 
-    /** 拉取首页 TMDB / 豆瓣公共影视榜单（先读有效缓存秒出，再按需网络刷新）。 */
+    /** 拉取首页 TMDB / 豆瓣公共影视榜单（SWR：先秒出硬过期内缓存，仅后台静默刷新软过期榜单）。 */
     fun loadHomeCharts(forceRefresh: Boolean = false) {
         if (!settingsStore.state.value.homeRankings) {
             _uiState.value = _uiState.value.copy(homeCharts = emptyList())
@@ -470,10 +526,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         chartsJob?.cancel()
         chartsJob = viewModelScope.launch {
             if (!forceRefresh) {
-                val cached = graph.homeChartsRepository.readCached()
-                if (!cached.isNullOrEmpty()) {
-                    _uiState.value = _uiState.value.copy(homeCharts = cached)
-                    return@launch
+                val swr = graph.homeChartsRepository.readCachedSnapshot()
+                if (swr != null) {
+                    _uiState.value = _uiState.value.copy(homeCharts = swr.rows)
+                    if (swr.staleCharts.isEmpty()) return@launch
                 }
             }
             val rows = runCatching { graph.homeChartsRepository.loadCharts(forceRefresh = forceRefresh) }
@@ -508,15 +564,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 拉取首页全量数据：媒体条目 + 专用续播列表（/Items/Resume）+ 2:1 媒体库视图（/Views）。 */
-    private suspend fun loadServerHome(server: MediaServer, skipCacheRead: Boolean = false) {
-        if (_uiState.value.activeServer?.id != server.id) {
+    private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false) {
+        // 主线程先使所有旧请求失效。即使 A → B → A，也不能接受第一次 A 的结果。
+        accountEpoch++
+        homeJob?.cancel()
+        val previous = _uiState.value
+        val switched = server == null || previous.activeServer?.id != server.id ||
+            previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl
+        if (switched) {
+            if (_currentSession.value != null || playbackJob?.isActive == true) stopPlayback()
+            libraryReloadJob?.cancel()
+            libraryPageJob?.cancel()
+            episodesJob?.cancel()
+            searchJob?.cancel()
+            heroFocusJob?.cancel()
+            crossServerVersionJob?.cancel()
+            prefetchJob?.cancel()
+            clearNavigationSnapshots()
+            currentDetailServer = null
+            currentHeroFocusId = null
+            activeLibraryCacheViewId = null
+            _heroMetadata.value = null
+            _heroTrailerUrl.value = null
+            heroMetaCache.clear()
+            heroTrailerCache.clear()
+            viewMemoryCache.clear()
             mediaPrefetcher.clear()
+            _uiState.value = previous.forAccount(server)
         }
+        if (server == null) return
+        homeJob = viewModelScope.launch { fetchServerHome(server, skipCacheRead) }
+    }
+
+    private suspend fun fetchServerHome(server: MediaServer, skipCacheRead: Boolean) {
         val st = settingsStore.state.value
         val ctx = getApplication<Application>()
         if (!skipCacheRead) {
             // 冷启动秒开：先展示上次缓存的首页数据，再后台刷新（服务器响应慢时不再长时间空等）。
             val cached = LibraryCache.read(ctx, server.id)
+            currentCoroutineContext().ensureActive()
             if (cached != null && cached.items.isNotEmpty()) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
                 _uiState.value = _uiState.value.copy(
@@ -574,6 +660,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val moviesRes = moviesDeferred.await()
             val seriesList = seriesDeferred.await()
+            ensureActive()
             val moviesList = moviesRes.getOrDefault(emptyList())
             val combined = (moviesList + seriesList).distinctBy { it.id }
             if (moviesRes.isSuccess || seriesList.isNotEmpty()) {
@@ -593,6 +680,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val apiResume = resumeDeferred.await()
                 val views = viewsDeferred.await()
+                ensureActive()
                 val resume = enrichResumeRatings(apiResume.ifEmpty { fallbackResume }, combined, _uiState.value.librarySections)
                 _uiState.value = _uiState.value.copy(
                     resumeItems = resume,
@@ -628,6 +716,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 }
                             }
                         }.awaitAll()
+                        ensureActive()
                         val ordered = views.mapNotNull { sectionMap[it.id] }
                         if (_uiState.value.activeServer?.id == server.id && ordered.isNotEmpty()) {
                             _uiState.value = _uiState.value.copy(librarySections = ordered)
@@ -674,8 +763,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { graph.serverRepository.removeByServerId(server.id) }
             val next = graph.serverRepository.servers()
-            val nextActive = if (_uiState.value.activeServer?.id == server.id) next.firstOrNull() else _uiState.value.activeServer
-            _uiState.value = _uiState.value.copy(servers = next, activeServer = nextActive)
+            _uiState.value = _uiState.value.copy(servers = next)
+            if (_uiState.value.activeServer?.id == server.id && next.none { it.id == server.id }) {
+                loadServerHome(next.firstOrNull())
+            }
         }
     }
 
@@ -788,9 +879,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val list = graph.serverRepository.servers()
         val wasActive = _uiState.value.activeServer?.id == serverId
         val active = if (wasActive && updated != null) updated else _uiState.value.activeServer
-        _uiState.value = _uiState.value.copy(servers = list, activeServer = active)
         if (reloadIfActive && wasActive && updated != null) {
+            _uiState.value = _uiState.value.copy(servers = list)
             loadServerHome(updated)
+        } else {
+            _uiState.value = _uiState.value.copy(servers = list, activeServer = active)
         }
     }
 
@@ -802,17 +895,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 清除本地元数据缓存。 */
+    /** 统计当前本地缓存占用并刷新设置页展示。 */
+    fun refreshCacheStatus() {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            val summary = runCatching {
+                CacheStorageManager.measure(ctx, graph.danmakuDiskCache, graph.bifDiskCache).formatSummary()
+            }.getOrNull()
+            if (summary != null) {
+                _uiState.value = _uiState.value.copy(cacheStatus = summary)
+            }
+        }
+    }
+
+    /** 彻底清除本地缓存（元数据、榜单、首页/视图快照、在线弹幕、BIF 缩略图与 Coil 图片缓存）。 */
     fun clearMediaCache() {
+        val ctx = getApplication<Application>()
         viewModelScope.launch {
             mediaPrefetcher.clear()
             heroMetaCache.clear()
             heroTrailerCache.clear()
+            viewMemoryCache.clear()
             runCatching {
-                graph.metadataCacheDao.clearAllTables()
-                graph.homeChartsRepository.clearCache()
+                val before = CacheStorageManager.measure(ctx, graph.danmakuDiskCache, graph.bifDiskCache)
+                CacheStorageManager.clearAll(
+                    ctx = ctx,
+                    metadataDao = graph.metadataCacheDao,
+                    homeChartsRepo = graph.homeChartsRepository,
+                    danmakuCache = graph.danmakuDiskCache,
+                    bifCache = graph.bifDiskCache,
+                )
+                before.totalBytes
             }
-                .onSuccess { _uiState.value = _uiState.value.copy(cacheStatus = "已清除本地媒体缓存") }
+                .onSuccess { freed ->
+                    val label = if (freed >= 1024L) {
+                        "已清理（释放 ${CacheStorageManager.formatBytes(freed)}）"
+                    } else {
+                        "已清除本地缓存"
+                    }
+                    _uiState.value = _uiState.value.copy(cacheStatus = label)
+                }
                 .onFailure { e -> _uiState.value = _uiState.value.copy(cacheStatus = "清除失败：${e.message}") }
         }
     }
@@ -864,7 +986,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 backupStatus = "已恢复 ${res.accountCount} 个账号与 ${res.settingCount} 项设置",
             )
             val active = servers.firstOrNull()
-            if (active != null) loadServerHome(active)
+            loadServerHome(active)
             onSuccess()
             res
         }.onFailure { e ->
@@ -888,7 +1010,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         backupStatus = "已恢复 ${res.accountCount} 个账号与 ${res.settingCount} 项设置",
                     )
                     val active = servers.firstOrNull()
-                    if (active != null) loadServerHome(active)
+                    loadServerHome(active)
                     onSuccess()
                 }
                 .onFailure { e ->
@@ -927,9 +1049,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 载入收藏列表（首页「收藏」标签 / 收藏页）。 */
     fun loadFavorites() {
         val server = _uiState.value.activeServer ?: return
+        val epoch = accountEpoch
         viewModelScope.launch {
-            runCatching { graph.serverRepository.favorites(server) }
-                .onSuccess { fav -> _uiState.value = _uiState.value.copy(favorites = fav) }
+            val fav = runCatching { graph.serverRepository.favorites(server) }.getOrNull() ?: return@launch
+            if (epoch == accountEpoch) _uiState.value = _uiState.value.copy(favorites = fav)
         }
     }
 
@@ -955,12 +1078,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) {
         val server = detailServer() ?: return
         viewModelScope.launch {
+            val epoch = accountEpoch
             val isActive = server.id == _uiState.value.activeServer?.id
             val already = _uiState.value.itemFavoriteOverrides[item.id]
                 ?: (if (item.id == _uiState.value.currentItem?.id) _uiState.value.currentItemFavoriteOverride else null)
                 ?: (item.userDataFavorite || _uiState.value.favorites.any { it.id == item.id })
             val nextFav = !already
             val ok = runCatching { graph.serverRepository.setFavorite(server, item.id, nextFav) }.getOrDefault(false)
+            if (epoch != accountEpoch) return@launch
             if (ok) {
                 val updated = item.copy(userDataFavorite = nextFav)
                 val nextMap = _uiState.value.itemFavoriteOverrides.toMutableMap().apply {
@@ -968,7 +1093,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 _uiState.value = _uiState.value.copy(
                     currentItem = if (_uiState.value.currentItem?.id == item.id) updated else _uiState.value.currentItem,
-                    items = _uiState.value.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it },
+                    items = if (isActive) _uiState.value.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else _uiState.value.items,
                     episodes = _uiState.value.episodes.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it },
                     detailsPreviewEpisode = _uiState.value.detailsPreviewEpisode?.let { prev ->
                         if (prev.id == item.id) prev.copy(userDataFavorite = nextFav) else prev
@@ -980,10 +1105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _uiState.value.currentItemFavoriteOverride
                     },
                 )
-                if (isActive) {
-                    runCatching { graph.serverRepository.favorites(server) }
-                        .onSuccess { fav -> _uiState.value = _uiState.value.copy(favorites = fav) }
-                }
+                if (isActive) loadFavorites()
                 if (shouldEmitDetailsNoticeForItem(item, _uiState.value.currentItem)) {
                     emitDetailsNotice(if (nextFav) "已加入收藏" else "已取消收藏")
                 }
@@ -998,9 +1120,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 详情页：载入剧集的季列表（series 类型条目）并默认选第一季。 */
     fun loadSeasons(seriesId: String) {
+        val cur = _uiState.value
+        if (cur.currentItem?.id == seriesId && cur.seasons.isNotEmpty() && cur.episodes.isNotEmpty()) {
+            return
+        }
         val server = detailServer() ?: return
         viewModelScope.launch {
+            val epoch = accountEpoch
             val list = runCatching { graph.serverRepository.seasons(server, seriesId) }.getOrDefault(emptyList())
+            if (epoch != accountEpoch || detailServer()?.id != server.id || _uiState.value.currentItem?.id != seriesId) return@launch
             val first = list.firstOrNull()
             _uiState.value = _uiState.value.copy(seasons = list, selectedSeasonId = first?.id)
             if (first != null) loadEpisodes(first.id, seriesId)
@@ -1017,21 +1145,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadEpisodes(seasonId, seriesId)
     }
 
+    /** 将服务端分集列表与本地 Room 续播进度及内存非零进度合并，避免短时观看被服务端 MinResumeDuration 清零。 */
+    private suspend fun mergeEpisodesWithLocalPositions(
+        serverId: String,
+        serverEpisodes: List<LibraryItem>,
+    ): Pair<List<LibraryItem>, String?> {
+        if (serverEpisodes.isEmpty()) return emptyList<LibraryItem>() to null
+        val posMap = buildMap<String, app.cineark.tv.core.player.db.PlaybackPosition> {
+            serverEpisodes.map { it.id }.distinct().chunked(500).forEach { batch ->
+                runCatching { graph.playbackPositionDao.getByIds(serverId, batch) }
+                    .getOrDefault(emptyList())
+                    .forEach { put(it.itemId, it) }
+            }
+        }
+        val memMap = _uiState.value.episodes.associateBy { it.id }
+        val merged = serverEpisodes.map { srvEp ->
+            val withDb = mergeLocalPlaybackProgress(srvEp, posMap[srvEp.id])
+            val memEp = memMap[srvEp.id]
+            if (!withDb.userDataPlayed &&
+                (withDb.playbackPositionTicks ?: 0L) <= 0L &&
+                memEp != null &&
+                !memEp.userDataPlayed &&
+                (memEp.playbackPositionTicks ?: 0L) > 0L
+            ) {
+                withDb.copy(
+                    playbackPositionTicks = memEp.playbackPositionTicks,
+                    runTicks = withDb.runTicks ?: memEp.runTicks,
+                )
+            } else {
+                withDb
+            }
+        }
+        return merged to inferLatestLocalEpisodeId(merged, posMap)
+    }
+
     /** 详情页：载入某季集列表，并为整部剧详情页自动解析待播集的片源与音轨信息。 */
     private fun loadEpisodes(seasonId: String, seriesId: String? = null) {
         val server = detailServer() ?: return
-        viewModelScope.launch {
+        episodesJob?.cancel()
+        episodesJob = viewModelScope.launch {
             val list = runCatching { graph.serverRepository.episodes(server, seasonId, seriesId) }.getOrDefault(emptyList())
-            _uiState.value = _uiState.value.copy(episodes = list)
+            val (mergedList, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, list)
+            ensureActive()
+            val effectiveLastPlayedId = _uiState.value.lastPlayedEpisodeId ?: inferredLastPlayedId
+            _uiState.value = _uiState.value.copy(
+                episodes = mergedList,
+                lastPlayedEpisodeId = effectiveLastPlayedId,
+            )
             val cur = _uiState.value.currentItem
-            if (cur?.type == ItemType.SERIES && list.isNotEmpty()) {
-                val candidate = list.firstOrNull { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
-                    ?: list.firstOrNull { !it.userDataPlayed }
-                    ?: list.firstOrNull()
+            if (cur?.type == ItemType.SERIES && mergedList.isNotEmpty()) {
+                val candidate = resolveCurrentWatchingEpisode(mergedList, cur, effectiveLastPlayedId)
                 if (candidate != null) {
                     val detailed = if (candidate.mediaVersions.isEmpty() || candidate.mediaVersions.all { it.audioTracks.isEmpty() }) {
-                        runCatching { graph.serverRepository.itemDetail(server, candidate.id) }.getOrNull() ?: candidate
+                        val fetched = runCatching { graph.serverRepository.itemDetail(server, candidate.id) }.getOrNull()
+                        if (fetched != null &&
+                            !fetched.userDataPlayed &&
+                            (fetched.playbackPositionTicks ?: 0L) <= 0L &&
+                            (candidate.playbackPositionTicks ?: 0L) > 0L
+                        ) {
+                            fetched.copy(playbackPositionTicks = candidate.playbackPositionTicks)
+                        } else {
+                            fetched ?: candidate
+                        }
                     } else candidate
+                    ensureActive()
                     if (_uiState.value.currentItem?.id == cur.id) {
                         _uiState.value = _uiState.value.copy(detailsPreviewEpisode = detailed)
                     }
@@ -1078,7 +1255,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { graph.serverRepository.login(target, username, password) }
                 .onSuccess { logged ->
                     val synced = runCatching { graph.serverRepository.syncAccountProfile(logged) }.getOrNull() ?: logged
-                    _uiState.value = _uiState.value.copy(loading = false, error = null, activeServer = synced, servers = graph.serverRepository.servers())
+                    val accounts = graph.serverRepository.servers()
+                    _uiState.value = _uiState.value.copy(loading = false, error = null, servers = accounts)
                     onDone(synced)
                 }
                 .onFailure { e -> _uiState.value = _uiState.value.copy(loading = false, error = reportError("loginServer", e)) }
@@ -1087,12 +1265,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 选中服务器 → 拉库 + Resume + Views。 */
     fun openServer(server: MediaServer) {
-        viewModelScope.launch {
-            loadServerHome(server)
-        }
+        loadServerHome(server)
     }
 
-    private val viewMemoryCache = java.util.concurrent.ConcurrentHashMap<String, LibraryPage>()
+    private val viewMemoryCache = BoundedLruMap<String, LibraryPage>(24)
     private var activeLibraryParentId: String? = null
     private var activeLibraryTypes: List<ItemType> =
         listOf(ItemType.MOVIE, ItemType.SERIES)
@@ -1146,10 +1322,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         activeLibraryFilters = null
 
         val memHit = viewMemoryCache[cacheKey]
+        libraryPageJob?.cancel()
         libraryReloadJob?.cancel()
         libraryReloadJob = viewModelScope.launch {
             val ctx = getApplication<Application>()
             val initial = memHit?.items ?: if (isDefaultAddedDesc) LibraryCache.readView(ctx, server.id, cacheId) else null
+            ensureActive()
             if (!initial.isNullOrEmpty()) {
                 val initTotal = memHit?.totalCount ?: initial.size
                 _uiState.value = _uiState.value.copy(
@@ -1198,6 +1376,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 } else firstPage
             }
                 .onSuccess { page ->
+                    ensureActive()
                     viewMemoryCache[cacheKey] = page
                     _uiState.value = _uiState.value.copy(
                         libraryViewItems = page.items,
@@ -1212,6 +1391,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 .onFailure { e ->
+                    ensureActive()
                     if (_uiState.value.libraryViewItems.isNullOrEmpty()) {
                         _uiState.value = _uiState.value.copy(loading = false, error = reportError("openLibraryView", e))
                     } else {
@@ -1238,6 +1418,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         activeLibraryCollapseBoxSet = collapseBoxSetItems
         activeLibraryFilters = filters
         val cacheId = activeLibraryCacheViewId
+        libraryPageJob?.cancel()
         libraryReloadJob?.cancel()
         libraryReloadJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
@@ -1258,6 +1439,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     filters = filters,
                 )
             }.onSuccess { page ->
+                ensureActive()
                 if (_uiState.value.activeServer?.id != server.id || activeLibraryCacheViewId != cacheId) return@onSuccess
                 _uiState.value = _uiState.value.copy(
                     libraryViewItems = page.items,
@@ -1268,6 +1450,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     error = null,
                 )
             }.onFailure { e ->
+                ensureActive()
                 _uiState.value = _uiState.value.copy(loading = false, error = reportError("reloadLibraryWithOptions", e))
             }
         }
@@ -1286,7 +1469,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val sortOrder = activeLibrarySortOrder
         val collapseBoxSet = activeLibraryCollapseBoxSet
         val filters = activeLibraryFilters
-        viewModelScope.launch {
+        libraryPageJob = viewModelScope.launch {
             _uiState.value = _uiState.value.copy(libraryLoadingMore = true)
             runCatching {
                 graph.serverRepository.browsePage(
@@ -1301,6 +1484,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     filters = filters,
                 )
             }.onSuccess { page ->
+                ensureActive()
                 if (_uiState.value.activeServer?.id != server.id || activeLibraryCacheViewId != cacheId) return@onSuccess
                 val merged = (current + page.items).distinctBy { it.id }
                 val total = maxOf(page.totalCount, merged.size)
@@ -1315,6 +1499,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     libraryLoadingMore = false,
                 )
             }.onFailure {
+                ensureActive()
                 _uiState.value = _uiState.value.copy(libraryLoadingMore = false)
             }
         }
@@ -1343,6 +1528,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         prefetchJob?.cancel()
         crossServerVersionJob?.cancel()
         val server = targetServer ?: _uiState.value.activeServer
+        episodesJob?.cancel()
         currentDetailServer = server
         _uiState.value = _uiState.value.copy(
             currentItem = item,
@@ -1352,6 +1538,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             seasons = emptyList(),
             episodes = emptyList(),
             selectedSeasonId = null,
+            lastPlayedEpisodeId = null,
             detailsPreviewEpisode = null,
             detailsNotice = null,
             externalVideos = emptyList(),
@@ -1404,8 +1591,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         doubanId = seriesDetail.doubanId ?: mergedSelf.doubanId,
                     )
                 } else mergedSelf
+                val finalWithLocal = if (finalItem.type != ItemType.SERIES) {
+                    val localPos = server?.let { runCatching { graph.playbackPositionDao.get(it.id, finalItem.id) }.getOrNull() }
+                    ensureActive()
+                    mergeLocalPlaybackProgress(finalItem, localPos)
+                } else {
+                    finalItem
+                }
                 if (_uiState.value.currentItem?.id == item.id) {
-                    _uiState.value = _uiState.value.copy(currentItem = finalItem)
+                    _uiState.value = _uiState.value.copy(currentItem = finalWithLocal)
                 }
                 if (server != null && finalItem.type == ItemType.EPISODE) {
                     launch { ensureEpisodesLoadedForEpisode(server, finalItem) }
@@ -1531,16 +1725,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val server = detailServer() ?: return
         val nextPlayed = !item.userDataPlayed
         viewModelScope.launch {
+            val epoch = accountEpoch
             val ok = runCatching { graph.serverRepository.setPlayed(server, item.id, nextPlayed) }.getOrDefault(false)
+            if (epoch != accountEpoch) return@launch
             if (ok) {
                 val updated = item.copy(
                     userDataPlayed = nextPlayed,
                     playbackPositionTicks = if (nextPlayed) null else item.playbackPositionTicks,
                 )
                 val isSeries = item.type == ItemType.SERIES
+                if (isSeries) {
+                    _uiState.value.episodes.forEach { ep ->
+                        runCatching { graph.playbackPositionDao.delete(server.id, ep.id) }
+                    }
+                } else {
+                    runCatching { graph.playbackPositionDao.delete(server.id, item.id) }
+                }
+                if (epoch != accountEpoch) return@launch
                 _uiState.value = _uiState.value.copy(
                     currentItem = if (_uiState.value.currentItem?.id == item.id) updated else _uiState.value.currentItem,
-                    items = _uiState.value.items.map { if (it.id == item.id) updated else it },
+                    items = if (server.id == _uiState.value.activeServer?.id) {
+                        _uiState.value.items.map { if (it.id == item.id) updated else it }
+                    } else _uiState.value.items,
                     episodes = when {
                         isSeries -> _uiState.value.episodes.map {
                             it.copy(
@@ -1778,17 +1984,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 刷新服务端「继续观看」列表并同步首页磁盘缓存。 */
     private suspend fun refreshResumeFromServer(server: MediaServer) {
+        val epoch = accountEpoch
+        if (_uiState.value.activeServer?.id != server.id) return
         val apiResume = runCatching { graph.serverRepository.resumeItems(server, 20) }.getOrNull() ?: return
-        val enrichedResume = enrichResumeRatings(apiResume, _uiState.value.items, _uiState.value.librarySections)
-        _uiState.value = _uiState.value.copy(resumeItems = enrichedResume)
+        val snapshot = _uiState.value
+        if (epoch != accountEpoch || snapshot.activeServer?.id != server.id) return
+        val enrichedResume = enrichResumeRatings(apiResume, snapshot.items, snapshot.librarySections)
+        _uiState.value = snapshot.copy(resumeItems = enrichedResume)
         LibraryCache.write(
             getApplication(),
             server.id,
             CachedHome(
-                items = _uiState.value.items,
+                items = snapshot.items,
                 resumeItems = enrichedResume,
-                libraryViews = _uiState.value.libraryViews,
-                librarySections = _uiState.value.librarySections,
+                libraryViews = snapshot.libraryViews,
+                librarySections = snapshot.librarySections,
             ),
         )
     }
@@ -1861,10 +2071,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         if (eps.isNotEmpty()) {
+            val (mergedEps, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, eps)
             _uiState.value = _uiState.value.copy(
                 seasons = loadedSeasons.ifEmpty { _uiState.value.seasons },
                 selectedSeasonId = resolvedSeasonId ?: _uiState.value.selectedSeasonId,
-                episodes = eps,
+                episodes = mergedEps,
+                lastPlayedEpisodeId = _uiState.value.lastPlayedEpisodeId ?: inferredLastPlayedId,
             )
         }
     }
@@ -1898,9 +2110,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ItemType.MOVIE, ItemType.EPISODE -> rawItem
             ItemType.SERIES -> {
                 val existingEps = _uiState.value.episodes
-                val ep = existingEps.firstOrNull { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
-                    ?: existingEps.firstOrNull { !it.userDataPlayed }
-                    ?: existingEps.firstOrNull()
+                val ep = resolveCurrentWatchingEpisode(existingEps, rawItem, _uiState.value.lastPlayedEpisodeId)
                     ?: run {
                         val firstSeason = runCatching { graph.serverRepository.seasons(server, rawItem.id) }.getOrNull()?.firstOrNull()
                         if (firstSeason != null) {
@@ -1929,14 +2139,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         overrideResumeMs: Long? = null,
         preferredAudio: MediaAudioTrack? = null,
     ) {
+        try {
         _uiState.value = _uiState.value.copy(loading = true, error = null)
         // 若传入的是剧集（Series）或季（Season），自动解析具体可播单集（优先有续播或未看首集），避免直接请求 Series ID 导致黑屏。
         val resolvedItem = when (rawItem.type) {
             ItemType.SERIES -> {
                 val existingEps = _uiState.value.episodes
-                val candidate = existingEps.firstOrNull { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
-                    ?: existingEps.firstOrNull { !it.userDataPlayed }
-                    ?: existingEps.firstOrNull()
+                val candidate = resolveCurrentWatchingEpisode(existingEps, rawItem, _uiState.value.lastPlayedEpisodeId)
                 if (candidate != null) {
                     candidate
                 } else {
@@ -1952,9 +2161,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             episodes = eps,
                         )
                     }
-                    eps.firstOrNull { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
-                        ?: eps.firstOrNull { !it.userDataPlayed }
-                        ?: eps.firstOrNull()
+                    resolveCurrentWatchingEpisode(eps, rawItem, _uiState.value.lastPlayedEpisodeId)
                         ?: run {
                             _uiState.value = _uiState.value.copy(loading = false, error = "未找到可播放的分集")
                             return
@@ -1977,6 +2184,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { graph.serverRepository.itemDetail(server, resolvedItem.id) }.getOrNull() ?: resolvedItem
         } else resolvedItem
         if (item.type == ItemType.EPISODE) {
+            val cur = _uiState.value
+            val sameSeries = cur.currentItem?.id == item.seriesId ||
+                cur.currentItem?.seriesId == item.seriesId ||
+                cur.currentItem?.id == item.id ||
+                cur.episodes.any { it.id == item.id }
+            if (sameSeries) {
+                val curItem = cur.currentItem
+                val nextCur = if (curItem != null && curItem.type == ItemType.EPISODE) {
+                    syncCurrentEpisodeMetadata(curItem, item)
+                } else curItem
+                val nextPreview = if (curItem?.type == ItemType.SERIES) item else cur.detailsPreviewEpisode
+                _uiState.value = cur.copy(
+                    currentItem = nextCur,
+                    lastPlayedEpisodeId = item.id,
+                    detailsPreviewEpisode = nextPreview,
+                )
+            }
             viewModelScope.launch { ensureEpisodesLoadedForEpisode(server, item) }
         }
         val s = settingsStore.state.value
@@ -1987,9 +2211,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         )
         val source = resolvePlaySourceCached(server, item, chosenVersion, consume = true)
         val durationMs = (item.runTicks ?: 0L) / 10_000L
-        val localPos = runCatching { graph.playbackPositionDao.get(item.id) }.getOrNull()
+        val localPos = runCatching { graph.playbackPositionDao.get(server.id, item.id) }.getOrNull()
         currentCoroutineContext().ensureActive()
-        val ctrl = PlayerController(getApplication(), danmakuRepo, introRepo, graph.playbackPositionDao)
+        val ctrl = PlayerController(
+            context = getApplication(),
+            danmakuRepo = danmakuRepo,
+            introRepo = introRepo,
+            positionDao = graph.playbackPositionDao,
+            baseHttpClient = graph.httpClient,
+        )
         ctrl.setResumeIdentity(item.id, server.id, durationMs)
         val serverResumeMs = (item.playbackPositionTicks ?: 0L) / 10_000L
         val resumeMs = resolveResumePositionMs(
@@ -2009,6 +2239,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ?: UUID.randomUUID().toString().replace("-", "")
         val reportMutex = Mutex()
         val sessionStopped = AtomicBoolean(false)
+        val playbackEpoch = accountEpoch
         ctrl.setProgressReporter { posMs, durMs, isPaused, stopped, completed ->
             val effectiveDur = if (durMs > 0L) durMs else durationMs
             val watched = completed || (effectiveDur > 0L && posMs >= effectiveDur * 0.90)
@@ -2016,7 +2247,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val ticks = reportMs * 10_000L
             if (stopped) {
                 if (!sessionStopped.compareAndSet(false, true)) return@setProgressReporter
-                updateItemProgressLocally(item, posMs, effectiveDur, watched)
+                if (playbackEpoch == accountEpoch) {
+                    updateItemProgressLocally(item, posMs, effectiveDur, watched, server.id == _uiState.value.activeServer?.id)
+                }
                 playbackReportScope.launch {
                     reportMutex.withLock {
                         runCatching {
@@ -2028,7 +2261,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                     }
-                    viewModelScope.launch {
+                    viewModelScope.launch refresh@{
+                        if (playbackEpoch != accountEpoch) return@refresh
                         if (server.id == _uiState.value.activeServer?.id) {
                             refreshResumeFromServer(server)
                         }
@@ -2050,15 +2284,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         // 播放结束：先更新本地已看状态；剧集有下一集且未取消时自动连播，否则通知退出回详情页。
         ctrl.setOnPlaybackEnded {
-            updateItemProgressLocally(item, durationMs, durationMs, watched = true)
+            if (playbackEpoch != accountEpoch) return@setOnPlaybackEnded
+            updateItemProgressLocally(item, durationMs, durationMs, watched = true, updateHome = server.id == _uiState.value.activeServer?.id)
             val (action, nextEp) = resolvePlaybackEndedAction(
                 currentItemId = item.id,
                 episodes = _uiState.value.episodes,
                 suppressedItemId = autoNextSuppressedItemId,
             )
             if (action == PlaybackEndedAction.AUTO_PLAY_NEXT && nextEp != null) {
-                if (_uiState.value.currentItem?.type == ItemType.EPISODE) {
-                    _uiState.value = _uiState.value.copy(currentItem = nextEp)
+                val cur = _uiState.value
+                val curItem = cur.currentItem
+                if (curItem?.type == ItemType.EPISODE) {
+                    _uiState.value = cur.copy(
+                        currentItem = syncCurrentEpisodeMetadata(curItem, nextEp),
+                        lastPlayedEpisodeId = nextEp.id,
+                    )
+                } else {
+                    _uiState.value = cur.copy(
+                        lastPlayedEpisodeId = nextEp.id,
+                        detailsPreviewEpisode = if (curItem?.type == ItemType.SERIES) nextEp else cur.detailsPreviewEpisode,
+                    )
                 }
                 play(nextEp)
             } else {
@@ -2066,7 +2311,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
 
-        ctrl.prepare(source, resumeFromMs = resumeMs, preferFfmpegAudio = s.ffmpegAudioDecode)
+        val isHls = source.container.equals("ts", ignoreCase = true) ||
+            source.container.equals("m3u8", ignoreCase = true) ||
+            source.streamUrl.contains(".m3u8", ignoreCase = true)
+        val bufferConfig = resolvePlaybackBufferConfig(
+            settings = s,
+            streamBitrateBps = chosenVersion?.bitrate,
+            largeMemoryClassMb = queryLargeMemoryClassMb(getApplication()),
+            totalRamMb = queryTotalRamMb(getApplication()),
+            isHls = isHls,
+        )
+        ctrl.prepare(
+            source = source,
+            resumeFromMs = resumeMs,
+            preferFfmpegAudio = s.ffmpegAudioDecode,
+            bufferConfig = bufferConfig,
+        )
         if (preferredAudio != null) {
             ctrl.setPreferredAudio(
                 PreferredAudioSpec(
@@ -2102,6 +2362,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 sourceSetting = s.danmakuSource,
                 customBaseUrl = s.danmakuCustomUrl,
                 seasonNumber = item.parentIndexNumber,
+                releaseYear = item.year,
             )
         }
         publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)
@@ -2117,6 +2378,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     prefetchForItem(server, nextEp)
                 }
             }
+        }
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            val msg = "${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "加载播放源失败"}"
+            android.util.Log.e("CineArkPlayer", "startPlayback failed: $msg", t)
+            _currentSession.value = _currentSession.value?.copy(setupError = msg)
+            _uiState.value = _uiState.value.copy(loading = false, error = msg)
         }
     }
 
@@ -2250,7 +2519,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 播完或中断停止后即时同步本地状态，返回详情页/选集立即可见准确已看与续播进度。 */
-    private fun updateItemProgressLocally(item: LibraryItem, positionMs: Long, durationMs: Long, watched: Boolean) {
+    private fun updateItemProgressLocally(item: LibraryItem, positionMs: Long, durationMs: Long, watched: Boolean, updateHome: Boolean) {
         if (item.type == ItemType.OTHER) return
         val cur = _uiState.value
         val nextTicks = if (watched || positionMs <= 0L) null else positionMs * 10_000L
@@ -2263,23 +2532,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } else target
         }
+        val nextEpisodes = cur.episodes.map(mark)
         val nextResume = if (watched) {
             cur.resumeItems.filterNot { it.id == item.id }
         } else {
             cur.resumeItems.map(mark)
         }
+        val matchesCurrentSeries = item.type == ItemType.EPISODE && (
+            cur.currentItem?.id == item.seriesId ||
+                cur.currentItem?.seriesId == item.seriesId ||
+                cur.currentItem?.id == item.id ||
+                cur.episodes.any { it.id == item.id }
+            )
+        val nextLastPlayedId = if (matchesCurrentSeries) item.id else cur.lastPlayedEpisodeId
+        val activeEp = if (matchesCurrentSeries) {
+            resolveCurrentWatchingEpisode(nextEpisodes, cur.currentItem?.let(mark), nextLastPlayedId)
+        } else null
+        val nextCurrentItem = if (matchesCurrentSeries && cur.currentItem?.type == ItemType.EPISODE && activeEp != null) {
+            syncCurrentEpisodeMetadata(cur.currentItem, activeEp)
+        } else {
+            cur.currentItem?.let(mark)
+        }
+        val nextPreview = if (matchesCurrentSeries && cur.currentItem?.type == ItemType.SERIES && activeEp != null) {
+            val prev = cur.detailsPreviewEpisode
+            if (prev != null && prev.id == activeEp.id && activeEp.mediaVersions.isEmpty()) {
+                activeEp.copy(mediaVersions = prev.mediaVersions)
+            } else activeEp
+        } else {
+            cur.detailsPreviewEpisode?.let(mark)
+        }
         _uiState.value = cur.copy(
-            currentItem = cur.currentItem?.let(mark),
-            items = cur.items.map(mark),
-            episodes = cur.episodes.map(mark),
-            detailsPreviewEpisode = cur.detailsPreviewEpisode?.let(mark),
-            resumeItems = nextResume,
+            currentItem = nextCurrentItem,
+            items = if (updateHome) cur.items.map(mark) else cur.items,
+            episodes = nextEpisodes,
+            lastPlayedEpisodeId = nextLastPlayedId,
+            detailsPreviewEpisode = nextPreview,
+            resumeItems = if (updateHome) nextResume else cur.resumeItems,
         )
     }
 
     /** 播放上报落定后刷新当前详情页选集列表，确保分集已看/续播进度与服务器一致。 */
     private suspend fun refreshSeriesEpisodesAfterPlayback(server: MediaServer, item: LibraryItem) {
         if (item.type != ItemType.EPISODE) return
+        val epoch = accountEpoch
+        if (detailServer()?.id != server.id) return
         val cur = _uiState.value
         val targetSeasonId = cur.selectedSeasonId ?: item.seasonId ?: return
         val matchesCurrentSeries = cur.currentItem?.id == item.seriesId ||
@@ -2291,11 +2587,54 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
         val latestState = _uiState.value
         if (latestState.selectedSeasonId != targetSeasonId) return
-        val updatedPreview = latestState.detailsPreviewEpisode?.let { prev ->
-            refreshed.firstOrNull { it.id == prev.id } ?: prev
+        val (mergedWithDb, _) = mergeEpisodesWithLocalPositions(server.id, refreshed)
+        val localPlayedEp = latestState.episodes.firstOrNull { it.id == item.id }
+        val mergedEpisodes = if (localPlayedEp != null &&
+            !localPlayedEp.userDataPlayed &&
+            (localPlayedEp.playbackPositionTicks ?: 0L) > 0L
+        ) {
+            mergedWithDb.map { srvEp ->
+                if (srvEp.id == item.id && !srvEp.userDataPlayed && (srvEp.playbackPositionTicks ?: 0L) <= 0L) {
+                    srvEp.copy(playbackPositionTicks = localPlayedEp.playbackPositionTicks)
+                } else {
+                    srvEp
+                }
+            }
+        } else {
+            mergedWithDb
         }
-        _uiState.value = latestState.copy(
-            episodes = refreshed,
+        val nextLastPlayedId = latestState.lastPlayedEpisodeId ?: item.id
+        val activeEp = resolveCurrentWatchingEpisode(mergedEpisodes, latestState.currentItem, nextLastPlayedId)
+        val nextCurrentItem = if (latestState.currentItem?.type == ItemType.EPISODE && activeEp != null) {
+            syncCurrentEpisodeMetadata(latestState.currentItem, activeEp)
+        } else latestState.currentItem
+        val updatedPreview = if (latestState.currentItem?.type == ItemType.SERIES && activeEp != null) {
+            val prev = latestState.detailsPreviewEpisode
+            if (prev != null && prev.id == activeEp.id && activeEp.mediaVersions.isEmpty()) {
+                activeEp.copy(mediaVersions = prev.mediaVersions)
+            } else if (activeEp.mediaVersions.isEmpty() || activeEp.mediaVersions.all { it.audioTracks.isEmpty() }) {
+                val fetchedDetail = runCatching { graph.serverRepository.itemDetail(server, activeEp.id) }.getOrNull()
+                if (fetchedDetail != null &&
+                    !fetchedDetail.userDataPlayed &&
+                    (fetchedDetail.playbackPositionTicks ?: 0L) <= 0L &&
+                    (activeEp.playbackPositionTicks ?: 0L) > 0L
+                ) {
+                    fetchedDetail.copy(playbackPositionTicks = activeEp.playbackPositionTicks)
+                } else {
+                    fetchedDetail ?: activeEp
+                }
+            } else activeEp
+        } else {
+            latestState.detailsPreviewEpisode?.let { prev ->
+                mergedEpisodes.firstOrNull { it.id == prev.id } ?: prev
+            }
+        }
+        val afterRefresh = _uiState.value
+        if (epoch != accountEpoch || detailServer()?.id != server.id || afterRefresh.selectedSeasonId != targetSeasonId) return
+        _uiState.value = afterRefresh.copy(
+            currentItem = nextCurrentItem,
+            episodes = mergedEpisodes,
+            lastPlayedEpisodeId = nextLastPlayedId,
             detailsPreviewEpisode = updatedPreview,
         )
     }
@@ -2515,6 +2854,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             seasons = emptyList(),
             episodes = emptyList(),
             selectedSeasonId = null,
+            lastPlayedEpisodeId = null,
             detailsPreviewEpisode = null,
             detailsNotice = null,
             externalVideos = emptyList(),
@@ -2659,7 +2999,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         currentHeroFocusId = item.id
         heroFocusJob?.cancel()
         val cachedMeta = heroMetaCache[item.id]
-        val cachedTrailer = heroTrailerCache[item.id]
+        val cachedTrailerEntry = heroTrailerCache[item.id]
+        val cachedTrailer = cachedTrailerEntry?.takeIf {
+            System.currentTimeMillis() - it.storedAtMs < CachePolicy.TRAILER_MEMORY_TTL_MS
+        }?.value
+        if (cachedTrailerEntry != null && cachedTrailer == null) {
+            heroTrailerCache.remove(item.id)
+        }
         _heroMetadata.value = cachedMeta
         _heroTrailerUrl.value = cachedTrailer
         val server = _uiState.value.activeServer
@@ -2680,15 +3026,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     genres = item.genres,
                     enabledRatingSources = enabledSources,
                 )
-            }.getOrNull()?.also { heroMetaCache[item.id] = it }
+            }.getOrNull()
+            ensureActive()
+            if (md != null) heroMetaCache[item.id] = md
             if (currentHeroFocusId != item.id) return@launch
             if (md != null) {
                 _heroMetadata.value = md
             }
             if (cachedTrailer != null) return@launch
             val trailerUrl = resolveTrailerUrl(server, item, md)
+            ensureActive()
             if (trailerUrl != null) {
-                heroTrailerCache[item.id] = trailerUrl
+                heroTrailerCache[item.id] = TimedValue(trailerUrl, System.currentTimeMillis())
                 if (currentHeroFocusId == item.id) {
                     _heroTrailerUrl.value = trailerUrl
                 }
@@ -2748,9 +3097,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun playExternal(url: String) {
         playbackJob?.cancel()
         val source = app.cineark.tv.feature.server.PlaySource("ext", url, "mp4", directPlay = true)
-        val ctrl = PlayerController(getApplication(), danmakuRepo, introRepo, graph.playbackPositionDao)
+        val ctrl = PlayerController(
+            context = getApplication(),
+            danmakuRepo = danmakuRepo,
+            introRepo = introRepo,
+            positionDao = graph.playbackPositionDao,
+            baseHttpClient = graph.httpClient,
+        )
         ctrl.setOnPlaybackEnded { _playbackCompleted.value += 1 }
-        ctrl.prepare(source)
+        val isHls = source.streamUrl.contains(".m3u8", ignoreCase = true)
+        val bufferConfig = resolvePlaybackBufferConfig(
+            settings = settingsStore.state.value,
+            streamBitrateBps = null,
+            largeMemoryClassMb = queryLargeMemoryClassMb(getApplication()),
+            totalRamMb = queryTotalRamMb(getApplication()),
+            isHls = isHls,
+        )
+        ctrl.prepare(source = source, bufferConfig = bufferConfig)
         val title = _uiState.value.externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
         publishPlayback(ctrl, LibraryItem("ext", title, app.cineark.tv.feature.server.ItemType.OTHER))
     }
@@ -2799,6 +3162,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             _uiState.value = _uiState.value.copy(updateStatus = "正在检查 GitHub 更新…")
+            cacheMetaPrefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
             val curVersion = app.cineark.tv.BuildConfig.VERSION_NAME
             val rel = runCatching {
                 app.cineark.tv.feature.update.GithubReleaseUpdater.latestRelease(http = graph.httpClient)
@@ -2847,6 +3211,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        private const val KEY_LAST_AUTO_UPDATE_CHECK_MS = "last_auto_update_check_at"
+
         /** 合并单条完整详情时保留缺失静态字段，但始终以 fresh 权威 UserData（已看/续播进度）为准。 */
         internal fun mergeLibraryItemPreservingExisting(base: LibraryItem, fresh: LibraryItem): LibraryItem =
             fresh.copy(
@@ -3132,5 +3498,95 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             }
         }
+
+        /** 解析详情页「当前在看」与续播目标单集：优先最新播放集，若已完播则顺延到下一未看集。 */
+        internal fun resolveCurrentWatchingEpisode(
+            episodes: List<LibraryItem>,
+            currentItem: LibraryItem?,
+            lastPlayedEpisodeId: String?,
+        ): LibraryItem? {
+            if (episodes.isEmpty()) return currentItem?.takeIf { it.type == ItemType.EPISODE }
+            if (lastPlayedEpisodeId != null) {
+                val idx = episodes.indexOfFirst { it.id == lastPlayedEpisodeId }
+                if (idx >= 0) {
+                    val playedEp = episodes[idx]
+                    val inProgress = !playedEp.userDataPlayed && (playedEp.playbackPositionTicks ?: 0L) > 0L
+                    if (inProgress) return playedEp
+                    if (playedEp.userDataPlayed) {
+                        return episodes.drop(idx + 1).firstOrNull { !it.userDataPlayed }
+                            ?: episodes.firstOrNull { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
+                            ?: episodes.firstOrNull { !it.userDataPlayed }
+                            ?: playedEp
+                    }
+                    return playedEp
+                }
+            }
+            if (currentItem?.type == ItemType.EPISODE) {
+                val curEp = episodes.firstOrNull { it.id == currentItem.id }
+                if (curEp != null && !curEp.userDataPlayed && (curEp.playbackPositionTicks ?: 0L) > 0L) {
+                    return curEp
+                }
+            }
+            return episodes.firstOrNull { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
+                ?: episodes.firstOrNull { !it.userDataPlayed }
+                ?: currentItem?.takeIf { it.type == ItemType.EPISODE }?.let { c ->
+                    episodes.firstOrNull { it.id == c.id } ?: c
+                }
+                ?: episodes.firstOrNull()
+        }
+
+        /** 切换详情页当前单集时保留剧集级展示信息（背景图、Logo、演职员、评分与外部 ID）。 */
+        internal fun syncCurrentEpisodeMetadata(
+            current: LibraryItem,
+            targetEpisode: LibraryItem,
+        ): LibraryItem = targetEpisode.copy(
+            seriesId = targetEpisode.seriesId?.takeIf { it.isNotBlank() } ?: current.seriesId,
+            seriesName = targetEpisode.seriesName?.takeIf { it.isNotBlank() } ?: current.seriesName,
+            overview = targetEpisode.overview?.takeIf { it.isNotBlank() } ?: current.overview,
+            genres = targetEpisode.genres.ifEmpty { current.genres },
+            communityRating = targetEpisode.communityRating ?: current.communityRating,
+            criticRating = targetEpisode.criticRating ?: current.criticRating,
+            studios = targetEpisode.studios.ifEmpty { current.studios },
+            officialRating = targetEpisode.officialRating ?: current.officialRating,
+            backdropUrl = targetEpisode.backdropUrl ?: current.backdropUrl,
+            logoUrl = targetEpisode.logoUrl ?: current.logoUrl,
+            castMembers = targetEpisode.castMembers.ifEmpty { current.castMembers },
+            people = targetEpisode.people.ifEmpty { current.people },
+            year = current.year ?: targetEpisode.year,
+            imdbId = current.imdbId ?: targetEpisode.imdbId,
+            tmdbId = current.tmdbId ?: targetEpisode.tmdbId,
+            doubanId = current.doubanId ?: targetEpisode.doubanId,
+            mediaVersions = if (targetEpisode.id == current.id && targetEpisode.mediaVersions.isEmpty()) {
+                current.mediaVersions
+            } else {
+                targetEpisode.mediaVersions
+            },
+        )
+
+        /** 合并本地 Room 续播进度到媒体条目：仅当条目未标已看、本地未完播且服务端未返回有效进度时补齐。 */
+        internal fun mergeLocalPlaybackProgress(
+            item: LibraryItem,
+            localPos: app.cineark.tv.core.player.db.PlaybackPosition?,
+        ): LibraryItem {
+            if (localPos == null || item.userDataPlayed || localPos.watched) return item
+            if ((item.playbackPositionTicks ?: 0L) > 0L || localPos.positionMs <= 0L) return item
+            return item.copy(
+                playbackPositionTicks = localPos.positionMs * 10_000L,
+                runTicks = item.runTicks ?: localPos.durationMs.takeIf { it > 0L }?.let { it * 10_000L },
+            )
+        }
+
+        /** 从分集列表与本地续播记录中推断最近一次未完播的单集 ID（供重进剧集详情时定位「当前在看」）。 */
+        internal fun inferLatestLocalEpisodeId(
+            episodes: List<LibraryItem>,
+            localPositions: Map<String, app.cineark.tv.core.player.db.PlaybackPosition>,
+        ): String? = episodes
+            .filter { !it.userDataPlayed && (it.playbackPositionTicks ?: 0L) > 0L }
+            .mapNotNull { ep ->
+                val lp = localPositions[ep.id]?.takeIf { !it.watched && it.lastPlayed > 0L } ?: return@mapNotNull null
+                ep.id to lp.lastPlayed
+            }
+            .maxByOrNull { it.second }
+            ?.first
     }
 }

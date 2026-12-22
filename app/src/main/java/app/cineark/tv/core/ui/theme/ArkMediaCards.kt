@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -48,6 +50,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkCardHighlight
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 
@@ -145,6 +151,10 @@ fun ArkMediaCard(
     onFocused: ((String?) -> Unit)? = null,
     overlayContent: (@Composable BoxScope.(focused: Boolean) -> Unit)? = null,
 ) {
+    val profile = LocalArkUiProfile.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
     val resolvedUrl = remember(imageUrl, optimizeMaxWidth) {
         if (optimizeMaxWidth != null) optimizeCardImageUrl(imageUrl, optimizeMaxWidth) else imageUrl
@@ -152,19 +162,12 @@ fun ArkMediaCard(
     var portraitInLandscape by remember(resolvedUrl, enablePortraitInLandscapeFallback, initialPortraitInLandscape) {
         mutableStateOf(enablePortraitInLandscapeFallback && initialPortraitInLandscape)
     }
-    val clickModifier = if (onLongClick != null) {
-        Modifier.tvClickable(
-            onClick = onClick,
-            onLongClick = onLongClick,
-            onLongClickLabel = onLongClickLabel,
-        )
-    } else {
-        Modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onClick,
-        )
-    }
+    val clickModifier = Modifier.arkInteractive(
+        onClick = onClick,
+        onLongClick = onLongClick,
+        onLongClickLabel = onLongClickLabel,
+        interactionSource = interactionSource,
+    )
     val bgModifier = if (placeholderColor != null) {
         Modifier.background(placeholderColor, ArkCardShape)
     } else {
@@ -188,9 +191,10 @@ fun ArkMediaCard(
                     if (it.isFocused) onFocused?.invoke(resolvedUrl)
                 }
                 .then(clickModifier)
-                .arkCardFocus(
+                .arkCardHighlight(
                     focused = focused,
-                    scale = ArkCardMetrics.DefaultCardScale,
+                    hovered = hovered,
+                    pressed = pressed,
                     shape = ArkCardShape,
                     imageUrl = resolvedUrl,
                     enableGlow = cardGlowEnabled,
@@ -296,10 +300,10 @@ fun ArkMediaCard(
         ArkCardCaption(
             title = title,
             subtitle = subtitle,
-            rowFocused = rowFocused,
-            cardFocused = focused,
+            rowFocused = if (profile.useFocusZoom) rowFocused else true,
+            cardFocused = if (profile.useFocusZoom) focused else hovered,
             twoLines = twoLineCaption,
-            alwaysShow = alwaysShowCaption,
+            alwaysShow = alwaysShowCaption || !profile.useFocusZoom,
         )
     }
 }
@@ -318,11 +322,11 @@ fun <T> ArkMediaBookshelfRow(
     itemKey: (T) -> Any,
     modifier: Modifier = Modifier,
     sourceLabel: String? = null,
-    spacing: Dp = ArkCardMetrics.LandscapeSpacing,
-    horizontalPadding: Dp = ArkCardMetrics.PageMarginHorizontal,
+    spacing: Dp = LocalArkDimens.current.landscapeSpacing,
+    horizontalPadding: Dp = LocalArkDimens.current.pageMarginHorizontal,
     topPadding: Dp = 10.dp,
-    rowTopPadding: Dp = ArkCardMetrics.RowTopPadding,
-    rowBottomPadding: Dp = ArkCardMetrics.RowBottomPadding,
+    rowTopPadding: Dp = LocalArkDimens.current.rowTopPadding,
+    rowBottomPadding: Dp = LocalArkDimens.current.rowBottomPadding,
     listState: LazyListState = rememberLazyListState(),
     pivotSpec: BringIntoViewSpec? = null,
     firstCardFocusRequester: FocusRequester? = null,
@@ -338,6 +342,7 @@ fun <T> ArkMediaBookshelfRow(
         returnRequester: FocusRequester?,
     ) -> Unit,
 ) {
+    val profile = LocalArkUiProfile.current
     var rowFocused by remember { mutableStateOf(false) }
     val entryFocusIdxState = remember(listState, items.size) {
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
@@ -349,7 +354,7 @@ fun <T> ArkMediaBookshelfRow(
     ) {
         ArkSectionTitle(
             title = title,
-            rowFocused = rowFocused,
+            rowFocused = if (profile.useFocusZoom) rowFocused else true,
             modifier = Modifier.padding(horizontal = horizontalPadding),
             sourceLabel = sourceLabel,
         )
@@ -386,7 +391,7 @@ fun <T> ArkMediaBookshelfRow(
                 }
             }
         }
-        if (pivotSpec != null) {
+        if (pivotSpec != null && profile.usePivotScroll) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
                 rowContent()
             }

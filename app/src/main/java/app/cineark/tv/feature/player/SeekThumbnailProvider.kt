@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.MediaServer
@@ -154,6 +156,7 @@ class SeekThumbnailSession(
     private val item: LibraryItem,
     private val mediaSourceId: String?,
     private val http: OkHttpClient,
+    private val bifCache: DiskLruFileCache? = null,
 ) {
     private val base = server.baseUrl.trimEnd('/')
     private val token = server.accessToken.orEmpty()
@@ -230,6 +233,15 @@ class SeekThumbnailSession(
             bifMutex.withLock {
                 if (!bifAttempted && !released) {
                     bifAttempted = true
+                    val cacheKey = "bif_v1|${server.id}|${item.id}|${mediaSourceId.orEmpty()}|w320"
+                    val cachedBytes = bifCache?.get(cacheKey)
+                    if (cachedBytes != null) {
+                        val cachedParsed = BifIndex.parse(cachedBytes)
+                        if (cachedParsed != null) {
+                            bifIndex = cachedParsed
+                            return@withLock
+                        }
+                    }
                     val encTok = URLEncoder.encode(token, "UTF-8")
                     val srcParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let {
                         "&MediaSourceId=${URLEncoder.encode(it, "UTF-8")}"
@@ -248,6 +260,7 @@ class SeekThumbnailSession(
                         val bytes = fetchBytesCapped(url, MAX_BIF_BYTES) ?: continue
                         val parsed = BifIndex.parse(bytes) ?: continue
                         bifIndex = parsed
+                        bifCache?.put(cacheKey, bytes, CachePolicy.BIF_TTL_MS)
                         break
                     }
                 }

@@ -1,8 +1,10 @@
 package app.cineark.tv.feature.player
 
 import android.os.Build
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,16 +14,22 @@ import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,16 +46,36 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.rounded.PlayArrow
+import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
+import app.cineark.tv.core.ui.adaptive.ArkDashboardNavChrome
+import app.cineark.tv.core.ui.adaptive.ArkInputMode
+import app.cineark.tv.core.ui.adaptive.HeroThumbClickAction
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkCardHighlight
+import app.cineark.tv.core.ui.adaptive.arkInteractive
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveDashboardNavChrome
+import app.cineark.tv.core.ui.adaptive.resolveHeroThumbClickAction
+import app.cineark.tv.core.ui.adaptive.resolveLibraryDirectoryColumns
+import app.cineark.tv.core.ui.adaptive.resolveShouldAutoPlayHeroTrailer
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowHeroThumbStrip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,6 +84,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
@@ -70,7 +99,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,6 +175,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
@@ -161,6 +193,7 @@ import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
+import app.cineark.tv.core.ui.theme.arkVerticalKeyThrottle
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.core.data.home.ChartWork
@@ -186,12 +219,6 @@ data class DashboardReturnFocus(
 internal const val DASHBOARD_RETURN_TOPBAR_SECTION = "topbar"
 internal const val DASHBOARD_RETURN_HERO_SECTION = "hero"
 internal const val DASHBOARD_RETURN_VIEW_ALL_KEY = "__view_all__"
-
-/** 首页媒体库/每日推荐分类旁的数据来源小字。 */
-internal fun formatHomeLibrarySourceLabel(serverLabel: String?): String {
-    val clean = serverLabel?.trim().orEmpty()
-    return if (clean.isNotEmpty()) "数据来源：$clean" else "数据来源：媒体库"
-}
 
 internal const val TOPBAR_IDX_ACCOUNT = 0
 internal const val TOPBAR_IDX_HOME = 1
@@ -326,6 +353,22 @@ private val HeroBottomScrimBrush = Brush.verticalGradient(
         1f to ArkBgDeep.copy(alpha = 0.95f),
     ),
 )
+private val HeroMobileBottomScrimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to Color.Transparent,
+        0.50f to Color.Transparent,
+        0.72f to ArkBgDeep.copy(alpha = 0.56f),
+        0.88f to ArkBgDeep.copy(alpha = 0.88f),
+        1.00f to ArkBgDeep,
+    ),
+)
+private val MobileTopBarScrimBrush = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.00f to ArkBgDeep.copy(alpha = 0.44f),
+        0.62f to ArkBgDeep.copy(alpha = 0.14f),
+        1.00f to Color.Transparent,
+    ),
+)
 private val ResumePillShape = RoundedCornerShape(percent = 50)
 private val TopBarDockShape = RoundedCornerShape(ArkCardMetrics.DockCornerRadius)
 private val TopBarItemShape = RoundedCornerShape(ArkCardMetrics.DockItemCornerRadius)
@@ -443,6 +486,10 @@ fun DashboardScreen(
             },
         )
     }
+    val uiProfile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val navChrome = resolveDashboardNavChrome(uiProfile)
+    val isCompactChrome = navChrome == ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM
     val scope = rememberCoroutineScope()
     val contentItems = remember(selectedTab, items, librarySections) {
         dashboardItems(selectedTab, items, librarySections)
@@ -457,7 +504,7 @@ fun DashboardScreen(
     var returnToHeroSignal by remember { mutableIntStateOf(0) }
     val focusedBodyImageUrlFlow = remember { MutableStateFlow<String?>(null) }
     var resumeMenuTarget by remember { mutableStateOf<LibraryItem?>(null) }
-    BackHandler(enabled = resumeMenuTarget != null) { resumeMenuTarget = null }
+    ArkBackHandler(enabled = resumeMenuTarget != null) { resumeMenuTarget = null }
     val internalListState = rememberLazyListState()
     val effectiveListState = listState ?: internalListState
     val internalFavListState = rememberLazyListState()
@@ -486,7 +533,7 @@ fun DashboardScreen(
         }
         onReturnFocusConsumed?.invoke()
     }
-    val shouldBackToHero by remember(selectedTab, showHero, effectiveListState) {
+    val shouldBackToHero by remember(selectedTab, showHero, effectiveListState, uiProfile.isTv) {
         derivedStateOf {
             shouldDashboardBackReturnToHero(
                 selectedTab = selectedTab,
@@ -494,10 +541,11 @@ fun DashboardScreen(
                 firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
                 firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
                 heroFocused = heroFocused,
+                requireHeroFocus = uiProfile.isTv,
             )
         }
     }
-    BackHandler(enabled = resumeMenuTarget == null && shouldBackToHero) {
+    ArkBackHandler(enabled = resumeMenuTarget == null && shouldBackToHero) {
         if (selectedTab != DashboardTab.HOME) {
             onTabSelected(DashboardTab.HOME)
         }
@@ -549,6 +597,7 @@ fun DashboardScreen(
         modifier
             .fillMaxSize()
             .background(DashboardBg)
+            .arkVerticalKeyThrottle(repeatIntervalMs = 225L, enabled = { resumeMenuTarget == null })
             // TV 遥控器 DOWN：从顶栏任意按钮强制下移到内容区（多帧重试，确保离开顶栏不失焦）。
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
@@ -613,7 +662,6 @@ fun DashboardScreen(
             onNavigateUpToTopBar = returnToTopBar,
             loading = loading,
             error = error,
-            accountLabel = accountLabel,
             resumeItems = resumeItems,
             contentFocusRequester = contentFocusRequester,
             listState = effectiveListState,
@@ -633,75 +681,177 @@ fun DashboardScreen(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .height(96.dp)
+                .height(if (isCompactChrome) 88.dp else 96.dp)
                 .graphicsLayer {
                     alpha = topBarAlphaState.value
                     translationY = topBarTranslationYState.value
                 }
-                .background(TopBarScrimBrush),
+                .background(if (isCompactChrome) MobileTopBarScrimBrush else TopBarScrimBrush),
         )
         val saveTopBarFocus: (Int) -> Unit = { idx ->
             onSaveReturnFocus?.invoke(
                 DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, idx.toString(), idx),
             )
         }
-        // 悬浮顶栏始终挂载在树内（仅通过透明度/位移平滑收起），确保从 Hero 按上键可随时回到原按钮。
-        DashboardTopBar(
-            selectedTab = selectedTab,
-            librarySelected = selectedTab == DashboardTab.LIBRARY,
-            onTabSelected = { tab ->
-                onReturnFocusConsumed?.invoke()
-                onTabSelected(tab)
-            },
-            onLibraryClick = {
-                onReturnFocusConsumed?.invoke()
-                onTabSelected(DashboardTab.LIBRARY)
-            },
-            onSearchClick = {
-                saveTopBarFocus(TOPBAR_IDX_SEARCH)
-                onSearchClick()
-            },
-            onSettingsClick = {
-                saveTopBarFocus(TOPBAR_IDX_SETTINGS)
-                onSettingsClick()
-            },
-            onAccountClick = {
-                saveTopBarFocus(TOPBAR_IDX_ACCOUNT)
-                onAccountClick()
-            },
-            accountLabel = accountLabel,
-            accountAvatarUrl = accountAvatarUrl,
-            itemFocusRequesters = topBarRequesters,
-            onItemFocused = { lastTopBarIndex = it },
-            onFocusChanged = { topBarFocused = it },
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .fillMaxWidth()
-                .padding(horizontal = 58.dp, vertical = 18.dp)
-                .graphicsLayer {
-                    alpha = topBarAlphaState.value
-                    translationY = topBarTranslationYState.value
-                }
-                .focusProperties { canFocus = topBarCanFocus },
-        )
-        // 「继续观看」卡片长按右侧面板（删除该继续播放条目）。
+        if (isCompactChrome) {
+            val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
+            DashboardCompactTopBar(
+                accountLabel = accountLabel,
+                accountAvatarUrl = accountAvatarUrl,
+                onAccountClick = {
+                    saveTopBarFocus(TOPBAR_IDX_ACCOUNT)
+                    onAccountClick()
+                },
+                onSettingsClick = {
+                    saveTopBarFocus(TOPBAR_IDX_SETTINGS)
+                    onSettingsClick()
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .horizontalDisplayCutoutPadding()
+                    .padding(
+                        start = dimens.pageMarginHorizontal,
+                        end = dimens.pageMarginHorizontal,
+                        top = compactTopSafe,
+                        bottom = 8.dp,
+                    ),
+            )
+            DashboardMobileBottomBar(
+                selectedTab = selectedTab,
+                onTabSelected = { tab ->
+                    onReturnFocusConsumed?.invoke()
+                    onTabSelected(tab)
+                },
+                onSearchClick = {
+                    saveTopBarFocus(TOPBAR_IDX_SEARCH)
+                    onSearchClick()
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        } else {
+            // 悬浮顶栏始终挂载在树内（仅通过透明度/位移平滑收起），确保从 Hero 按上键可随时回到原按钮。
+            DashboardTopBar(
+                selectedTab = selectedTab,
+                librarySelected = selectedTab == DashboardTab.LIBRARY,
+                onTabSelected = { tab ->
+                    onReturnFocusConsumed?.invoke()
+                    onTabSelected(tab)
+                },
+                onLibraryClick = {
+                    onReturnFocusConsumed?.invoke()
+                    onTabSelected(DashboardTab.LIBRARY)
+                },
+                onSearchClick = {
+                    saveTopBarFocus(TOPBAR_IDX_SEARCH)
+                    onSearchClick()
+                },
+                onSettingsClick = {
+                    saveTopBarFocus(TOPBAR_IDX_SETTINGS)
+                    onSettingsClick()
+                },
+                onAccountClick = {
+                    saveTopBarFocus(TOPBAR_IDX_ACCOUNT)
+                    onAccountClick()
+                },
+                accountLabel = accountLabel,
+                accountAvatarUrl = accountAvatarUrl,
+                itemFocusRequesters = topBarRequesters,
+                onItemFocused = { lastTopBarIndex = it },
+                onFocusChanged = { topBarFocused = it },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = dimens.pageMarginHorizontal, vertical = 18.dp)
+                    .graphicsLayer {
+                        alpha = topBarAlphaState.value
+                        translationY = topBarTranslationYState.value
+                    }
+                    .focusProperties { canFocus = topBarCanFocus },
+            )
+        }
+        // 「继续观看」卡片长按右侧面板（手机竖屏切换为底部弹窗，删除该继续播放条目）。
         val target = resumeMenuTarget
         if (target != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(CineArkScrimMedium),
-            ) {
-                ResumeActionSidePanel(
-                    item = target,
-                    onRemove = {
-                        resumeMenuTarget = null
-                        onRemoveResume(target)
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+            if (uiProfile.useBottomSheetForPanels) {
+                ArkAdaptiveSheet(
+                    visible = true,
+                    onDismiss = { resumeMenuTarget = null },
+                    title = target.seriesName?.takeIf { it.isNotBlank() } ?: target.name,
+                ) {
+                    ResumeDeleteActionRow(
+                        autoFocus = false,
+                        onRemove = {
+                            resumeMenuTarget = null
+                            onRemoveResume(target)
+                        },
+                    )
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimMedium)
+                        .then(
+                            if (!uiProfile.isTv) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = { resumeMenuTarget = null },
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    ResumeActionSidePanel(
+                        item = target,
+                        onRemove = {
+                            resumeMenuTarget = null
+                            onRemoveResume(target)
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ResumeDeleteActionRow(
+    autoFocus: Boolean,
+    onRemove: () -> Unit,
+) {
+    val firstFocus = remember { FocusRequester() }
+    if (autoFocus) {
+        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+    }
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+            .clip(ResumeActionShape)
+            .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
+            .then(if (autoFocus) Modifier.focusRequester(firstFocus) else Modifier)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .arkInteractive(onClick = onRemove)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.DeleteOutline,
+            contentDescription = "删除该继续播放",
+            tint = if (focused) ArkFocusText else CineArkError,
+            modifier = Modifier.size(22.dp),
+        )
+        Text(
+            text = "删除该继续播放",
+            style = MaterialTheme.typography.bodyLarge,
+            color = if (focused) ArkFocusText else ArkTextPrimary,
+        )
     }
 }
 
@@ -712,9 +862,6 @@ private fun ResumeActionSidePanel(
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
-    var focused by remember { mutableStateOf(false) }
     Column(
         modifier
             .width(304.dp)
@@ -734,34 +881,131 @@ private fun ResumeActionSidePanel(
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(4.dp))
+        ResumeDeleteActionRow(autoFocus = true, onRemove = onRemove)
+    }
+}
+
+/** 手机竖屏/窄窗精简顶栏（方案 A）：品牌徽标 + 服务器身份卡（左），设置图标按钮（右）；搜索已下沉底栏。 */
+@Composable
+private fun DashboardCompactTopBar(
+    accountLabel: String?,
+    accountAvatarUrl: String?,
+    onAccountClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.height(44.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         Row(
-            Modifier
-                .fillMaxWidth()
-                .height(56.dp)
-                .clip(ResumeActionShape)
-                .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
-                .focusRequester(firstFocus)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onRemove,
-                )
-                .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f, fill = false),
         ) {
-            Icon(
-                imageVector = Icons.Filled.DeleteOutline,
-                contentDescription = "删除该继续播放",
-                tint = if (focused) ArkFocusText else CineArkError,
-                modifier = Modifier.size(22.dp),
+            Image(
+                painter = painterResource(R.drawable.ic_cineark_mark),
+                contentDescription = "CineArk",
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(TopBarLogoShape),
             )
-            Text(
-                text = "删除该继续播放",
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (focused) ArkFocusText else ArkTextPrimary,
+            DashboardServerIdentityChip(
+                label = accountLabel,
+                avatarUrl = accountAvatarUrl,
+                onClick = onAccountClick,
             )
+        }
+        DashboardGlassIconButton(
+            icon = Icons.Filled.Settings,
+            contentDescription = "设置",
+            onClick = onSettingsClick,
+        )
+    }
+}
+
+private val FloatingDockShape = RoundedCornerShape(28.dp)
+private val FloatingDockTabShape = RoundedCornerShape(20.dp)
+private val FloatingDockBottomScrim = Brush.verticalGradient(
+    listOf(Color.Transparent, CineArkBg.copy(alpha = 0.84f), CineArkBg),
+)
+
+/** 手机竖屏/窄窗底部悬浮磨砂胶囊坞（方案 A 四键）：推荐 / 媒体库 / 搜索 / 收藏。 */
+@Composable
+internal fun DashboardMobileBottomBar(
+    selectedTab: DashboardTab?,
+    onTabSelected: (DashboardTab) -> Unit,
+    onSearchClick: () -> Unit,
+    searchSelected: Boolean = false,
+    onLibraryClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    data class DockItem(
+        val label: String,
+        val icon: androidx.compose.ui.graphics.vector.ImageVector,
+        val selected: Boolean,
+        val onClick: () -> Unit,
+    )
+    val items = listOf(
+        DockItem("推荐", Icons.Filled.Home, selectedTab == DashboardTab.HOME) { onTabSelected(DashboardTab.HOME) },
+        DockItem("媒体库", Icons.Filled.VideoLibrary, selectedTab == DashboardTab.LIBRARY) {
+            if (onLibraryClick != null) onLibraryClick() else onTabSelected(DashboardTab.LIBRARY)
+        },
+        DockItem("搜索", Icons.Filled.Search, searchSelected, onSearchClick),
+        DockItem("收藏", Icons.Filled.Favorite, selectedTab == DashboardTab.FAVORITES) { onTabSelected(DashboardTab.FAVORITES) },
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(FloatingDockBottomScrim)
+            .horizontalDisplayCutoutPadding()
+            .navigationBarsPadding()
+            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(58.dp)
+                .clip(FloatingDockShape)
+                .background(CineArkGlassFillStrong, FloatingDockShape)
+                .border(1.dp, CineArkGlassBorder, FloatingDockShape)
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            items.forEach { item ->
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(FloatingDockTabShape)
+                        .then(
+                            if (item.selected) {
+                                Modifier.background(CineArkPrimary.copy(alpha = 0.14f), FloatingDockTabShape)
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .arkInteractive(onClick = item.onClick),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = if (item.selected) CineArkPrimary else ArkTextSecondary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (item.selected) CineArkGoldLight else ArkTextSecondary,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
@@ -1269,12 +1513,14 @@ internal fun shouldDashboardBackReturnToHero(
     firstVisibleItemIndex: Int,
     firstVisibleItemScrollOffset: Int,
     heroFocused: Boolean,
+    requireHeroFocus: Boolean = true,
 ): Boolean {
     if (selectedTab != DashboardTab.HOME) return true
-    if (showHero) {
-        return firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0 || !heroFocused
+    val scrolledDown = firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
+    if (showHero && requireHeroFocus) {
+        return scrolledDown || !heroFocused
     }
-    return firstVisibleItemIndex > 0 || firstVisibleItemScrollOffset > 0
+    return scrolledDown
 }
 
 /**
@@ -1341,20 +1587,22 @@ internal fun dashboardItems(
 private fun Modifier.dashboardSectionVerticalNav(
     entryPos: Int,
     totalCount: Int,
+    effectivePosition: () -> Int = { entryPos },
     onNavigateToSection: (Int) -> Unit,
     onNavigateUpToTopBar: () -> Unit,
 ): Modifier = onPreviewKeyEvent { ev ->
     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+    val curPos = effectivePosition()
     when (ev.key) {
         Key.DirectionDown -> {
-            if (entryPos + 1 < totalCount) {
-                onNavigateToSection(entryPos + 1)
+            if (curPos + 1 < totalCount) {
+                onNavigateToSection(curPos + 1)
             }
             true
         }
         Key.DirectionUp -> {
-            if (entryPos > 0) {
-                onNavigateToSection(entryPos - 1)
+            if (curPos > 0) {
+                onNavigateToSection(curPos - 1)
             } else {
                 onNavigateUpToTopBar()
             }
@@ -1374,7 +1622,8 @@ private suspend fun focusDashboardLazySection(
     val firstVis = verticalListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
     if (targetColumnIndex == lastVis + 1 || targetColumnIndex == firstVis - 1) {
         val goingDown = targetColumnIndex > lastVis
-        verticalListState.scroll { scrollBy(if (goingDown) 16f else -16f) }
+        // 仅用 4px 轻推触发相邻离屏行进入组合树，避免 16px 硬跳打断在途弹簧动画。
+        verticalListState.scroll { scrollBy(if (goingDown) 4f else -4f) }
     } else {
         verticalListState.scrollToItem(index = targetColumnIndex, scrollOffset = 0)
     }
@@ -1464,7 +1713,6 @@ private fun DashboardContent(
     onNavigateUpToTopBar: () -> Unit = {},
     loading: Boolean = false,
     error: String? = null,
-    accountLabel: String? = null,
     resumeItems: List<LibraryItem> = emptyList(),
     contentFocusRequester: FocusRequester,
     listState: androidx.compose.foundation.lazy.LazyListState = rememberLazyListState(),
@@ -1548,9 +1796,11 @@ private fun DashboardContent(
         }
     }
     // 返回键二段式回顶：从第二屏 / 收藏 / 顶栏按第 1 次返回平滑回到第一屏每日推荐并聚焦当前激活卡。
+    val heroReturnProfile = LocalArkUiProfile.current
     LaunchedEffect(returnToHeroSignal) {
         if (returnToHeroSignal > 0 && tab == DashboardTab.HOME) {
             listState.animateScrollToItem(0, 0)
+            if (!heroReturnProfile.isTv) return@LaunchedEffect
             val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
             if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
                 heroStripListState.scrollToItem(targetIdx)
@@ -1563,13 +1813,16 @@ private fun DashboardContent(
             }
         }
     }
+    val uiProfile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactChrome = resolveDashboardNavChrome(uiProfile) == ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM
     val sectionEntryRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun sectionEntryRequester(key: String): FocusRequester =
         sectionEntryRequesters.getOrPut(key) { FocusRequester() }
     val horizontalPivotSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = 58.dp,
+        pivotOffsetDp = dimens.pageMarginHorizontal,
         keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = 58.dp,
+        boundsPaddingDp = dimens.pageMarginHorizontal,
     )
     val verticalPivotSpec = rememberArkPivotBringIntoViewSpec(
         pivotOffsetDp = if (showHero) 86.dp else 140.dp,
@@ -1600,6 +1853,7 @@ private fun DashboardContent(
     if (tab == DashboardTab.FAVORITES) {
         val favScope = rememberCoroutineScope()
         var favNavJob by remember { mutableStateOf<Job?>(null) }
+        var pendingFavSectionIdx by remember { mutableStateOf<Int?>(null) }
         if (items.isEmpty()) {
             LaunchedEffect(returnFocus, loading) {
                 if (!loading && returnFocus != null) {
@@ -1637,16 +1891,24 @@ private fun DashboardContent(
                 val req = if (targetIdx == 0) contentFocusRequester else sectionEntryRequester(target.sectionKey)
                 val rowVisNow = favoritesListState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
                 if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
+                    pendingFavSectionIdx = null
                     return@let
                 }
-                favNavJob = favScope.launch {
-                    focusDashboardLazySection(
-                        verticalListState = favoritesListState,
-                        horizontalListState = hState,
-                        targetColumnIndex = target.columnIndex,
-                        targetRequester = req,
-                    )
+                pendingFavSectionIdx = targetIdx
+                lateinit var job: Job
+                job = favScope.launch {
+                    try {
+                        focusDashboardLazySection(
+                            verticalListState = favoritesListState,
+                            horizontalListState = hState,
+                            targetColumnIndex = target.columnIndex,
+                            targetRequester = req,
+                        )
+                    } finally {
+                        if (favNavJob === job) pendingFavSectionIdx = null
+                    }
                 }
+                favNavJob = job
             }
         }
         val resolvedFavReturn = remember(activeReturnFocus, favSectionEntries) {
@@ -1676,11 +1938,16 @@ private fun DashboardContent(
             onReturnFocusConsumed?.invoke()
         }
         val favPivotSpec = rememberArkPivotBringIntoViewSpec(110.dp)
+        val favCompactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
+        val favNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
         CompositionLocalProvider(LocalBringIntoViewSpec provides favPivotSpec) {
             LazyColumn(
                 state = favoritesListState,
                 modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(top = 104.dp, bottom = 56.dp),
+                contentPadding = PaddingValues(
+                    top = if (isCompactChrome) favCompactTopSafe + 56.dp else 104.dp,
+                    bottom = if (isCompactChrome) 104.dp + favNavBarBottom else 56.dp,
+                ),
             ) {
                 itemsIndexed(favTypes, key = { _, it -> it.name }) { entryPos, type ->
                     val isFirst = entryPos == 0
@@ -1688,6 +1955,9 @@ private fun DashboardContent(
                     val favRowMod = Modifier.dashboardSectionVerticalNav(
                         entryPos = entryPos,
                         totalCount = favSectionEntries.size,
+                        effectivePosition = {
+                            if (favNavJob?.isActive == true) pendingFavSectionIdx ?: entryPos else entryPos
+                        },
                         onNavigateToSection = navigateToFavSection,
                         onNavigateUpToTopBar = onNavigateUpToTopBar,
                     )
@@ -1745,7 +2015,6 @@ private fun DashboardContent(
     val groups = remember(items, librarySections.isEmpty()) {
         if (librarySections.isEmpty()) items.groupBy { it.type } else emptyMap()
     }
-    val librarySourceLabel = remember(accountLabel) { formatHomeLibrarySourceLabel(accountLabel) }
     val orderedTypes = remember(groups) {
         DASHBOARD_TYPE_ORDER.filter { groups.containsKey(it) } +
             groups.keys.filterNot { it in DASHBOARD_TYPE_ORDER }
@@ -1761,28 +2030,40 @@ private fun DashboardContent(
     val hasBodyRows = firstSectionKey != null
     val coroutineScope = rememberCoroutineScope()
     var verticalNavJob by remember { mutableStateOf<Job?>(null) }
+    var pendingHomeSectionIdx by remember { mutableStateOf<Int?>(null) }
     val navigateUpToHero: () -> Unit = {
         verticalNavJob?.cancel()
-        verticalNavJob = coroutineScope.launch {
-            val heroVis = listState.firstVisibleItemIndex == 0
-            val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
-            if (!heroVis) {
-                listState.scrollToItem(index = 0, scrollOffset = 0)
-            }
-            if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                heroStripListState.scrollToItem(targetIdx)
-            }
-            yield()
-            if (runCatching { contentFocusRequester.requestFocus() }.isFailure) {
-                for (attempt in 0 until 5) {
-                    delay(20)
-                    if (runCatching { contentFocusRequester.requestFocus() }.isSuccess) break
+        pendingHomeSectionIdx = 0
+        lateinit var job: Job
+        job = coroutineScope.launch {
+            try {
+                val heroVis = listState.firstVisibleItemIndex == 0
+                val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
+                if (!heroVis) {
+                    if (listState.firstVisibleItemIndex == 1) {
+                        listState.scroll { scrollBy(-4f) }
+                    } else {
+                        listState.scrollToItem(index = 0, scrollOffset = 0)
+                    }
                 }
-            }
-            if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    heroStripListState.scrollToItem(targetIdx)
+                }
+                yield()
+                if (runCatching { contentFocusRequester.requestFocus() }.isFailure) {
+                    for (attempt in 0 until 5) {
+                        delay(20)
+                        if (runCatching { contentFocusRequester.requestFocus() }.isSuccess) break
+                    }
+                }
+                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
+                    listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                }
+            } finally {
+                if (verticalNavJob === job) pendingHomeSectionIdx = null
             }
         }
+        verticalNavJob = job
     }
     val homeSectionEntries = remember(
         showHero, heroItems, resumeItems, libraryViews, homeCharts, librarySections, orderedTypes, groups,
@@ -1848,16 +2129,24 @@ private fun DashboardContent(
                 }
                 val rowVisNow = listState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
                 if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
+                    pendingHomeSectionIdx = null
                     // 目标行已在视口内：0ms 同步交接焦点，交由 verticalPivotSpec 单次弹簧到位。
                 } else {
-                    verticalNavJob = coroutineScope.launch {
-                        focusDashboardLazySection(
-                            verticalListState = listState,
-                            horizontalListState = hState,
-                            targetColumnIndex = target.columnIndex,
-                            targetRequester = req,
-                        )
+                    pendingHomeSectionIdx = targetIdx
+                    lateinit var job: Job
+                    job = coroutineScope.launch {
+                        try {
+                            focusDashboardLazySection(
+                                verticalListState = listState,
+                                horizontalListState = hState,
+                                targetColumnIndex = target.columnIndex,
+                                targetRequester = req,
+                            )
+                        } finally {
+                            if (verticalNavJob === job) pendingHomeSectionIdx = null
+                        }
                     }
+                    verticalNavJob = job
                 }
             }
         }
@@ -1885,6 +2174,9 @@ private fun DashboardContent(
         return base.dashboardSectionVerticalNav(
             entryPos = entryPos,
             totalCount = homeSectionEntries.size,
+            effectivePosition = {
+                if (verticalNavJob?.isActive == true) pendingHomeSectionIdx ?: entryPos else entryPos
+            },
             onNavigateToSection = navigateToHomeSection,
             onNavigateUpToTopBar = onNavigateUpToTopBar,
         )
@@ -1933,19 +2225,26 @@ private fun DashboardContent(
         activeReturnFocus = null
         onReturnFocusConsumed?.invoke()
     }
+    val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     CompositionLocalProvider(LocalBringIntoViewSpec provides verticalPivotSpec) {
         LazyColumn(
             state = listState,
             modifier = modifier,
             // 底部留白改为末尾 Spacer 项，避免 contentPadding(bottom) 缩小 fillParentMaxHeight 导致第一屏露底。
-            contentPadding = PaddingValues(top = if (showHero) 0.dp else 92.dp, bottom = 0.dp),
+            contentPadding = PaddingValues(
+                top = if (showHero) 0.dp else if (isCompactChrome) compactTopSafe + 56.dp else 92.dp,
+                bottom = 0.dp,
+            ),
         ) {
             if (showHero) {
                 item(key = "hero") {
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .fillParentMaxHeight()
+                            .then(
+                                if (isCompactChrome && !uiProfile.isLandscape) Modifier.height(448.dp) else Modifier.fillParentMaxHeight(),
+                            )
                             .onFocusChanged {
                                 val has = it.hasFocus
                                 heroFocusedSync.value = has
@@ -1984,7 +2283,6 @@ private fun DashboardContent(
                             cardGlowEnabled = cardGlowEnabled,
                             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                             unpinLeftFocus = unpinLeftFocus,
-                            dataSourceLabel = librarySourceLabel,
                         )
                     }
                 }
@@ -2099,7 +2397,6 @@ private fun DashboardContent(
                             onItemClick = onSecItemClick,
                             onViewAll = onSecViewAll,
                             onCardFocused = onBodyCardFocused,
-                            sourceLabel = librarySourceLabel,
                         )
                     }
                 }
@@ -2133,13 +2430,12 @@ private fun DashboardContent(
                                 onOpenLibrary(type, label)
                             },
                             onCardFocused = onBodyCardFocused,
-                            sourceLabel = librarySourceLabel,
                         )
                     }
                 }
             }
             item(key = "bottom_spacer") {
-                Spacer(Modifier.height(72.dp))
+                Spacer(Modifier.height(if (isCompactChrome) 104.dp + navBarBottom else 72.dp))
             }
         }
     }
@@ -2166,6 +2462,10 @@ private fun DashboardLibraryViewCard(
     returnFocusRequester: FocusRequester? = null,
     onNavigateUpToTopBar: (() -> Unit)? = null,
 ) {
+    val profile = LocalArkUiProfile.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
     val optimizedUrl = remember(view.imageUrl) { optimizeCardImageUrl(view.imageUrl, 640) }
     val clickableModifier = Modifier
@@ -2184,13 +2484,12 @@ private fun DashboardLibraryViewCard(
                 }
             } else Modifier,
         )
-        .clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
+        .arkInteractive(
             onClick = onClick,
+            interactionSource = interactionSource,
         )
     Column(
-        modifier = modifier.zIndex(if (focused) 1f else 0f),
+        modifier = modifier.zIndex(if (focused || hovered) 1f else 0f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -2198,8 +2497,10 @@ private fun DashboardLibraryViewCard(
                 .fillMaxWidth()
                 .aspectRatio(2f / 1f)
                 .then(clickableModifier)
-                .arkCardFocus(
+                .arkCardHighlight(
                     focused = focused,
+                    hovered = hovered,
+                    pressed = pressed,
                     scale = focusScale,
                     shape = ArkCardShape,
                     imageUrl = optimizedUrl,
@@ -2273,13 +2574,14 @@ private fun DashboardLibraryViewCard(
                 }
             }
         }
+        val keepCaption = captionAlwaysShow || !profile.useFocusZoom
         ArkCardCaption(
             title = view.name,
             subtitle = badgeLabel,
-            rowFocused = if (captionAlwaysShow) true else rowFocused,
-            cardFocused = focused,
+            rowFocused = if (keepCaption) true else rowFocused,
+            cardFocused = if (profile.useFocusZoom) focused else hovered,
             twoLines = captionTwoLines,
-            alwaysShow = captionAlwaysShow,
+            alwaysShow = keepCaption,
         )
     }
 }
@@ -2345,20 +2647,26 @@ private fun DashboardLibraryDirectoriesGrid(
         }
         if (pending.sectionKey == "library_views") onReturnFocusConsumed?.invoke()
     }
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = profile.isMobileLayout
+    val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val dirCols = resolveLibraryDirectoryColumns(profile)
     val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
     var gridFocused by remember { mutableStateOf(false) }
-    CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
+    val gridContent: @Composable () -> Unit = {
         LazyVerticalGrid(
             state = gridState,
-            columns = GridCells.Fixed(4),
+            columns = GridCells.Fixed(dirCols),
             contentPadding = PaddingValues(
-                start = ArkCardMetrics.PageMarginHorizontal,
-                end = ArkCardMetrics.PageMarginHorizontal,
-                top = 104.dp,
-                bottom = 64.dp,
+                start = dimens.pageMarginHorizontal,
+                end = dimens.pageMarginHorizontal,
+                top = if (isCompactMobile) compactTopSafe + 56.dp else 104.dp,
+                bottom = if (isCompactMobile) 104.dp + navBarBottom else 64.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(24.dp),
-            verticalArrangement = Arrangement.spacedBy(28.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (isCompactMobile) 12.dp else 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 12.dp else 28.dp),
             modifier = modifier
                 .fillMaxSize()
                 .onFocusChanged { gridFocused = it.hasFocus },
@@ -2369,19 +2677,26 @@ private fun DashboardLibraryDirectoriesGrid(
                     rowFocused = gridFocused,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    focusScale = ArkCardMetrics.WideCardScale,
+                    focusScale = dimens.wideCardScale,
                     badgeLabel = collectionTypeDisplayLabel(view.collectionType),
                     captionTwoLines = true,
                     captionAlwaysShow = true,
                     entryFocusRequester = if (idx == 0) entryFocusRequester else null,
                     returnFocusRequester = if (idx == targetIdx) returnCardFocus else null,
-                    onNavigateUpToTopBar = if (idx < 4) onNavigateUpToTopBar else null,
+                    onNavigateUpToTopBar = if (idx < dirCols) onNavigateUpToTopBar else null,
                     onCardFocused = onCardFocused,
                     onClick = { onViewClick(idx, view) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
+    }
+    if (profile.usePivotScroll) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
+            gridContent()
+        }
+    } else {
+        gridContent()
     }
 }
 
@@ -2424,7 +2739,7 @@ private fun DashboardResumeRow(
         items = items,
         itemKey = { it.id },
         modifier = modifier,
-        spacing = ArkCardMetrics.LandscapeSpacing,
+        spacing = LocalArkDimens.current.landscapeSpacing,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
@@ -2464,12 +2779,13 @@ private fun DashboardLibrariesRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
+    val dimens = LocalArkDimens.current
     ArkMediaBookshelfRow(
         title = "媒体库",
         items = views,
         itemKey = { it.id },
         modifier = modifier,
-        spacing = ArkCardMetrics.LandscapeSpacing,
+        spacing = dimens.landscapeSpacing,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
@@ -2485,7 +2801,7 @@ private fun DashboardLibrariesRow(
             returnFocusRequester = returnReq,
             onCardFocused = onCardFocused,
             onClick = { onViewClick(idx, view) },
-            modifier = Modifier.width(ArkCardMetrics.LandscapeWidth),
+            modifier = Modifier.width(dimens.landscapeCardWidth),
         )
     }
 }
@@ -2511,8 +2827,9 @@ private fun DashboardChartRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    val cardWidth = if (effectiveIsLandscape) ArkCardMetrics.LandscapeWidth else ArkCardMetrics.PortraitWidth
-    val cardSpacing = if (effectiveIsLandscape) ArkCardMetrics.LandscapeSpacing else ArkCardMetrics.PortraitSpacing
+    val dimens = LocalArkDimens.current
+    val cardWidth = if (effectiveIsLandscape) dimens.landscapeCardWidth else dimens.portraitCardWidth
+    val cardSpacing = if (effectiveIsLandscape) dimens.landscapeSpacing else dimens.portraitSpacing
     val aspectRatio = if (effectiveIsLandscape) 16f / 9f else 2f / 3f
     ArkMediaBookshelfRow(
         title = chart.title,
@@ -2574,11 +2891,11 @@ private fun DashboardLibraryBookshelfRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
-    sourceLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
-    val cardWidth = if (isPortrait) ArkCardMetrics.PortraitWidth else ArkCardMetrics.LandscapeWidth
-    val cardSpacing = if (isPortrait) ArkCardMetrics.PortraitSpacing else ArkCardMetrics.LandscapeSpacing
+    val dimens = LocalArkDimens.current
+    val cardWidth = if (isPortrait) dimens.portraitCardWidth else dimens.landscapeCardWidth
+    val cardSpacing = if (isPortrait) dimens.portraitSpacing else dimens.landscapeSpacing
     val aspectRatio = if (isPortrait) 2f / 3f else 16f / 9f
     val maxWidth = if (isPortrait) 400 else 640
     ArkMediaBookshelfRow(
@@ -2586,7 +2903,6 @@ private fun DashboardLibraryBookshelfRow(
         items = items,
         itemKey = { it.id },
         modifier = modifier,
-        sourceLabel = sourceLabel,
         spacing = cardSpacing,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
@@ -2641,13 +2957,17 @@ private fun DashboardViewAllCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val dimens = LocalArkDimens.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
-    val cardWidth = if (isPortrait) ArkCardMetrics.PortraitWidth else ArkCardMetrics.LandscapeWidth
+    val cardWidth = if (isPortrait) dimens.portraitCardWidth else dimens.landscapeCardWidth
     val ratio = if (isPortrait) 2f / 3f else 16f / 9f
     Column(
         modifier = modifier
             .width(cardWidth)
-            .zIndex(if (focused) 1f else 0f),
+            .zIndex(if (focused || hovered) 1f else 0f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
@@ -2656,14 +2976,15 @@ private fun DashboardViewAllCard(
                 .aspectRatio(ratio)
                 .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
+                .arkInteractive(
                     onClick = onClick,
+                    interactionSource = interactionSource,
                 )
-                .arkCardFocus(
+                .arkCardHighlight(
                     focused = focused,
-                    scale = ArkCardMetrics.DefaultCardScale,
+                    hovered = hovered,
+                    pressed = pressed,
+                    scale = dimens.defaultCardScale,
                     shape = ArkCardShape,
                     glowColor = CineArkPrimary,
                     enableGlow = cardGlowEnabled,
@@ -2759,7 +3080,6 @@ private fun DashboardHero(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
-    dataSourceLabel: String? = null,
 ) {
     val collectedMeta = heroMetadataFlow?.collectAsStateWithLifecycle()?.value ?: heroMetadata
     val collectedTrailer = heroTrailerUrlFlow?.collectAsStateWithLifecycle()?.value ?: heroTrailerUrl
@@ -2774,12 +3094,41 @@ private fun DashboardHero(
             displayedBgUrl = heroBgUrl
         }
     }
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = profile.isMobileLayout
+    val allowAutoTrailer = resolveShouldAutoPlayHeroTrailer(profile)
+    val showHeroThumbStrip = resolveShouldShowHeroThumbStrip(profile)
+    val safeHeroIndex = if (items.isNotEmpty()) heroIndex.coerceIn(0, items.lastIndex) else 0
+    val pagerState = if (!profile.isTv && items.isNotEmpty()) {
+        rememberPagerState(initialPage = safeHeroIndex, pageCount = { items.size })
+    } else null
+    if (pagerState != null) {
+        val latestHeroIndex by rememberUpdatedState(safeHeroIndex)
+        val latestOnHeroSelected by rememberUpdatedState(onHeroSelected)
+        LaunchedEffect(pagerState, items.size) {
+            snapshotFlow { pagerState.settledPage }.collect { page ->
+                val clamped = page.coerceIn(0, items.lastIndex)
+                if (clamped != latestHeroIndex) {
+                    latestOnHeroSelected(clamped)
+                }
+            }
+        }
+        LaunchedEffect(safeHeroIndex, items.size, showHeroThumbStrip) {
+            if (pagerState.currentPage != safeHeroIndex) {
+                pagerState.animateScrollToPage(safeHeroIndex)
+            }
+            if (showHeroThumbStrip) {
+                stripListState.animateScrollToItem(safeHeroIndex)
+            }
+        }
+    }
     val context = LocalContext.current
     var trailerReady by remember(hero?.id, collectedTrailer) { mutableStateOf(false) }
-    // 防抖释放/创建宣传片播放器：快速左右切换 Hero 缩略图时不频繁重建 SurfaceView，离开时延后释放避免主线程抖动。
-    var trailerActive by remember(hero?.id, collectedTrailer) { mutableStateOf(false) }
-    LaunchedEffect(heroVisible, hero?.id, collectedTrailer) {
-        if (heroVisible && !collectedTrailer.isNullOrBlank()) {
+    // 防抖释放/创建宣传片播放器：紧凑竖屏手机默认不自动播宣传片以省流量和电量。
+    var trailerActive by remember(hero?.id, collectedTrailer, allowAutoTrailer) { mutableStateOf(false) }
+    LaunchedEffect(heroVisible, hero?.id, collectedTrailer, allowAutoTrailer) {
+        if (allowAutoTrailer && heroVisible && !collectedTrailer.isNullOrBlank()) {
             delay(650)
             trailerActive = true
         } else {
@@ -2828,25 +3177,60 @@ private fun DashboardHero(
     }
 
     Box(modifier.fillMaxSize()) {
-        // 高清 Backdrop（防抖平滑交叉淡入切换；宣传片就绪后自动在背景静默播放，离开或出错退回 Backdrop）。
-        Crossfade(
-            targetState = displayedBgUrl,
-            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-            label = "hero_backdrop",
-        ) { bgUrl ->
-            if (bgUrl != null) {
-                coil3.compose.AsyncImage(
-                    model = bgUrl,
-                    contentDescription = null,
-                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
+        // 高清 Backdrop：TV 端保持 Crossfade 防抖切换；非 TV 端使用 HorizontalPager 支持左右滑动切换推荐影片与点击进详情。
+        if (profile.isTv || pagerState == null || items.isEmpty()) {
+            Crossfade(
+                targetState = displayedBgUrl,
+                animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                label = "hero_backdrop",
+            ) { bgUrl ->
+                if (bgUrl != null) {
+                    coil3.compose.AsyncImage(
+                        model = bgUrl,
+                        contentDescription = null,
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(HeroFallbackBrush),
+                    )
+                }
+            }
+        } else {
+            HorizontalPager(
+                state = pagerState,
+                key = { items[it].id },
+                modifier = Modifier.fillMaxSize(),
+            ) { page ->
+                val pageItem = items[page]
+                val pageBgUrl = pageItem.backdropUrl ?: pageItem.imageTag
                 Box(
-                    Modifier
+                    modifier = Modifier
                         .fillMaxSize()
-                        .background(HeroFallbackBrush),
-                )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onHeroItemClick(page, pageItem) },
+                        ),
+                ) {
+                    if (pageBgUrl != null) {
+                        coil3.compose.AsyncImage(
+                            model = pageBgUrl,
+                            contentDescription = pageItem.name,
+                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(
+                            Modifier
+                                .fillMaxSize()
+                                .background(HeroFallbackBrush),
+                        )
+                    }
+                }
             }
         }
         if (activeTrailerPlayer != null) {
@@ -2865,58 +3249,102 @@ private fun DashboardHero(
                     .graphicsLayer { alpha = if (trailerReady) 1f else 0f },
             )
         }
-        // 左侧深色渐暗遮罩（突出左侧 ClearLogo / 片名与简介，右侧露出清晰 Backdrop / 预告片画面）。
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(HeroLeftScrimBrush),
-        )
+        // 左侧深色渐暗遮罩：仅在非紧凑横屏/TV 端渲染，手机竖屏全幅释放清晰海报。
+        if (!isCompactMobile) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(HeroLeftScrimBrush),
+            )
+        }
         // 底部深色渐暗遮罩。
         Box(
             Modifier
                 .fillMaxSize()
-                .background(HeroBottomScrimBrush),
+                .background(if (isCompactMobile) HeroMobileBottomScrimBrush else HeroBottomScrimBrush),
         )
         // 左侧元数据堆叠（紧凑排版：ClearLogo/片名 → 类型·年份·IMDb·TMDB → 2行简介）+ 精选缩略图横条（底部）。
         Column(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(bottom = 38.dp),
+                .padding(bottom = if (isCompactMobile) 14.dp else 38.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (hero != null) {
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 58.dp),
+                        .padding(horizontal = dimens.pageMarginHorizontal),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                 var logoFailed by remember(hero.id, hero.logoUrl) { mutableStateOf(false) }
-                Box(
-                    modifier = Modifier.height(64.dp),
-                    contentAlignment = Alignment.BottomStart,
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (!hero.logoUrl.isNullOrBlank() && !logoFailed) {
-                        coil3.compose.AsyncImage(
-                            model = hero.logoUrl,
-                            contentDescription = hero.name,
-                            contentScale = androidx.compose.ui.layout.ContentScale.Fit,
-                            alignment = Alignment.CenterStart,
-                            onError = { logoFailed = true },
-                            modifier = Modifier
-                                .width(220.dp)
-                                .height(64.dp),
-                        )
-                    } else {
-                        Text(
-                            text = hero.seriesName?.takeIf { it.isNotBlank() } ?: hero.name,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp),
-                            fontWeight = FontWeight.Bold,
-                            color = ArkTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(if (isCompactMobile) 48.dp else 64.dp),
+                        contentAlignment = Alignment.BottomStart,
+                    ) {
+                        if (!hero.logoUrl.isNullOrBlank() && !logoFailed) {
+                            coil3.compose.AsyncImage(
+                                model = hero.logoUrl,
+                                contentDescription = hero.name,
+                                contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+                                alignment = Alignment.CenterStart,
+                                onError = { logoFailed = true },
+                                modifier = Modifier
+                                    .width(if (isCompactMobile) 180.dp else 220.dp)
+                                    .height(if (isCompactMobile) 48.dp else 64.dp),
+                            )
+                        } else {
+                            Text(
+                                text = hero.seriesName?.takeIf { it.isNotBlank() } ?: hero.name,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontSize = if (isCompactMobile) 24.sp else 28.sp,
+                                ),
+                                fontWeight = if (isCompactMobile) FontWeight.ExtraBold else FontWeight.Bold,
+                                color = ArkTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (!profile.isTv && !isCompactMobile) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            if (items.size > 1) {
+                                Text(
+                                    text = "${safeHeroIndex + 1}/${items.size}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArkTextSecondary,
+                                    maxLines = 1,
+                                )
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(ResumePillShape)
+                                    .background(CineArkGlassHighlightStrong)
+                                    .border(1.dp, CineArkGlassBorder, ResumePillShape)
+                                    .arkInteractive(onClick = { onHeroItemClick(safeHeroIndex, hero) })
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = "详情 ›",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = ArkTextPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
                 val genres = (collectedMeta?.genres?.takeIf { it.isNotEmpty() } ?: hero.genres).take(2)
@@ -2933,53 +3361,19 @@ private fun DashboardHero(
                         maxCount = 6,
                     )
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val leftParts = listOfNotNull(
-                        genreText,
-                        hero.year?.toString(),
-                        hero.officialRating,
-                    ).joinToString(" · ")
-                    Text(
-                        text = leftParts,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                        color = CineArkTextBody,
+                androidx.compose.runtime.key(hero.id) {
+                    HeroFacts(
+                        summary = listOfNotNull(genreText, hero.year?.toString(), hero.officialRating)
+                            .filter { it.isNotBlank() }.joinToString(" · "),
+                        badges = heroBadges,
+                        compact = isCompactMobile,
                     )
-                    heroBadges.forEach { badge ->
-                        Text(
-                            text = "·",
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                            color = CineArkTextBody,
-                        )
-                        HeroRatingPill(
-                            label = badge.source,
-                            score = badge.scoreText,
-                            bg = badge.accentColor,
-                            fg = badge.contentColor,
-                        )
-                    }
-                    if (!dataSourceLabel.isNullOrBlank()) {
-                        Text(
-                            text = dataSourceLabel,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                fontWeight = FontWeight.Normal,
-                            ),
-                            color = ArkTextSecondary.copy(alpha = 0.76f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                    }
                 }
                 val overviewText = hero.overview?.takeIf { it.isNotBlank() }
                     ?: collectedMeta?.overview?.takeIf { it.isNotBlank() }
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(0.46f)
+                        .fillMaxWidth(if (isCompactMobile) 1f else 0.46f)
                         .height(38.dp),
                     contentAlignment = Alignment.TopStart,
                 ) {
@@ -2993,26 +3387,58 @@ private fun DashboardHero(
                         )
                     }
                 }
-                Spacer(Modifier.height(4.dp))
+                if (isCompactMobile) {
+                    if (items.size > 1) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            items.indices.forEach { idx ->
+                                val active = idx == safeHeroIndex
+                                val dotWidth by animateDpAsState(
+                                    targetValue = if (active) 22.dp else 6.dp,
+                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    label = "heroDotWidth",
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(dotWidth)
+                                        .height(5.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) CineArkPrimary else Color.White.copy(alpha = 0.30f))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                        ) { onHeroSelected(idx) },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    Spacer(Modifier.height(4.dp))
+                }
                 }
             }
-            // 精选缩略图横条：16:9 卡片（164×92dp），焦点移动立即切换上方海报与预告片，确认键进详情；按向下键进入下一屏。
-            if (items.isNotEmpty()) {
+            // 精选缩略图横条：TV 与宽屏展示 16:9 缩略图横条；紧凑手机竖屏取消以释放全幅海报画幅。
+            if (showHeroThumbStrip && items.isNotEmpty()) {
                 var stripFocused by remember { mutableStateOf(false) }
                 val heroStripPivotSpec = rememberArkPivotBringIntoViewSpec(
-                    pivotOffsetDp = ArkCardMetrics.PageMarginHorizontal,
+                    pivotOffsetDp = dimens.pageMarginHorizontal,
                     keepWithinBounds = unpinLeftFocus,
-                    boundsPaddingDp = ArkCardMetrics.PageMarginHorizontal,
+                    boundsPaddingDp = dimens.pageMarginHorizontal,
                 )
-                CompositionLocalProvider(LocalBringIntoViewSpec provides heroStripPivotSpec) {
+                val heroStripRow: @Composable () -> Unit = {
                     LazyRow(
                         state = stripListState,
-                        horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.HeroThumbSpacing),
+                        horizontalArrangement = Arrangement.spacedBy(dimens.heroThumbSpacing),
                         contentPadding = PaddingValues(
-                            start = ArkCardMetrics.PageMarginHorizontal,
-                            end = ArkCardMetrics.PageMarginHorizontal,
-                            top = 16.dp,
-                            bottom = 14.dp,
+                            start = dimens.pageMarginHorizontal,
+                            end = dimens.pageMarginHorizontal,
+                            top = if (isCompactMobile) 8.dp else 16.dp,
+                            bottom = if (isCompactMobile) 6.dp else 14.dp,
                         ),
                         modifier = Modifier
                             .arkHorizontalKeyThrottle()
@@ -3036,6 +3462,9 @@ private fun DashboardHero(
                         val activeRequesterIdx = heroIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0))
                         items(items.size) { idx ->
                             val it2 = items[idx]
+                            val thumbInteraction = remember { MutableInteractionSource() }
+                            val thumbHovered by thumbInteraction.collectIsHoveredAsState()
+                            val thumbPressed by thumbInteraction.collectIsPressedAsState()
                             var focused by remember { mutableStateOf(false) }
                             val thumbUrl = remember(it2.backdropUrl, it2.imageTag) {
                                 optimizeCardImageUrl(it2.backdropUrl ?: it2.imageTag, 640)
@@ -3043,25 +3472,33 @@ private fun DashboardHero(
                             val isSelected = !focused && idx == heroIndex
                             Box(
                                 Modifier
-                                    .width(ArkCardMetrics.HeroThumbWidth)
+                                    .width(dimens.heroThumbWidth)
                                     .aspectRatio(16f / 9f)
-                                    .zIndex(if (focused) 1f else 0f)
+                                    .zIndex(if (focused || thumbHovered) 1f else 0f)
                                     .optionalFocusRequesters(
                                         if (idx == activeRequesterIdx) firstCardFocusRequester else null,
                                         if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
                                     )
                                     .onFocusChanged {
                                         focused = it.isFocused || it.hasFocus
-                                        if (it.isFocused) onHeroSelected(idx)
+                                        if (it.isFocused && (profile.isTv || profile.inputMode == ArkInputMode.DPAD)) {
+                                            onHeroSelected(idx)
+                                        }
                                     }
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = { onHeroItemClick(idx, it2) },
+                                    .arkInteractive(
+                                        onClick = {
+                                            when (resolveHeroThumbClickAction(profile, tappedIndex = idx, activeIndex = heroIndex)) {
+                                                HeroThumbClickAction.SELECT_HERO -> onHeroSelected(idx)
+                                                HeroThumbClickAction.OPEN_DETAILS -> onHeroItemClick(idx, it2)
+                                            }
+                                        },
+                                        interactionSource = thumbInteraction,
                                     )
-                                    .arkCardFocus(
+                                    .arkCardHighlight(
                                         focused = focused,
-                                        scale = ArkCardMetrics.DefaultCardScale,
+                                        hovered = thumbHovered,
+                                        pressed = thumbPressed,
+                                        scale = dimens.defaultCardScale,
                                         shape = HeroThumbShape,
                                         imageUrl = thumbUrl,
                                         enableGlow = cardGlowEnabled,
@@ -3125,11 +3562,18 @@ private fun DashboardHero(
                         }
                     }
                 }
+                if (profile.usePivotScroll) {
+                    CompositionLocalProvider(LocalBringIntoViewSpec provides heroStripPivotSpec) {
+                        heroStripRow()
+                    }
+                } else {
+                    heroStripRow()
+                }
             }
         }
-        // 第一屏底部居中向下引导提示动画（离开第一屏自动停播，零 GPU 开销）。
+        // 第一屏底部居中向下引导提示动画（离开第一屏自动停播，零 GPU 开销；紧凑竖屏手机隐藏）。
         HeroScrollDownCue(
-            visible = hasBodyRows && heroVisible,
+            visible = !isCompactMobile && hasBodyRows && heroVisible,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 8.dp),
@@ -3189,6 +3633,45 @@ private fun HeroScrollDownCue(
     }
 }
 
+/** 窄屏给评分独立的横向空间，切片时由外层 key 重置滚动位置。 */
+@Composable
+internal fun HeroFacts(summary: String, badges: List<RatingBadgeModel>, compact: Boolean) {
+    val summaryText: @Composable (Modifier) -> Unit = { modifier ->
+        Text(
+            text = summary,
+            modifier = modifier,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+            color = CineArkTextBody,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    val ratings: @Composable () -> Unit = {
+        badges.forEach { badge ->
+            HeroRatingPill(badge.source, badge.scoreText, badge.accentColor, badge.contentColor)
+        }
+    }
+    if (compact) {
+        summaryText(Modifier.fillMaxWidth())
+        if (badges.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) { ratings() }
+        }
+    } else {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            summaryText(Modifier.weight(1f, fill = false))
+            ratings()
+        }
+    }
+}
+
 @Composable
 private fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
     Row(
@@ -3203,6 +3686,8 @@ private fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
         ) {
             Text(
                 text = label,
+                maxLines = 1,
+                softWrap = false,
                 style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
                 fontWeight = FontWeight.ExtraBold,
                 color = fg,
@@ -3210,6 +3695,8 @@ private fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
         }
         Text(
             text = score,
+            maxLines = 1,
+            softWrap = false,
             style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
             color = ArkTextPrimary,
         )
@@ -3237,12 +3724,13 @@ private fun FavoritesPosterRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
+    val dimens = LocalArkDimens.current
     ArkMediaBookshelfRow(
         title = title,
         items = items,
         itemKey = { it.id },
         modifier = modifier,
-        spacing = ArkCardMetrics.PortraitSpacing,
+        spacing = dimens.portraitSpacing,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
@@ -3253,7 +3741,7 @@ private fun FavoritesPosterRow(
             subtitle = item.cardSubtitleText(),
             imageUrl = item.imageTag ?: item.backdropUrl,
             aspectRatio = 2f / 3f,
-            cardWidth = ArkCardMetrics.PortraitWidth,
+            cardWidth = dimens.portraitCardWidth,
             placeholderText = item.name.take(1),
             optimizeMaxWidth = 400,
             played = item.userDataPlayed,
@@ -3310,7 +3798,7 @@ private fun DashboardResumeCard(
         subtitle = episodeSub,
         imageUrl = item.backdropUrl ?: item.imageTag,
         aspectRatio = 16f / 9f,
-        cardWidth = ArkCardMetrics.LandscapeWidth,
+        cardWidth = LocalArkDimens.current.landscapeCardWidth,
         placeholderText = mainTitle.take(1),
         optimizeMaxWidth = 640,
         played = item.userDataPlayed,

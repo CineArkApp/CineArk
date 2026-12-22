@@ -25,19 +25,27 @@ object CrashHandler {
     /** 崩溃文件路径 extra（供 CrashReportActivity 读取）。 */
     const val EXTRA_CRASH_FILE = "app.cineark.tv.core.crash.CRASH_FILE_PATH"
 
+    fun latestCrashFile(ctx: Context): File? =
+        File(ctx.filesDir, "crashes/latest.json").takeIf { it.isFile && it.length() > 0L }
+
     fun install(ctx: Context) {
         val app = ctx.applicationContext
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             var path: String? = null
             runCatching { path = writeCrashReport(app, thread, e) }
-            runCatching { launchReport(app, path) }
-            runCatching { prev?.uncaughtException(thread, e) }
+            val launched = runCatching { launchReport(app, path) }.isSuccess
+            if (launched) {
+                runCatching { Thread.sleep(300L) }
+            } else {
+                runCatching { prev?.uncaughtException(thread, e) }
+            }
             Process.killProcess(Process.myPid())
+            kotlin.system.exitProcess(10)
         }
     }
 
-    /** 落盘 crashes/latest.json，返回绝对路径。 */
+    /** 落盘 crashes/latest.json，并尽力镜像到外部私有目录便于 ADB 排查。 */
     private fun writeCrashReport(ctx: Context, thread: Thread, e: Throwable): String? {
         val dir = File(ctx.filesDir, "crashes").apply { mkdirs() }
         val file = File(dir, "latest.json")
@@ -61,6 +69,10 @@ object CrashHandler {
             appendLine("}")
         }
         file.writeText(json)
+        runCatching {
+            val extDir = ctx.getExternalFilesDir(null)?.let { File(it, "crashes").apply { mkdirs() } }
+            extDir?.let { File(it, "latest.json").writeText(json) }
+        }
         return file.absolutePath
     }
 

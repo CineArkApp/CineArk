@@ -99,7 +99,7 @@ object ImagePaletteExtractor {
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
             return FALLBACK_GLOW_ARGB
         }
-        val soft = if (bitmap.config == Bitmap.Config.HARDWARE) {
+        val soft = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE) {
             bitmap.copy(Bitmap.Config.ARGB_8888, false) ?: return FALLBACK_GLOW_ARGB
         } else {
             bitmap

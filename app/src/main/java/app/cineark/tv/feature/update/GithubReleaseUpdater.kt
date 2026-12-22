@@ -114,24 +114,60 @@ object GithubReleaseUpdater {
         return 0
     }
 
-    /** 按设备支持 ABI 优先级挑选最佳 APK（支持 arm64-v8a / armeabi-v7a 分包及通用包兜底）。 */
-    internal fun selectApkAsset(assets: List<ReleaseAsset>, supportedAbis: List<String>): ReleaseAsset? {
+    /** 识别发布包文件名中的端变体标记（tv / mobile / null=旧版通用包）。 */
+    internal fun detectAssetFlavorTag(assetName: String): String? {
+        val lower = assetName.trim().lowercase()
+        return when {
+            lower.contains("-tv-") || lower.contains("-tv.") ||
+                lower.contains("_tv_") || lower.contains("_tv.") -> "tv"
+            lower.contains("-mobile-") || lower.contains("-mobile.") ||
+                lower.contains("_mobile_") || lower.contains("_mobile.") ||
+                lower.contains("-app-") || lower.contains("-app.") ||
+                lower.contains("_app_") || lower.contains("_app.") -> "mobile"
+            else -> null
+        }
+    }
+
+    // 发布时移动包使用短别名，避免旧版 TV 按完整 ABI 子串误选。仍兼容早期的全称。
+    private val apkAbiNames = mapOf(
+        "arm64-v8a" to listOf("arm64-v8a", "aarch64"),
+        "armeabi-v7a" to listOf("armeabi-v7a", "armv7"),
+        "x86_64" to listOf("x86_64"),
+        "x86" to listOf("x86"),
+    )
+
+    private fun assetAbi(fileName: String): String? {
+        val stem = fileName.lowercase().removeSuffix(".apk")
+        return apkAbiNames.entries.firstOrNull { (_, names) ->
+            names.any { stem.endsWith("-$it") || stem.endsWith("_$it") }
+        }?.key
+    }
+
+    /** 按变体标记与设备支持 ABI 优先级挑选最佳 APK；若 Release 已区分端变体，严禁跨端安装。 */
+    internal fun selectApkAsset(
+        assets: List<ReleaseAsset>,
+        supportedAbis: List<String>,
+        flavorTag: String = BuildConfig.FLAVOR_TAG,
+    ): ReleaseAsset? {
         val apks = assets.filter {
             it.name.endsWith(".apk", ignoreCase = true) && it.downloadUrl.isNotBlank()
         }
         if (apks.isEmpty()) return null
+        val target = flavorTag.trim().lowercase().let { if (it == "app") "mobile" else it }
+        if (target !in setOf("mobile", "tv")) return null
+        val tagged = apks.any { detectAssetFlavorTag(it.name) != null }
+        // 无变体标记的历史版本只发布过 TV，移动端不能将它作为自身升级包。
+        val candidates = apks.filter { if (tagged) detectAssetFlavorTag(it.name) == target else target == "tv" }
         for (abi in supportedAbis) {
             val normalized = abi.trim().lowercase()
-            if (normalized.isEmpty()) continue
-            apks.firstOrNull { it.name.lowercase().contains(normalized) }?.let { return it }
+            if (normalized !in apkAbiNames) continue
+            candidates.firstOrNull { assetAbi(it.name) == normalized }?.let { return it }
         }
-        // 未命中设备 ABI 列表时优先通用包（不含特定 ABI 后缀）
-        val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
-        apks.firstOrNull { asset ->
-            val lower = asset.name.lowercase()
-            knownAbis.none { it in lower }
-        }?.let { return it }
-        return apks.firstOrNull()
+        return candidates.firstOrNull {
+            val name = it.name.lowercase().removeSuffix(".apk")
+            name.endsWith("-universal") || name.endsWith("-all") ||
+                name.endsWith("-$target") || (!tagged && name.matches(Regex("cineark-v?[0-9]+(?:[.][0-9]+)*")))
+        }
     }
 
     /** 解析 GitHub Release 附件 SHA256SUMS.txt 中指定文件名的校验摘要。 */
@@ -170,13 +206,14 @@ object GithubReleaseUpdater {
         rawJson: String,
         supportedAbis: List<String>,
         sha256Text: String? = null,
+        flavorTag: String = BuildConfig.FLAVOR_TAG,
     ): Release? {
         val root = runCatching { json.parseToJsonElement(rawJson).jsonObject }.getOrNull() ?: return null
         val isDraft = (root["draft"] as? JsonPrimitive)?.booleanOrNull ?: false
         if (isDraft) return null
         val tag = root.str("tag_name").takeIf { it.isNotBlank() } ?: return null
         val assets = parseAssetsFromJson(rawJson)
-        val picked = selectApkAsset(assets, supportedAbis) ?: return null
+        val picked = selectApkAsset(assets, supportedAbis, flavorTag) ?: return null
         val notes = root.str("body")
         val sha256 = sha256Text?.let { parseSha256Sums(it, picked.name) }
         return Release(
@@ -197,11 +234,12 @@ object GithubReleaseUpdater {
             .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
             .build()
 
-    /** 拉取 GitHub 最新正式 Release 并自动匹配当前设备 ABI 与 SHA256SUMS.txt 校验和。 */
+    /** 拉取 GitHub 最新正式 Release 并自动匹配当前端变体、设备 ABI 与 SHA256SUMS.txt 校验和。 */
     suspend fun latestRelease(
         http: OkHttpClient = defaultHttpClient,
         supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty(),
         apiUrl: String = UPDATE_FEED_URL_PLACEHOLDER,
+        flavorTag: String = BuildConfig.FLAVOR_TAG,
     ): Release? {
         if (apiUrl.isBlank()) return null
         val rawBody = runCatching {
@@ -219,7 +257,7 @@ object GithubReleaseUpdater {
                 }
             }.getOrNull()
         } else null
-        return parseReleaseJson(rawBody, supportedAbis, shaText)
+        return parseReleaseJson(rawBody, supportedAbis, shaText, flavorTag)
     }
 
     /** 占位：未配置自有上报地址前不外发任何崩溃日志。 */

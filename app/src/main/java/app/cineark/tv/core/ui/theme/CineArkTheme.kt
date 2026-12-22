@@ -18,6 +18,17 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.sp
+import app.cineark.tv.core.ui.adaptive.ArkInputMode
+import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveArkDimens
+import app.cineark.tv.core.ui.adaptive.resolveEffectiveDensity
+import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
+import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
+import app.cineark.tv.core.ui.platform.android.AndroidArkBackHandlerHost
+import app.cineark.tv.core.ui.platform.android.rememberAndroidArkUiProfile
+import app.cineark.tv.core.ui.platform.android.rememberAndroidArkWindowChrome
 
 // —— CineArk 影院琥珀金核心色板（唯一真实来源）——
 // Brand / Amber-Gold Spectrum
@@ -177,24 +188,48 @@ internal fun computeTvNormalizedDensity(
 }
 
 @Composable
-fun CineArkTheme(content: @Composable () -> Unit) {
+fun CineArkTheme(
+    profile: ArkUiProfile? = null,
+    lastInputMode: ArkInputMode? = null,
+    content: @Composable () -> Unit,
+) {
     val currentDensity = LocalDensity.current
     val config = LocalConfiguration.current
     val dm = LocalContext.current.resources.displayMetrics
-    val tvDensity = remember(
+    val resolvedProfile = profile ?: rememberAndroidArkUiProfile(lastInputMode = lastInputMode)
+    val dimens = remember(resolvedProfile) { resolveArkDimens(resolvedProfile) }
+    val windowChrome = rememberAndroidArkWindowChrome()
+    val effectiveDensity = remember(
+        resolvedProfile.formFactor,
         dm.widthPixels,
         dm.heightPixels,
         currentDensity.density,
         config.screenWidthDp,
         config.screenHeightDp,
     ) {
-        computeTvNormalizedDensity(dm.widthPixels, dm.heightPixels, currentDensity.density)
+        resolveEffectiveDensity(
+            formFactor = resolvedProfile.formFactor,
+            widthPx = dm.widthPixels,
+            heightPx = dm.heightPixels,
+            systemDensity = currentDensity.density,
+            tvNormalizer = ::computeTvNormalizedDensity,
+        )
     }
     val normalizedDensity = Density(
-        density = tvDensity,
-        fontScale = currentDensity.fontScale.coerceIn(0.90f, 1.15f),
+        density = effectiveDensity,
+        fontScale = if (resolvedProfile.isTv) {
+            currentDensity.fontScale.coerceIn(0.90f, 1.15f)
+        } else {
+            currentDensity.fontScale.coerceIn(0.85f, 1.30f)
+        },
     )
-    CompositionLocalProvider(LocalDensity provides normalizedDensity) {
+    CompositionLocalProvider(
+        LocalDensity provides normalizedDensity,
+        LocalArkUiProfile provides resolvedProfile,
+        LocalArkDimens provides dimens,
+        LocalArkBackHandlerHost provides AndroidArkBackHandlerHost,
+        LocalArkWindowChrome provides windowChrome,
+    ) {
         MaterialTheme(
             colorScheme = darkColorScheme(
                 primary = CineArkPrimary,

@@ -15,13 +15,13 @@ Linux / macOS:
 
 ```bash
 chmod +x gradlew
-./gradlew :app:testDebugUnitTest :app:assembleDebug
+./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
 ```
 
 Windows PowerShell:
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug
+.\gradlew.bat :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
 ```
 
 ## 代码与设计规范

@@ -1,6 +1,13 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -13,6 +20,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -31,6 +39,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -66,11 +75,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -181,7 +192,7 @@ private val DetailsCaptionShiftSpring = spring<Float>(dampingRatio = Spring.Damp
  * - 5 层信息金字塔：眉标 + 片名/Logo + 单行金星评分元信息 + 统一细描边毛玻璃规格胶囊 + 3 行简介 + 高反差操作栏
  * - 剧集优先「分季 + 分段区间 + 剧照/数字网格双视图」选集，彻底解决长剧翻页按断手
  */
-@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun MediaDetailsScreen(
     state: MainUiState,
@@ -212,6 +223,10 @@ fun MediaDetailsScreen(
     cardBorderBreathingEnabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val sideMargin = if (profile.isTv) DetailsSideMargin else dimens.pageMarginHorizontal
+    val isCompactMobile = profile.isMobileLayout
     val item = state.currentItem
     val md = state.metadata
     val scrollState = rememberScrollState()
@@ -220,6 +235,7 @@ fun MediaDetailsScreen(
     var showAudioPanel by remember { mutableStateOf(false) }
     var showCrossServerPanel by remember { mutableStateOf(false) }
     var menuEpisode by remember { mutableStateOf<LibraryItem?>(null) }
+    var lastMenuEpisodeId by remember { mutableStateOf<String?>(null) }
     var menuEpisodeSubVersions by remember { mutableStateOf(false) }
     var showOverviewReader by remember { mutableStateOf(false) }
     var overviewOverride by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
@@ -230,25 +246,37 @@ fun MediaDetailsScreen(
     var visibleNoticeTick by remember { mutableStateOf(0) }
     var heroHasFocus by remember { mutableStateOf(false) }
 
+    val activeMenuEpisode = menuEpisode?.let { ep ->
+        state.episodes.firstOrNull { it.id == ep.id } ?: ep
+    }
+    val hasSideOverlay = showVersionPanel || showAudioPanel || showCrossServerPanel ||
+        activeMenuEpisode != null || overviewOverride != null || showOverviewReader
+
     // 非对称纵向安全区：
     // - 顶部留足 96dp，使从「演职员」回翻到选集剧照卡时上方「第 X 季 · 共 N 集 / 分段胶囊」或栏目标题一步完整露出；
     // - 底部留足 112dp，使聚焦「更多类似的」或选集剧照卡时下方片名、年份及聚焦下移（~71dp）完整显示不裁切；
-    // - 焦点位于首屏 Hero 时暂停纵向自动顶推，避免与 animateScrollTo(0) 抢滚动。
+    // - 焦点位于首屏 Hero 或右侧弹层打开时暂停纵向自动顶推，避免与 animateScrollTo(0) 或弹层返回抢滚动。
     val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
         pivotOffsetDp = 96.dp,
         keepWithinBounds = true,
         boundsPaddingDp = 96.dp,
         endBoundsPaddingDp = 112.dp,
-        enabled = { !heroHasFocus },
+        enabled = { !heroHasFocus && !hasSideOverlay },
     )
     val unpinLeftFocus = appSettings.expUnpinLeftFocus
-    LaunchedEffect(heroHasFocus) {
-        if (heroHasFocus && scrollState.value > 0) {
-            scrollState.animateScrollTo(0)
+    LaunchedEffect(heroHasFocus, hasSideOverlay) {
+        if (heroHasFocus && !hasSideOverlay && scrollState.value > 0) {
+            delay(60)
+            if (heroHasFocus && !hasSideOverlay && scrollState.value > 0) {
+                scrollState.animateScrollTo(0)
+            }
         }
     }
 
-    val mediaOwner = if (item?.type == ItemType.SERIES) state.detailsPreviewEpisode else item
+    val currentWatchingEpisode = remember(state.episodes, item, state.lastPlayedEpisodeId) {
+        MainViewModel.resolveCurrentWatchingEpisode(state.episodes, item, state.lastPlayedEpisodeId)
+    }
+    val mediaOwner = if (item?.type == ItemType.SERIES) (state.detailsPreviewEpisode ?: currentWatchingEpisode) else item
     val availableVersions = mediaOwner?.mediaVersions.orEmpty()
     val defaultVersion = remember(
         availableVersions,
@@ -291,50 +319,77 @@ fun MediaDetailsScreen(
         }
     }
 
-    val activeMenuEpisode = menuEpisode?.let { ep ->
-        state.episodes.firstOrNull { it.id == ep.id } ?: ep
-    }
-
     val playFocus = remember { FocusRequester() }
     val episodeEntryFocus = remember { FocusRequester() }
+    val menuReturnEpisodeFocus = remember { FocusRequester() }
     val versionCapsuleFocus = remember { FocusRequester() }
     val audioCapsuleFocus = remember { FocusRequester() }
     val crossServerButtonFocus = remember { FocusRequester() }
     val overviewBoxFocus = remember { FocusRequester() }
+    var pendingOverlayReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
+    var pendingEpisodeMenuRestore by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
     val restoreFocusTo: (FocusRequester, FocusRequester?) -> Unit = { target, fallback ->
+        pendingOverlayReturnFocus = target
         coroutineScope.launch {
-            delay(32)
-            if (runCatching { target.requestFocus() }.isFailure && fallback != null) {
+            yield()
+            for (attempt in 0 until 6) {
+                if (runCatching { target.requestFocus() }.isSuccess) {
+                    pendingOverlayReturnFocus = null
+                    return@launch
+                }
+                delay(16)
+            }
+            pendingOverlayReturnFocus = null
+            if (fallback != null) {
                 runCatching { fallback.requestFocus() }
             }
         }
     }
-
-    BackHandler(enabled = overviewOverride != null) {
-        overviewOverride = null
-        if (activeMenuEpisode == null) restoreFocusTo(episodeEntryFocus, playFocus)
+    LaunchedEffect(pendingEpisodeMenuRestore, hasSideOverlay) {
+        if (!pendingEpisodeMenuRestore || hasSideOverlay) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            yield()
+            if (runCatching { menuReturnEpisodeFocus.requestFocus() }.isSuccess) {
+                pendingEpisodeMenuRestore = false
+                pendingOverlayReturnFocus = null
+                return@LaunchedEffect
+            }
+            delay(16)
+        }
+        pendingEpisodeMenuRestore = false
+        pendingOverlayReturnFocus = null
+        runCatching { episodeEntryFocus.requestFocus() }
     }
-    BackHandler(enabled = overviewOverride == null && showOverviewReader) {
+
+    ArkBackHandler(enabled = overviewOverride != null) {
+        overviewOverride = null
+        if (activeMenuEpisode == null) {
+            pendingOverlayReturnFocus = menuReturnEpisodeFocus
+            pendingEpisodeMenuRestore = true
+        }
+    }
+    ArkBackHandler(enabled = overviewOverride == null && showOverviewReader) {
         showOverviewReader = false
         restoreFocusTo(overviewBoxFocus, playFocus)
     }
-    BackHandler(enabled = overviewOverride == null && !showOverviewReader && menuEpisodeSubVersions) {
+    ArkBackHandler(enabled = overviewOverride == null && !showOverviewReader && menuEpisodeSubVersions) {
         menuEpisodeSubVersions = false
     }
-    BackHandler(enabled = overviewOverride == null && !showOverviewReader && !menuEpisodeSubVersions && activeMenuEpisode != null) {
+    ArkBackHandler(enabled = overviewOverride == null && !showOverviewReader && !menuEpisodeSubVersions && activeMenuEpisode != null) {
+        pendingOverlayReturnFocus = menuReturnEpisodeFocus
+        pendingEpisodeMenuRestore = true
         menuEpisode = null
-        restoreFocusTo(episodeEntryFocus, playFocus)
     }
-    BackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && showAudioPanel) {
+    ArkBackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && showAudioPanel) {
         showAudioPanel = false
         restoreFocusTo(audioCapsuleFocus, playFocus)
     }
-    BackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && !showAudioPanel && showVersionPanel) {
+    ArkBackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && !showAudioPanel && showVersionPanel) {
         showVersionPanel = false
         restoreFocusTo(versionCapsuleFocus, playFocus)
     }
-    BackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && !showAudioPanel && !showVersionPanel && showCrossServerPanel) {
+    ArkBackHandler(enabled = overviewOverride == null && !showOverviewReader && activeMenuEpisode == null && !showAudioPanel && !showVersionPanel && showCrossServerPanel) {
         showCrossServerPanel = false
         restoreFocusTo(crossServerButtonFocus, playFocus)
     }
@@ -498,7 +553,11 @@ fun MediaDetailsScreen(
                     strokeWidth = 2.dp,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 28.dp, end = DetailsSideMargin)
+                        .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                        .padding(
+                            top = if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 28.dp,
+                            end = sideMargin,
+                        )
                         .size(18.dp),
                 )
             }
@@ -507,6 +566,17 @@ fun MediaDetailsScreen(
         Column(
             Modifier
                 .fillMaxSize()
+                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                .focusProperties {
+                    enter = {
+                        when {
+                            hasSideOverlay -> FocusRequester.Cancel
+                            pendingOverlayReturnFocus != null -> pendingOverlayReturnFocus!!
+                            else -> FocusRequester.Default
+                        }
+                    }
+                }
+                .focusGroup()
                 .verticalScroll(scrollState),
         ) {
             val isFavorite = item?.let { cur ->
@@ -520,14 +590,19 @@ fun MediaDetailsScreen(
             Box(
                 Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 432.dp)
+                    .heightIn(min = if (isCompactMobile) 310.dp else 432.dp)
                     .onFocusChanged { heroHasFocus = it.hasFocus },
             ) {
                 Column(
                     Modifier
                         .align(Alignment.BottomStart)
-                        .fillMaxWidth(0.58f)
-                        .padding(start = DetailsSideMargin, end = 24.dp, top = 28.dp, bottom = 26.dp),
+                        .fillMaxWidth(if (isCompactMobile) 1f else 0.58f)
+                        .padding(
+                            start = sideMargin,
+                            end = if (isCompactMobile) sideMargin else 24.dp,
+                            top = if (isCompactMobile) 64.dp else 28.dp,
+                            bottom = if (isCompactMobile) 18.dp else 26.dp,
+                        ),
                     verticalArrangement = Arrangement.Bottom,
                 ) {
                     if (!eyebrowText.isNullOrBlank()) {
@@ -551,13 +626,16 @@ fun MediaDetailsScreen(
                             alignment = Alignment.CenterStart,
                             onError = { logoFailed = true },
                             modifier = Modifier
-                                .width(290.dp)
-                                .height(74.dp),
+                                .width(if (isCompactMobile) 210.dp else 290.dp)
+                                .height(if (isCompactMobile) 54.dp else 74.dp),
                         )
                     } else {
                         Text(
                             text = displayTitle,
-                            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp, lineHeight = 40.sp),
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                fontSize = if (isCompactMobile) 24.sp else 34.sp,
+                                lineHeight = if (isCompactMobile) 30.sp else 40.sp,
+                            ),
                             fontWeight = FontWeight.Bold,
                             color = ArkTextPrimary,
                             maxLines = 2,
@@ -602,12 +680,23 @@ fun MediaDetailsScreen(
                     }
                     if (staticSpecs.isNotEmpty()) {
                         Spacer(Modifier.height(12.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            staticSpecs.forEach { spec ->
-                                DetailsGlassBadge(text = spec)
+                        if (isCompactMobile) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                staticSpecs.forEach { spec ->
+                                    DetailsGlassBadge(text = spec)
+                                }
+                            }
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                staticSpecs.forEach { spec ->
+                                    DetailsGlassBadge(text = spec)
+                                }
                             }
                         }
                     }
@@ -652,25 +741,49 @@ fun MediaDetailsScreen(
                     // 方案 B 起播前预选双胶囊（仅有多片源/多音轨时自动露出，无则彻底隐藏）
                     if (hasMultiVersion || hasMultiAudio) {
                         Spacer(Modifier.height(14.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (hasMultiVersion && activeVersion != null) {
-                                DetailsSelectorCapsule(
-                                    icon = Icons.Filled.Layers,
-                                    text = formatVersionCapsuleLabel(activeVersion),
-                                    onClick = { showVersionPanel = true },
-                                    modifier = Modifier.focusRequester(versionCapsuleFocus),
-                                )
+                        if (isCompactMobile) {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                if (hasMultiVersion && activeVersion != null) {
+                                    DetailsSelectorCapsule(
+                                        icon = Icons.Filled.Layers,
+                                        text = formatVersionCapsuleLabel(activeVersion),
+                                        onClick = { showVersionPanel = true },
+                                        modifier = Modifier.focusRequester(versionCapsuleFocus),
+                                    )
+                                }
+                                if (hasMultiAudio && activeAudio != null) {
+                                    DetailsSelectorCapsule(
+                                        icon = Icons.Rounded.Audiotrack,
+                                        text = formatAudioTrackCapsuleLabel(activeAudio),
+                                        onClick = { showAudioPanel = true },
+                                        modifier = Modifier.focusRequester(audioCapsuleFocus),
+                                    )
+                                }
                             }
-                            if (hasMultiAudio && activeAudio != null) {
-                                DetailsSelectorCapsule(
-                                    icon = Icons.Rounded.Audiotrack,
-                                    text = formatAudioTrackCapsuleLabel(activeAudio),
-                                    onClick = { showAudioPanel = true },
-                                    modifier = Modifier.focusRequester(audioCapsuleFocus),
-                                )
+                        } else {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (hasMultiVersion && activeVersion != null) {
+                                    DetailsSelectorCapsule(
+                                        icon = Icons.Filled.Layers,
+                                        text = formatVersionCapsuleLabel(activeVersion),
+                                        onClick = { showVersionPanel = true },
+                                        modifier = Modifier.focusRequester(versionCapsuleFocus),
+                                    )
+                                }
+                                if (hasMultiAudio && activeAudio != null) {
+                                    DetailsSelectorCapsule(
+                                        icon = Icons.Rounded.Audiotrack,
+                                        text = formatAudioTrackCapsuleLabel(activeAudio),
+                                        onClick = { showAudioPanel = true },
+                                        modifier = Modifier.focusRequester(audioCapsuleFocus),
+                                    )
+                                }
                             }
                         }
                         Spacer(Modifier.height(12.dp))
@@ -679,13 +792,11 @@ fun MediaDetailsScreen(
                     }
 
                     // 高反差操作栏（矢量播放图标 + 聚焦纯白发光 / 未聚焦玻璃暗底）
-                    val playLabel = when {
-                        item == null -> "仅元数据"
-                        isEpisode && !item.userDataPlayed && (item.playbackPositionTicks ?: 0L) > 0L && item.indexNumber != null ->
-                            "继续播放 · E${item.indexNumber}"
-                        !item.userDataPlayed && (item.playbackPositionTicks ?: 0L) > 0L -> "继续播放"
-                        else -> "立即观看"
-                    }
+                    val playLabel = resolveDetailsPlayButtonLabel(
+                        item = item,
+                        currentWatchingEpisode = currentWatchingEpisode,
+                        detailsPreviewEpisode = state.detailsPreviewEpisode,
+                    )
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -759,12 +870,12 @@ fun MediaDetailsScreen(
                 val studiosLine = item?.studios?.takeIf { it.isNotEmpty() }?.take(2)?.joinToString(" / ")
                 val castLine = item?.people?.takeIf { it.isNotEmpty() }?.take(3)?.joinToString("、")
                     ?: md?.cast?.takeIf { it.isNotEmpty() }?.take(3)?.joinToString("、") { it.name }
-                if (!studiosLine.isNullOrBlank() || !castLine.isNullOrBlank()) {
+                if (!isCompactMobile && (!studiosLine.isNullOrBlank() || !castLine.isNullOrBlank())) {
                     Column(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .fillMaxWidth(0.32f)
-                            .padding(end = DetailsSideMargin, bottom = 32.dp),
+                            .padding(end = sideMargin, bottom = 32.dp),
                         horizontalAlignment = Alignment.End,
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -782,7 +893,7 @@ fun MediaDetailsScreen(
             if (state.episodes.isNotEmpty() || state.seasons.isNotEmpty()) {
                 SegmentedEpisodePicker(
                     episodes = state.episodes,
-                    currentItemId = item?.id,
+                    currentItemId = currentWatchingEpisode?.id ?: item?.id,
                     seasons = state.seasons,
                     selectedSeasonId = state.selectedSeasonId,
                     onSelectSeason = onSelectSeason,
@@ -790,17 +901,20 @@ fun MediaDetailsScreen(
                     onViewModeChange = { episodeViewMode = it },
                     onSelectEpisode = onPlayEpisode,
                     onLongClickEpisode = { ep ->
+                        lastMenuEpisodeId = ep.id
                         menuEpisodeSubVersions = false
                         menuEpisode = ep
                     },
-                    horizontalPadding = DetailsSideMargin,
+                    horizontalPadding = sideMargin,
                     badgeTextForCurrent = "当前在看",
-                    hintText = if (episodeRowFocused) "长按确定更多选项" else null,
+                    hintText = if (profile.isTv && episodeRowFocused) "长按确定更多选项" else null,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,
                     compactDrawerStyle = false,
                     externalEntryFocusRequester = episodeEntryFocus,
+                    returnFocusItemId = lastMenuEpisodeId,
+                    returnFocusRequester = menuReturnEpisodeFocus,
                     onMoveUpOut = jumpUpToHeroPlay,
                     onUserFocusChanged = { episodeRowFocused = it },
                     modifier = Modifier
@@ -816,6 +930,7 @@ fun MediaDetailsScreen(
                 DetailsCastRow(
                     cast = cast,
                     onPersonClick = onPersonClick,
+                    sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,
@@ -828,6 +943,7 @@ fun MediaDetailsScreen(
                 DetailsTrailerRow(
                     trailers = trailers,
                     onTrailerClick = onTrailerClick,
+                    sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,
@@ -839,6 +955,7 @@ fun MediaDetailsScreen(
                 DetailsSimilarRow(
                     items = state.similarItems,
                     onClick = onSimilarClick,
+                    sideMargin = sideMargin,
                     showCardWatchIndicators = showCardWatchIndicators,
                     showCardRatings = showCardRatings,
                     cardGlowEnabled = cardGlowEnabled,
@@ -848,61 +965,149 @@ fun MediaDetailsScreen(
                 )
             }
 
-            Spacer(Modifier.height(48.dp))
+            Spacer(
+                Modifier
+                    .then(if (!profile.isTv) Modifier.navigationBarsPadding() else Modifier)
+                    .height(48.dp),
+            )
         }
 
-        // 右侧「选择视频版本」预选面板（仅更新预选态，回详情页可继续调音轨后再点立即观看）
+        if (resolveShouldShowPageBackButton(profile) && !hasSideOverlay) {
+            ArkCompactBackButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = sideMargin, top = if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 14.dp),
+            )
+        }
+
+        // 右侧「选择视频版本」预选面板（手机竖屏切换为底部弹窗）
         if (showVersionPanel) {
-            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
-                DetailsVersionSidePanel(
-                    header = "选择视频版本",
-                    subtitle = displayTitle,
-                    versions = availableVersions,
-                    selectedVersionId = activeVersion?.id,
-                    onPick = { ver ->
-                        selectedVersionId = ver.id
-                        showVersionPanel = false
-                        restoreFocusTo(versionCapsuleFocus, playFocus)
-                    },
-                    onPlayDefault = {
-                        showVersionPanel = false
-                        onPlay(activeVersion, activeAudio)
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+            val dismissVersion: () -> Unit = {
+                showVersionPanel = false
+                restoreFocusTo(versionCapsuleFocus, playFocus)
+            }
+            if (profile.useBottomSheetForPanels) {
+                ArkAdaptiveSheet(visible = true, onDismiss = dismissVersion, title = "选择视频版本") {
+                    DetailsVersionListContent(
+                        subtitle = displayTitle,
+                        versions = availableVersions,
+                        selectedVersionId = activeVersion?.id,
+                        firstFocus = null,
+                        onPick = { ver ->
+                            selectedVersionId = ver.id
+                            dismissVersion()
+                        },
+                        onPlayDefault = {
+                            showVersionPanel = false
+                            onPlay(activeVersion, activeAudio)
+                        },
+                    )
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimMedium)
+                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissVersion) else Modifier),
+                ) {
+                    DetailsVersionSidePanel(
+                        header = "选择视频版本",
+                        subtitle = displayTitle,
+                        versions = availableVersions,
+                        selectedVersionId = activeVersion?.id,
+                        onPick = { ver ->
+                            selectedVersionId = ver.id
+                            dismissVersion()
+                        },
+                        onPlayDefault = {
+                            showVersionPanel = false
+                            onPlay(activeVersion, activeAudio)
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
 
         // 右侧「选择音轨」预选面板
         if (showAudioPanel) {
-            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
-                DetailsAudioSidePanel(
-                    subtitle = activeVersion?.let(::formatVersionCapsuleLabel) ?: displayTitle,
-                    tracks = availableAudioTracks,
-                    selectedAudioOrder = activeAudio?.audioOrderIndex,
-                    onPick = { track ->
-                        selectedAudioOrder = track.audioOrderIndex
-                        showAudioPanel = false
-                        restoreFocusTo(audioCapsuleFocus, playFocus)
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+            val dismissAudio: () -> Unit = {
+                showAudioPanel = false
+                restoreFocusTo(audioCapsuleFocus, playFocus)
+            }
+            val audioSub = activeVersion?.let(::formatVersionCapsuleLabel) ?: displayTitle
+            if (profile.useBottomSheetForPanels) {
+                ArkAdaptiveSheet(visible = true, onDismiss = dismissAudio, title = "选择音轨") {
+                    DetailsAudioListContent(
+                        subtitle = audioSub,
+                        tracks = availableAudioTracks,
+                        selectedAudioOrder = activeAudio?.audioOrderIndex,
+                        firstFocus = null,
+                        onPick = { track ->
+                            selectedAudioOrder = track.audioOrderIndex
+                            dismissAudio()
+                        },
+                    )
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimMedium)
+                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissAudio) else Modifier),
+                ) {
+                    DetailsAudioSidePanel(
+                        subtitle = audioSub,
+                        tracks = availableAudioTracks,
+                        selectedAudioOrder = activeAudio?.audioOrderIndex,
+                        onPick = { track ->
+                            selectedAudioOrder = track.audioOrderIndex
+                            dismissAudio()
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
 
         // 右侧「搜索其它版本」跨服务器搜索面板
         if (showCrossServerPanel) {
-            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
-                DetailsCrossServerVersionPanel(
-                    candidates = state.crossServerVersions,
-                    isSearching = state.crossServerSearching,
-                    serverCount = state.crossServerServerCount,
-                    onSelect = { cand ->
-                        showCrossServerPanel = false
-                        onPlayCrossServerCandidate(cand)
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+            val dismissCrossServer: () -> Unit = {
+                showCrossServerPanel = false
+                restoreFocusTo(crossServerButtonFocus, playFocus)
+            }
+            if (profile.useBottomSheetForPanels) {
+                ArkAdaptiveSheet(visible = true, onDismiss = dismissCrossServer, title = "搜索其它版本") {
+                    DetailsCrossServerListContent(
+                        candidates = state.crossServerVersions,
+                        isSearching = state.crossServerSearching,
+                        serverCount = state.crossServerServerCount,
+                        firstFocus = null,
+                        onSelect = { cand ->
+                            showCrossServerPanel = false
+                            onPlayCrossServerCandidate(cand)
+                        },
+                    )
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimMedium)
+                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissCrossServer) else Modifier),
+                ) {
+                    DetailsCrossServerVersionPanel(
+                        candidates = state.crossServerVersions,
+                        isSearching = state.crossServerSearching,
+                        serverCount = state.crossServerServerCount,
+                        onSelect = { cand ->
+                            showCrossServerPanel = false
+                            onPlayCrossServerCandidate(cand)
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
 
@@ -911,44 +1116,103 @@ fun MediaDetailsScreen(
             val epLabel = activeMenuEpisode.indexNumber?.let { "第 $it 集" } ?: activeMenuEpisode.name
             val isEpFavorite = state.itemFavoriteOverrides[activeMenuEpisode.id]
                 ?: (activeMenuEpisode.userDataFavorite || state.favorites.any { it.id == activeMenuEpisode.id })
-            Box(Modifier.fillMaxSize().background(CineArkScrimMedium)) {
-                if (menuEpisodeSubVersions) {
-                    DetailsVersionSidePanel(
-                        header = epLabel,
-                        subtitle = null,
-                        versions = activeMenuEpisode.mediaVersions,
-                        onPick = { ver ->
-                            menuEpisodeSubVersions = false
-                            menuEpisode = null
-                            onPlayEpisodeVersion(activeMenuEpisode, ver)
-                        },
-                        onPlayDefault = {
-                            menuEpisodeSubVersions = false
-                            menuEpisode = null
-                            onPlayEpisode(activeMenuEpisode)
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
-                } else {
-                    DetailsEpisodeMenuSidePanel(
-                        epTitle = epLabel,
-                        isFavorite = isEpFavorite,
-                        isPlayed = activeMenuEpisode.userDataPlayed,
-                        onSelectVersion = { menuEpisodeSubVersions = true },
-                        onToggleFavorite = { onToggleEpisodeFavorite(activeMenuEpisode) },
-                        onTogglePlayed = { onToggleEpisodePlayed(activeMenuEpisode) },
-                        onShowOverview = {
-                            val epOverview = activeMenuEpisode.overview?.takeIf { it.isNotBlank() }
-                                ?: overview
-                                ?: "暂无简介"
-                            overviewOverride = Triple(
-                                "$epLabel · ${activeMenuEpisode.name}",
-                                epOverview,
-                                activeMenuEpisode.imageTag ?: md?.posterUrl ?: item?.imageTag,
-                            )
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
+            val dismissEpMenu: () -> Unit = {
+                menuEpisodeSubVersions = false
+                menuEpisode = null
+            }
+            if (profile.useBottomSheetForPanels) {
+                ArkAdaptiveSheet(visible = true, onDismiss = dismissEpMenu, title = epLabel) {
+                    if (menuEpisodeSubVersions) {
+                        DetailsVersionListContent(
+                            subtitle = null,
+                            versions = activeMenuEpisode.mediaVersions,
+                            selectedVersionId = null,
+                            firstFocus = null,
+                            onPick = { ver ->
+                                dismissEpMenu()
+                                onPlayEpisodeVersion(activeMenuEpisode, ver)
+                            },
+                            onPlayDefault = {
+                                dismissEpMenu()
+                                onPlayEpisode(activeMenuEpisode)
+                            },
+                        )
+                    } else {
+                        EpisodeMenuRow(
+                            icon = Icons.Filled.Layers,
+                            label = "选择版本",
+                            trailingChevron = true,
+                            onClick = { menuEpisodeSubVersions = true },
+                        )
+                        EpisodeMenuRow(
+                            icon = if (isEpFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            label = if (isEpFavorite) "取消收藏" else "加入收藏",
+                            onClick = { onToggleEpisodeFavorite(activeMenuEpisode) },
+                        )
+                        EpisodeMenuRow(
+                            icon = Icons.Filled.CheckCircle,
+                            label = if (activeMenuEpisode.userDataPlayed) "标为未看" else "标为已看",
+                            onClick = { onToggleEpisodePlayed(activeMenuEpisode) },
+                        )
+                        EpisodeMenuRow(
+                            icon = Icons.Filled.Info,
+                            label = "查看简介",
+                            onClick = {
+                                val epOverview = activeMenuEpisode.overview?.takeIf { it.isNotBlank() }
+                                    ?: overview
+                                    ?: "暂无简介"
+                                overviewOverride = Triple(
+                                    "$epLabel · ${activeMenuEpisode.name}",
+                                    epOverview,
+                                    activeMenuEpisode.imageTag ?: md?.posterUrl ?: item?.imageTag,
+                                )
+                            },
+                        )
+                    }
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimMedium)
+                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissEpMenu) else Modifier),
+                ) {
+                    if (menuEpisodeSubVersions) {
+                        DetailsVersionSidePanel(
+                            header = epLabel,
+                            subtitle = null,
+                            versions = activeMenuEpisode.mediaVersions,
+                            onPick = { ver ->
+                                dismissEpMenu()
+                                onPlayEpisodeVersion(activeMenuEpisode, ver)
+                            },
+                            onPlayDefault = {
+                                dismissEpMenu()
+                                onPlayEpisode(activeMenuEpisode)
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    } else {
+                        DetailsEpisodeMenuSidePanel(
+                            epTitle = epLabel,
+                            isFavorite = isEpFavorite,
+                            isPlayed = activeMenuEpisode.userDataPlayed,
+                            onSelectVersion = { menuEpisodeSubVersions = true },
+                            onToggleFavorite = { onToggleEpisodeFavorite(activeMenuEpisode) },
+                            onTogglePlayed = { onToggleEpisodePlayed(activeMenuEpisode) },
+                            onShowOverview = {
+                                val epOverview = activeMenuEpisode.overview?.takeIf { it.isNotBlank() }
+                                    ?: overview
+                                    ?: "暂无简介"
+                                overviewOverride = Triple(
+                                    "$epLabel · ${activeMenuEpisode.name}",
+                                    epOverview,
+                                    activeMenuEpisode.imageTag ?: md?.posterUrl ?: item?.imageTag,
+                                )
+                            },
+                            modifier = Modifier.align(Alignment.CenterEnd),
+                        )
+                    }
                 }
             }
         }
@@ -959,12 +1223,14 @@ fun MediaDetailsScreen(
                 title = ovTarget.first,
                 overview = ovTarget.second,
                 posterUrl = ovTarget.third,
+                onDismiss = { overviewOverride = null },
             )
         } else if (showOverviewReader && !overview.isNullOrBlank()) {
             OverviewReaderOverlay(
                 title = displayTitle,
                 overview = overview,
                 posterUrl = md?.posterUrl ?: item?.imageTag,
+                onDismiss = { showOverviewReader = false },
             )
         }
 
@@ -1461,12 +1727,54 @@ private fun OverviewReaderOverlay(
     title: String,
     overview: String,
     posterUrl: String?,
+    onDismiss: () -> Unit = {},
 ) {
+    val profile = LocalArkUiProfile.current
+    val isCompactMobile = profile.isMobileLayout
+    if (isCompactMobile) {
+        val compactTopSafe = rememberCompactTopSafePadding(extra = 8.dp)
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(CineArkScrimHeavy)
+                .horizontalDisplayCutoutPadding()
+                .navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (resolveShouldShowPageBackButton(profile)) {
+                    ArkCompactBackButton(onClick = onDismiss)
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = ArkTextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Text(
+                text = overview,
+                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                color = CineArkTextBody,
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState()),
+            )
+        }
+        return
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
-            .padding(horizontal = 112.dp, vertical = 76.dp),
+            .padding(horizontal = if (profile.isTv) 112.dp else 56.dp, vertical = if (profile.isTv) 76.dp else 48.dp),
     ) {
         Row(
             Modifier.fillMaxSize(),
@@ -1524,6 +1832,9 @@ private fun DetailsSidePanelShell(
             .clip(DetailsSidePanelShape)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, DetailsSidePanelShape)
+            .onPreviewKeyEvent { ev ->
+                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft
+            }
             .padding(horizontal = horizontalPadding, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -1531,7 +1842,64 @@ private fun DetailsSidePanelShell(
     )
 }
 
-/** 右侧「选择版本并播放」面板。 */
+@Composable
+private fun DetailsVersionListContent(
+    subtitle: String?,
+    versions: List<MediaVersion>,
+    selectedVersionId: String?,
+    firstFocus: FocusRequester?,
+    onPick: (MediaVersion) -> Unit,
+    onPlayDefault: () -> Unit,
+) {
+    if (!subtitle.isNullOrBlank()) {
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = ArkTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    if (versions.isEmpty()) {
+        VersionPanelRow(
+            primary = "默认流",
+            secondary = "点击直接播放默认版本",
+            focusRequester = firstFocus,
+            onClick = onPlayDefault,
+        )
+    } else {
+        versions.forEachIndexed { idx, ver ->
+            val mbps = ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) }
+            val sizeLabel = ver.sizeBytes?.let { bytes ->
+                val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+                if (gb >= 1.0) "%.1f GB".format(gb) else "${bytes / (1024 * 1024)} MB"
+            }
+            val head = listOfNotNull(
+                ver.resolution ?: ver.name,
+                ver.videoRange,
+                ver.audioSummary,
+            ).joinToString(" · ")
+            val subCount = ver.externalSubtitles.size.takeIf { it > 0 }?.let { "外挂字幕 $it 条" }
+            val sub = listOfNotNull(
+                ver.videoCodec,
+                mbps,
+                sizeLabel,
+                subCount,
+                ver.name.takeIf { it.isNotBlank() && it != ver.resolution },
+            ).joinToString(" / ")
+            VersionPanelRow(
+                primary = head.ifBlank { ver.name },
+                secondary = sub.ifBlank { ver.name },
+                selected = selectedVersionId != null && ver.id == selectedVersionId,
+                focusRequester = if (idx == 0) firstFocus else null,
+                onClick = { onPick(ver) },
+            )
+        }
+    }
+}
+
+/** 右侧「选择版本」面板。 */
 @Composable
 private fun DetailsVersionSidePanel(
     header: String,
@@ -1546,52 +1914,53 @@ private fun DetailsVersionSidePanel(
     LaunchedEffect(header, versions.size) { runCatching { firstFocus.requestFocus() } }
     DetailsSidePanelShell(width = 340.dp, modifier = modifier) {
         Text(header, style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = ArkTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Spacer(Modifier.height(4.dp))
-        if (versions.isEmpty()) {
-            VersionPanelRow(
-                primary = "默认流",
-                secondary = "点击直接播放默认版本",
-                focusRequester = firstFocus,
-                onClick = onPlayDefault,
-            )
-        } else {
-            versions.forEachIndexed { idx, ver ->
-                val mbps = ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) }
-                val sizeLabel = ver.sizeBytes?.let { bytes ->
-                    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
-                    if (gb >= 1.0) "%.1f GB".format(gb) else "${bytes / (1024 * 1024)} MB"
-                }
-                val head = listOfNotNull(
-                    ver.resolution ?: ver.name,
-                    ver.videoRange,
-                    ver.audioSummary,
-                ).joinToString(" · ")
-                val subCount = ver.externalSubtitles.size.takeIf { it > 0 }?.let { "外挂字幕 $it 条" }
-                val sub = listOfNotNull(
-                    ver.videoCodec,
-                    mbps,
-                    sizeLabel,
-                    subCount,
-                    ver.name.takeIf { it.isNotBlank() && it != ver.resolution },
-                ).joinToString(" / ")
-                VersionPanelRow(
-                    primary = head.ifBlank { ver.name },
-                    secondary = sub.ifBlank { ver.name },
-                    selected = selectedVersionId != null && ver.id == selectedVersionId,
-                    focusRequester = if (idx == 0) firstFocus else null,
-                    onClick = { onPick(ver) },
-                )
-            }
-        }
+        DetailsVersionListContent(
+            subtitle = subtitle,
+            versions = versions,
+            selectedVersionId = selectedVersionId,
+            firstFocus = firstFocus,
+            onPick = onPick,
+            onPlayDefault = onPlayDefault,
+        )
+    }
+}
+
+@Composable
+private fun DetailsAudioListContent(
+    subtitle: String?,
+    tracks: List<MediaAudioTrack>,
+    selectedAudioOrder: Int?,
+    firstFocus: FocusRequester?,
+    onPick: (MediaAudioTrack) -> Unit,
+) {
+    if (!subtitle.isNullOrBlank()) {
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodySmall,
+            color = ArkTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    tracks.forEachIndexed { idx, track ->
+        val primary = formatAudioTrackCapsuleLabel(track)
+        val rawTitle = track.title?.trim()?.takeIf { it.isNotEmpty() && it != primary }
+        val layoutInText = track.channelLayout?.takeIf { it.isNotBlank() }?.let { lay ->
+            lay in primary || (rawTitle != null && lay in rawTitle)
+        } ?: false
+        val secondary = listOfNotNull(
+            rawTitle,
+            track.channels?.takeIf { it > 0 && !layoutInText && rawTitle == null }?.let { "$it 声道" },
+            if (track.isDefault) "默认轨" else null,
+        ).joinToString(" · ").ifBlank { "音轨 ${track.audioOrderIndex + 1}" }
+        VersionPanelRow(
+            primary = primary,
+            secondary = secondary,
+            selected = selectedAudioOrder != null && track.audioOrderIndex == selectedAudioOrder,
+            focusRequester = if (idx == 0) firstFocus else null,
+            onClick = { onPick(track) },
+        )
     }
 }
 
@@ -1608,33 +1977,66 @@ private fun DetailsAudioSidePanel(
     LaunchedEffect(tracks.size, selectedAudioOrder) { runCatching { firstFocus.requestFocus() } }
     DetailsSidePanelShell(width = 380.dp, modifier = modifier) {
         Text("选择音轨", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
-        if (!subtitle.isNullOrBlank()) {
+        DetailsAudioListContent(
+            subtitle = subtitle,
+            tracks = tracks,
+            selectedAudioOrder = selectedAudioOrder,
+            firstFocus = firstFocus,
+            onPick = onPick,
+        )
+    }
+}
+
+@Composable
+private fun DetailsCrossServerListContent(
+    candidates: List<CrossServerVersionCandidate>,
+    isSearching: Boolean,
+    serverCount: Int,
+    firstFocus: FocusRequester?,
+    onSelect: (CrossServerVersionCandidate) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("一共搜索到 ${candidates.size} 个", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+        if (isSearching) {
+            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp, color = ArkTextSecondary)
+        }
+    }
+    Spacer(Modifier.height(4.dp))
+    if (candidates.isEmpty()) {
+        val emptyText = when {
+            isSearching -> "正在搜索其它版本…"
+            serverCount == 0 -> "暂无可搜索的媒体服务器"
+            serverCount == 1 -> "当前服务器中未找到其它版本"
+            else -> "没有搜索结果"
+        }
+        var focused by remember { mutableStateOf(false) }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .clip(DetailsCardShape10)
+                .background(if (focused) CineArkGlassHighlightStrong else CineArkGlassHighlight)
+                .border(
+                    width = if (focused) 1.dp else 0.dp,
+                    color = if (focused) CineArkGlassBorderStrong else Color.Transparent,
+                    shape = DetailsCardShape10,
+                )
+                .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                .focusable()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+        ) {
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = ArkTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                text = emptyText,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (focused) CineArkTextBody else ArkTextSecondary,
             )
         }
-        Spacer(Modifier.height(4.dp))
-        tracks.forEachIndexed { idx, track ->
-            val primary = formatAudioTrackCapsuleLabel(track)
-            val rawTitle = track.title?.trim()?.takeIf { it.isNotEmpty() && it != primary }
-            val layoutInText = track.channelLayout?.takeIf { it.isNotBlank() }?.let { lay ->
-                lay in primary || (rawTitle != null && lay in rawTitle)
-            } ?: false
-            val secondary = listOfNotNull(
-                rawTitle,
-                track.channels?.takeIf { it > 0 && !layoutInText && rawTitle == null }?.let { "$it 声道" },
-                if (track.isDefault) "默认轨" else null,
-            ).joinToString(" · ").ifBlank { "音轨 ${track.audioOrderIndex + 1}" }
-            VersionPanelRow(
-                primary = primary,
-                secondary = secondary,
-                selected = selectedAudioOrder != null && track.audioOrderIndex == selectedAudioOrder,
+    } else {
+        candidates.forEachIndexed { idx, cand ->
+            CrossServerCandidateRow(
+                candidate = cand,
                 focusRequester = if (idx == 0) firstFocus else null,
-                onClick = { onPick(track) },
+                onClick = { onSelect(cand) },
             )
         }
     }
@@ -1653,51 +2055,13 @@ private fun DetailsCrossServerVersionPanel(
     LaunchedEffect(candidates.size, isSearching) { runCatching { firstFocus.requestFocus() } }
     DetailsSidePanelShell(width = 356.dp, modifier = modifier) {
         Text("搜索其它版本", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("一共搜索到 ${candidates.size} 个", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
-            if (isSearching) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp, color = ArkTextSecondary)
-            }
-        }
-        Spacer(Modifier.height(4.dp))
-        if (candidates.isEmpty()) {
-            val emptyText = when {
-                isSearching -> "正在搜索其它版本…"
-                serverCount == 0 -> "暂无可搜索的媒体服务器"
-                serverCount == 1 -> "当前服务器中未找到其它版本"
-                else -> "没有搜索结果"
-            }
-            var focused by remember { mutableStateOf(false) }
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .clip(DetailsCardShape10)
-                    .background(if (focused) CineArkGlassHighlightStrong else CineArkGlassHighlight)
-                    .border(
-                        width = if (focused) 1.dp else 0.dp,
-                        color = if (focused) CineArkGlassBorderStrong else Color.Transparent,
-                        shape = DetailsCardShape10,
-                    )
-                    .focusRequester(firstFocus)
-                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                    .focusable()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Text(
-                    text = emptyText,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (focused) CineArkTextBody else ArkTextSecondary,
-                )
-            }
-        } else {
-            candidates.forEachIndexed { idx, cand ->
-                CrossServerCandidateRow(
-                    candidate = cand,
-                    focusRequester = if (idx == 0) firstFocus else null,
-                    onClick = { onSelect(cand) },
-                )
-            }
-        }
+        DetailsCrossServerListContent(
+            candidates = candidates,
+            isSearching = isSearching,
+            serverCount = serverCount,
+            firstFocus = firstFocus,
+            onSelect = onSelect,
+        )
     }
 }
 
@@ -1762,8 +2126,10 @@ private fun DetailsEpisodeMenuSidePanel(
 ) {
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(epTitle) {
-        delay(32)
-        runCatching { firstFocus.requestFocus() }
+        for (attempt in 0 until 5) {
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+            yield()
+        }
     }
     DetailsSidePanelShell(width = 320.dp, horizontalPadding = 18.dp, modifier = modifier) {
         Text(
@@ -1775,7 +2141,7 @@ private fun DetailsEpisodeMenuSidePanel(
         Spacer(Modifier.height(4.dp))
         EpisodeMenuRow(
             icon = Icons.Filled.Layers,
-            label = "选择版本并播放",
+            label = "选择版本",
             trailingChevron = true,
             focusRequester = firstFocus,
             onClick = onSelectVersion,
@@ -1917,6 +2283,7 @@ private fun VersionPanelRow(
 private fun DetailsCastRow(
     cast: List<CastMember>,
     onPersonClick: (CastMember) -> Unit,
+    sideMargin: Dp = DetailsSideMargin,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
@@ -1924,22 +2291,22 @@ private fun DetailsCastRow(
 ) {
     var rowFocused by remember { mutableStateOf(false) }
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
-        DetailsSideMargin,
+        sideMargin,
         keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = DetailsSideMargin,
+        boundsPaddingDp = sideMargin,
     )
     Column(modifier.fillMaxWidth()) {
         ArkSectionTitle(
             title = "演职员",
             rowFocused = rowFocused,
-            modifier = Modifier.padding(start = DetailsSideMargin),
+            modifier = Modifier.padding(start = sideMargin),
         )
         CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
                 contentPadding = PaddingValues(
-                    start = DetailsSideMargin,
-                    end = DetailsSideMargin,
+                    start = sideMargin,
+                    end = sideMargin,
                     top = 16.dp,
                     bottom = 8.dp,
                 ),
@@ -2031,6 +2398,7 @@ private fun DetailsCastRow(
 private fun DetailsTrailerRow(
     trailers: List<Trailer>,
     onTrailerClick: (Trailer) -> Unit = {},
+    sideMargin: Dp = DetailsSideMargin,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
@@ -2041,19 +2409,19 @@ private fun DetailsTrailerRow(
         ArkSectionTitle(
             title = "预告片与花絮",
             rowFocused = rowFocused,
-            modifier = Modifier.padding(start = DetailsSideMargin),
+            modifier = Modifier.padding(start = sideMargin),
         )
         val trailerPivotSpec = rememberArkPivotBringIntoViewSpec(
-            DetailsSideMargin,
+            sideMargin,
             keepWithinBounds = unpinLeftFocus,
-            boundsPaddingDp = DetailsSideMargin,
+            boundsPaddingDp = sideMargin,
         )
         CompositionLocalProvider(LocalBringIntoViewSpec provides trailerPivotSpec) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.EpisodeSpacing),
                 contentPadding = PaddingValues(
-                    start = DetailsSideMargin,
-                    end = DetailsSideMargin,
+                    start = sideMargin,
+                    end = sideMargin,
                     top = 16.dp,
                     bottom = 12.dp,
                 ),
@@ -2146,12 +2514,30 @@ private fun TrailerCard(
     }
 }
 
+internal fun resolveDetailsPlayButtonLabel(
+    item: LibraryItem?,
+    currentWatchingEpisode: LibraryItem?,
+    detailsPreviewEpisode: LibraryItem?,
+): String {
+    if (item == null) return "仅元数据"
+    val resumeTarget = if (item.type == ItemType.SERIES) {
+        currentWatchingEpisode ?: detailsPreviewEpisode
+    } else {
+        item
+    }
+    val hasProgress = resumeTarget != null &&
+        !resumeTarget.userDataPlayed &&
+        (resumeTarget.playbackPositionTicks ?: 0L) > 0L
+    return if (hasProgress) "继续播放" else "立即观看"
+}
+
 /** 更多类似的 16:9 剧照横栏（统一 56dp 左对齐轴线）。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsSimilarRow(
     items: List<LibraryItem>,
     onClick: (LibraryItem) -> Unit,
+    sideMargin: Dp = DetailsSideMargin,
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
@@ -2160,17 +2546,17 @@ private fun DetailsSimilarRow(
     modifier: Modifier = Modifier,
 ) {
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
-        DetailsSideMargin,
+        sideMargin,
         keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = DetailsSideMargin,
+        boundsPaddingDp = sideMargin,
     )
     ArkMediaBookshelfRow(
         title = "更多类似的",
         items = items,
         itemKey = { it.id },
         modifier = modifier,
-        spacing = ArkCardMetrics.LandscapeSpacing,
-        horizontalPadding = DetailsSideMargin,
+        spacing = LocalArkDimens.current.landscapeSpacing,
+        horizontalPadding = sideMargin,
         topPadding = 0.dp,
         rowTopPadding = 16.dp,
         rowBottomPadding = 16.dp,
@@ -2181,7 +2567,7 @@ private fun DetailsSimilarRow(
             subtitle = sim.cardSubtitleText(),
             imageUrl = sim.backdropUrl ?: sim.imageTag,
             aspectRatio = 16f / 9f,
-            cardWidth = ArkCardMetrics.LandscapeWidth,
+            cardWidth = LocalArkDimens.current.landscapeCardWidth,
             placeholderColor = CardIdleBg,
             optimizeMaxWidth = 640,
             played = sim.userDataPlayed,

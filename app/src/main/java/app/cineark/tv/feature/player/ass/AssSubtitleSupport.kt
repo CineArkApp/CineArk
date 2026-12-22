@@ -173,36 +173,50 @@ class CineArkAssOverlayHost(private val playerView: PlayerView) {
     private var overlayView: AssSubtitleView? = null
 
     fun bind(assHandler: AssHandler?, assActive: Boolean) {
-        val contentFrame = playerView.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)
-            ?: return
-        if (assHandler == null) {
-            removeView(contentFrame)
-            boundHandler = null
-            return
-        }
-        if (boundHandler !== assHandler) {
-            removeView(contentFrame)
-            boundHandler = assHandler
-            val created = AssSubtitleView(playerView.context, assHandler).apply {
-                tag = VIEW_TAG
-                layoutParams = ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                )
+        runCatching {
+            val contentFrame = playerView.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)
+                ?: return
+            if (assHandler == null) {
+                removeView(contentFrame)
+                boundHandler = null
+                return
             }
-            contentFrame.addView(created)
-            overlayView = created
-        }
-        val targetVis = if (assActive) View.VISIBLE else View.GONE
-        if (overlayView?.visibility != targetVis) {
-            overlayView?.visibility = targetVis
+            if (!assActive) {
+                if (boundHandler !== assHandler) {
+                    removeView(contentFrame)
+                    boundHandler = null
+                } else {
+                    overlayView?.visibility = View.GONE
+                }
+                return
+            }
+            if (boundHandler !== assHandler || overlayView == null) {
+                removeView(contentFrame)
+                boundHandler = assHandler
+                val created = AssSubtitleView(playerView.context, assHandler).apply {
+                    tag = VIEW_TAG
+                    visibility = View.VISIBLE
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                    )
+                }
+                contentFrame.addView(created)
+                overlayView = created
+            } else if (overlayView?.visibility != View.VISIBLE) {
+                overlayView?.visibility = View.VISIBLE
+            }
+        }.onFailure {
+            Log.e("CineArkAss", "Failed to bind ASS overlay", it)
         }
     }
 
     fun release() {
-        val contentFrame = playerView.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)
-        if (contentFrame != null) removeView(contentFrame)
-        boundHandler = null
+        runCatching {
+            val contentFrame = playerView.findViewById<ViewGroup>(androidx.media3.ui.R.id.exo_content_frame)
+            if (contentFrame != null) removeView(contentFrame)
+            boundHandler = null
+        }
     }
 
     private fun removeView(contentFrame: ViewGroup) {

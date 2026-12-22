@@ -4,6 +4,7 @@ import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.AccountIconCatalog
 import app.cineark.tv.core.auth.model.AccountLibraryIcon
+import app.cineark.tv.core.data.cache.CachePolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,30 +25,46 @@ class AccountIconCatalogRepository(
     private val http: OkHttpClient,
     private val filesDir: File? = null,
     private val catalogUrls: List<String> = AccountAvatarPresets.CATALOG_MIRROR_URLS,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val catalogTtlMs: Long = CachePolicy.ICON_CATALOG_SOFT_TTL_MS,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val mutex = Mutex()
     @Volatile
     private var memoryCache: List<AccountLibraryIcon>? = null
+    @Volatile
+    private var memoryCachedAtMs: Long = 0L
 
     suspend fun loadCatalog(forceRefresh: Boolean = false): List<AccountLibraryIcon> {
+        val now = clockMs()
         if (!forceRefresh) {
-            memoryCache?.let { if (it.isNotEmpty()) return it }
-            readCachedFile()?.let { cached ->
+            val mem = memoryCache
+            if (!mem.isNullOrEmpty() && now - memoryCachedAtMs < catalogTtlMs) return mem
+            readCachedFile(requireFresh = true, nowMs = now)?.let { cached ->
                 if (cached.isNotEmpty()) {
                     memoryCache = cached
+                    memoryCachedAtMs = cacheFile()?.lastModified() ?: now
                     return cached
                 }
             }
         }
         return mutex.withLock {
+            val lockNow = clockMs()
             if (!forceRefresh) {
-                memoryCache?.let { if (it.isNotEmpty()) return@withLock it }
+                val mem = memoryCache
+                if (!mem.isNullOrEmpty() && lockNow - memoryCachedAtMs < catalogTtlMs) return@withLock mem
             }
-            val loaded = withContext(Dispatchers.IO) { fetchFromMirrors() }
-            memoryCache = loaded
-            if (loaded.isNotEmpty()) {
-                writeCachedFile(loaded)
+            val (loaded, fromNetwork) = withContext(Dispatchers.IO) { fetchFromMirrors() }
+            if (fromNetwork) {
+                val stamp = clockMs()
+                memoryCache = loaded
+                memoryCachedAtMs = stamp
+                if (loaded.isNotEmpty()) {
+                    writeCachedFile(loaded, stamp)
+                }
+            } else if (memoryCache.isNullOrEmpty() && loaded.isNotEmpty()) {
+                memoryCache = loaded
+                memoryCachedAtMs = cacheFile()?.lastModified() ?: 0L
             }
             loaded
         }
@@ -80,10 +97,10 @@ class AccountIconCatalogRepository(
         }
     }
 
-    private fun fetchFromMirrors(): List<AccountLibraryIcon> {
+    private fun fetchFromMirrors(): Pair<List<AccountLibraryIcon>, Boolean> {
         val urls = catalogUrls.map { it.trim() }.filter { it.isNotEmpty() }
         if (urls.isEmpty()) {
-            return readCachedFile().orEmpty()
+            return readCachedFile().orEmpty() to false
         }
         var lastError: Throwable? = null
         for (url in urls) {
@@ -97,12 +114,12 @@ class AccountIconCatalogRepository(
             }
             if (result.isSuccess) {
                 val list = result.getOrThrow()
-                if (list.isNotEmpty()) return list
+                if (list.isNotEmpty()) return list to true
             } else {
                 lastError = result.exceptionOrNull()
             }
         }
-        readCachedFile()?.let { if (it.isNotEmpty()) return it }
+        readCachedFile()?.let { if (it.isNotEmpty()) return it to false }
         throw (lastError ?: IllegalStateException("图标库加载失败"))
     }
 
@@ -116,17 +133,19 @@ class AccountIconCatalogRepository(
 
     private fun cacheFile(): File? = filesDir?.let { File(it, "account-icon-catalog.json") }
 
-    private fun readCachedFile(): List<AccountLibraryIcon>? {
+    private fun readCachedFile(requireFresh: Boolean = false, nowMs: Long = clockMs()): List<AccountLibraryIcon>? {
         val f = cacheFile() ?: return null
         if (!f.isFile || f.length() == 0L) return null
+        if (requireFresh && nowMs - f.lastModified() >= catalogTtlMs) return null
         return runCatching { parseCatalogJson(f.readText()) }.getOrNull()
     }
 
-    private fun writeCachedFile(icons: List<AccountLibraryIcon>) {
+    private fun writeCachedFile(icons: List<AccountLibraryIcon>, timestampMs: Long = clockMs()) {
         val f = cacheFile() ?: return
         runCatching {
             f.parentFile?.mkdirs()
             f.writeText(json.encodeToString(AccountIconCatalog.serializer(), AccountIconCatalog(icons)))
+            f.setLastModified(timestampMs)
         }
     }
 

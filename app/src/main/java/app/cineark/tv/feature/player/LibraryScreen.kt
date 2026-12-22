@@ -1,6 +1,14 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveLibraryGridColumns
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,15 +22,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed as lazyRowItemsIndexed
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -77,8 +86,6 @@ import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
-import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
-import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.CineArkTextDim
@@ -240,7 +247,7 @@ fun LibraryScreen(
     var panelCameFromOptions by remember { mutableStateOf(false) }
 
     // 面板打开时：若从「媒体库选项」钻入排序/筛选，按返回退回「媒体库选项」；否则直接关闭面板。
-    BackHandler(enabled = openPanel != null) {
+    ArkBackHandler(enabled = openPanel != null) {
         if (panelCameFromOptions && openPanel != LibrarySidePanel.OPTIONS) {
             openPanel = LibrarySidePanel.OPTIONS
         } else {
@@ -292,6 +299,11 @@ fun LibraryScreen(
         if (nearBottom && !state.libraryLoadingMore) onLoadMore()
     }
 
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = profile.isMobileLayout
+    val navBarBottom = if (!profile.isTv) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+    val fixedCols = resolveLibraryGridColumns(profile)
     val headerTitle = titleOverride ?: state.activeServer?.name ?: "媒体库"
 
     val filterSummary = remember(statusFilter, typeFilter) {
@@ -309,72 +321,22 @@ fun LibraryScreen(
                 filterLabel = filterSummary,
                 sortLabel = "排序：${sortBy.label}",
                 descending = descending,
+                showBackButton = resolveShouldShowPageBackButton(profile),
+                compact = isCompactMobile,
+                onBack = onBack,
                 onFilterClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.FILTER },
                 onSortClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.SORT },
                 onOptionsClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.OPTIONS },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 58.dp, end = 58.dp, top = 34.dp, bottom = if (libraryViews.size > 1 && onSelectLibraryView != null) 10.dp else 16.dp),
+                    .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                    .padding(
+                        start = dimens.pageMarginHorizontal,
+                        end = dimens.pageMarginHorizontal,
+                        top = if (profile.isTv) 34.dp else if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 18.dp,
+                        bottom = if (isCompactMobile) 10.dp else 16.dp,
+                    ),
             )
-            if (libraryViews.size > 1 && onSelectLibraryView != null) {
-                val tabPivotSpec = rememberArkPivotBringIntoViewSpec(
-                    pivotOffsetDp = 58.dp,
-                    keepWithinBounds = unpinLeftFocus,
-                    boundsPaddingDp = 58.dp,
-                )
-                CompositionLocalProvider(LocalBringIntoViewSpec provides tabPivotSpec) {
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        contentPadding = PaddingValues(horizontal = 58.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 8.dp)
-                            .arkHorizontalKeyThrottle(),
-                    ) {
-                        lazyRowItemsIndexed(libraryViews, key = { _, v -> v.id }) { _, view ->
-                            val selected = view.id == activeLibraryViewId
-                            var focused by remember { mutableStateOf(false) }
-                            Box(
-                                modifier = Modifier
-                                    .height(36.dp)
-                                    .clip(LibraryPillShape)
-                                    .background(
-                                        when {
-                                            focused -> LibraryFocusBg
-                                            selected -> CineArkGlassHighlightStrong
-                                            else -> CineArkGlassHighlight
-                                        },
-                                    )
-                                    .border(
-                                        width = 1.dp,
-                                        color = when {
-                                            focused -> Color.White
-                                            selected -> CineArkGoldLight.copy(alpha = 0.72f)
-                                            else -> CineArkGlassBorder
-                                        },
-                                        shape = LibraryPillShape,
-                                    )
-                                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                    ) { onSelectLibraryView(view) }
-                                    .focusable()
-                                    .padding(horizontal = 16.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = view.name,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = if (selected || focused) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (focused) LibraryFocusFg else if (selected) CineArkGoldLight else LibraryFg,
-                                    maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
             when {
                 state.loading && sourceItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = LibraryFg)
@@ -408,8 +370,8 @@ fun LibraryScreen(
                     val entryFallbackIdx = remember(gridState, displayed.size) {
                         derivedStateOf { gridState.firstVisibleItemIndex.coerceIn(0, (displayed.size - 1).coerceAtLeast(0)) }
                     }.value
-                    LaunchedEffect(displayed.isNotEmpty(), openPanel, targetFocusIdx) {
-                        if (displayed.isNotEmpty() && openPanel == null && !initialGridFocused) {
+                    LaunchedEffect(displayed.isNotEmpty(), openPanel, targetFocusIdx, profile.isTv) {
+                        if (profile.isTv && displayed.isNotEmpty() && openPanel == null && !initialGridFocused) {
                             val req = if (targetFocusIdx >= 0) returnCardFocus else firstGridCardFocus
                             for (attempt in 0 until 14) {
                                 yield()
@@ -432,23 +394,27 @@ fun LibraryScreen(
                         }
                     }
                     val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
+                    val gridContent: @Composable () -> Unit = {
                         LazyVerticalGrid(
-                            // 5 列 2:3 竖版海报（更大气易读，留足横向间距与聚焦缩放/光晕余量）。
                             state = gridState,
-                            columns = GridCells.Fixed(5),
+                            columns = if (fixedCols != null) {
+                                GridCells.Fixed(fixedCols)
+                            } else {
+                                GridCells.Adaptive(minSize = dimens.libraryMinCellWidth)
+                            },
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
                                 .arkHorizontalKeyThrottle()
                                 .onFocusChanged { gridFocused = it.hasFocus },
                             contentPadding = PaddingValues(
-                                start = ArkCardMetrics.PageMarginHorizontal,
-                                end = ArkCardMetrics.PageMarginHorizontal,
-                                top = 22.dp,
-                                bottom = 64.dp,
+                                start = dimens.pageMarginHorizontal,
+                                end = dimens.pageMarginHorizontal,
+                                top = if (isCompactMobile) 6.dp else 22.dp,
+                                bottom = (if (isCompactMobile) 28.dp else 64.dp) + navBarBottom,
                             ),
-                            horizontalArrangement = Arrangement.spacedBy(ArkCardMetrics.PortraitSpacing),
-                            verticalArrangement = Arrangement.spacedBy(30.dp),
+                            horizontalArrangement = Arrangement.spacedBy(dimens.portraitSpacing),
+                            verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 12.dp else 30.dp),
                         ) {
                             itemsIndexed(displayed, key = { _, it -> it.id }) { idx, item ->
                                 LibraryPosterCard(
@@ -481,6 +447,13 @@ fun LibraryScreen(
                             }
                         }
                     }
+                    if (profile.usePivotScroll) {
+                        CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
+                            gridContent()
+                        }
+                    } else {
+                        gridContent()
+                    }
                 }
             }
         }
@@ -489,50 +462,115 @@ fun LibraryScreen(
             text = "长按确定打开媒体库选项",
         )
 
-        // 右侧 280dp 悬空面板（筛选 / 排序 / 媒体库选项）。
         val panel = openPanel
         if (panel != null) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(CineArkScrimMedium),
-            ) {
-                LibraryRightPanel(
-                    panel = panel,
-                    sortBy = sortBy,
-                    descending = descending,
-                    statusFilter = statusFilter,
-                    typeFilter = typeFilter,
-                    collapseCollections = collapseCollections,
-                    filterSummaryText = if (filterSummary == "筛选") "未筛选" else filterSummary.removePrefix("筛选："),
-                    onSelectSort = {
-                        updateOptions(nextSort = it)
-                        dispatchServerReload(nextSort = it)
-                    },
-                    onToggleDirection = {
-                        val next = !descending
-                        updateOptions(nextDesc = next)
-                        dispatchServerReload(nextDesc = next)
-                    },
-                    onSelectStatus = {
-                        val next = if (statusFilter == it) LibraryStatusFilter.ALL else it
-                        updateOptions(nextStatus = next)
-                        dispatchServerReload(nextStatus = next)
-                    },
-                    onSelectType = {
-                        updateOptions(nextType = it)
-                        dispatchServerReload(nextType = it)
-                    },
-                    onToggleCollapseCollections = { next ->
-                        updateOptions(nextCollapse = next)
-                        dispatchServerReload(nextCollapse = next)
-                    },
-                    onSwitchPanel = { next ->
-                        panelCameFromOptions = (panel == LibrarySidePanel.OPTIONS)
-                        openPanel = next
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
+            val panelTitle = when (panel) {
+                LibrarySidePanel.FILTER -> "筛选"
+                LibrarySidePanel.SORT -> "排序"
+                LibrarySidePanel.OPTIONS -> "媒体库选项"
+            }
+            val onDismissPanel: () -> Unit = {
+                openPanel = null
+                panelCameFromOptions = false
+            }
+            val filterSummaryLabel = if (filterSummary == "筛选") "未筛选" else filterSummary.removePrefix("筛选：")
+            if (profile.useBottomSheetForPanels) {
+                ArkAdaptiveSheet(
+                    visible = true,
+                    onDismiss = onDismissPanel,
+                    title = panelTitle,
+                ) {
+                    LibraryPanelContent(
+                        panel = panel,
+                        sortBy = sortBy,
+                        descending = descending,
+                        statusFilter = statusFilter,
+                        typeFilter = typeFilter,
+                        collapseCollections = collapseCollections,
+                        filterSummaryText = filterSummaryLabel,
+                        firstFocus = null,
+                        onSelectSort = {
+                            updateOptions(nextSort = it)
+                            dispatchServerReload(nextSort = it)
+                        },
+                        onToggleDirection = {
+                            val next = !descending
+                            updateOptions(nextDesc = next)
+                            dispatchServerReload(nextDesc = next)
+                        },
+                        onSelectStatus = {
+                            val next = if (statusFilter == it) LibraryStatusFilter.ALL else it
+                            updateOptions(nextStatus = next)
+                            dispatchServerReload(nextStatus = next)
+                        },
+                        onSelectType = {
+                            updateOptions(nextType = it)
+                            dispatchServerReload(nextType = it)
+                        },
+                        onToggleCollapseCollections = { next ->
+                            updateOptions(nextCollapse = next)
+                            dispatchServerReload(nextCollapse = next)
+                        },
+                        onSwitchPanel = { next ->
+                            panelCameFromOptions = (panel == LibrarySidePanel.OPTIONS)
+                            openPanel = next
+                        },
+                    )
+                }
+            } else {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .background(CineArkScrimMedium)
+                        .then(
+                            if (!profile.isTv) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onDismissPanel,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    LibraryRightPanel(
+                        panel = panel,
+                        sortBy = sortBy,
+                        descending = descending,
+                        statusFilter = statusFilter,
+                        typeFilter = typeFilter,
+                        collapseCollections = collapseCollections,
+                        filterSummaryText = filterSummaryLabel,
+                        onSelectSort = {
+                            updateOptions(nextSort = it)
+                            dispatchServerReload(nextSort = it)
+                        },
+                        onToggleDirection = {
+                            val next = !descending
+                            updateOptions(nextDesc = next)
+                            dispatchServerReload(nextDesc = next)
+                        },
+                        onSelectStatus = {
+                            val next = if (statusFilter == it) LibraryStatusFilter.ALL else it
+                            updateOptions(nextStatus = next)
+                            dispatchServerReload(nextStatus = next)
+                        },
+                        onSelectType = {
+                            updateOptions(nextType = it)
+                            dispatchServerReload(nextType = it)
+                        },
+                        onToggleCollapseCollections = { next ->
+                            updateOptions(nextCollapse = next)
+                            dispatchServerReload(nextCollapse = next)
+                        },
+                        onSwitchPanel = { next ->
+                            panelCameFromOptions = (panel == LibrarySidePanel.OPTIONS)
+                            openPanel = next
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
+                }
             }
         }
     }
@@ -568,32 +606,99 @@ private fun itemTypeLabel(t: ItemType): String = when (t) {
     ItemType.OTHER -> "其他"
 }
 
-/** 顶部行：大标题（媒体库名）+ 筛选/排序/选项按钮组。 */
+/** 顶部行：大标题（媒体库名）+ 筛选/排序/选项按钮组（手机竖屏自动切换双行紧凑头）。 */
 @Composable
 private fun LibraryHeaderRow(
     libraryName: String,
     filterLabel: String,
     sortLabel: String,
     descending: Boolean,
+    showBackButton: Boolean = false,
+    compact: Boolean = false,
+    onBack: () -> Unit = {},
     onFilterClick: () -> Unit,
     onSortClick: () -> Unit,
     onOptionsClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    if (compact) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (showBackButton) {
+                    ArkCompactBackButton(onClick = onBack)
+                }
+                Text(
+                    text = libraryName,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = LibraryFg,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                LibraryIconButton(onClick = onOptionsClick)
+            }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                LibraryPillButton(
+                    text = filterLabel,
+                    leadingIcon = { tint ->
+                        Icon(
+                            imageVector = Icons.Filled.FilterList,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    onClick = onFilterClick,
+                )
+                LibraryPillButton(
+                    text = sortLabel,
+                    trailingIcon = { tint ->
+                        Icon(
+                            imageVector = if (descending) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
+                            contentDescription = if (descending) "降序" else "升序",
+                            tint = tint,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    },
+                    onClick = onSortClick,
+                )
+            }
+        }
+        return
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(
-            text = libraryName,
-            style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp),
-            fontWeight = FontWeight.Bold,
-            color = LibraryFg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.weight(1f, fill = false),
-        )
+        ) {
+            if (showBackButton) {
+                ArkCompactBackButton(onClick = onBack)
+            }
+            Text(
+                text = libraryName,
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp),
+                fontWeight = FontWeight.Bold,
+                color = LibraryFg,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Spacer(Modifier.size(24.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LibraryPillButton(
@@ -621,6 +726,88 @@ private fun LibraryHeaderRow(
                 onClick = onSortClick,
             )
             LibraryIconButton(onClick = onOptionsClick)
+        }
+    }
+}
+
+@Composable
+private fun LibraryPanelContent(
+    panel: LibrarySidePanel,
+    sortBy: LibrarySortBy,
+    descending: Boolean,
+    statusFilter: LibraryStatusFilter,
+    typeFilter: ItemType?,
+    collapseCollections: Boolean,
+    filterSummaryText: String,
+    firstFocus: FocusRequester?,
+    onSelectSort: (LibrarySortBy) -> Unit,
+    onToggleDirection: () -> Unit,
+    onSelectStatus: (LibraryStatusFilter) -> Unit,
+    onSelectType: (ItemType?) -> Unit,
+    onToggleCollapseCollections: (Boolean) -> Unit,
+    onSwitchPanel: (LibrarySidePanel) -> Unit,
+) {
+    when (panel) {
+        LibrarySidePanel.SORT -> {
+            LibraryPanelRow(
+                label = "排序方向",
+                subtitle = if (descending) "降序" else "升序",
+                focusRequester = firstFocus,
+                onClick = onToggleDirection,
+            )
+            LibrarySortBy.entries.forEach { option ->
+                LibraryPanelRow(
+                    label = option.label,
+                    selected = sortBy == option,
+                    onClick = { onSelectSort(option) },
+                )
+            }
+        }
+        LibrarySidePanel.FILTER -> {
+            Text("状态", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
+            LIBRARY_STATUS_FILTERS.forEachIndexed { idx, st ->
+                LibraryPanelRow(
+                    label = st.label,
+                    checkedBox = statusFilter == st,
+                    focusRequester = if (idx == 0) firstFocus else null,
+                    onClick = { onSelectStatus(st) },
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            Text("类型", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
+            LibraryPanelRow(
+                label = "全部类型",
+                selected = typeFilter == null,
+                onClick = { onSelectType(null) },
+            )
+            LIBRARY_TYPE_FILTERS.forEach { t ->
+                LibraryPanelRow(
+                    label = itemTypeLabel(t),
+                    selected = typeFilter == t,
+                    onClick = { onSelectType(t) },
+                )
+            }
+        }
+        LibrarySidePanel.OPTIONS -> {
+            LibraryPanelRow(
+                label = "排序",
+                subtitle = "${sortBy.label} · ${if (descending) "降序" else "升序"}",
+                trailing = ">",
+                focusRequester = firstFocus,
+                onClick = { onSwitchPanel(LibrarySidePanel.SORT) },
+            )
+            LibraryPanelRow(
+                label = "筛选",
+                subtitle = filterSummaryText,
+                trailing = ">",
+                onClick = { onSwitchPanel(LibrarySidePanel.FILTER) },
+            )
+            LibraryPanelToggleRow(
+                label = "归组合集",
+                subtitle = "将同一合集的内容收拢显示",
+                checked = collapseCollections,
+                onToggle = onToggleCollapseCollections,
+            )
         }
     }
 }
@@ -665,69 +852,22 @@ private fun LibraryRightPanel(
     ) {
         Text(title, style = MaterialTheme.typography.titleLarge, color = LibraryFg)
         Spacer(Modifier.height(4.dp))
-        when (panel) {
-            LibrarySidePanel.SORT -> {
-                LibraryPanelRow(
-                    label = "排序方向",
-                    subtitle = if (descending) "降序" else "升序",
-                    focusRequester = firstFocus,
-                    onClick = onToggleDirection,
-                )
-                LibrarySortBy.entries.forEach { option ->
-                    LibraryPanelRow(
-                        label = option.label,
-                        selected = sortBy == option,
-                        onClick = { onSelectSort(option) },
-                    )
-                }
-            }
-            LibrarySidePanel.FILTER -> {
-                Text("状态", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
-                LIBRARY_STATUS_FILTERS.forEachIndexed { idx, st ->
-                    LibraryPanelRow(
-                        label = st.label,
-                        checkedBox = statusFilter == st,
-                        focusRequester = if (idx == 0) firstFocus else null,
-                        onClick = { onSelectStatus(st) },
-                    )
-                }
-                Spacer(Modifier.height(6.dp))
-                Text("类型", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
-                LibraryPanelRow(
-                    label = "全部类型",
-                    selected = typeFilter == null,
-                    onClick = { onSelectType(null) },
-                )
-                LIBRARY_TYPE_FILTERS.forEach { t ->
-                    LibraryPanelRow(
-                        label = itemTypeLabel(t),
-                        selected = typeFilter == t,
-                        onClick = { onSelectType(t) },
-                    )
-                }
-            }
-            LibrarySidePanel.OPTIONS -> {
-                LibraryPanelRow(
-                    label = "排序",
-                    subtitle = "${sortBy.label} · ${if (descending) "降序" else "升序"}",
-                    trailing = ">",
-                    focusRequester = firstFocus,
-                    onClick = { onSwitchPanel(LibrarySidePanel.SORT) },
-                )
-                LibraryPanelRow(
-                    label = "筛选",
-                    subtitle = filterSummaryText,
-                    trailing = ">",
-                    onClick = { onSwitchPanel(LibrarySidePanel.FILTER) },
-                )
-                LibraryPanelToggleRow(
-                    label = "归组合集",
-                    subtitle = "将同一合集的内容收拢显示",
-                    checked = collapseCollections,
-                    onToggle = onToggleCollapseCollections,
-                )
-            }
-        }
+        LibraryPanelContent(
+            panel = panel,
+            sortBy = sortBy,
+            descending = descending,
+            statusFilter = statusFilter,
+            typeFilter = typeFilter,
+            collapseCollections = collapseCollections,
+            filterSummaryText = filterSummaryText,
+            firstFocus = firstFocus,
+            onSelectSort = onSelectSort,
+            onToggleDirection = onToggleDirection,
+            onSelectStatus = onSelectStatus,
+            onSelectType = onSelectType,
+            onToggleCollapseCollections = onToggleCollapseCollections,
+            onSwitchPanel = onSwitchPanel,
+        )
     }
 }
 

@@ -21,9 +21,9 @@ import app.cineark.tv.feature.server.LibraryItem
  * 播放进度数据库（基于 Room）。
  * 记录每个 item 的续播位置与已读状态，以及用户手动标记的片头片尾时间段（支持按季记忆）。
  */
-@Entity(tableName = "playback_position")
+@Entity(tableName = "playback_position", primaryKeys = ["server_id", "item_id"])
 data class PlaybackPosition(
-    @PrimaryKey @ColumnInfo(name = "item_id") val itemId: String,            // Jellyfin/Emby item id
+    @ColumnInfo(name = "item_id") val itemId: String,            // Jellyfin/Emby item id
     @ColumnInfo(name = "server_id") val serverId: String,
     @ColumnInfo(name = "position_ms") val positionMs: Long,
     @ColumnInfo(name = "duration_ms") val durationMs: Long,
@@ -76,14 +76,20 @@ fun buildIntroMarkScopeKey(serverId: String?, item: LibraryItem): String {
 
 @Dao
 interface PlaybackPositionDao {
-    @Query("SELECT * FROM playback_position WHERE item_id = :itemId LIMIT 1")
-    suspend fun get(itemId: String): PlaybackPosition?
+    @Query("SELECT * FROM playback_position WHERE server_id = :serverId AND item_id = :itemId LIMIT 1")
+    suspend fun get(serverId: String, itemId: String): PlaybackPosition?
+
+    @Query("SELECT * FROM playback_position WHERE server_id = :serverId AND item_id IN (:itemIds)")
+    suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(pos: PlaybackPosition)
 
-    @Query("UPDATE playback_position SET watched = 1 WHERE item_id = :itemId")
-    suspend fun markWatched(itemId: String)
+    @Query("UPDATE playback_position SET watched = 1 WHERE server_id = :serverId AND item_id = :itemId")
+    suspend fun markWatched(serverId: String, itemId: String)
+
+    @Query("DELETE FROM playback_position WHERE server_id = :serverId AND item_id = :itemId")
+    suspend fun delete(serverId: String, itemId: String)
 
     @Query("DELETE FROM playback_position WHERE last_played < :cutoff")
     suspend fun prune(cutoff: Long)
@@ -109,7 +115,7 @@ interface IntroManualMarkDao {
 
 @Database(
     entities = [PlaybackPosition::class, IntroManualMark::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
@@ -135,6 +141,26 @@ abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """CREATE TABLE playback_position_new (
+                        item_id TEXT NOT NULL, server_id TEXT NOT NULL,
+                        position_ms INTEGER NOT NULL, duration_ms INTEGER NOT NULL,
+                        last_played INTEGER NOT NULL, watched INTEGER NOT NULL,
+                        PRIMARY KEY(server_id, item_id)
+                    )""".trimIndent(),
+                )
+                db.execSQL(
+                    """INSERT INTO playback_position_new
+                       SELECT item_id, server_id, position_ms, duration_ms, last_played, watched
+                       FROM playback_position""".trimIndent(),
+                )
+                db.execSQL("DROP TABLE playback_position")
+                db.execSQL("ALTER TABLE playback_position_new RENAME TO playback_position")
+            }
+        }
+
         @Volatile private var INSTANCE: PlaybackStateDatabase? = null
         fun get(context: Context): PlaybackStateDatabase =
             INSTANCE ?: synchronized(this) {
@@ -142,8 +168,7 @@ abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
                     context.applicationContext,
                     PlaybackStateDatabase::class.java,
                     "playback_state.db",
-                ).addMigrations(MIGRATION_1_2)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build().also { INSTANCE = it }
             }
     }

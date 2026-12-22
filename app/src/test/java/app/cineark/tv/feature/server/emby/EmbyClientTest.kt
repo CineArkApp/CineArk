@@ -656,4 +656,102 @@ class EmbyClientTest {
             capturedUrls.any { it.startsWith("POST https://example.emby.test/emby/Sessions/Playing?api_key=tok-abc") },
         )
     }
+
+    @Test
+    fun playbackInfoRequestsDirectPlayOnlyAndRefusesTranscodeFallbackWhenDirectSupported() = runBlocking {
+        var capturedBody = ""
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            if (req.url.encodedPath.endsWith("/Items/m-4k/PlaybackInfo")) {
+                val buf = okio.Buffer()
+                req.body?.writeTo(buf)
+                capturedBody = buf.readUtf8()
+                200 to """
+                    {
+                      "PlaySessionId": "sess-dp-1",
+                      "MediaSources": [
+                        {
+                          "Id": "src-4k",
+                          "Container": "mkv",
+                          "SupportsDirectPlay": true,
+                          "SupportsDirectStream": true,
+                          "TranscodingUrl": "/emby/Videos/m-4k/master.m3u8"
+                        }
+                      ]
+                    }
+                """.trimIndent()
+            } else {
+                404 to "{}"
+            }
+        }
+        val src = EmbyClient(server, http).playSource("m-4k", "src-4k")
+        assertTrue("应显式启用 DirectPlay", capturedBody.contains("\"EnableDirectPlay\":true"))
+        assertTrue("应显式禁止转码", capturedBody.contains("\"EnableTranscoding\":false"))
+        assertTrue("应携带 DirectPlayProfiles", capturedBody.contains("\"DirectPlayProfiles\""))
+        assertTrue("支持直连时不得回落到 TranscodingUrl", !src.streamUrl.contains("master.m3u8"))
+        assertTrue("应回落静态直连流", src.streamUrl.contains("/emby/Videos/m-4k/stream?api_key=tok-abc&static=true&MediaSourceId=src-4k"))
+        assertTrue(src.directPlay)
+        assertEquals("sess-dp-1", src.playSessionId)
+    }
+
+    @Test
+    fun playbackInfoStrmDirectUrlForwardsRequiredHeadersWithoutLeakingEmbyAuth() = runBlocking {
+        val server = MediaServer(
+            id = "emby-1",
+            name = "家庭媒体库",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-secret",
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            if (req.url.encodedPath.endsWith("/Items/m-strm/PlaybackInfo")) {
+                200 to """
+                    {
+                      "PlaySessionId": "sess-strm-1",
+                      "MediaSources": [
+                        {
+                          "Id": "src-strm-1",
+                          "Protocol": "Http",
+                          "Container": "mkv",
+                          "Path": "https://cdn-115.example.net/file.mkv?sig=abc/",
+                          "RequiredHttpHeaders": {
+                            "User-Agent": "Lavf/60.3.100",
+                            "Referer": "https://115.example.net/",
+                            "Cookie": "UID=1; CID=2",
+                            "Host": "evil.example",
+                            "Range": "bytes=0-10",
+                            "NullVal": null,
+                            "BlankVal": "   ",
+                            "BadLine": "a\r\nb"
+                          }
+                        }
+                      ]
+                    }
+                """.trimIndent()
+            } else {
+                404 to "{}"
+            }
+        }
+        val src = EmbyClient(server, http).playSource("m-strm", "src-strm-1")
+        assertEquals("https://cdn-115.example.net/file.mkv?sig=abc/", src.streamUrl)
+        assertTrue(src.directPlay)
+        assertEquals("sess-strm-1", src.playSessionId)
+        assertTrue("外部 CDN 直链不得携带 Emby 鉴权头", src.requestHeaders.isEmpty())
+        assertEquals(
+            mapOf(
+                "User-Agent" to "Lavf/60.3.100",
+                "Referer" to "https://115.example.net/",
+                "Cookie" to "UID=1; CID=2",
+            ),
+            src.requiredHttpHeaders,
+        )
+    }
 }

@@ -12,6 +12,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -86,12 +88,15 @@ import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkCardHighlight
+import app.cineark.tv.core.ui.adaptive.arkInteractive
+import app.cineark.tv.core.ui.adaptive.resolveEpisodeGridColumns
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
-import app.cineark.tv.core.ui.theme.tvClickable
 import app.cineark.tv.feature.server.LibraryItem
 
 /** 选集展示视图模式：剧照卡片 / 数字网格。 */
@@ -148,6 +153,8 @@ fun SegmentedEpisodePicker(
     initialFocusOnCurrent: Boolean = false,
     initialFocusTrigger: Any? = Unit,
     externalEntryFocusRequester: FocusRequester? = null,
+    returnFocusItemId: String? = null,
+    returnFocusRequester: FocusRequester? = null,
     onMoveUpOut: (() -> Unit)? = null,
     onUserFocusChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -186,8 +193,10 @@ fun SegmentedEpisodePicker(
         }
     }
 
-    LaunchedEffect(initialFocusOnCurrent, initialFocusTrigger, episodes.size) {
-        if (initialFocusOnCurrent && episodes.isNotEmpty()) {
+    val profile = LocalArkUiProfile.current
+    val isCompactMobile = profile.isMobileLayout
+    LaunchedEffect(initialFocusOnCurrent, initialFocusTrigger, episodes.size, profile.isTv) {
+        if (profile.isTv && initialFocusOnCurrent && episodes.isNotEmpty()) {
             kotlinx.coroutines.delay(56)
             runCatching { focusTargetForContent.requestFocus() }
         }
@@ -219,7 +228,79 @@ fun SegmentedEpisodePicker(
     ) {
         // 顶部控制栏：播放页单季抽屉去掉多余「选集（60）」标题，直接从分段胶囊起头；短剧无分季/分段/切换时整栏隐藏。
         val showHeaderRow = !compactDrawerStyle || seasons.size > 1 || buckets.size > 1 || episodes.size > 12
-        if (showHeaderRow) Row(
+        if (showHeaderRow && isCompactMobile) Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (seasons.size > 1) {
+                    LazyRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        itemsIndexed(seasons, key = { _, s -> s.id }) { sIdx, season ->
+                            val label = season.parentIndexNumber?.let { "第 $it 季" } ?: season.name
+                            val isSeasonSelected = season.id == selectedSeasonId
+                            val isSeasonAnchor = isSeasonSelected || (selectedSeasonId == null && sIdx == 0)
+                            PickerMiniPill(
+                                text = label,
+                                selected = isSeasonSelected,
+                                focusRequester = if (isSeasonAnchor) activeSeasonFocus else null,
+                                onClick = { onSelectSeason(season.id) },
+                            )
+                        }
+                    }
+                } else if (!compactDrawerStyle) {
+                    val seasonLabel = seasons.firstOrNull()?.let { s ->
+                        s.parentIndexNumber?.let { "第 $it 季" } ?: s.name
+                    } ?: "选集"
+                    Text(
+                        text = "$seasonLabel · 共 ${episodes.size} 集",
+                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = ArkTextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Spacer(Modifier.weight(1f))
+                }
+                if (episodes.size > 12) {
+                    EpisodeViewModeToggle(
+                        mode = viewMode,
+                        focusRequester = modeToggleFocus,
+                        onModeChange = onViewModeChange,
+                    )
+                }
+            }
+            if (buckets.size > 1) {
+                LazyRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    itemsIndexed(buckets, key = { idx, b -> "${b.label}_$idx" }) { idx, bucket ->
+                        val isSelected = idx == selectedBucketIdx
+                        val hasCurrent = idx == currentBucketIdx && currentItemId != null
+                        PickerMiniPill(
+                            text = bucket.label,
+                            selected = isSelected,
+                            showDot = hasCurrent,
+                            focusRequester = if (isSelected) activeBucketFocus else null,
+                            onClick = { selectedBucketIdx = idx },
+                        )
+                    }
+                }
+            }
+        } else if (showHeaderRow) Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = horizontalPadding)
@@ -300,7 +381,7 @@ fun SegmentedEpisodePicker(
                             },
                             onClick = {
                                 selectedBucketIdx = idx
-                                runCatching { focusTargetForContent.requestFocus() }
+                                if (profile.isTv) runCatching { focusTargetForContent.requestFocus() }
                             },
                         )
                     }
@@ -309,7 +390,7 @@ fun SegmentedEpisodePicker(
                 Spacer(Modifier.weight(1f))
             }
 
-            if (!hintText.isNullOrBlank()) {
+            if (profile.isTv && !hintText.isNullOrBlank()) {
                 Text(
                     text = hintText,
                     style = MaterialTheme.typography.bodySmall,
@@ -349,6 +430,8 @@ fun SegmentedEpisodePicker(
                 horizontalPadding = horizontalPadding,
                 compactDrawerStyle = compactDrawerStyle,
                 currentEpFocus = focusTargetForContent,
+                returnFocusItemId = returnFocusItemId,
+                returnFocusRequester = returnFocusRequester,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
                 onMoveUpFromFirstRow = moveUpToHeader,
@@ -364,6 +447,8 @@ fun SegmentedEpisodePicker(
                 cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 unpinLeftFocus = unpinLeftFocus,
                 currentEpFocus = focusTargetForContent,
+                returnFocusItemId = returnFocusItemId,
+                returnFocusRequester = returnFocusRequester,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
                 onMoveUpToHeader = if (hasFocusableHeader || onMoveUpOut != null) moveUpToHeader else null,
@@ -383,7 +468,7 @@ private fun PickerMiniPill(
 ) {
     var focused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
+        targetValue = if (focused && LocalArkUiProfile.current.useFocusZoom) 1.06f else 1f,
         animationSpec = EpFocusScaleSpec,
         label = "epMiniPillScale",
     )
@@ -533,6 +618,8 @@ private fun EpisodeCardsStrip(
     cardBorderBreathingEnabled: Boolean,
     unpinLeftFocus: Boolean = false,
     currentEpFocus: FocusRequester,
+    returnFocusItemId: String? = null,
+    returnFocusRequester: FocusRequester? = null,
     onSelect: (LibraryItem) -> Unit,
     onLongClick: ((LibraryItem) -> Unit)?,
     onMoveUpToHeader: (() -> Unit)?,
@@ -551,19 +638,28 @@ private fun EpisodeCardsStrip(
         keepWithinBounds = unpinLeftFocus,
         boundsPaddingDp = horizontalPadding,
     )
-    val cardWidth = if (compactDrawerStyle) 208.dp else 276.dp
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = profile.isMobileLayout
+    val cardWidth = when {
+        compactDrawerStyle -> if (isCompactMobile) 168.dp else 208.dp
+        profile.isTv -> 276.dp
+        isCompactMobile -> 184.dp
+        else -> dimens.landscapeCardWidth
+    }
     val hasAnyOverview = remember(slice) { slice.any { !it.overview.isNullOrBlank() } }
-
-    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+    val stripContent: @Composable () -> Unit = {
         LazyRow(
             state = listState,
             contentPadding = PaddingValues(
                 start = horizontalPadding,
                 end = horizontalPadding,
                 top = if (compactDrawerStyle) 10.dp else 14.dp,
-                bottom = if (compactDrawerStyle) 8.dp else 24.dp,
+                bottom = if (compactDrawerStyle) 8.dp else if (isCompactMobile) 12.dp else 24.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(if (compactDrawerStyle) 16.dp else ArkCardMetrics.EpisodeSpacing),
+            horizontalArrangement = Arrangement.spacedBy(
+                if (compactDrawerStyle) (if (isCompactMobile) 12.dp else 16.dp) else dimens.episodeSpacing,
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .arkHorizontalKeyThrottle()
@@ -577,6 +673,9 @@ private fun EpisodeCardsStrip(
         ) {
             itemsIndexed(slice, key = { _, ep -> ep.id }) { idx, ep ->
                 val isCurrent = ep.id == currentItemId
+                val cardInteraction = remember { MutableInteractionSource() }
+                val hovered by cardInteraction.collectIsHoveredAsState()
+                val pressed by cardInteraction.collectIsPressedAsState()
                 var focused by remember { mutableStateOf(false) }
                 val density = LocalDensity.current
                 val captionShiftPxState = animateFloatAsState(
@@ -601,15 +700,19 @@ private fun EpisodeCardsStrip(
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
                             .then(if (idx == activeRelIdx) Modifier.focusRequester(currentEpFocus) else Modifier)
+                            .then(if (returnFocusRequester != null && ep.id == returnFocusItemId) Modifier.focusRequester(returnFocusRequester) else Modifier)
                             .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                            .tvClickable(
+                            .arkInteractive(
                                 onClick = { onSelect(ep) },
                                 onLongClick = onLongClick?.let { cb -> { cb(ep) } },
                                 onLongClickLabel = "更多剧集选项",
+                                interactionSource = cardInteraction,
                             )
-                            .arkCardFocus(
+                            .arkCardHighlight(
                                 focused = focused,
-                                scale = if (compactDrawerStyle) 1.05f else ArkCardMetrics.WideCardScale,
+                                hovered = hovered,
+                                pressed = pressed,
+                                scale = if (compactDrawerStyle) (if (profile.useFocusZoom) 1.05f else 1f) else dimens.wideCardScale,
                                 shape = ArkCardShape,
                                 imageUrl = thumbUrl,
                                 enableGlow = cardGlowEnabled,
@@ -739,6 +842,13 @@ private fun EpisodeCardsStrip(
             }
         }
     }
+    if (profile.usePivotScroll) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
+            stripContent()
+        }
+    } else {
+        stripContent()
+    }
 }
 
 /** 10 列紧凑数字网格模式（百集长剧最多 6~7 下直达任意一集）。 */
@@ -750,12 +860,15 @@ private fun EpisodeNumberGrid(
     horizontalPadding: Dp,
     compactDrawerStyle: Boolean,
     currentEpFocus: FocusRequester,
+    returnFocusItemId: String? = null,
+    returnFocusRequester: FocusRequester? = null,
     onSelect: (LibraryItem) -> Unit,
     onLongClick: ((LibraryItem) -> Unit)?,
     onMoveUpFromFirstRow: () -> Unit,
 ) {
-    val cols = 10
-    val rows = remember(slice) { slice.chunked(cols) }
+    val profile = LocalArkUiProfile.current
+    val cols = resolveEpisodeGridColumns(profile)
+    val rows = remember(slice, cols) { slice.chunked(cols) }
     val activeRelIdx = remember(slice, currentItemId) {
         slice.indexOfFirst { it.id == currentItemId }.coerceAtLeast(0)
     }
@@ -783,7 +896,7 @@ private fun EpisodeNumberGrid(
                         var focused by remember { mutableStateOf(false) }
                         val numText = ep.indexNumber?.toString() ?: (absRelIdx + 1).toString()
                         val cellScaleState = animateFloatAsState(
-                            targetValue = if (focused) 1.06f else 1f,
+                            targetValue = if (focused && profile.useFocusZoom) 1.06f else 1f,
                             animationSpec = EpFocusScaleSpec,
                             label = "epGridCellScale",
                         )
@@ -815,6 +928,7 @@ private fun EpisodeNumberGrid(
                                     shape = EpGridCellShape,
                                 )
                                 .then(if (absRelIdx == activeRelIdx) Modifier.focusRequester(currentEpFocus) else Modifier)
+                                .then(if (returnFocusRequester != null && ep.id == returnFocusItemId) Modifier.focusRequester(returnFocusRequester) else Modifier)
                                 .onFocusChanged {
                                     val f = it.isFocused || it.hasFocus
                                     focused = f
@@ -826,7 +940,7 @@ private fun EpisodeNumberGrid(
                                         true
                                     } else false
                                 }
-                                .tvClickable(
+                                .arkInteractive(
                                     onClick = { onSelect(ep) },
                                     onLongClick = onLongClick?.let { cb -> { cb(ep) } },
                                     onLongClickLabel = "更多剧集选项",

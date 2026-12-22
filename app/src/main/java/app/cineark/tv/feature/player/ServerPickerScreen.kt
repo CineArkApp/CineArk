@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +23,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
 import androidx.compose.ui.unit.dp
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.theme.TvActionPill
 import app.cineark.tv.core.ui.theme.TvButton
 import app.cineark.tv.core.ui.theme.TvCard
@@ -44,9 +48,20 @@ fun ServerPickerScreen(
     discovered: List<MediaServer> = emptyList(),
     onDiscoveredPicked: (MediaServer) -> Unit = {},
 ) {
+    val profile = LocalArkUiProfile.current
     val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { initialFocus.requestFocus() } }
-    Column(modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { initialFocus.requestFocus() }
+    }
+    val hPad = if (profile.isMobileLayout) 16.dp else 28.dp
+    val topPad = if (!profile.isTv) rememberCompactTopSafePadding(extra = 10.dp) else 28.dp
+    Column(
+        modifier
+            .fillMaxSize()
+            .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
+            .padding(start = hPad, end = hPad, top = topPad, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -119,7 +134,11 @@ fun ServerPickerScreen(
             }
         }
         if (state.servers.isEmpty() && discovered.isEmpty()) {
-            Text("未发现服务器，请按确认键点击下方“添加服务器”", style = MaterialTheme.typography.bodyMedium)
+            val isTv = LocalArkUiProfile.current.isTv
+            Text(
+                if (isTv) "未发现服务器，请按确认键点击下方“添加服务器”" else "未发现服务器，请点击下方“添加服务器”",
+                style = MaterialTheme.typography.bodyMedium,
+            )
         }
         TvButton(
             text = "添加服务器",

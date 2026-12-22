@@ -7,6 +7,8 @@ import android.util.Log
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.CrashHandler
 import app.cineark.tv.core.crash.StartupGuard
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.MediaImageCacheKeyInterceptor
 import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.ui.theme.EmojiAvatarFetcher
 import coil3.ImageLoader
@@ -29,6 +31,7 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
             .components {
+                add(MediaImageCacheKeyInterceptor())
                 add(EmojiAvatarFetcher.Factory())
                 add(OkHttpNetworkFetcherFactory(callFactory = { graph.httpClient }))
                 add(BitmapFactoryDecoder.Factory())
@@ -41,7 +44,7 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(File(cacheDir, "coil3_disk_cache").toOkioPath())
-                    .maxSizeBytes(128L * 1024L * 1024L)
+                    .maxSizeBytes(CachePolicy.COIL_DISK_CACHE_MAX_BYTES)
                     .build()
             }
             .apply {

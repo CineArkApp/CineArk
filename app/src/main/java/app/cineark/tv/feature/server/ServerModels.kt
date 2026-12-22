@@ -220,4 +220,6 @@ data class PlaySource(
     val mediaSourceId: String? = null,
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
     val playSessionId: String? = null,
+    val requestHeaders: Map<String, String> = emptyMap(),
+    val requiredHttpHeaders: Map<String, String> = emptyMap(),
 )

@@ -1,7 +1,19 @@
 package app.cineark.tv.feature.player
 
 import android.content.Context
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
+import app.cineark.tv.core.ui.adaptive.ArkTextField
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.SettingsBackAction
+import app.cineark.tv.core.ui.adaptive.arkInteractive
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveSettingsBackAction
+import app.cineark.tv.core.ui.adaptive.resolveSettingsLayoutMode
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -23,6 +35,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +48,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FastForward
@@ -103,7 +118,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.TvDeferredInputPhase
-import app.cineark.tv.core.ui.theme.TvDeferredTextField
 import app.cineark.tv.core.ui.theme.tvDeferredContainerCanFocus
 import app.cineark.tv.core.ui.theme.tvDeferredContainerUsesLeftRail
 import app.cineark.tv.feature.server.MediaLibraryView
@@ -209,11 +223,15 @@ fun SettingsScreenV2(
     activeServerLabel: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val profile = LocalArkUiProfile.current
+    val layoutMode = resolveSettingsLayoutMode(profile)
+    val isSinglePane = layoutMode == ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN
     val focusManager = LocalFocusManager.current
     var selected by remember { mutableStateOf(SettingsCategory.DisplayVisual) }
     var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     var lastSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     var middlePaneFocused by remember { mutableStateOf(false) }
+    var compactDetailOpen by remember { mutableStateOf(false) }
     var activeBackupQrMode by remember { mutableStateOf<BackupQrMode?>(null) }
     var inspector by remember { mutableStateOf(defaultInspectorFor(SettingsCategory.DisplayVisual)) }
 
@@ -228,9 +246,11 @@ fun SettingsScreenV2(
     val fallbackFlow = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (store?.state ?: fallbackFlow).collectAsState()
 
-    // 进入设置页时默认聚焦左侧当前分类
-    LaunchedEffect(Unit) {
-        runCatching { railFocusRequesters[selected]?.requestFocus() }
+    // 仅 TV 端进入设置页时自动聚焦左侧当前分类
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) {
+            runCatching { railFocusRequesters[selected]?.requestFocus() }
+        }
     }
     // 切换分类或子页时中栏自动回到顶部
     LaunchedEffect(selected, activeSubPage) {
@@ -242,20 +262,30 @@ fun SettingsScreenV2(
             inspector = defaultInspectorFor(selected)
         }
     }
-    // 从多选子页返回时精准还原父行焦点（先恢复焦点再解锁左栏，避免焦点竞态落回左栏首项）
-    LaunchedEffect(activeSubPage) {
+    // 从多选子页返回时精准还原父行焦点（仅 TV 端抢焦）
+    LaunchedEffect(activeSubPage, profile.isTv) {
         if (activeSubPage == null && lastSubPage != null) {
             val prev = lastSubPage
-            runCatching { subParentFocusRequesters[prev]?.requestFocus() }
+            if (profile.isTv) {
+                runCatching { subParentFocusRequesters[prev]?.requestFocus() }
+            }
             lastSubPage = null
         }
     }
 
-    // 仅在处于子页或中栏时拦截返回，顶层左栏交给外层导航栈退出设置页
-    BackHandler(enabled = activeBackupQrMode == null && (activeSubPage != null || middlePaneFocused)) {
-        when {
-            activeSubPage != null -> activeSubPage = null
-            middlePaneFocused -> runCatching { railFocusRequesters[selected]?.requestFocus() }
+    // 统一按布局模式解析返回键动作（单栏钻取先退回分类列表，多栏先退回左栏）
+    val backAction = resolveSettingsBackAction(
+        mode = layoutMode,
+        hasSubPage = activeSubPage != null,
+        compactDetailOpen = compactDetailOpen,
+        middlePaneFocused = middlePaneFocused,
+    )
+    ArkBackHandler(enabled = activeBackupQrMode == null && backAction != SettingsBackAction.EXIT_SCREEN) {
+        when (backAction) {
+            SettingsBackAction.CLOSE_SUB_PAGE -> activeSubPage = null
+            SettingsBackAction.BACK_TO_CATEGORY_LIST -> compactDetailOpen = false
+            SettingsBackAction.FOCUS_RAIL -> runCatching { railFocusRequesters[selected]?.requestFocus() }
+            SettingsBackAction.EXIT_SCREEN -> Unit
         }
     }
 
@@ -302,185 +332,401 @@ fun SettingsScreenV2(
                     )
                 },
         )
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 36.dp, vertical = 16.dp),
-        ) {
-            SettingsDeckHeader(
-                selected = selected,
-                subPage = subPage,
-                activeAccountLabel = activeAccountLabel,
-                activeServerLabel = activeServerLabel,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
+        val middlePaneBody: @Composable () -> Unit = {
+            if (subPage == SettingsSubPage.OPEN_SOURCE_LICENSES) {
+                OpenSourceLicensesSubPage(
+                    category = selected,
+                    scrollState = middleScrollState,
+                    onInspect = { inspector = it },
+                    onBackToParent = { activeSubPage = null },
+                )
+            } else if (subPage != null) {
+                SettingsMultiSelectSubPage(
+                    subPage = subPage,
+                    category = selected,
+                    s = settings,
+                    store = store,
+                    libraryViews = libraryViews,
+                    onInspect = { inspector = it },
+                    onBackToParent = { activeSubPage = null },
+                )
+            } else {
+                when (selected) {
+                    SettingsCategory.DisplayVisual -> DisplayVisualContent(
+                        s = settings,
+                        store = store,
+                        accent = selected.accent,
+                        railFocus = railTarget,
+                        recFilterFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_REC_FILTER),
+                        ratingSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.RATING_SOURCES),
+                        onInspect = { inspector = it },
+                        onOpenRecFilter = { openSubPage(SettingsSubPage.HOME_REC_FILTER) },
+                        onOpenRatingSources = { openSubPage(SettingsSubPage.RATING_SOURCES) },
+                    )
+                    SettingsCategory.PlaybackDecode -> PlaybackDecodeContent(
+                        s = settings,
+                        store = store,
+                        accent = selected.accent,
+                        railFocus = railTarget,
+                        videoVersionFocus = subParentFocusRequesters.getValue(SettingsSubPage.VIDEO_VERSION_POLICY),
+                        preferredSubtitlesFocus = subParentFocusRequesters.getValue(SettingsSubPage.PREFERRED_SUBTITLES),
+                        onInspect = { inspector = it },
+                        onOpenVideoVersionPolicy = { openSubPage(SettingsSubPage.VIDEO_VERSION_POLICY) },
+                        onOpenPreferredSubtitles = { openSubPage(SettingsSubPage.PREFERRED_SUBTITLES) },
+                    )
+                    SettingsCategory.ControlsSkip -> ControlsSkipContent(
+                        s = settings,
+                        store = store,
+                        accent = selected.accent,
+                        railFocus = railTarget,
+                        introSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.INTRO_SOURCES),
+                        onInspect = { inspector = it },
+                        onOpenIntroSources = { openSubPage(SettingsSubPage.INTRO_SOURCES) },
+                    )
+                    SettingsCategory.Danmaku -> DanmakuContent(
+                        s = settings,
+                        store = store,
+                        accent = selected.accent,
+                        railFocus = railTarget,
+                        danmakuSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.DANMAKU_SOURCES),
+                        onInspect = { inspector = it },
+                        onOpenDanmakuSources = { openSubPage(SettingsSubPage.DANMAKU_SOURCES) },
+                    )
+                    SettingsCategory.LibraryServices -> LibraryServicesContent(
+                        s = settings,
+                        store = store,
+                        accent = selected.accent,
+                        railFocus = railTarget,
+                        searchSourceFocus = subParentFocusRequesters.getValue(SettingsSubPage.SEARCH_SOURCE),
+                        homeChartLayoutsFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_CHART_LAYOUTS),
+                        tmdbStatus = tmdbStatus,
+                        onTestTmdb = onTestTmdb,
+                        onInspect = { inspector = it },
+                        onOpenSearchSource = { openSubPage(SettingsSubPage.SEARCH_SOURCE) },
+                        onOpenHomeChartLayouts = { openSubPage(SettingsSubPage.HOME_CHART_LAYOUTS) },
+                    )
+                    SettingsCategory.DataAbout -> DataAboutContent(
+                        settings = settings,
+                        store = store,
+                        accent = selected.accent,
+                        railFocus = railTarget,
+                        backupStatus = backupStatus,
+                        localBackupExists = localBackupExists,
+                        cacheStatus = cacheStatus,
+                        updateStatus = updateStatus,
+                        licensesFocus = subParentFocusRequesters.getValue(SettingsSubPage.OPEN_SOURCE_LICENSES),
+                        onOpenLicenses = { openSubPage(SettingsSubPage.OPEN_SOURCE_LICENSES) },
+                        onQrDownloadBackup = {
+                            if (onProvideExportSnapshot != null) {
+                                activeBackupQrMode = BackupQrMode.EXPORT
+                            } else {
+                                onExportBackup()
+                            }
+                        },
+                        onQrRestoreBackup = {
+                            if (onConfirmRestoreData != null) {
+                                activeBackupQrMode = BackupQrMode.RESTORE
+                            } else {
+                                onRestoreBackup()
+                            }
+                        },
+                        onExportBackup = onExportBackup,
+                        onRestoreBackup = onRestoreBackup,
+                        onClearCache = onClearCache,
+                        onCheckUpdate = onCheckUpdate,
+                        onInspect = { inspector = it },
+                    )
+                }
+            }
+        }
+        if (isSinglePane) {
+            val showBackBtn = resolveShouldShowPageBackButton(profile)
+            val compactTopSafe = rememberCompactTopSafePadding(extra = 6.dp)
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    .fillMaxSize()
+                    .horizontalDisplayCutoutPadding()
+                    .padding(start = 16.dp, end = 16.dp, top = compactTopSafe),
             ) {
-                // 左栏：6 个图标胶囊分类（24% 权重，一屏完整展示）
-                Column(
+                Row(
                     modifier = Modifier
-                        .width(204.dp)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    SettingsCategory.entries.forEach { category ->
-                        CategoryRailItem(
-                            category = category,
-                            selected = category == selected,
-                            enabled = railFocusEnabled,
-                            modifier = Modifier.focusRequester(railFocusRequesters.getValue(category)),
-                            onFocus = {
-                                if (activeSubPage == null && lastSubPage == null) {
-                                    if (selected != category) {
-                                        selected = category
-                                    }
-                                    inspector = defaultInspectorFor(category)
-                                }
-                            },
+                    if (showBackBtn) {
+                        ArkCompactBackButton(
                             onClick = {
-                                if (activeSubPage == null && lastSubPage == null) {
-                                    selected = category
-                                    inspector = defaultInspectorFor(category)
-                                    focusManager.moveFocus(FocusDirection.Right)
+                                when (backAction) {
+                                    SettingsBackAction.CLOSE_SUB_PAGE -> activeSubPage = null
+                                    SettingsBackAction.BACK_TO_CATEGORY_LIST -> compactDetailOpen = false
+                                    else -> onBack()
                                 }
                             },
                         )
                     }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = subPage?.title ?: if (compactDetailOpen) selected.label else "设置",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = SettingsDeckPalette.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val crumb = when {
+                            subPage != null -> "设置 › ${selected.label}"
+                            compactDetailOpen -> "设置"
+                            else -> "CineArk v${BuildConfig.VERSION_NAME}"
+                        }
+                        Text(
+                            text = crumb,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SettingsDeckPalette.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-
-                // 中栏：分组玻璃卡片主操作区（自适应剩余宽度）
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .onFocusChanged { middlePaneFocused = it.hasFocus }
-                        .verticalScroll(middleScrollState)
-                        .padding(end = 2.dp, bottom = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                if (!compactDetailOpen && subPage == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .navigationBarsPadding()
+                            .padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        val srvLabel = activeServerLabel?.takeIf { it.isNotBlank() }
+                        val accLabel = activeAccountLabel?.takeIf { it.isNotBlank() }
+                        if (srvLabel != null || accLabel != null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .background(SettingsDeckPalette.CardBg)
+                                    .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(18.dp))
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(CineArkPalette.SettingsCategories.DisplayVisual.copy(alpha = 0.16f)),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(SettingsDeckPalette.StatusGreen),
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = srvLabel ?: accLabel.orEmpty(),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = SettingsDeckPalette.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    if (srvLabel != null && accLabel != null) {
+                                        Text(
+                                            text = "当前账号：$accLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SettingsDeckPalette.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(18.dp))
+                                .background(SettingsDeckPalette.CardBg)
+                                .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(18.dp)),
+                        ) {
+                            SettingsCategory.entries.forEachIndexed { idx, category ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .arkInteractive(
+                                            onClick = {
+                                                selected = category
+                                                inspector = defaultInspectorFor(category)
+                                                compactDetailOpen = true
+                                            },
+                                        )
+                                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(category.accent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = category.icon,
+                                            contentDescription = null,
+                                            tint = category.accent,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = category.label,
+                                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = SettingsDeckPalette.TextPrimary,
+                                            maxLines = 1,
+                                        )
+                                        Text(
+                                            text = category.subtitle,
+                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                            color = SettingsDeckPalette.TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = SettingsDeckPalette.TextMuted,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                                if (idx < SettingsCategory.entries.lastIndex) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 66.dp, end = 14.dp)
+                                            .height(1.dp)
+                                            .background(CineArkGlassHighlight),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .imePadding()
+                            .navigationBarsPadding()
+                            .verticalScroll(middleScrollState)
+                            .padding(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        middlePaneBody()
+                    }
+                }
+            }
+        } else {
+            val hPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 36.dp else 24.dp
+            val vPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 16.dp else 14.dp
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = hPad, vertical = vPad),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    if (subPage == SettingsSubPage.OPEN_SOURCE_LICENSES) {
-                        OpenSourceLicensesSubPage(
-                            category = selected,
-                            scrollState = middleScrollState,
-                            onInspect = { inspector = it },
-                            onBackToParent = { activeSubPage = null },
-                        )
-                    } else if (subPage != null) {
-                        SettingsMultiSelectSubPage(
+                    if (resolveShouldShowPageBackButton(profile)) {
+                        ArkCompactBackButton(onClick = onBack)
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        SettingsDeckHeader(
+                            selected = selected,
                             subPage = subPage,
-                            category = selected,
-                            s = settings,
-                            store = store,
-                            libraryViews = libraryViews,
-                            onInspect = { inspector = it },
-                            onBackToParent = { activeSubPage = null },
+                            activeAccountLabel = activeAccountLabel,
+                            activeServerLabel = activeServerLabel,
                         )
-                    } else {
-                        when (selected) {
-                            SettingsCategory.DisplayVisual -> DisplayVisualContent(
-                                s = settings,
-                                store = store,
-                                accent = selected.accent,
-                                railFocus = railTarget,
-                                recFilterFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_REC_FILTER),
-                                ratingSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.RATING_SOURCES),
-                                onInspect = { inspector = it },
-                                onOpenRecFilter = { openSubPage(SettingsSubPage.HOME_REC_FILTER) },
-                                onOpenRatingSources = { openSubPage(SettingsSubPage.RATING_SOURCES) },
-                            )
-                            SettingsCategory.PlaybackDecode -> PlaybackDecodeContent(
-                                s = settings,
-                                store = store,
-                                accent = selected.accent,
-                                railFocus = railTarget,
-                                videoVersionFocus = subParentFocusRequesters.getValue(SettingsSubPage.VIDEO_VERSION_POLICY),
-                                preferredSubtitlesFocus = subParentFocusRequesters.getValue(SettingsSubPage.PREFERRED_SUBTITLES),
-                                onInspect = { inspector = it },
-                                onOpenVideoVersionPolicy = { openSubPage(SettingsSubPage.VIDEO_VERSION_POLICY) },
-                                onOpenPreferredSubtitles = { openSubPage(SettingsSubPage.PREFERRED_SUBTITLES) },
-                            )
-                            SettingsCategory.ControlsSkip -> ControlsSkipContent(
-                                s = settings,
-                                store = store,
-                                accent = selected.accent,
-                                railFocus = railTarget,
-                                introSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.INTRO_SOURCES),
-                                onInspect = { inspector = it },
-                                onOpenIntroSources = { openSubPage(SettingsSubPage.INTRO_SOURCES) },
-                            )
-                            SettingsCategory.Danmaku -> DanmakuContent(
-                                s = settings,
-                                store = store,
-                                accent = selected.accent,
-                                railFocus = railTarget,
-                                danmakuSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.DANMAKU_SOURCES),
-                                onInspect = { inspector = it },
-                                onOpenDanmakuSources = { openSubPage(SettingsSubPage.DANMAKU_SOURCES) },
-                            )
-                            SettingsCategory.LibraryServices -> LibraryServicesContent(
-                                s = settings,
-                                store = store,
-                                accent = selected.accent,
-                                railFocus = railTarget,
-                                searchSourceFocus = subParentFocusRequesters.getValue(SettingsSubPage.SEARCH_SOURCE),
-                                homeChartLayoutsFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_CHART_LAYOUTS),
-                                tmdbStatus = tmdbStatus,
-                                onTestTmdb = onTestTmdb,
-                                onInspect = { inspector = it },
-                                onOpenSearchSource = { openSubPage(SettingsSubPage.SEARCH_SOURCE) },
-                                onOpenHomeChartLayouts = { openSubPage(SettingsSubPage.HOME_CHART_LAYOUTS) },
-                            )
-                            SettingsCategory.DataAbout -> DataAboutContent(
-                                settings = settings,
-                                store = store,
-                                accent = selected.accent,
-                                railFocus = railTarget,
-                                backupStatus = backupStatus,
-                                localBackupExists = localBackupExists,
-                                cacheStatus = cacheStatus,
-                                updateStatus = updateStatus,
-                                licensesFocus = subParentFocusRequesters.getValue(SettingsSubPage.OPEN_SOURCE_LICENSES),
-                                onOpenLicenses = { openSubPage(SettingsSubPage.OPEN_SOURCE_LICENSES) },
-                                onQrDownloadBackup = {
-                                    if (onProvideExportSnapshot != null) {
-                                        activeBackupQrMode = BackupQrMode.EXPORT
-                                    } else {
-                                        onExportBackup()
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    // 左栏：6 个图标胶囊分类（一屏完整展示）
+                    Column(
+                        modifier = Modifier
+                            .width(if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 204.dp else 188.dp)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        SettingsCategory.entries.forEach { category ->
+                            CategoryRailItem(
+                                category = category,
+                                selected = category == selected,
+                                enabled = railFocusEnabled,
+                                modifier = Modifier.focusRequester(railFocusRequesters.getValue(category)),
+                                onFocus = {
+                                    if (activeSubPage == null && lastSubPage == null) {
+                                        if (selected != category) {
+                                            selected = category
+                                        }
+                                        inspector = defaultInspectorFor(category)
                                     }
                                 },
-                                onQrRestoreBackup = {
-                                    if (onConfirmRestoreData != null) {
-                                        activeBackupQrMode = BackupQrMode.RESTORE
-                                    } else {
-                                        onRestoreBackup()
+                                onClick = {
+                                    if (activeSubPage == null && lastSubPage == null) {
+                                        selected = category
+                                        inspector = defaultInspectorFor(category)
+                                        if (profile.isTv) {
+                                            focusManager.moveFocus(FocusDirection.Right)
+                                        }
                                     }
                                 },
-                                onExportBackup = onExportBackup,
-                                onRestoreBackup = onRestoreBackup,
-                                onClearCache = onClearCache,
-                                onCheckUpdate = onCheckUpdate,
-                                onInspect = { inspector = it },
                             )
                         }
                     }
-                }
 
-                // 右栏：实时视觉预览舞台 + 聚焦项动态说明卡
-                SettingsRightStage(
-                    category = selected,
-                    settings = settings,
-                    inspector = inspector,
-                    tmdbStatus = tmdbStatus,
-                    cacheStatus = cacheStatus,
-                    backupStatus = backupStatus,
-                    updateStatus = updateStatus,
-                    localBackupExists = localBackupExists,
-                    modifier = Modifier.width(244.dp),
-                )
+                    // 中栏：分组玻璃卡片主操作区（自适应剩余宽度）
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .onFocusChanged { middlePaneFocused = it.hasFocus }
+                            .verticalScroll(middleScrollState)
+                            .padding(end = 2.dp, bottom = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        middlePaneBody()
+                    }
+
+                    // 右栏：仅宽屏/TV 展示实时视觉预览舞台 + 聚焦项动态说明卡
+                    if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) {
+                        SettingsRightStage(
+                            category = selected,
+                            settings = settings,
+                            inspector = inspector,
+                            tmdbStatus = tmdbStatus,
+                            cacheStatus = cacheStatus,
+                            backupStatus = backupStatus,
+                            updateStatus = updateStatus,
+                            localBackupExists = localBackupExists,
+                            modifier = Modifier.width(244.dp),
+                        )
+                    }
+                }
             }
         }
 
@@ -603,11 +849,13 @@ private fun SettingsDeckHeader(
                     color = SettingsDeckPalette.TextSecondary,
                 )
             }
-            Text(
-                text = "←→ 调档 · 确定 · 返回",
-                style = MaterialTheme.typography.labelSmall,
-                color = SettingsDeckPalette.TextMuted,
-            )
+            if (LocalArkUiProfile.current.isTv) {
+                Text(
+                    text = "←→ 调档 · 确定 · 返回",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SettingsDeckPalette.TextMuted,
+                )
+            }
         }
     }
 }
@@ -622,6 +870,9 @@ private val LicenseReaderShape = RoundedCornerShape(12.dp)
 private val STARTUP_PAGE_OPTIONS = listOf("首页推荐", "谁在看", "收藏")
 private val METADATA_LANG_OPTIONS = listOf("zh", "en", "ja")
 private val SUBTITLE_SIZE_OPTIONS = listOf("小", "标准", "大", "特大")
+private val BUFFER_MODE_OPTIONS = listOf("自动", "标准", "高码率大缓冲", "自定义")
+private val BUFFER_DURATION_OPTIONS = listOf(15, 30, 50, 90, 120, 180)
+private val BUFFER_MEMORY_OPTIONS = listOf(32, 64, 96, 128, 160, 192, 256)
 private val SUBTITLE_POS_OPTIONS = listOf("底部", "标准", "偏高")
 private val SUBTITLE_COLOR_OPTIONS = listOf("白色", "黄色", "浅灰")
 private val SEEK_STEP_OPTIONS = listOf(10_000L, 15_000L, 30_000L, 60_000L)
@@ -948,6 +1199,41 @@ private fun PlaybackDecodeContent(
             onBadge = "FFmpeg 优先",
             offBadge = "系统默认",
             onChange = { store?.setFfmpegAudioDecode(it) },
+        )
+    }
+
+    SettingsSectionCard("播放缓冲与预读", accent, onInspect, railFocus) {
+        stepper(
+            label = "缓冲策略",
+            options = BUFFER_MODE_OPTIONS,
+            current = s.playbackBufferMode,
+            description = "自动按码率与设备内存动态分配；选择「自定义」或手动调节下方参数即可精确控制缓冲时长与内存。",
+            onSelect = { store?.applyPlaybackBufferPreset(it) },
+        )
+        stepper(
+            label = "缓冲时长",
+            options = BUFFER_DURATION_OPTIONS,
+            current = s.customBufferDurationSec,
+            valueLabel = { "${it} 秒" },
+            description = "调整后自动切换为「自定义」，决定播放器前向最大缓冲目标与卡顿后恢复缓冲阈值（仅内存，绝不落盘）。",
+            onSelect = { store?.setCustomBufferDurationSec(it) },
+        )
+        stepper(
+            label = "可用缓冲内存",
+            options = BUFFER_MEMORY_OPTIONS,
+            current = s.customBufferMemoryMb,
+            valueLabel = { "${it} MB" },
+            description = "调整后自动切换为「自定义」，在 ExoPlayer 堆内存与堆外预读环形缓冲之间安全拆分，并按电视物理内存封顶防 OOM。",
+            onSelect = { store?.setCustomBufferMemoryMb(it) },
+        )
+        toggle(
+            label = "单连接堆外预读",
+            subtitle = "单 TCP 连接纯内存预读，绝不落盘，兼容禁下载 Emby 服",
+            checked = s.readAheadEnabled,
+            description = "开启后使用唯一 HTTP 连接向堆外 DirectByteBuffer 顺序预读，填满即停不触发并发下载；若低内存设备偶发回收可关闭。",
+            onBadge = "已开启",
+            offBadge = "已关闭",
+            onChange = { store?.setReadAheadEnabled(it) },
         )
     }
 
@@ -1331,23 +1617,26 @@ private fun DataAboutContent(
     onCheckUpdate: () -> Unit,
     onInspect: (SettingInspectorInfo) -> Unit,
 ) {
+    val showQrBackup = resolveShouldShowQrLogin(LocalArkUiProfile.current)
     SettingsSectionCard("备份与恢复", accent, onInspect, railFocus) {
-        action(
-            label = "手机扫码下载备份",
-            subtitle = "生成局域网二维码，手机扫码保存 JSON",
-            icon = Icons.Rounded.QrCode2,
-            description = "在同一局域网下用手机扫码下载包含服务器账号与应用设置的备份文件。",
-            hint = "确定展示二维码",
-            onClick = onQrDownloadBackup,
-        )
-        action(
-            label = "手机扫码上传恢复",
-            subtitle = "手机上传备份并在电视端二次确认",
-            icon = Icons.Rounded.UploadFile,
-            description = "校验备份文件后须经电视端确认才会覆盖现有账号与设置。",
-            hint = "确定展示二维码",
-            onClick = onQrRestoreBackup,
-        )
+        if (showQrBackup) {
+            action(
+                label = "手机扫码下载备份",
+                subtitle = "生成局域网二维码，手机扫码保存 JSON",
+                icon = Icons.Rounded.QrCode2,
+                description = "在同一局域网下用手机扫码下载包含服务器账号与应用设置的备份文件。",
+                hint = "确定展示二维码",
+                onClick = onQrDownloadBackup,
+            )
+            action(
+                label = "手机扫码上传恢复",
+                subtitle = "手机上传备份并在电视端二次确认",
+                icon = Icons.Rounded.UploadFile,
+                description = "校验备份文件后须经电视端确认才会覆盖现有账号与设置。",
+                hint = "确定展示二维码",
+                onClick = onQrRestoreBackup,
+            )
+        }
         action(
             label = "导出到本机文件",
             subtitle = "写入 cineark-backup.json",
@@ -1374,11 +1663,11 @@ private fun DataAboutContent(
 
     SettingsSectionCard("媒体缓存", accent, onInspect, railFocus) {
         action(
-            label = "清除本地元数据缓存",
-            subtitle = "释放磁盘空间，不影响账号与观影记录",
+            label = "清除本地缓存",
+            subtitle = "清理元数据、弹幕、海报图片与缩略图缓存，不影响账号、设置与观影记录",
             icon = Icons.Rounded.CleaningServices,
             statusTag = cacheStatus ?: "清理",
-            description = "清空已缓存的外部元数据与临时图片索引，下次浏览时自动按需重建。",
+            description = "清空已缓存的外部元数据、在线弹幕、海报图片、首页快照与 BIF 缩略图，下次浏览时按需重建。",
             valueBadge = cacheStatus ?: "待清理",
             hint = "确定立即清理",
             onClick = onClearCache,
@@ -1416,6 +1705,35 @@ private fun DataAboutContent(
             modifier = Modifier.focusRequester(licensesFocus),
             onClick = onOpenLicenses,
         )
+        val crashContext = LocalContext.current
+        val latestCrashFile = remember(crashContext) {
+            app.cineark.tv.core.crash.CrashHandler.latestCrashFile(crashContext)
+        }
+        action(
+            label = "最近崩溃日志",
+            subtitle = if (latestCrashFile != null) "检测到上次异常退出记录，点击查看并复制完整堆栈" else "暂无本地崩溃记录",
+            icon = Icons.Rounded.Description,
+            statusTag = if (latestCrashFile != null) "可查看" else "正常",
+            statusHighlight = latestCrashFile != null,
+            description = "发生异常退出时自动保存在本机 crashes/latest.json，打开后可一键复制堆栈用于排查。",
+            valueBadge = if (latestCrashFile != null) "已记录" else "无记录",
+            hint = if (latestCrashFile != null) "点击查看日志" else "当前运行正常",
+            onClick = {
+                if (latestCrashFile != null) {
+                    runCatching {
+                        crashContext.startActivity(
+                            android.content.Intent(
+                                crashContext,
+                                app.cineark.tv.core.crash.CrashReportActivity::class.java,
+                            ).putExtra(
+                                app.cineark.tv.core.crash.CrashHandler.EXTRA_CRASH_FILE,
+                                latestCrashFile.absolutePath,
+                            ),
+                        )
+                    }
+                }
+            },
+        )
         SettingInfoStrip(
             items = listOf(
                 "当前版本" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
@@ -1447,7 +1765,7 @@ private fun SettingsDeferredTextField(
     onDoneCommit: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
-    TvDeferredTextField(
+    ArkTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = modifier,
@@ -1525,10 +1843,12 @@ private fun SettingsMultiSelectSubPage(
             }
         }
         SettingsSubPage.VIDEO_VERSION_POLICY -> {
+            val isTvProfile = LocalArkUiProfile.current.isTv
             SettingsSectionCard("快捷预设（仅作用于多版本片源）", accent, onInspect, inspectorSection = subPage.title) {
                 VIDEO_VERSION_PRESETS.forEachIndexed { idx, (name, desc) ->
+                    val displayName = if (!isTvProfile && name == "电视兼容优先") "兼容优先" else name
                     check(
-                        label = name,
+                        label = displayName,
                         subtitle = desc,
                         checked = s.defaultVideoVersion == name,
                         onBadge = "当前预设",
@@ -1651,7 +1971,12 @@ private fun SettingsMultiSelectSubPage(
                     )
                 }
             }
-            SettingsSectionCard("逐个榜单自定义（←→ 调档 · 确定循环）", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard(
+                if (LocalArkUiProfile.current.isTv) "逐个榜单自定义（←→ 调档 · 确定循环）" else "逐个榜单自定义",
+                accent,
+                onInspect,
+                inspectorSection = subPage.title,
+            ) {
                 val orientations = HomeChartLayoutPolicy.parse(s.homeChartLayouts)
                 HomeChart.entries.forEach { chart ->
                     val current = orientations[chart] ?: ChartCardOrientation.AUTO
@@ -1820,16 +2145,23 @@ private fun SettingsMultiSelectSubPage(
         SettingsSubPage.OPEN_SOURCE_LICENSES -> Unit
     }
 
-    SettingsSectionCard("导航", accent, onInspect, inspectorSection = subPage.title) {
-        action(
-            label = "返回上级分类",
-            subtitle = "按遥控器返回键亦可直接回到「${category.label}」",
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            inspectorTitle = "返回上级",
-            description = "修改已实时保存，返回后焦点会自动定位回原入口行。",
-            hint = "确定返回 · 或按遥控器返回键",
-            onClick = onBackToParent,
-        )
+    val navProfile = LocalArkUiProfile.current
+    if (navProfile.isTv || resolveShouldShowPageBackButton(navProfile)) {
+        SettingsSectionCard("导航", accent, onInspect, inspectorSection = subPage.title) {
+            action(
+                label = "返回上级分类",
+                subtitle = if (navProfile.isTv) {
+                    "按遥控器返回键亦可直接回到「${category.label}」"
+                } else {
+                    "点击或按 Esc 返回「${category.label}」"
+                },
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                inspectorTitle = "返回上级",
+                description = "修改已实时保存。",
+                hint = if (navProfile.isTv) "确定返回 · 或按遥控器返回键" else "点击返回",
+                onClick = onBackToParent,
+            )
+        }
     }
 }
 
@@ -1871,8 +2203,9 @@ private fun OpenSourceLicensesSubPage(
         }
     }
 
-    LaunchedEffect(Unit) {
-        runCatching { readerFocus.requestFocus() }
+    val licenseProfile = LocalArkUiProfile.current
+    LaunchedEffect(licenseProfile.isTv) {
+        if (licenseProfile.isTv) runCatching { readerFocus.requestFocus() }
     }
 
     val atBottom = scrollState.maxValue == 0 || scrollState.value >= scrollState.maxValue
@@ -1954,25 +2287,27 @@ private fun OpenSourceLicensesSubPage(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (atBottom) "已滚动至底部 · 按 ↓ 返回上级" else "↑↓ 滚动正文 · 到底后按 ↓ 切换至返回按钮",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (readerFocused) accent else SettingsDeckPalette.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (licenseProfile.isTv) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (atBottom) "已滚动至底部 · 按 ↓ 返回上级" else "↑↓ 滚动正文 · 到底后按 ↓ 切换至返回按钮",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (readerFocused) accent else SettingsDeckPalette.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(CineArkGlassHighlight),
                 )
             }
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(1.dp)
-                    .background(CineArkGlassHighlight),
-            )
             Text(
                 text = noticeText,
                 style = MaterialTheme.typography.bodySmall.copy(
@@ -1985,20 +2320,26 @@ private fun OpenSourceLicensesSubPage(
         }
     }
 
-    SettingsSectionCard(title = "导航", accent = accent) {
-        SettingActionRow(
-            label = "返回上级分类",
-            subtitle = "按遥控器返回键亦可直接回到「${category.label}」",
-            icon = Icons.AutoMirrored.Rounded.ArrowBack,
-            accent = accent,
-            inspector = SettingInspectorInfo(
-                section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
-                title = "返回上级",
-                description = "返回「${category.label}」，焦点会自动定位回「开源许可与声明」入口行。",
-                hint = "确定返回 · 或按遥控器返回键",
-            ),
-            onInspect = onInspect,
-            onClick = onBackToParent,
-        )
+    if (licenseProfile.isTv || resolveShouldShowPageBackButton(licenseProfile)) {
+        SettingsSectionCard(title = "导航", accent = accent) {
+            SettingActionRow(
+                label = "返回上级分类",
+                subtitle = if (licenseProfile.isTv) {
+                    "按遥控器返回键亦可直接回到「${category.label}」"
+                } else {
+                    "点击或按 Esc 返回「${category.label}」"
+                },
+                icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                accent = accent,
+                inspector = SettingInspectorInfo(
+                    section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
+                    title = "返回上级",
+                    description = "返回「${category.label}」。",
+                    hint = if (licenseProfile.isTv) "确定返回 · 或按遥控器返回键" else "点击返回",
+                ),
+                onInspect = onInspect,
+                onClick = onBackToParent,
+            )
+        }
     }
 }

@@ -66,6 +66,8 @@ import app.cineark.tv.core.data.home.HomeChart
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
@@ -287,12 +289,14 @@ private fun SettingRowShell(
     leading: (@Composable (focused: Boolean) -> Unit)? = null,
     trailing: @Composable (focused: Boolean) -> Unit,
 ) {
+    val profile = LocalArkUiProfile.current
+    val isTouchMobile = !profile.isTv
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(focused, inspector) {
         if (focused) onInspect(inspector)
     }
     val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.015f else 1f,
+        targetValue = if (focused && profile.useFocusZoom) 1.015f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
         label = "settingRowScale",
     )
@@ -319,12 +323,8 @@ private fun SettingRowShell(
                 focused = it.isFocused
                 if (it.isFocused) onInspect(inspector)
             }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 12.dp, vertical = verticalPadding),
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = if (isTouchMobile) maxOf(verticalPadding, 11.dp) else verticalPadding),
         horizontalArrangement = horizontalArrangement,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -334,7 +334,7 @@ private fun SettingRowShell(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall,
+                style = if (isTouchMobile) MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp) else MaterialTheme.typography.titleSmall,
                 fontWeight = if (focused || boldWhenUnfocused) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
                 maxLines = 1,
@@ -343,9 +343,11 @@ private fun SettingRowShell(
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = if (isTouchMobile) 12.sp else 11.sp,
+                    ),
                     color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                    maxLines = 1,
+                    maxLines = if (isTouchMobile) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -667,6 +669,7 @@ internal fun <T> SettingStepperRow(
         extraModifier = keyModifier,
         spacerWidth = 10.dp,
     ) { focused ->
+        val isTouchStepper = !LocalArkUiProfile.current.isTv
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 modifier = Modifier
@@ -676,17 +679,30 @@ internal fun <T> SettingStepperRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ChevronLeft,
-                    contentDescription = null,
-                    tint = when {
-                        focused && atStart -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.25f)
-                        focused -> SettingsDeckPalette.RowFocusText
-                        atStart -> SettingsDeckPalette.TextMuted.copy(alpha = 0.35f)
-                        else -> SettingsDeckPalette.TextSecondary
-                    },
-                    modifier = Modifier.size(14.dp),
-                )
+                Box(
+                    modifier = if (isTouchStepper) {
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !atStart) {
+                                val (next, consumed) = stepOption(current, options, -1)
+                                if (consumed && next != current) onSelect(next)
+                            }
+                    } else Modifier,
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronLeft,
+                        contentDescription = null,
+                        tint = when {
+                            focused && atStart -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.25f)
+                            focused -> SettingsDeckPalette.RowFocusText
+                            atStart -> SettingsDeckPalette.TextMuted.copy(alpha = 0.35f)
+                            else -> SettingsDeckPalette.TextSecondary
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
                 Text(
                     text = valueLabel(current),
                     style = MaterialTheme.typography.labelMedium,
@@ -695,17 +711,30 @@ internal fun <T> SettingStepperRow(
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
-                Icon(
-                    imageVector = Icons.Rounded.ChevronRight,
-                    contentDescription = null,
-                    tint = when {
-                        focused && atEnd -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.25f)
-                        focused -> SettingsDeckPalette.RowFocusText
-                        atEnd -> SettingsDeckPalette.TextMuted.copy(alpha = 0.35f)
-                        else -> SettingsDeckPalette.TextSecondary
-                    },
-                    modifier = Modifier.size(14.dp),
-                )
+                Box(
+                    modifier = if (isTouchStepper) {
+                        Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable(enabled = !atEnd) {
+                                val (next, consumed) = stepOption(current, options, +1)
+                                if (consumed && next != current) onSelect(next)
+                            }
+                    } else Modifier,
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = when {
+                            focused && atEnd -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.25f)
+                            focused -> SettingsDeckPalette.RowFocusText
+                            atEnd -> SettingsDeckPalette.TextMuted.copy(alpha = 0.35f)
+                            else -> SettingsDeckPalette.TextSecondary
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
             }
             if (options.size in 2..6) {
                 Row(

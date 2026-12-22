@@ -112,7 +112,7 @@ class ServerRepositoryTest {
         val dao = FakeServerDao()
         dao.upsert(
             ServerAccount(
-                serverId = "srv-jf", userId = "old-u", name = "JF",
+                serverId = "srv-jf", userId = "new-u", name = "JF",
                 baseUrl = "http://jf.local:8096", accessToken = "old-tok", type = ServerType.JELLYFIN,
             )
         )
@@ -127,9 +127,27 @@ class ServerRepositoryTest {
 
         val logged = repo.login(server, "alice", "pw2")
 
-        assertEquals("同服务器不应新增行", 1, dao.rows.size)
+        assertEquals("同服务器同一用户重登不应新增行", 1, dao.rows.size)
         assertEquals("new-u", logged.userId)
         assertEquals("new-tok", logged.accessToken)
+    }
+
+    @Test
+    fun differentUsersOnOneDiscoveredServerGetSeparateStableAccountIds() = runBlocking {
+        val dao = FakeServerDao()
+        var user = "alice"
+        val repo = ServerRepository(dao, mockHttp {
+            200 to """{"User":{"Id":"$user"},"AccessToken":"token-$user","ServerId":"same"}"""
+        })
+        val server = MediaServer("same", "JF", "http://jf.local:8096", ServerType.JELLYFIN)
+        val first = repo.login(server, user, "")
+        user = "bob"
+        val second = repo.login(server, user, "")
+        assertTrue(first.id != second.id)
+        assertEquals(second.id, repo.login(server, user, "").id)
+        assertEquals(2, dao.rows.size)
+        assertEquals("alice", dao.byServerId(first.id)?.userId)
+        assertEquals("bob", dao.byServerId(second.id)?.userId)
     }
 
     @Test

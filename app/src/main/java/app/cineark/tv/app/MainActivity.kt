@@ -2,11 +2,25 @@ package app.cineark.tv.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkFormFactor
+import app.cineark.tv.core.ui.adaptive.ArkInputMode
+import app.cineark.tv.core.ui.adaptive.ArkRawInputEvent
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveInputModeTransition
+import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
+import app.cineark.tv.core.ui.platform.android.detectIsAndroidTv
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -68,6 +82,17 @@ class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
     private val keyState = TvKeyState()
+    private val isTvDevice by lazy { detectIsAndroidTv(this) }
+    private var lastInputMode by mutableStateOf<ArkInputMode?>(null)
+
+    private fun recordInputEvent(raw: ArkRawInputEvent) {
+        val formFactor = if (isTvDevice) ArkFormFactor.TV else ArkFormFactor.PHONE
+        val current = lastInputMode ?: if (isTvDevice) ArkInputMode.DPAD else ArkInputMode.TOUCH
+        val next = resolveInputModeTransition(formFactor, current, raw)
+        if (next != lastInputMode) {
+            lastInputMode = next
+        }
+    }
     // 添加账号扫码登录：启动电视端局域网 HTTP 表单服务。
     private val qrLoginServer by lazy { app.cineark.tv.feature.player.QrLoginServer(this) }
     private var qrUrl by mutableStateOf<String?>(null)
@@ -214,6 +239,35 @@ class MainActivity : ComponentActivity() {
         }.apply { isDaemon = true; name = "qr-login-start" }.start()
     }
 
+    private fun isCurrentlyOnPlayerRoute(): Boolean =
+        navState.active(vm.uiState.value.servers.isNotEmpty()) == Route.Player
+
+    private fun applyNonTvSystemBars(hideNavigationBar: Boolean) {
+        if (isTvDevice) return
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val attrs = window.attributes
+                attrs.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                window.attributes = attrs
+            }
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                isAppearanceLightStatusBars = false
+                isAppearanceLightNavigationBars = false
+                if (hideNavigationBar) {
+                    hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    hide(WindowInsetsCompat.Type.statusBars())
+                    show(WindowInsetsCompat.Type.navigationBars())
+                }
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 处于恢复模式时跳转恢复页
@@ -226,8 +280,17 @@ class MainActivity : ComponentActivity() {
             return
         }
         StartupGuard.write(this, StartupGuard.recoveryCount)
+        if (!isTvDevice) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+            @Suppress("DEPRECATION")
+            run {
+                window.statusBarColor = 0xFF0B0D12.toInt()
+                window.navigationBarColor = 0xFF0B0D12.toInt()
+            }
+            applyNonTvSystemBars(hideNavigationBar = false)
+        }
         setContent {
-            CineArkTheme {
+            CineArkTheme(lastInputMode = lastInputMode) {
                 val state by vm.uiState.collectAsStateWithLifecycle()
                 val appSettings by vm.settingsStore.state.collectAsState()
                 val hasServers = state.servers.isNotEmpty()
@@ -244,14 +307,14 @@ class MainActivity : ComponentActivity() {
                 }
                 // 遥控器返回键逐级回退，避免在子页面直接退出到桌面。
                 val hasOverlay = menuAccount != null || editingProfileAccount != null || editingRouteAccount != null
-                BackHandler(enabled = hasOverlay) {
+                ArkBackHandler(enabled = hasOverlay) {
                     when {
                         editingProfileAccount != null -> editingProfileAccount = null
                         editingRouteAccount != null -> editingRouteAccount = null
                         menuAccount != null -> menuAccount = null
                     }
                 }
-                BackHandler(enabled = state.serversLoaded && !hasOverlay && navState.canHandleBack(hasServers)) {
+                ArkBackHandler(enabled = state.serversLoaded && !hasOverlay && navState.canHandleBack(hasServers)) {
                     navigateBack(hasServers, state.currentItem != null)
                 }
                 // 深链播放就绪 → 跳到 Player 页（一次性事件计数驱动）。
@@ -418,6 +481,7 @@ class MainActivity : ComponentActivity() {
                         val localBackupExists = remember(activeRoute) {
                             app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
                         }
+                        LaunchedEffect(Unit) { vm.refreshCacheStatus() }
                         SettingsScreenV2(
                             onBack = { navigateBack(hasServers, state.currentItem != null) },
                             store = vm.settingsStore,
@@ -563,16 +627,7 @@ class MainActivity : ComponentActivity() {
                         },
                         returnFocusItemId = libraryReturnFocusItemId,
                         onReturnFocusConsumed = { libraryReturnFocusItemId = null },
-                        libraryViews = state.libraryViews,
-                        activeLibraryViewId = activeLibraryView?.id,
                         unpinLeftFocus = appSettings.expUnpinLeftFocus,
-                        onSelectLibraryView = { view ->
-                            resetLibraryBrowseState()
-                            activeLibraryView = view
-                            libraryFilterType = null
-                            libraryTitle = view.name
-                            vm.openLibraryView(view)
-                        },
                     )
                     Route.Details -> MediaDetailsScreen(
                         state = state,
@@ -654,9 +709,10 @@ class MainActivity : ComponentActivity() {
                         val localBackupExists = remember(activeRoute) {
                             app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
                         }
+                        val uiProfile = LocalArkUiProfile.current
                         AddAccountScreen(
                             state = state,
-                            qrOnly = !hasServers,
+                            qrOnly = !hasServers && uiProfile.isTv,
                             qrUrl = qrUrl,
                             onQrStart = { startQrLoginAsync() },
                             onAdd = { name, base, type ->
@@ -686,6 +742,11 @@ class MainActivity : ComponentActivity() {
                             },
                             localBackupExists = localBackupExists,
                             onDone = { navigateBack(hasServers, state.currentItem != null) },
+                            onBack = if (hasServers) {
+                                { navigateBack(hasServers, state.currentItem != null) }
+                            } else {
+                                null
+                            },
                         )
                     }
                     Route.Player -> PlayerScreen(
@@ -705,6 +766,9 @@ class MainActivity : ComponentActivity() {
                         onMarkIntroEnd = { item, pos, dur -> vm.saveManualIntroMark(item, introEndMs = pos, durationMs = dur) },
                         onMarkOutroStart = { item, pos, dur -> vm.saveManualIntroMark(item, outroStartMs = pos, durationMs = dur) },
                         onClearIntroMark = { item, dur -> vm.clearManualIntroMark(item, dur) },
+                        onOpenItemDetails = {
+                            exitPlayerOnComplete(hasServers, vm.currentSession.value?.item ?: vm.uiState.value.currentItem)
+                        },
                         onBack = { navigateBack(hasServers, state.currentItem != null) },
                     )
                 }
@@ -727,7 +791,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    // AndroidX Core 标记了其内部转发实现。这里覆写的是 Activity 公开回调，未消费的键必须交还父类。
+    @android.annotation.SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            classifyAndroidKeyEvent(event.keyCode)?.let(::recordInputEvent)
+        }
         val nowMs = event.eventTime.takeIf { it > 0L } ?: android.os.SystemClock.uptimeMillis()
         if (GlobalTvLongPressKeyGuard.guard.shouldSwallowKeyEvent(
                 keyCode = event.keyCode,
@@ -747,9 +816,35 @@ class MainActivity : ComponentActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            val isMouse = ev.pointerCount > 0 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE
+            recordInputEvent(if (isMouse) ArkRawInputEvent.MOUSE_POINTER else ArkRawInputEvent.TOUCH)
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_HOVER_MOVE || ev.actionMasked == MotionEvent.ACTION_SCROLL) {
+            val fromMouse = ev.isFromSource(InputDevice.SOURCE_MOUSE) ||
+                (ev.pointerCount > 0 && ev.getToolType(0) == MotionEvent.TOOL_TYPE_MOUSE)
+            if (fromMouse) {
+                recordInputEvent(ArkRawInputEvent.MOUSE_POINTER)
+            }
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyNonTvSystemBars(hideNavigationBar = isCurrentlyOnPlayerRoute())
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) {
+        if (hasFocus) {
+            applyNonTvSystemBars(hideNavigationBar = isCurrentlyOnPlayerRoute())
+        } else {
             keyState.clear()
             GlobalTvLongPressKeyGuard.guard.clear()
         }

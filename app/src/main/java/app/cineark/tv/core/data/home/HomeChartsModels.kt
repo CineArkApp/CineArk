@@ -174,7 +174,7 @@ fun HomeChartRow.resolveEffectiveSource(): ChartSource? =
 /** 首页公共榜单分类旁展示的数据来源小字。 */
 fun formatChartSourceLabel(chart: HomeChartRow): String? =
     when (chart.resolveEffectiveSource()) {
-        ChartSource.TMDB -> "数据来源：TMDB"
-        ChartSource.DOUBAN -> "数据来源：豆瓣"
+        ChartSource.TMDB -> "TMDB"
+        ChartSource.DOUBAN -> "豆瓣"
         null -> null
     }

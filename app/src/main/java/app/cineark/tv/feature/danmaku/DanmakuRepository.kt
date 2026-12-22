@@ -1,9 +1,12 @@
 package app.cineark.tv.feature.danmaku
 
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.core.data.net.execute
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -20,6 +23,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
+import java.util.zip.GZIPOutputStream
 import java.util.zip.Inflater
 
 /**
@@ -32,7 +36,12 @@ class DanmakuRepository(
     private val http: OkHttpClient = defaultHttp(),
     private val dandanAppId: String = "",
     private val dandanAppSecret: String = "",
+    private val diskCache: DiskLruFileCache? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+
+    @Serializable
+    private data class CachedDanmakuPayload(val items: List<Danmaku>)
 
     private val dandanHost = "https://api.dandanplay.net"
     private val base = "$dandanHost/api/v3"
@@ -96,6 +105,8 @@ class DanmakuRepository(
         localDanmakuDir: File? = null,
         itemId: String? = null,
         seasonNumber: Int? = null,
+        forceRefresh: Boolean = false,
+        releaseYear: Int? = null,
     ): DanmakuEpisode {
         val tokens = sourceSetting.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }
         val useLocal = tokens.any { it == "仅本地" }
@@ -105,7 +116,17 @@ class DanmakuRepository(
             return DanmakuEpisode("", episode, emptyList())
         }
 
-        val (localItems, dandanItems, customItems) = coroutineScope {
+        val onlineKey = if (useDandan || useCustom) {
+            val ddTag = if (useDandan) "dd" else ""
+            val customTag = if (useCustom) customBaseUrl.trim().trimEnd('/').lowercase() else ""
+            "dm_v1|$ddTag|$customTag|${keyword.trim().lowercase()}|s${seasonNumber ?: 0}|e$episode"
+        } else null
+
+        val cachedOnlineItems = if (!forceRefresh && onlineKey != null && diskCache != null) {
+            readOnlineCache(onlineKey)
+        } else null
+
+        val (localItems, remoteItems) = coroutineScope {
             val localDef = if (useLocal) {
                 async {
                     val fileItems = findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode)
@@ -120,21 +141,53 @@ class DanmakuRepository(
                     fileItems + remoteLocalItems
                 }
             } else null
-            val dandanDef = if (useDandan) {
-                async { fetchFromDandanWithCompat(keyword, episode, durationMs, seasonNumber) }
-            } else null
-            val customDef = if (useCustom) {
-                async { fetchFromCustomBase(customBaseUrl, keyword, episode, durationMs, seasonNumber) }
-            } else null
-            Triple(
-                localDef?.await().orEmpty(),
-                dandanDef?.await().orEmpty(),
-                customDef?.await().orEmpty(),
-            )
+            val onlineDef = if (cachedOnlineItems != null) {
+                null
+            } else {
+                val dandanDef = if (useDandan) {
+                    async { fetchFromDandanWithCompat(keyword, episode, durationMs, seasonNumber) }
+                } else null
+                val customDef = if (useCustom) {
+                    async { fetchFromCustomBase(customBaseUrl, keyword, episode, durationMs, seasonNumber) }
+                } else null
+                dandanDef to customDef
+            }
+            val onlineResult = cachedOnlineItems ?: run {
+                val fetched = onlineDef?.first?.await().orEmpty() + onlineDef?.second?.await().orEmpty()
+                if (fetched.isNotEmpty() && onlineKey != null && diskCache != null) {
+                    val ttlMs = if (CachePolicy.isRecentOrOngoing(releaseYear, nowMs = clockMs())) {
+                        CachePolicy.DANMAKU_RECENT_TTL_MS
+                    } else {
+                        CachePolicy.DANMAKU_OLD_TTL_MS
+                    }
+                    writeOnlineCache(onlineKey, fetched, ttlMs)
+                }
+                fetched
+            }
+            localDef?.await().orEmpty() to onlineResult
         }
 
-        val combined = localItems + dandanItems + customItems
+        val combined = localItems + remoteItems
         return DanmakuEpisode("", episode, combined.distinctBy { "${it.timeMs}:${it.text}" }.sortedBy { it.timeMs })
+    }
+
+    private fun readOnlineCache(key: String): List<Danmaku>? {
+        val gzBytes = diskCache?.get(key) ?: return null
+        return runCatching {
+            val raw = GZIPInputStream(ByteArrayInputStream(gzBytes)).use { it.readBytes().toString(Charsets.UTF_8) }
+            json.decodeFromString(CachedDanmakuPayload.serializer(), raw).items.takeIf { it.isNotEmpty() }
+        }.getOrNull()
+    }
+
+    private fun writeOnlineCache(key: String, items: List<Danmaku>, ttlMs: Long) {
+        val cache = diskCache ?: return
+        runCatching {
+            val raw = json.encodeToString(CachedDanmakuPayload.serializer(), CachedDanmakuPayload(items))
+                .toByteArray(Charsets.UTF_8)
+            val bos = ByteArrayOutputStream()
+            GZIPOutputStream(bos).use { it.write(raw) }
+            cache.put(key, bos.toByteArray(), ttlMs)
+        }
     }
 
     /** 弹弹play 官方链路：有凭据优先 v2 签名，否则尝试兼容 v3 与无签名 v2，均支持多季变体。 */

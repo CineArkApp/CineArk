@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.server.jellyfin
 
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.MediaServer
@@ -276,10 +277,144 @@ class JellyfinClientTest {
         assertTrue(client.reportPlaybackStopped("ep-1", "src-1", 900_000_000L, "ps-1"))
 
         assertEquals(3, capturedAuth.size)
-        assertTrue(capturedAuth.all { it.contains("DeviceId=\"cineark-tv\"") && it.contains("Token=\"tok-jf\"") })
+        assertTrue(capturedAuth.all { it.contains("DeviceId=\"${BuildConfig.EMBY_DEVICE_ID}\"") && it.contains("Token=\"tok-jf\"") })
         assertTrue(capturedBodies[0].contains("\"PlaySessionId\":\"ps-1\""))
         assertTrue(capturedBodies[1].contains("\"EventName\":\"TimeUpdate\""))
         assertTrue(capturedBodies[2].contains("\"Failed\":false"))
         assertTrue(capturedBodies[2].contains("\"PositionTicks\":900000000"))
+    }
+
+    @Test
+    fun playSourceResolvesStrmPathAndRequiredHeadersViaPlaybackInfo() = runBlocking {
+        var capturedUrl = ""
+        var capturedAuth = ""
+        var capturedToken = ""
+        var capturedBody = ""
+        val server = MediaServer(
+            id = "jf-1",
+            name = "Home JF",
+            baseUrl = "https://jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-jf",
+            userId = "u-1",
+        )
+        val http = mockHttp { req ->
+            capturedUrl = req.url.toString()
+            capturedAuth = req.header("Authorization").orEmpty()
+            capturedToken = req.header("X-Emby-Token").orEmpty()
+            val buf = okio.Buffer()
+            req.body?.writeTo(buf)
+            capturedBody = buf.readUtf8()
+            200 to """
+                {
+                  "PlaySessionId": "jf-sess-strm",
+                  "MediaSources": [
+                    {
+                      "Id": "dynamic-strm-id",
+                      "Protocol": "Http",
+                      "IsRemote": true,
+                      "Container": "mkv",
+                      "Path": "HTTPS://cdn.alist.example/media/film.mkv?sign=xyz/",
+                      "RequiredHttpHeaders": {
+                        "User-Agent": "Mozilla/5.0 CineArk-Custom",
+                        "Referer": "https://alist.example/",
+                        "Host": "blocked.example",
+                        "Range": "bytes=0-1",
+                        "Content-Length": "999",
+                        "NullHeader": null
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+        val src = JellyfinClient(server, http).playSource("m-strm", mediaSourceId = "requested-src")
+        assertEquals("https://jf.test/Items/m-strm/PlaybackInfo?UserId=u-1", capturedUrl)
+        assertTrue(capturedAuth.contains("Token=\"tok-jf\""))
+        assertEquals("tok-jf", capturedToken)
+        assertTrue(capturedBody.contains("\"EnableDirectPlay\":true"))
+        assertTrue(capturedBody.contains("\"EnableTranscoding\":false"))
+        assertTrue(capturedBody.contains("\"UserId\":\"u-1\""))
+        assertEquals("https://cdn.alist.example/media/film.mkv?sign=xyz/", src.streamUrl)
+        assertTrue(src.directPlay)
+        assertEquals("dynamic-strm-id", src.mediaSourceId)
+        assertEquals("jf-sess-strm", src.playSessionId)
+        assertTrue("外部直链不得泄漏 Jellyfin 鉴权头", src.requestHeaders.isEmpty())
+        assertEquals(
+            mapOf(
+                "User-Agent" to "Mozilla/5.0 CineArk-Custom",
+                "Referer" to "https://alist.example/",
+            ),
+            src.requiredHttpHeaders,
+        )
+    }
+
+    @Test
+    fun playSourceResolvesSameHostDirectStreamUrlWithAuthHeadersAndSubpathDedup() = runBlocking {
+        val server = MediaServer(
+            id = "jf-sub",
+            name = "Proxy JF",
+            baseUrl = "https://jf.test/jellyfin",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-jf",
+            userId = "u-1",
+        )
+        val http = mockHttp {
+            200 to """
+                {
+                  "PlaySessionId": "jf-sess-local",
+                  "MediaSources": [
+                    {
+                      "Id": "src-local",
+                      "Container": "mkv",
+                      "DirectStreamUrl": "/jellyfin/Videos/m-local/stream.mkv?Static=true",
+                      "RequiredHttpHeaders": {
+                        "X-Custom-Edge": "edge-1"
+                      }
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+        val src = JellyfinClient(server, http).playSource("m-local", mediaSourceId = "src-local")
+        assertEquals(
+            "https://jf.test/jellyfin/Videos/m-local/stream.mkv?Static=true&api_key=tok-jf",
+            src.streamUrl,
+        )
+        assertTrue(src.directPlay)
+        assertEquals("jf-sess-local", src.playSessionId)
+        assertEquals("tok-jf", src.requestHeaders["X-Emby-Token"])
+        assertTrue(src.requestHeaders["Authorization"].orEmpty().contains("Token=\"tok-jf\""))
+        assertEquals(mapOf("X-Custom-Edge" to "edge-1"), src.requiredHttpHeaders)
+    }
+
+    @Test
+    fun playSourceFallsBackToStaticStreamWhenPlaybackInfoFailsAndPreservesHlsMode() = runBlocking {
+        var calls = 0
+        val server = MediaServer(
+            id = "jf-1",
+            name = "Home JF",
+            baseUrl = "https://jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-jf",
+            userId = "u-1",
+        )
+        val http = mockHttp {
+            calls++
+            404 to "{}"
+        }
+        val client = JellyfinClient(server, http)
+        val fallback = client.playSource("m-1", mediaSourceId = "src-1")
+        assertEquals(1, calls)
+        assertEquals("https://jf.test/Videos/m-1/stream?api_key=tok-jf&static=true&MediaSourceId=src-1", fallback.streamUrl)
+        assertTrue(fallback.directPlay)
+        assertEquals("tok-jf", fallback.requestHeaders["X-Emby-Token"])
+        assertTrue(fallback.requestHeaders["Authorization"].orEmpty().contains("Token=\"tok-jf\""))
+
+        val hls = client.playSource("m-1", deviceProfile = "hls", mediaSourceId = "src-1")
+        assertEquals("HLS 模式不应请求 PlaybackInfo", 1, calls)
+        assertEquals("https://jf.test/videos/m-1/master.m3u8?api_key=tok-jf&MediaSourceId=src-1", hls.streamUrl)
+        assertFalse(hls.directPlay)
+        assertEquals("ts", hls.container)
     }
 }

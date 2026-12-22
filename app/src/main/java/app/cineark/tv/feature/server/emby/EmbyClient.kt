@@ -7,8 +7,6 @@ import app.cineark.tv.feature.server.MediaBrowserApiClient
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.str
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
@@ -26,7 +24,7 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
     override val browseErrorPrefix: String = "Emby 拉库失败 HTTP "
 
     private fun authHeader(): String {
-        val baseAuth = """MediaBrowser Client="CineArk", Device="CineArk", DeviceId="cineark-tv", Version="${BuildConfig.VERSION_NAME}""""
+        val baseAuth = """MediaBrowser Client="CineArk", Device="${BuildConfig.EMBY_DEVICE_NAME}", DeviceId="${BuildConfig.EMBY_DEVICE_ID}", Version="${BuildConfig.VERSION_NAME}""""
         return if (!token.isNullOrBlank()) """$baseAuth, Token="$token"""" else baseAuth
     }
 
@@ -80,6 +78,11 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
             append("$base/emby/Items/$id/PlaybackInfo?api_key=${token ?: ""}")
             if (uid != null) append("&UserId=$uid")
         }
+        val streamAuthHeaders = buildMap {
+            token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
+            put("X-Emby-Authorization", authHeader())
+            put("Authorization", authHeader())
+        }
         val resolved = runCatching {
             val req = Request.Builder()
                 .url(pbUrl)
@@ -87,40 +90,20 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
                 .header("X-Emby-Token", token ?: "")
                 .header("X-Emby-Authorization", authHeader())
                 .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
-                .post("{}".toJsonRequestBody())
+                .post(buildDirectPlayPlaybackInfoBody(mediaSourceId).toJsonRequestBody())
                 .build()
             http.execute(req) { resp ->
                 if (!resp.isSuccessful) return@execute null
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                val playSessionId = root.str("PlaySessionId").takeIf { it.isNotBlank() }
-                val sources = root["MediaSources"] as? JsonArray ?: return@execute null
-                val src = sources.asSequence()
-                    .mapNotNull { it as? JsonObject }
-                    .firstOrNull { mediaSourceId.isNullOrBlank() || it.str("Id") == mediaSourceId }
-                    ?: return@execute null
-                val chosenId = src.str("Id").ifBlank { mediaSourceId }
-                val container = src.str("Container").ifBlank { "mp4" }
-                val protocol = src.str("Protocol")
-                val path = src.str("Path")
-                val directUrl = src.str("DirectStreamUrl")
-                val transcodeUrl = src.str("TranscodingUrl")
-                val streamUrl = when {
-                    protocol.equals("Http", ignoreCase = true) && path.startsWith("http", ignoreCase = true) -> path
-                    directUrl.startsWith("http", ignoreCase = true) -> directUrl
-                    directUrl.isNotBlank() -> "$base${if (directUrl.startsWith("/")) "" else "/"}$directUrl"
-                    transcodeUrl.startsWith("http", ignoreCase = true) -> transcodeUrl
-                    transcodeUrl.isNotBlank() -> "$base${if (transcodeUrl.startsWith("/")) "" else "/"}$transcodeUrl"
-                    else -> null
-                }?.let(MediaBrowserApiClient::normalizeScheme)
-                if (streamUrl.isNullOrBlank()) return@execute null
-                PlaySource(
+                parsePlaybackInfoPlaySource(
+                    root = root,
                     itemId = id,
-                    streamUrl = streamUrl,
-                    container = container,
-                    directPlay = directUrl.isNotBlank() || protocol.equals("Http", ignoreCase = true),
-                    mediaSourceId = chosenId,
+                    baseUrl = base,
+                    apiRoot = apiRoot,
+                    token = token,
+                    mediaSourceId = mediaSourceId,
                     externalSubtitles = externalSubtitles,
-                    playSessionId = playSessionId,
+                    serverAuthHeaders = streamAuthHeaders,
                 )
             }
         }.getOrNull()
@@ -133,6 +116,17 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
             directPlay = true,
             mediaSourceId = mediaSourceId,
             externalSubtitles = externalSubtitles,
+            requestHeaders = streamAuthHeaders,
         )
+    }
+
+    companion object {
+        /** 拼接 Emby 相对流地址，防止 `/emby` 等子路径重复，并确保缺少 `api_key` 时自动补齐。 */
+        internal fun resolveRelativeStreamUrl(baseUrl: String, relativePath: String, token: String?): String =
+            MediaBrowserApiClient.resolveRelativeStreamUrl(baseUrl, relativePath, token)
+
+        /** 构造仅 DirectPlay 的 Emby PlaybackInfo 请求体，禁止服务端触发转码。 */
+        internal fun buildDirectPlayPlaybackInfoBody(mediaSourceId: String? = null): String =
+            MediaBrowserApiClient.buildDirectPlayPlaybackInfoBody(mediaSourceId)
     }
 }

@@ -3,10 +3,16 @@ package app.cineark.tv.feature.server
 import app.cineark.tv.core.data.net.execute
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -464,9 +470,206 @@ abstract class MediaBrowserApiClient(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private val SCHEME_REGEX = Regex("^(?i)(https?)://")
+        private val DIRECT_SUBTITLE_FORMATS = listOf(
+            "srt", "ass", "ssa", "vtt", "subrip", "pgssub", "dvdsub", "tx3g", "ttml",
+        )
+        private val FORBIDDEN_REQUIRED_HEADERS = setOf(
+            "host",
+            "content-length",
+            "transfer-encoding",
+            "range",
+            "connection",
+            "keep-alive",
+            "upgrade",
+            "proxy-connection",
+            "te",
+            "trailer",
+        )
 
         internal fun normalizeScheme(url: String): String =
             url.trim().trimEnd('/').replace(SCHEME_REGEX) { it.groupValues[1].lowercase() + "://" }
+
+        internal fun isHttpUrl(url: String): Boolean {
+            val trimmed = url.trim()
+            return trimmed.startsWith("http://", ignoreCase = true) ||
+                trimmed.startsWith("https://", ignoreCase = true)
+        }
+
+        /** 仅规整空白与协议大小写，保留签名直链等 URL 末尾可能存在的 `/`。 */
+        internal fun normalizeStreamUrl(url: String): String =
+            url.trim().replace(SCHEME_REGEX) { it.groupValues[1].lowercase() + "://" }
+
+        internal fun sameUrlHost(a: String, b: String): Boolean {
+            val urlA = a.trim().toHttpUrlOrNull() ?: return false
+            val urlB = b.trim().toHttpUrlOrNull() ?: return false
+            return urlA.host.equals(urlB.host, ignoreCase = true) && urlA.port == urlB.port
+        }
+
+        internal fun isSafeHeaderName(name: String): Boolean =
+            name.isNotEmpty() && name.all { it.code in 0x21..0x7E && it != ':' }
+
+        internal fun isSafeHeaderValue(value: String): Boolean =
+            value.isNotEmpty() && value.all { it == '\t' || it.code in 0x20..0x7E }
+
+        /** 过滤非法/逐跳/分帧请求头，并按大小写不敏感去重（保留最后一条）。 */
+        internal fun sanitizeRequiredHttpHeaders(headers: Map<String, String>): Map<String, String> {
+            if (headers.isEmpty()) return emptyMap()
+            val orderedByLowerKey = LinkedHashMap<String, Pair<String, String>>()
+            headers.forEach { (rawKey, rawValue) ->
+                val key = rawKey.trim()
+                val value = rawValue.trim()
+                val lowerKey = key.lowercase()
+                if (lowerKey in FORBIDDEN_REQUIRED_HEADERS) return@forEach
+                if (!isSafeHeaderName(key) || !isSafeHeaderValue(value)) return@forEach
+                orderedByLowerKey.remove(lowerKey)
+                orderedByLowerKey[lowerKey] = key to value
+            }
+            if (orderedByLowerKey.isEmpty()) return emptyMap()
+            return LinkedHashMap<String, String>(orderedByLowerKey.size).apply {
+                orderedByLowerKey.values.forEach { (k, v) -> put(k, v) }
+            }
+        }
+
+        /** 解析 MediaSources[].RequiredHttpHeaders 对象（忽略 JsonNull、空白与不安全头）。 */
+        internal fun parseRequiredHttpHeaders(src: JsonObject): Map<String, String> {
+            val obj = src["RequiredHttpHeaders"] as? JsonObject ?: return emptyMap()
+            val raw = LinkedHashMap<String, String>(obj.size)
+            obj.forEach { (k, v) ->
+                val prim = (v as? JsonPrimitive)?.takeIf { it !is JsonNull } ?: return@forEach
+                raw[k] = prim.content
+            }
+            return sanitizeRequiredHttpHeaders(raw)
+        }
+
+        /** 拼接相对流地址，防止 `/emby` 或 `/jellyfin` 等子路径重复，并确保缺少 `api_key` 时自动补齐。 */
+        internal fun resolveRelativeStreamUrl(baseUrl: String, relativePath: String, token: String?): String {
+            val cleanBase = baseUrl.trimEnd('/')
+            val rel = if (relativePath.startsWith("/")) relativePath else "/$relativePath"
+            val basePath = cleanBase.toHttpUrlOrNull()?.encodedPath?.trimEnd('/').orEmpty()
+            val dedupRel = when {
+                basePath.isNotEmpty() && rel.startsWith("$basePath/", ignoreCase = true) ->
+                    rel.substring(basePath.length).ifEmpty { "/" }
+                cleanBase.endsWith("/emby", ignoreCase = true) && rel.startsWith("/emby/", ignoreCase = true) ->
+                    rel.removePrefix("/emby").ifEmpty { "/" }
+                else -> rel
+            }
+            val joined = "$cleanBase$dedupRel"
+            val tok = token?.takeIf { it.isNotBlank() } ?: return joined
+            if (joined.contains("api_key=", ignoreCase = true)) return joined
+            val sep = if (joined.contains('?')) "&" else "?"
+            return "$joined${sep}api_key=$tok"
+        }
+
+        /** 构造仅 DirectPlay 的 PlaybackInfo 请求体，禁止服务端触发转码。 */
+        internal fun buildDirectPlayPlaybackInfoBody(
+            mediaSourceId: String? = null,
+            userId: String? = null,
+        ): String = buildJsonObject {
+            mediaSourceId?.takeIf { it.isNotBlank() }?.let { put("MediaSourceId", it) }
+            userId?.takeIf { it.isNotBlank() }?.let { put("UserId", it) }
+            put("EnableDirectPlay", true)
+            put("EnableDirectStream", true)
+            put("EnableTranscoding", false)
+            put("AllowVideoStreamCopy", true)
+            put("AllowAudioStreamCopy", true)
+            put("AutoOpenLiveStream", false)
+            put("MaxStreamingBitrate", 200_000_000)
+            put(
+                "DeviceProfile",
+                buildJsonObject {
+                    put("Name", "CineArk TV")
+                    put("MaxStreamingBitrate", 200_000_000)
+                    put("MaxStaticBitrate", 200_000_000)
+                    put(
+                        "DirectPlayProfiles",
+                        buildJsonArray {
+                            add(buildJsonObject { put("Type", "Video") })
+                            add(buildJsonObject { put("Type", "Audio") })
+                        },
+                    )
+                    put(
+                        "SubtitleProfiles",
+                        buildJsonArray {
+                            for (fmt in DIRECT_SUBTITLE_FORMATS) {
+                                add(
+                                    buildJsonObject {
+                                        put("Format", fmt)
+                                        put("Method", "External")
+                                    },
+                                )
+                                add(
+                                    buildJsonObject {
+                                        put("Format", fmt)
+                                        put("Method", "Embed")
+                                    },
+                                )
+                            }
+                        },
+                    )
+                },
+            )
+        }.toString()
+
+        /** 统一解析 Emby / Jellyfin PlaybackInfo 响应中的直链、RequiredHttpHeaders 与同源鉴权头。 */
+        internal fun parsePlaybackInfoPlaySource(
+            root: JsonObject,
+            itemId: String,
+            baseUrl: String,
+            apiRoot: String,
+            token: String?,
+            mediaSourceId: String?,
+            externalSubtitles: List<ExternalSubtitle>,
+            serverAuthHeaders: Map<String, String>,
+        ): PlaySource? {
+            val playSessionId = root.str("PlaySessionId").takeIf { it.isNotBlank() }
+            val sources = root["MediaSources"] as? JsonArray ?: return null
+            val sourceObjects = sources.mapNotNull { it as? JsonObject }
+            val src = sourceObjects.firstOrNull { mediaSourceId.isNullOrBlank() || it.str("Id") == mediaSourceId }
+                ?: sourceObjects.firstOrNull()
+                ?: return null
+            val chosenId = src.str("Id").ifBlank { mediaSourceId }
+            val container = src.str("Container").ifBlank { "mp4" }
+            val protocol = src.str("Protocol")
+            val isRemote = src["IsRemote"]?.jsonPrimitive?.booleanOrNull == true
+            val path = src.str("Path")
+            val directUrl = src.str("DirectStreamUrl")
+            val transcodeUrl = src.str("TranscodingUrl")
+            val supportsDirectPlay = src["SupportsDirectPlay"]?.jsonPrimitive?.booleanOrNull
+            val supportsDirectStream = src["SupportsDirectStream"]?.jsonPrimitive?.booleanOrNull
+            val canDirect = supportsDirectPlay != false || supportsDirectStream != false
+            val requiredHttpHeaders = parseRequiredHttpHeaders(src)
+            val srcPart = chosenId?.takeIf { it.isNotBlank() }?.let { "&MediaSourceId=$it" }.orEmpty()
+            val staticDirectUrl = "$apiRoot/Videos/$itemId/stream?api_key=${token ?: ""}&static=true$srcPart"
+            val (streamUrl, isDirectPlay) = when {
+                (protocol.equals("Http", ignoreCase = true) || isRemote) && isHttpUrl(path) ->
+                    path to true
+                isHttpUrl(directUrl) ->
+                    directUrl to true
+                directUrl.isNotBlank() ->
+                    resolveRelativeStreamUrl(baseUrl, directUrl, token) to true
+                canDirect ->
+                    staticDirectUrl to true
+                isHttpUrl(transcodeUrl) ->
+                    transcodeUrl to false
+                transcodeUrl.isNotBlank() ->
+                    resolveRelativeStreamUrl(baseUrl, transcodeUrl, token) to false
+                else -> null to false
+            }
+            val normalizedUrl = streamUrl?.let(::normalizeStreamUrl)
+            if (normalizedUrl.isNullOrBlank()) return null
+            val effectiveAuthHeaders = if (sameUrlHost(baseUrl, normalizedUrl)) serverAuthHeaders else emptyMap()
+            return PlaySource(
+                itemId = itemId,
+                streamUrl = normalizedUrl,
+                container = container,
+                directPlay = isDirectPlay,
+                mediaSourceId = chosenId,
+                externalSubtitles = externalSubtitles,
+                playSessionId = playSessionId,
+                requestHeaders = effectiveAuthHeaders,
+                requiredHttpHeaders = requiredHttpHeaders,
+            )
+        }
 
         private const val RESUME_FIELDS =
             "ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"

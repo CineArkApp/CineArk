@@ -156,4 +156,24 @@ class TvFocusTest {
             5f,
         )
     }
+
+    @Test
+    fun verticalDpadRepeatThrottlerPacesHoldAndResetsOnKeyUp() {
+        val throttler = DpadRepeatThrottler(repeatIntervalMs = 225L)
+        val down = 20 // KeyEvent.KEYCODE_DPAD_DOWN
+
+        // 首次点按 0ms 瞬响
+        assertFalse(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 0, nowMs = 1_000L))
+        // 50ms / 100ms / 200ms 硬件连发均被吞掉
+        assertTrue(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 1, nowMs = 1_050L))
+        assertTrue(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 2, nowMs = 1_100L))
+        assertTrue(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 3, nowMs = 1_200L))
+        // 达到 225ms 放行一次
+        assertFalse(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 4, nowMs = 1_225L))
+        // 下一次 100ms 内连发再次被节流
+        assertTrue(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 5, nowMs = 1_325L))
+        // 松手重置后，下一次短按立刻放行
+        assertFalse(throttler.shouldConsumeRepeat(down, isKeyDown = false, repeatCount = 0, nowMs = 1_350L))
+        assertFalse(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 0, nowMs = 1_370L))
+    }
 }

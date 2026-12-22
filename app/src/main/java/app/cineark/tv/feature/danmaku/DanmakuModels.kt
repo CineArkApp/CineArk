@@ -1,6 +1,9 @@
 package app.cineark.tv.feature.danmaku
 
+import kotlinx.serialization.Serializable
+
 /** 弹幕显示模式（对齐弹弹play / XML 弹幕 mode 字段）。 */
+@Serializable
 enum class DanmakuMode(val code: Int) {
     ROLLING(0),   // 滚动
     TOP(1),       // 顶部
@@ -13,6 +16,7 @@ enum class DanmakuMode(val code: Int) {
 }
 
 /** 一条弹幕。 */
+@Serializable
 data class Danmaku(
     val id: String,
     val text: String,

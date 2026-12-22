@@ -1,6 +1,9 @@
 package app.cineark.tv.feature.intro.providers
 
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.db.MetadataCache
+import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.intro.IntroSegment
@@ -29,6 +32,8 @@ class AniSkipProvider(
     private val http: OkHttpClient,
     private val aniskipBase: String = "https://api.aniskip.com",
     private val anilistEndpoint: String = "https://graphql.anilist.co",
+    private val cache: MetadataCacheDao? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val malCache = ConcurrentHashMap<String, String>()
@@ -68,6 +73,16 @@ class AniSkipProvider(
             else -> return null
         }
         malCache[cacheKey]?.let { return it.ifEmpty { null } }
+        val now = clockMs()
+        val cacheDao = cache
+        if (cacheDao != null) {
+            val cachedEntry = runCatching { cacheDao.get(PROVIDER_MAL_ID, cacheKey) }.getOrNull()
+            if (cachedEntry != null && now < cachedEntry.expireAt) {
+                val value = if (cachedEntry.isNegative) "" else cachedEntry.payload.trim()
+                malCache[cacheKey] = value
+                return value.ifEmpty { null }
+            }
+        }
 
         val queryPayload = if (cleanAniId != null) {
             buildJsonObject {
@@ -95,7 +110,38 @@ class AniSkipProvider(
             }
         }.getOrNull()
         malCache[cacheKey] = found.orEmpty()
+        if (cacheDao != null) {
+            val writeNow = clockMs()
+            val entry = if (!found.isNullOrBlank()) {
+                MetadataCache(
+                    provider = PROVIDER_MAL_ID,
+                    key = cacheKey,
+                    payload = found,
+                    cachedAt = writeNow,
+                    ttlMs = CachePolicy.ID_MAP_SOFT_TTL_MS,
+                    staleAt = writeNow + CachePolicy.ID_MAP_SOFT_TTL_MS,
+                    expireAt = writeNow + CachePolicy.ID_MAP_HARD_TTL_MS,
+                    isNegative = false,
+                )
+            } else {
+                MetadataCache(
+                    provider = PROVIDER_MAL_ID,
+                    key = cacheKey,
+                    payload = "",
+                    cachedAt = writeNow,
+                    ttlMs = CachePolicy.INTRO_MISS_TTL_MS,
+                    staleAt = writeNow + CachePolicy.INTRO_MISS_TTL_MS,
+                    expireAt = writeNow + CachePolicy.INTRO_MISS_TTL_MS,
+                    isNegative = true,
+                )
+            }
+            runCatching { cacheDao.put(entry) }
+        }
         return found
+    }
+
+    companion object {
+        internal const val PROVIDER_MAL_ID = "aniskip_mal_v1"
     }
 
     internal fun parseSkipTimes(root: JsonObject): List<IntroSegment> {

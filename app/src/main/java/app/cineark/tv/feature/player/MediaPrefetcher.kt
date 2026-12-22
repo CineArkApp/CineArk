@@ -1,10 +1,10 @@
 package app.cineark.tv.feature.player
 
-import app.cineark.tv.BuildConfig
-
+import app.cineark.tv.feature.server.MediaBrowserApiClient
 import app.cineark.tv.feature.server.PlaySource
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.util.concurrent.ConcurrentHashMap
@@ -66,13 +66,33 @@ class MediaPrefetcher(
         val isHls = source.container.equals("m3u8", ignoreCase = true) ||
             source.container.equals("ts", ignoreCase = true) ||
             url.contains(".m3u8", ignoreCase = true)
+        val requiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(source.requiredHttpHeaders)
+        val effectiveUa = resolveEffectiveUserAgent(requiredHeaders)
         val req = Request.Builder().url(url).apply {
-            header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+            source.requestHeaders.forEach { (k, v) ->
+                val cleanKey = k.trim()
+                val cleanValue = v.trim()
+                if (MediaBrowserApiClient.isSafeHeaderName(cleanKey) &&
+                    MediaBrowserApiClient.isSafeHeaderValue(cleanValue)
+                ) {
+                    header(cleanKey, cleanValue)
+                }
+            }
+            header("User-Agent", effectiveUa)
+            requiredHeaders.forEach { (k, v) ->
+                header(k, v)
+            }
             if (!isHls) header("Range", "bytes=0-${MAX_HEAD_BYTES - 1}")
         }.build()
+        val prefetchClient = createStreamingHttpClient(
+            baseClient = http,
+            primaryHost = url.toHttpUrlOrNull()?.host,
+            primaryHostHeaders = source.requestHeaders,
+            requiredHttpHeaders = requiredHeaders,
+        )
 
         runCatching {
-            http.newCall(req).execute().use { resp ->
+            prefetchClient.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful && resp.code != 206) return@use false
                 val body = resp.body ?: return@use false
                 val stream = body.byteStream()

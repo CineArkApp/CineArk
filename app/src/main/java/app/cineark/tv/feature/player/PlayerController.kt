@@ -11,8 +11,11 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import okhttp3.OkHttpClient
+import java.util.concurrent.ConcurrentHashMap
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.VideoSize
 import app.cineark.tv.feature.danmaku.ak.DanmakuTimeline
@@ -102,6 +105,7 @@ class PlayerController(
     private val danmakuRepo: DanmakuRepository,
     private val introRepo: IntroRepository,
     private val positionDao: app.cineark.tv.core.player.db.PlaybackPositionDao? = null,
+    private val baseHttpClient: OkHttpClient? = null,
 ) {
 
     var player by mutableStateOf<ExoPlayer?>(null)
@@ -123,18 +127,27 @@ class PlayerController(
         private set
     var mediaStats by mutableStateOf(PlayerMediaStats())
         private set
+    var bufferedAheadMs by mutableLongStateOf(0L)
+        private set
+    var downloadBytesPerSec by mutableLongStateOf(0L)
+        private set
+    var activeReadAheadMb by mutableIntStateOf(0)
+        private set
     var danmakuState by mutableStateOf(DanmakuLoadState())
         private set
     var assHandler by mutableStateOf<AssHandler?>(null)
         private set
     var isAssActive by mutableStateOf(false)
         private set
-    private var currentAssFontScale: Float = 1.05f
+    private var currentAssFontScale: Float = 0.96f
     private var preferFfmpegAudioState by mutableStateOf(false)
     val preferFfmpegAudio: Boolean get() = preferFfmpegAudioState
     private var forcePcmAudioForSpeed = false
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val coroutineErrorHandler = kotlinx.coroutines.CoroutineExceptionHandler { _, t ->
+        android.util.Log.e("CineArkPlayer", "Uncaught player coroutine error", t)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + coroutineErrorHandler)
     private var danmakuJob: Job? = null
     private val danmakuContext = DanmakuContext(
         DanmakuConfig(fontSize = 42f, scrollSpeed = 226f, speedMultiplier = 1.0f),
@@ -144,6 +157,11 @@ class PlayerController(
     var opacity by mutableStateOf(0.85f)
         private set
     private var lastSource: PlaySource? = null
+    private var lastBufferConfig: PlaybackBufferConfig? = null
+    private var activeBandwidthMeter: RealtimeBandwidthMeter? = null
+    private var activeBufferSlot: SessionDirectBufferSlot? = null
+    private val sessionRedirectCache = ConcurrentHashMap<String, android.net.Uri>()
+    private var lastTelemetryAtMs = 0L
     private var retriedWithDvFallback = false
     private var retriedWithFfmpegFallback = false
     private var introMap: IntroMap? = null
@@ -193,8 +211,10 @@ class PlayerController(
         source: PlaySource,
         resumeFromMs: Long = 0L,
         preferFfmpegAudio: Boolean = this.preferFfmpegAudio,
+        bufferConfig: PlaybackBufferConfig? = null,
     ) {
         lastSource = source
+        lastBufferConfig = bufferConfig
         this.preferFfmpegAudioState = preferFfmpegAudio
         forcePcmAudioForSpeed = false
         retriedWithDvFallback = false
@@ -239,9 +259,9 @@ class PlayerController(
     fun setAssFontScaleForLabel(sizeLabel: String) {
         val scale = when (sizeLabel) {
             "小" -> 0.85f
-            "大" -> 1.25f
-            "特大" -> 1.50f
-            else -> 1.05f
+            "大" -> 1.15f
+            "特大" -> 1.35f
+            else -> 0.96f
         }
         currentAssFontScale = scale
         assHandler?.render?.setFontScale(scale)
@@ -259,6 +279,7 @@ class PlayerController(
         autoPlay: Boolean = true,
         targetPlaybackSpeed: Float = 1f,
     ) {
+        try {
         endedNotified = false
         isBuffering = true
         playerError = null
@@ -296,11 +317,44 @@ class PlayerController(
             builder.setSubtitleConfigurations(subConfigs)
         }
         val item = builder.build()
-        val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(30_000)
-            .setUserAgent("CineArk/${BuildConfig.VERSION_NAME}")
+        val isHls = source.container.equals("ts", ignoreCase = true) ||
+            source.container.equals("m3u8", ignoreCase = true) ||
+            source.streamUrl.contains(".m3u8", ignoreCase = true)
+        activeBufferSlot?.dispose()
+        val effectiveBufferConfig = lastBufferConfig ?: resolvePlaybackBufferConfig(
+            settings = AppSettingsStore.Settings(),
+            streamBitrateBps = null,
+            largeMemoryClassMb = queryLargeMemoryClassMb(context),
+            totalRamMb = queryTotalRamMb(context),
+            isHls = isHls,
+        )
+        val primaryHost = runCatching { android.net.Uri.parse(source.streamUrl).host }.getOrNull()
+        val streamingClient = createStreamingHttpClient(
+            baseClient = baseHttpClient ?: OkHttpClient(),
+            primaryHost = primaryHost,
+            primaryHostHeaders = source.requestHeaders,
+            requiredHttpHeaders = source.requiredHttpHeaders,
+        )
+        val bandwidthMeter = RealtimeBandwidthMeter()
+        val bufferSlot = if (effectiveBufferConfig.readAheadBytes > 0) {
+            SessionDirectBufferSlot(effectiveBufferConfig.readAheadBytes)
+        } else {
+            null
+        }
+        activeBandwidthMeter = bandwidthMeter
+        activeBufferSlot = bufferSlot
+        activeReadAheadMb = effectiveBufferConfig.readAheadBytes / (1024 * 1024)
+        bufferedAheadMs = 0L
+        downloadBytesPerSec = 0L
+        lastTelemetryAtMs = 0L
+        val dataSourceFactory = buildBufferingDataSourceFactory(
+            streamingClient = streamingClient,
+            bandwidthMeter = bandwidthMeter,
+            redirectCache = sessionRedirectCache,
+            bufferSlot = bufferSlot,
+            requiredHttpHeaders = source.requiredHttpHeaders,
+        )
+        val loadControl = buildAdaptiveLoadControl(effectiveBufferConfig)
         val codecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
             if (forceDvFallback && mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
                 val hevc = MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
@@ -393,14 +447,16 @@ class PlayerController(
                 return arr
             }
         }
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpFactory, extractorsFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
             .setSubtitleParserFactory(assParserFactory)
+            .setLoadErrorHandlingPolicy(ResilientLoadErrorHandlingPolicy())
 
         val fontsDir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "fonts")
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             loadLocalFontsIntoAss(newAssHandler, fontsDir)
         }
         val p = ExoPlayer.Builder(context, renderersFactory)
+            .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -449,7 +505,14 @@ class PlayerController(
                             )
                         } else {
                             this@PlayerController.isBuffering = false
-                            this@PlayerController.playerError = "${error.errorCodeName}: ${error.cause?.localizedMessage ?: error.message ?: "无法播放该视频"}"
+                            val rootCause = error.cause
+                            val httpCode = (rootCause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                            val detail = when {
+                                httpCode != null -> "HTTP $httpCode ${rootCause.responseMessage.orEmpty()}".trim()
+                                rootCause != null -> "${rootCause.javaClass.simpleName}: ${rootCause.localizedMessage ?: error.message ?: "无法播放该视频"}"
+                                else -> error.message ?: "无法播放该视频"
+                            }
+                            this@PlayerController.playerError = "${error.errorCodeName}: $detail"
                         }
                     }
                     override fun onRenderedFirstFrame() {
@@ -536,6 +599,16 @@ class PlayerController(
         player = p
         tracksRevision += 1
         startTicker()
+        } catch (t: Throwable) {
+            android.util.Log.e("CineArkPlayer", "prepareInternal failed", t)
+            isBuffering = false
+            playerError = "${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "播放器初始化失败"}"
+            runCatching { player?.release() }
+            player = null
+            runCatching { assHandler?.release() }
+            assHandler = null
+            isAssActive = false
+        }
     }
 
     /** 使用当前播放源手动重试（支持一键切换 FFmpeg 音频软解重试）。 */
@@ -1070,6 +1143,11 @@ class PlayerController(
                 if (pendingSubtitlePolicy != null) applySubtitlePolicy()
                 if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
                 val now = android.os.SystemClock.elapsedRealtime()
+                if (now - lastTelemetryAtMs >= 500L) {
+                    lastTelemetryAtMs = now
+                    bufferedAheadMs = (p.bufferedPosition - pos).coerceAtLeast(0L)
+                    downloadBytesPerSec = activeBandwidthMeter?.currentBytesPerSec(now) ?: 0L
+                }
                 val stateChanged = playbackReadySeen && lastReportedPlaying != null && lastReportedPlaying != playing
                 if (playbackReadySeen && !stoppedReported && ((now - lastReportAtMs >= 10_000L && pos > 0L) || stateChanged)) {
                     lastReportAtMs = now
@@ -1127,6 +1205,8 @@ class PlayerController(
         streamUrl: String? = lastSource?.streamUrl,
         itemId: String? = resumeItemId,
         seasonNumber: Int? = null,
+        forceRefresh: Boolean = false,
+        releaseYear: Int? = null,
     ) {
         val q = animeName.trim()
         if (q.isBlank()) {
@@ -1146,18 +1226,25 @@ class PlayerController(
         )
         danmakuJob = scope.launch {
             val timeline = withContext(Dispatchers.Default) {
-                val ep = danmakuRepo.fetchForTitle(
-                    keyword = q,
-                    episode = episode,
-                    durationMs = durationMs,
-                    sourceSetting = sourceSetting,
-                    customBaseUrl = customBaseUrl,
-                    localDanmakuUrls = sidecarUrls,
-                    streamUrl = streamUrl,
-                    localDanmakuDir = localDir,
-                    itemId = itemId,
-                    seasonNumber = seasonNumber,
-                )
+                val ep = runCatching {
+                    danmakuRepo.fetchForTitle(
+                        keyword = q,
+                        episode = episode,
+                        durationMs = durationMs,
+                        sourceSetting = sourceSetting,
+                        customBaseUrl = customBaseUrl,
+                        localDanmakuUrls = sidecarUrls,
+                        streamUrl = streamUrl,
+                        localDanmakuDir = localDir,
+                        itemId = itemId,
+                        seasonNumber = seasonNumber,
+                        forceRefresh = forceRefresh,
+                        releaseYear = releaseYear,
+                    )
+                }.getOrElse {
+                    android.util.Log.w("CineArkPlayer", "Danmaku load failed for $q", it)
+                    app.cineark.tv.feature.danmaku.DanmakuEpisode("", episode, emptyList())
+                }
                 DanmakuTimeline(ep.items)
             }
             if (timeline.items.isNotEmpty()) {
@@ -1201,9 +1288,16 @@ class PlayerController(
         flushStoppedReport(completed = playbackEnded)
         onProgressReport = null
         onPlaybackEnded = null
-        player?.release()
+        runCatching { player?.release() }
         player = null
-        assHandler?.release()
+        activeBufferSlot?.dispose()
+        activeBufferSlot = null
+        activeBandwidthMeter = null
+        sessionRedirectCache.clear()
+        bufferedAheadMs = 0L
+        downloadBytesPerSec = 0L
+        activeReadAheadMb = 0
+        runCatching { assHandler?.release() }
         assHandler = null
         isAssActive = false
         danmakuContext.clear()

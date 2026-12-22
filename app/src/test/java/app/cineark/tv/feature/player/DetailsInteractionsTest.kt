@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -249,5 +250,129 @@ class DetailsInteractionsTest {
             listOf("4K", "DV", "TrueHD 7.1"),
             buildDetailsSpecBadges(null, null, null, item, hasMultiVersion = false),
         )
+    }
+
+    @Test
+    fun resolveCurrentWatchingEpisodePrioritizesLatestPlayedAndAdvancesWhenWatched() {
+        val ep1 = LibraryItem(id = "e1", name = "第1集", type = ItemType.EPISODE, indexNumber = 1, userDataPlayed = true)
+        val ep2 = LibraryItem(id = "e2", name = "第2集", type = ItemType.EPISODE, indexNumber = 2, userDataPlayed = false, playbackPositionTicks = 1000L)
+        val ep3 = LibraryItem(id = "e3", name = "第3集", type = ItemType.EPISODE, indexNumber = 3, userDataPlayed = false, playbackPositionTicks = 5000L)
+        val ep4 = LibraryItem(id = "e4", name = "第4集", type = ItemType.EPISODE, indexNumber = 4, userDataPlayed = false)
+        val series = LibraryItem(id = "s1", name = "剧集", type = ItemType.SERIES)
+
+        // 用户最新播的是第3集（有进度），应覆盖更早有进度的第2集
+        assertEquals(
+            "e3",
+            MainViewModel.resolveCurrentWatchingEpisode(listOf(ep1, ep2, ep3, ep4), series, lastPlayedEpisodeId = "e3")?.id,
+        )
+        // 第3集刚刚看完后，自动顺延到下一未看集第4集
+        val ep3Watched = ep3.copy(userDataPlayed = true, playbackPositionTicks = null)
+        assertEquals(
+            "e4",
+            MainViewModel.resolveCurrentWatchingEpisode(listOf(ep1, ep2, ep3Watched, ep4), ep3Watched, lastPlayedEpisodeId = "e3")?.id,
+        )
+        // 最后一集看完且前面都已看，停留在最后一集
+        val allWatched = listOf(ep1, ep2.copy(userDataPlayed = true), ep3Watched, ep4.copy(userDataPlayed = true))
+        assertEquals(
+            "e4",
+            MainViewModel.resolveCurrentWatchingEpisode(allWatched, allWatched.last(), lastPlayedEpisodeId = "e4")?.id,
+        )
+    }
+
+    @Test
+    fun syncCurrentEpisodeMetadataPreservesSeriesLevelPresentationFields() {
+        val oldEp = LibraryItem(
+            id = "e2",
+            name = "第2集",
+            type = ItemType.EPISODE,
+            seriesId = "s1",
+            seriesName = "示例剧集",
+            overview = "剧集简介",
+            genres = listOf("科幻"),
+            communityRating = 8.8,
+            studios = listOf("A24"),
+            backdropUrl = "https://img/backdrop.jpg",
+            logoUrl = "https://img/logo.png",
+            year = 2025,
+            tmdbId = "12345",
+        )
+        val newEp = LibraryItem(
+            id = "e5",
+            name = "第5集",
+            type = ItemType.EPISODE,
+            indexNumber = 5,
+            playbackPositionTicks = 9000L,
+        )
+        val synced = MainViewModel.syncCurrentEpisodeMetadata(oldEp, newEp)
+        assertEquals("e5", synced.id)
+        assertEquals(9000L, synced.playbackPositionTicks)
+        assertEquals("s1", synced.seriesId)
+        assertEquals("示例剧集", synced.seriesName)
+        assertEquals("https://img/backdrop.jpg", synced.backdropUrl)
+        assertEquals("https://img/logo.png", synced.logoUrl)
+        assertEquals(2025, synced.year)
+        assertEquals("12345", synced.tmdbId)
+        assertEquals(listOf("科幻"), synced.genres)
+    }
+
+    @Test
+    fun resolveDetailsPlayButtonLabelOmitsEpisodeNumberSuffix() {
+        val epInProgress = LibraryItem(
+            id = "e5",
+            name = "第5集",
+            type = ItemType.EPISODE,
+            indexNumber = 5,
+            userDataPlayed = false,
+            playbackPositionTicks = 12_000_000L,
+        )
+        val series = LibraryItem(id = "s1", name = "示例剧集", type = ItemType.SERIES)
+        val unstarted = LibraryItem(id = "m1", name = "新电影", type = ItemType.MOVIE, userDataPlayed = false)
+
+        assertEquals("仅元数据", resolveDetailsPlayButtonLabel(null, null, null))
+        assertEquals("继续播放", resolveDetailsPlayButtonLabel(epInProgress, epInProgress, null))
+        assertEquals("继续播放", resolveDetailsPlayButtonLabel(series, epInProgress, null))
+        assertEquals("立即观看", resolveDetailsPlayButtonLabel(unstarted, null, null))
+    }
+
+    @Test
+    fun mergeLocalPlaybackProgressPreservesShortResumeAndUpdatesPlayButtonLabel() {
+        val srvEpZero = LibraryItem(id = "e3", name = "第3集", type = ItemType.EPISODE, indexNumber = 3)
+        val localPos = PlaybackPosition(
+            itemId = "e3",
+            serverId = "s1",
+            positionMs = 19_805L,
+            durationMs = 2_748_145L,
+            lastPlayed = 2_000L,
+            watched = false,
+        )
+        val merged = MainViewModel.mergeLocalPlaybackProgress(srvEpZero, localPos)
+        assertEquals(198_050_000L, merged.playbackPositionTicks)
+        assertEquals(27_481_450_000L, merged.runTicks)
+
+        val series = LibraryItem(id = "ser1", name = "示例剧集", type = ItemType.SERIES)
+        assertEquals("继续播放", resolveDetailsPlayButtonLabel(series, merged, null))
+
+        // 服务端已有非零进度时保留服务端值
+        val srvWithProgress = srvEpZero.copy(playbackPositionTicks = 500_000_000L)
+        assertEquals(500_000_000L, MainViewModel.mergeLocalPlaybackProgress(srvWithProgress, localPos).playbackPositionTicks)
+
+        // 已看或本地标完播时不复活旧进度
+        val srvPlayed = srvEpZero.copy(userDataPlayed = true)
+        assertNull(MainViewModel.mergeLocalPlaybackProgress(srvPlayed, localPos).playbackPositionTicks)
+        val localWatched = localPos.copy(watched = true)
+        assertNull(MainViewModel.mergeLocalPlaybackProgress(srvEpZero, localWatched).playbackPositionTicks)
+    }
+
+    @Test
+    fun inferLatestLocalEpisodeIdPicksMostRecentlyPlayedInProgressEpisode() {
+        val e2 = LibraryItem(id = "e2", name = "第2集", type = ItemType.EPISODE, playbackPositionTicks = 345_410_000L)
+        val e3 = LibraryItem(id = "e3", name = "第3集", type = ItemType.EPISODE, playbackPositionTicks = 198_050_000L)
+        val e4Watched = LibraryItem(id = "e4", name = "第4集", type = ItemType.EPISODE, userDataPlayed = true, playbackPositionTicks = 100_000L)
+        val positions = mapOf(
+            "e2" to PlaybackPosition("e2", "s1", 34_541L, 2_748_178L, lastPlayed = 1_000L, watched = false),
+            "e3" to PlaybackPosition("e3", "s1", 19_805L, 2_748_145L, lastPlayed = 2_000L, watched = false),
+            "e4" to PlaybackPosition("e4", "s1", 10L, 2_748_145L, lastPlayed = 3_000L, watched = true),
+        )
+        assertEquals("e3", MainViewModel.inferLatestLocalEpisodeId(listOf(e2, e3, e4Watched), positions))
     }
 }

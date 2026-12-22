@@ -133,7 +133,11 @@ class VideoVersionAndSubtitleTest {
 
     @Test
     fun subtitle4kSizingAndAssNormalizationWork() {
-        assertEquals(0.064f, subtitleFractionalTextSize("标准"), 1e-4f)
+        assertEquals(0.046f, subtitleFractionalTextSize("小"), 1e-4f)
+        assertEquals(0.055f, subtitleFractionalTextSize("标准"), 1e-4f)
+        assertEquals(0.066f, subtitleFractionalTextSize("大"), 1e-4f)
+        assertEquals(0.080f, subtitleFractionalTextSize("特大"), 1e-4f)
+        assertTrue(subtitleFractionalTextSize("小") < subtitleFractionalTextSize("标准"))
         assertTrue(subtitleFractionalTextSize("大") > subtitleFractionalTextSize("标准"))
         assertTrue(subtitleFractionalTextSize("特大") > subtitleFractionalTextSize("大"))
 

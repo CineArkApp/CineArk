@@ -71,4 +71,43 @@ class MediaPrefetcherTest {
         assertEquals(2, requests.size)
         assertNull(requests[1].header("Range"))
     }
+
+    @Test
+    fun warmStreamHeadForwardsRequestAndRequiredHeadersAndOverridesUserAgent() = runBlocking {
+        var captured: Request? = null
+        val http = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                captured = req
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .body(ByteArray(1024).toResponseBody("video/mp4".toMediaType()))
+                    .build()
+            })
+            .build()
+        val prefetcher = MediaPrefetcher(http, nowMs = { 10_000L })
+        val source = PlaySource(
+            itemId = "m-strm",
+            streamUrl = "https://cdn.example.com/strm.mkv",
+            container = "mkv",
+            directPlay = true,
+            requestHeaders = mapOf("X-Emby-Token" to "srv-tok"),
+            requiredHttpHeaders = mapOf(
+                "user-agent" to "PlayerX/2.0",
+                "Referer" to "https://cdn.example.com/",
+                "Host" to "ignored.host",
+                "Range" to "bytes=0-1",
+            ),
+        )
+        assertTrue(prefetcher.warmStreamHead(source))
+        val req = requireNotNull(captured)
+        assertEquals("srv-tok", req.header("X-Emby-Token"))
+        assertEquals("PlayerX/2.0", req.header("User-Agent"))
+        assertEquals("https://cdn.example.com/", req.header("Referer"))
+        assertNull(req.header("Host"))
+        assertEquals("bytes=0-${MediaPrefetcher.MAX_HEAD_BYTES - 1}", req.header("Range"))
+    }
 }

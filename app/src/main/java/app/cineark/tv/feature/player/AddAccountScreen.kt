@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.player
 
-import androidx.activity.compose.BackHandler
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -19,12 +19,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.ArkTextField
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -60,6 +73,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -117,19 +133,26 @@ fun AddAccountScreen(
     qrOnly: Boolean = false,
     onBack: (() -> Unit)? = null,
 ) {
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
     var showBackupRestoreQr by remember { mutableStateOf(false) }
     var baseUrl by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(ServerType.JELLYFIN) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    // 默认聚焦服务器地址浏览框（不弹出输入法，按确认键后再进入编辑模式弹输入法）。
+    // 默认聚焦服务器地址浏览框（仅 TV 端自动获焦，避免手机端干扰布局）。
     val serverFocus = remember { FocusRequester() }
     val userFocus = remember { FocusRequester() }
     val passFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { serverFocus.requestFocus() } }
-    // 进入扫码页即异步启动本地服务（不阻塞组合）；就绪后 qrUrl 变化自动渲染二维码。
-    LaunchedEffect(Unit) { onQrStart() }
+    LaunchedEffect(profile.isTv) {
+        if (profile.isTv) runCatching { serverFocus.requestFocus() }
+    }
+    // 仅 TV / Desktop 启动局域网扫码登录服务。
+    val showQr = resolveShouldShowQrLogin(profile)
+    LaunchedEffect(showQr) {
+        if (showQr) onQrStart()
+    }
 
     fun normalizedUrl(raw: String): String {
         val s = raw.trim()
@@ -148,12 +171,143 @@ fun AddAccountScreen(
             .fillMaxSize()
             .background(ArkBgDeep),
     ) {
+        if (profile.isMobileLayout) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .horizontalDisplayCutoutPadding()
+                    .verticalScroll(rememberScrollState())
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .padding(
+                        start = 20.dp,
+                        end = 20.dp,
+                        top = rememberCompactTopSafePadding(extra = 10.dp),
+                        bottom = 20.dp,
+                    )
+                    .testTag("add_account_root"),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (onBack != null && resolveShouldShowPageBackButton(profile)) {
+                        ArkCompactBackButton(onClick = onBack)
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Image(
+                            painter = painterResource(R.drawable.ic_cineark_mark),
+                            contentDescription = "CineArk",
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(AddAccountLogoShape),
+                        )
+                        Text(
+                            text = "CINEARK",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = 12.sp,
+                                letterSpacing = 1.6.sp,
+                            ),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = CineArkGoldLight,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "添加账号",
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ArkTextPrimary,
+                    )
+                    Text(
+                        "输入 Emby / Jellyfin 服务器地址与账号登录",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArkTextSecondary,
+                    )
+                }
+                ArkInputField(
+                    value = baseUrl,
+                    onValueChange = { baseUrl = it },
+                    placeholder = "服务器地址（例: 192.168.1.100:8096）",
+                    icon = "🖥",
+                    ime = ImeAction.Next,
+                    focusRequester = serverFocus,
+                    nextFocusRequester = userFocus,
+                    tag = "login_server_field",
+                )
+                ArkInputField(
+                    value = user,
+                    onValueChange = { user = it },
+                    placeholder = "用户名",
+                    icon = "👤",
+                    ime = ImeAction.Next,
+                    focusRequester = userFocus,
+                    nextFocusRequester = passFocus,
+                    tag = "login_username_field",
+                )
+                AccountPasswordField(
+                    value = pass,
+                    onValueChange = { pass = it },
+                    focusRequester = passFocus,
+                    nextFocusRequester = submitFocus,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AddAccountSubmitButton(
+                        text = "连接并登录",
+                        onClick = { onLogin("", normalizedUrl(baseUrl), type, user.trim(), pass) },
+                        enabled = submitEnabled,
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(submitFocus)
+                            .testTag("login_submit_button"),
+                    )
+                    AddAccountGhostPill(
+                        text = "恢复备份",
+                        onClick = {
+                            if (onConfirmRestoreData != null) {
+                                showBackupRestoreQr = true
+                            } else {
+                                onRestoreBackup()
+                            }
+                        },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 32.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    when {
+                        state.loading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        state.error != null -> Text(
+                            text = state.error,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+            }
+        } else {
     Row(
         Modifier
             .fillMaxSize()
-            .padding(horizontal = 72.dp, vertical = 44.dp)
+            .padding(
+                horizontal = if (profile.isTv) 72.dp else dimens.pageMarginHorizontal,
+                vertical = if (profile.isTv) 44.dp else 32.dp,
+            )
             .testTag("add_account_root"),
-        horizontalArrangement = Arrangement.spacedBy(64.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (profile.isTv) 64.dp else 40.dp),
         verticalAlignment = Alignment.Top,
     ) {
         // 左栏：CineArk 品牌标识 + 扫码登录（固定位置，二维码 196dp）。
@@ -232,15 +386,11 @@ fun AddAccountScreen(
                 nextFocusRequester = passFocus,
                 tag = "login_username_field",
             )
-            ArkInputField(
+            AccountPasswordField(
                 value = pass,
                 onValueChange = { pass = it },
-                placeholder = "密码",
-                icon = "🔒",
-                ime = ImeAction.Done,
                 focusRequester = passFocus,
                 nextFocusRequester = submitFocus,
-                tag = "login_password_field",
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -284,6 +434,7 @@ fun AddAccountScreen(
             }
         }
     }
+    }
     if (showBackupRestoreQr && onConfirmRestoreData != null) {
         BackupQrOverlay(
             mode = BackupQrMode.RESTORE,
@@ -306,6 +457,36 @@ fun AddAccountScreen(
  * - 编辑态（按确认键/点击后）：切入 BasicTextField 并主动唤起输入法；按返回/上下键/完成退出并隐藏键盘。
  */
 @Composable
+internal fun AccountPasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    focusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
+) {
+    var visible by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ArkInputField(
+            value = value,
+            onValueChange = onValueChange,
+            placeholder = "密码",
+            icon = "🔒",
+            ime = ImeAction.Done,
+            focusRequester = focusRequester,
+            nextFocusRequester = nextFocusRequester,
+            modifier = Modifier.weight(1f),
+            tag = "login_password_field",
+            keyboardType = KeyboardType.Password,
+            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+        )
+        PasswordVisibilityButton(visible) { visible = !visible }
+    }
+}
+
+@Composable
 private fun ArkInputField(
     value: String,
     onValueChange: (String) -> Unit,
@@ -316,7 +497,44 @@ private fun ArkInputField(
     focusRequester: FocusRequester? = null,
     nextFocusRequester: FocusRequester? = null,
     tag: String? = null,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
 ) {
+    if (!LocalArkUiProfile.current.useDeferredTextInput) {
+        ArkTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier
+                .fillMaxWidth()
+                .then(if (tag != null) Modifier.testTag(tag) else Modifier),
+            placeholder = placeholder,
+            textStyle = MaterialTheme.typography.bodyLarge,
+            textColor = ArkTextPrimary,
+            placeholderColor = CineArkTextDim,
+            hintColor = ArkHintGrey,
+            cursorColor = ArkAccentGold,
+            containerBgDefault = CineArkControlIdle,
+            containerBgFocused = CineArkControlHover,
+            borderDefault = CineArkBorderStrong,
+            borderFocused = ArkAccentGold,
+            borderWidthDefault = 1.dp,
+            borderWidthFocused = 2.dp,
+            cornerRadius = 12.dp,
+            height = 52.dp,
+            horizontalSpacing = 12.dp,
+            leadingContent = {
+                Text(text = icon, fontSize = 18.sp)
+            },
+            containerFocusRequester = focusRequester,
+            visualTransformation = visualTransformation,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ime),
+            keyboardActions = KeyboardActions(
+                onNext = { nextFocusRequester?.requestFocus() },
+                onDone = { nextFocusRequester?.requestFocus() },
+            ),
+        )
+        return
+    }
     val containerFocus = focusRequester ?: remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
     var containerFocused by remember { mutableStateOf(false) }
@@ -342,7 +560,7 @@ private fun ArkInputField(
         }
     }
 
-    BackHandler(enabled = editing) { exitEditing() }
+    ArkBackHandler(enabled = editing) { exitEditing() }
 
     LaunchedEffect(editing) {
         if (editing) {
@@ -395,14 +613,14 @@ private fun ArkInputField(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 Text(
-                    text = value.ifEmpty { placeholder },
+                    text = if (value.isEmpty()) placeholder else visualTransformation.filter(androidx.compose.ui.text.AnnotatedString(value)).text.text,
                     style = MaterialTheme.typography.titleMedium,
                     color = if (value.isEmpty()) CineArkTextDim else ArkTextPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (containerFocused) {
+            if (containerFocused && LocalArkUiProfile.current.isTv) {
                 Text(
                     text = "按确认键输入",
                     style = MaterialTheme.typography.labelSmall,
@@ -416,7 +634,8 @@ private fun ArkInputField(
                 singleLine = true,
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(ArkAccentGold),
                 textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
-                keyboardOptions = KeyboardOptions(imeAction = ime),
+                visualTransformation = visualTransformation,
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ime),
                 keyboardActions = KeyboardActions(
                     onNext = { exitEditing(moveNext = true) },
                     onDone = { exitEditing() },

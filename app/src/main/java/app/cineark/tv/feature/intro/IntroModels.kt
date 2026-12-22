@@ -1,8 +1,12 @@
 package app.cineark.tv.feature.intro
 
+import kotlinx.serialization.Serializable
+
 /** 片头/片尾跳过区间。 */
+@Serializable
 enum class IntroKind { OP, ED }
 
+@Serializable
 data class IntroSegment(
     val kind: IntroKind,
     val startMs: Long,

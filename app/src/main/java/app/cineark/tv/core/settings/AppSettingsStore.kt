@@ -58,6 +58,10 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val homeChartLayouts: String = "",
         // —— 播放 ——
         val ffmpegAudioDecode: Boolean = false,
+        val playbackBufferMode: String = "自动",
+        val customBufferDurationSec: Int = 50,
+        val customBufferMemoryMb: Int = 96,
+        val readAheadEnabled: Boolean = true,
         val defaultVideoVersion: String = "自动",
         val videoPrefResolution: String = "不限",
         val videoPrefDynamicRange: String = "不限",
@@ -132,6 +136,10 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         homeRankings = prefs.getBoolean(K_HOME_RANKINGS, false),
         homeChartLayouts = prefs.getString(K_HOME_CHART_LAYOUTS, "") ?: "",
         ffmpegAudioDecode = prefs.getBoolean(K_FFMPEG_AUDIO, false),
+        playbackBufferMode = prefs.getString(K_PLAYBACK_BUFFER_MODE, "自动") ?: "自动",
+        customBufferDurationSec = prefs.getInt(K_CUSTOM_BUFFER_DURATION_SEC, 50).coerceIn(15, 180),
+        customBufferMemoryMb = prefs.getInt(K_CUSTOM_BUFFER_MEMORY_MB, 96).coerceIn(32, 256),
+        readAheadEnabled = prefs.getBoolean(K_READ_AHEAD_ENABLED, true),
         defaultVideoVersion = prefs.getString(K_DEFAULT_VIDEO_VER, "自动") ?: "自动",
         videoPrefResolution = prefs.getString(K_VIDEO_PREF_RES, "不限") ?: "不限",
         videoPrefDynamicRange = prefs.getString(K_VIDEO_PREF_RANGE, "不限") ?: "不限",
@@ -196,6 +204,45 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         setHomeChartLayouts(next)
     }
     fun setFfmpegAudioDecode(v: Boolean) { prefs.edit().putBoolean(K_FFMPEG_AUDIO, v).apply(); _state.value = read() }
+    /** 套用播放缓冲策略预设；切到「自定义」时保留用户已调整的时长与内存值。 */
+    fun applyPlaybackBufferPreset(mode: String) {
+        val editor = prefs.edit().putString(K_PLAYBACK_BUFFER_MODE, mode)
+        when (mode) {
+            "标准" -> editor
+                .putInt(K_CUSTOM_BUFFER_DURATION_SEC, 50)
+                .putInt(K_CUSTOM_BUFFER_MEMORY_MB, 64)
+                .putBoolean(K_READ_AHEAD_ENABLED, false)
+            "高码率大缓冲" -> editor
+                .putInt(K_CUSTOM_BUFFER_DURATION_SEC, 90)
+                .putInt(K_CUSTOM_BUFFER_MEMORY_MB, 160)
+                .putBoolean(K_READ_AHEAD_ENABLED, true)
+            "自动" -> editor
+                .putInt(K_CUSTOM_BUFFER_DURATION_SEC, 50)
+                .putInt(K_CUSTOM_BUFFER_MEMORY_MB, 96)
+                .putBoolean(K_READ_AHEAD_ENABLED, true)
+            else -> Unit
+        }
+        editor.apply()
+        _state.value = read()
+    }
+    fun setCustomBufferDurationSec(sec: Int) {
+        prefs.edit()
+            .putInt(K_CUSTOM_BUFFER_DURATION_SEC, sec.coerceIn(15, 180))
+            .putString(K_PLAYBACK_BUFFER_MODE, "自定义")
+            .apply()
+        _state.value = read()
+    }
+    fun setCustomBufferMemoryMb(mb: Int) {
+        prefs.edit()
+            .putInt(K_CUSTOM_BUFFER_MEMORY_MB, mb.coerceIn(32, 256))
+            .putString(K_PLAYBACK_BUFFER_MODE, "自定义")
+            .apply()
+        _state.value = read()
+    }
+    fun setReadAheadEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(K_READ_AHEAD_ENABLED, enabled).apply()
+        _state.value = read()
+    }
     fun setDefaultVideoVersion(v: String) { prefs.edit().putString(K_DEFAULT_VIDEO_VER, v).apply(); _state.value = read() }
     fun setVideoPrefResolution(v: String) {
         prefs.edit().putString(K_VIDEO_PREF_RES, v).putString(K_DEFAULT_VIDEO_VER, "自定义").apply()
@@ -318,6 +365,10 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_HOME_RANKINGS = "home_rankings"
         private const val K_HOME_CHART_LAYOUTS = "home_chart_layouts"
         private const val K_FFMPEG_AUDIO = "ffmpeg_audio_decode"
+        private const val K_PLAYBACK_BUFFER_MODE = "playback_buffer_mode"
+        private const val K_CUSTOM_BUFFER_DURATION_SEC = "custom_buffer_duration_sec"
+        private const val K_CUSTOM_BUFFER_MEMORY_MB = "custom_buffer_memory_mb"
+        private const val K_READ_AHEAD_ENABLED = "read_ahead_enabled"
         private const val K_DEFAULT_VIDEO_VER = "default_video_version"
         private const val K_VIDEO_PREF_RES = "video_pref_resolution"
         private const val K_VIDEO_PREF_RANGE = "video_pref_dynamic_range"

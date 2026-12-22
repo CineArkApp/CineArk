@@ -426,4 +426,38 @@ class MainActivityRoutingTest {
             ),
         )
     }
+
+    @Test
+    fun dashboardBackExitsDirectlyAtTopOnTouchDevicesWithoutHeroFocus() {
+        assertFalse(
+            app.cineark.tv.feature.player.shouldDashboardBackReturnToHero(
+                selectedTab = app.cineark.tv.feature.player.DashboardTab.HOME,
+                showHero = true,
+                firstVisibleItemIndex = 0,
+                firstVisibleItemScrollOffset = 0,
+                heroFocused = false,
+                requireHeroFocus = false,
+            ),
+        )
+        assertTrue(
+            app.cineark.tv.feature.player.shouldDashboardBackReturnToHero(
+                selectedTab = app.cineark.tv.feature.player.DashboardTab.HOME,
+                showHero = true,
+                firstVisibleItemIndex = 1,
+                firstVisibleItemScrollOffset = 0,
+                heroFocused = false,
+                requireHeroFocus = false,
+            ),
+        )
+        assertTrue(
+            app.cineark.tv.feature.player.shouldDashboardBackReturnToHero(
+                selectedTab = app.cineark.tv.feature.player.DashboardTab.LIBRARY,
+                showHero = true,
+                firstVisibleItemIndex = 0,
+                firstVisibleItemScrollOffset = 0,
+                heroFocused = false,
+                requireHeroFocus = false,
+            ),
+        )
+    }
 }

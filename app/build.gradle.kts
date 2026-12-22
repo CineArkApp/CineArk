@@ -34,6 +34,11 @@ val hasReleaseSigning = !releaseStoreFile.isNullOrBlank() &&
     !releaseKeyPassword.isNullOrBlank() &&
     file(releaseStoreFile).exists()
 
+if (providers.gradleProperty("requireReleaseSigning").orNull == "true" ||
+    listOf(releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword).any { !it.isNullOrBlank() }) {
+    require(hasReleaseSigning) { "Release 签名配置不完整或密钥库不存在，请检查 keystore.properties 或 RELEASE_* 环境变量。" }
+}
+
 val enableAbiSplit = (findProperty("splitAbi") as? String)?.toBooleanStrictOrNull()
     ?: gradle.startParameter.taskNames.any {
         it.contains("Release", ignoreCase = true) ||
@@ -50,10 +55,31 @@ android {
         applicationId = "app.cineark.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
         resourceConfigurations += listOf("zh", "zh-rTW", "en", "ja", "ko")
+    }
+
+    flavorDimensions += "device"
+    productFlavors {
+        create("tv") {
+            dimension = "device"
+            applicationId = "app.cineark.tv"
+            buildConfigField("Boolean", "IS_TV_FLAVOR", "true")
+            buildConfigField("String", "FLAVOR_TAG", "\"tv\"")
+            buildConfigField("String", "EMBY_DEVICE_ID", "\"cineark-tv\"")
+            buildConfigField("String", "EMBY_DEVICE_NAME", "\"Android TV\"")
+        }
+        create("mobile") {
+            dimension = "device"
+            applicationId = "app.cineark.app"
+            buildConfigField("Boolean", "IS_TV_FLAVOR", "false")
+            buildConfigField("String", "FLAVOR_TAG", "\"mobile\"")
+            buildConfigField("String", "EMBY_DEVICE_ID", "\"cineark-app\"")
+            buildConfigField("String", "EMBY_DEVICE_NAME", "\"Android\"")
+        }
     }
 
     splits {
@@ -84,11 +110,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
-            }
+            // 无正式证书时仅生成明确带 -unsigned 后缀的包，禁止用 Debug 证书发布。
+            signingConfig = signingConfigs.findByName("release")
             if (!enableAbiSplit) {
                 ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
             }
@@ -122,8 +145,8 @@ android {
         }
     }
     lint {
-        abortOnError = false
-        checkReleaseBuilds = false
+        abortOnError = true
+        checkReleaseBuilds = true
     }
     testOptions { unitTests.isReturnDefaultValues = true }
 }
@@ -152,6 +175,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer.dash)
     implementation(libs.androidx.media3.exoplayer.hls)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.jellyfin.media3.ffmpeg)
     implementation(libs.peerless.ass.media)
     implementation(libs.peerless.ass.kt)
@@ -170,4 +194,10 @@ dependencies {
     implementation(libs.zxing.core)
     // Unit tests
     testImplementation(libs.junit)
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    androidTestImplementation(libs.squareup.mockwebserver)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
