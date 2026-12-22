@@ -3,11 +3,9 @@ package app.cineark.tv.feature.player
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.CacheStorageManager
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.core.data.cache.TimedValue
@@ -33,7 +31,6 @@ import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.PlaySource
-import app.cineark.tv.feature.update.GithubReleaseUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -92,7 +89,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var personJob: Job? = null
     private var detailJob: Job? = null
     private var crossServerVersionJob: Job? = null
-    private var updateJob: Job? = null
     private var detailsNoticeTick = 0
     private var currentHeroFocusId: String? = null
     private var currentDetailServer: MediaServer? = null
@@ -218,9 +214,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val heroMetaCache = BoundedLruMap<String, AggregatedMetadata>(100)
     private val heroTrailerCache = BoundedLruMap<String, TimedValue<String>>(64)
-    private val cacheMetaPrefs by lazy {
-        getApplication<Application>().getSharedPreferences("cineark_cache_meta", android.content.Context.MODE_PRIVATE)
-    }
 
     /** 一次性导航事件（深链播放就绪后请求跳到 Player 页）。 */
     private val _navigateToPlayer = MutableStateFlow(0)
@@ -243,6 +236,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updateState = { transform -> updateUiState(transform) },
         currentEpoch = { accountEpoch },
         reportError = ::reportError,
+    )
+
+    private val appMaintenanceCoordinator = AppMaintenanceCoordinator(
+        appContext = app,
+        httpClient = { graph.httpClient },
+        serverRepository = { graph.serverRepository },
+        serverAccountDao = { graph.serverAccountDao },
+        metadataCacheDao = { graph.metadataCacheDao },
+        homeChartsRepository = { graph.homeChartsRepository },
+        metadataRepository = { graph.metadataRepository },
+        danmakuDiskCache = { graph.danmakuDiskCache },
+        bifDiskCache = { graph.bifDiskCache },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { _uiState.value },
+        updateState = { transform -> updateUiState(transform) },
     )
 
     init {
@@ -300,48 +309,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (active != null) {
                 loadServerHome(active, skipCacheRead = true)
             }
-            // 启动后延迟 15s 清理过期缓存与已删除账号遗留的孤儿文件（不抢占首屏 IO 与带宽）。
-            launch(Dispatchers.IO) {
-                delay(15_000)
-                // 在清理时重新读账号，保留查询开始后刚写入的快照。
-                val snapshotTime = System.currentTimeMillis()
-                val liveServers = runCatching { graph.serverRepository.servers() }.getOrNull() ?: return@launch
-                CacheStorageManager.pruneAll(
-                    ctx = ctx,
-                    metadataDao = graph.metadataCacheDao,
-                    danmakuCache = graph.danmakuDiskCache,
-                    bifCache = graph.bifDiskCache,
-                    validServerIds = liveServers.map { it.id }.toSet(),
-                    nowMs = snapshotTime,
-                )
-            }
-            // 启动后延迟静默检查 GitHub Releases 最新正式版（12 小时节流，避免每次冷启动重复请求）。
-            if (st.autoCheckUpdate && GithubReleaseUpdater.isConfigured()) {
-                launch {
-                    delay(4_000)
-                    val nowMs = System.currentTimeMillis()
-                    val lastCheckMs = cacheMetaPrefs.getLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, 0L)
-                    if (nowMs - lastCheckMs < CachePolicy.AUTO_UPDATE_CHECK_INTERVAL_MS) {
-                        return@launch
-                    }
-                    cacheMetaPrefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, nowMs).apply()
-                    val rel = runCatching {
-                        GithubReleaseUpdater.latestRelease(http = graph.httpClient)
-                    }.getOrNull()
-                    if (rel != null &&
-                        GithubReleaseUpdater.isNewerVersion(
-                            rel.tag,
-                            BuildConfig.VERSION_NAME,
-                        ) &&
-                        _uiState.value.updateStatus == null
-                    ) {
-                        _uiState.value = _uiState.value.copy(
-                            updateStatus = "发现新版本 ${rel.tag}（点击下载安装）",
-                            availableUpdateTag = rel.tag,
-                        )
-                    }
-                }
-            }
+            appMaintenanceCoordinator.scheduleStartupMaintenance(autoCheckUpdate = st.autoCheckUpdate)
         }
         // 监听设置项变动（隐藏首页推荐、首页推荐过滤、首页影视榜单、TMDB Key、元数据语言）实时联动业务状态。
         viewModelScope.launch {
@@ -772,153 +740,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 统计当前本地缓存占用并刷新设置页展示。 */
     fun refreshCacheStatus() {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            val summary = runCatching {
-                CacheStorageManager.measure(ctx, graph.danmakuDiskCache, graph.bifDiskCache).formatSummary()
-            }.getOrNull()
-            if (summary != null) {
-                _uiState.value = _uiState.value.copy(cacheStatus = summary)
-            }
-        }
+        appMaintenanceCoordinator.refreshCacheStatus()
     }
 
     /** 彻底清除本地缓存（元数据、榜单、首页/视图快照、在线弹幕、BIF 缩略图与 Coil 图片缓存）。 */
     fun clearMediaCache() {
-        val ctx = getApplication<Application>()
-        viewModelScope.launch {
-            mediaPrefetcher.clear()
-            heroMetaCache.clear()
-            heroTrailerCache.clear()
-            libraryBrowseCoordinator.clearMemoryCache()
-            runCatching {
-                val before = CacheStorageManager.measure(ctx, graph.danmakuDiskCache, graph.bifDiskCache)
-                CacheStorageManager.clearAll(
-                    ctx = ctx,
-                    metadataDao = graph.metadataCacheDao,
-                    homeChartsRepo = graph.homeChartsRepository,
-                    danmakuCache = graph.danmakuDiskCache,
-                    bifCache = graph.bifDiskCache,
-                )
-                before.totalBytes
-            }
-                .onSuccess { freed ->
-                    val label = if (freed >= 1024L) {
-                        "已清理（释放 ${CacheStorageManager.formatBytes(freed)}）"
-                    } else {
-                        "已清除本地缓存"
-                    }
-                    _uiState.value = _uiState.value.copy(cacheStatus = label)
-                }
-                .onFailure { e -> _uiState.value = _uiState.value.copy(cacheStatus = "清除失败：${e.message}") }
-        }
+        mediaPrefetcher.clear()
+        heroMetaCache.clear()
+        heroTrailerCache.clear()
+        libraryBrowseCoordinator.clearMemoryCache()
+        appMaintenanceCoordinator.clearDiskCache()
     }
 
     /** 导出账号与设置到本地备份文件。 */
     fun exportBackup() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(backupStatus = "正在导出备份…")
-            runCatching { app.cineark.tv.core.data.backup.BackupManager.exportToDisk(getApplication(), graph.serverAccountDao) }
-                .onSuccess { res ->
-                    _uiState.value = _uiState.value.copy(
-                        backupStatus = "已备份 ${res.accountCount} 个账号与 ${res.settingCount} 项设置 → ${res.filePath}",
-                    )
-                }
-                .onFailure { e ->
-                    _uiState.value = _uiState.value.copy(backupStatus = "导出失败：${e.message}")
-                }
-        }
+        appMaintenanceCoordinator.exportBackup()
     }
 
     /** 生成实时备份快照 JSON（供手机扫码下载即时生成）。 */
-    suspend fun exportBackupSnapshotJson(): String {
-        val (payload, res) = app.cineark.tv.core.data.backup.BackupManager.exportSnapshotJson(
-            getApplication(),
-            graph.serverAccountDao,
-        )
-        _uiState.value = _uiState.value.copy(
-            backupStatus = "已生成 ${res.accountCount} 个账号与 ${res.settingCount} 项设置快照",
-        )
-        return payload
+    suspend fun exportBackupSnapshotJson(): String =
+        appMaintenanceCoordinator.exportBackupSnapshotJson()
+
+    private suspend fun onBackupRestored(res: app.cineark.tv.core.data.backup.BackupManager.BackupResult) {
+        settingsStore.reload()
+        val servers = graph.serverRepository.servers()
+        updateUiState {
+            it.copy(
+                servers = servers,
+                backupStatus = "已恢复 ${res.accountCount} 个账号与 ${res.settingCount} 项设置",
+            )
+        }
+        loadServerHome(servers.firstOrNull())
     }
 
     /** 确认恢复手机扫码上传的备份数据（仅在用户按下「确认覆盖」后写入数据库与设置）。 */
     suspend fun applyRestoredBackup(
         data: app.cineark.tv.core.data.backup.BackupManager.RestoreData,
         onSuccess: () -> Unit = {},
-    ): Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult> {
-        return runCatching {
-            val res = app.cineark.tv.core.data.backup.BackupManager.applyRestoreData(
-                ctx = getApplication(),
-                dao = graph.serverAccountDao,
-                data = data,
-                sourceLabel = "手机扫码上传",
-            )
-            settingsStore.reload()
-            val servers = graph.serverRepository.servers()
-            _uiState.value = _uiState.value.copy(
-                servers = servers,
-                backupStatus = "已恢复 ${res.accountCount} 个账号与 ${res.settingCount} 项设置",
-            )
-            val active = servers.firstOrNull()
-            loadServerHome(active)
-            onSuccess()
-            res
-        }.onFailure { e ->
-            _uiState.value = _uiState.value.copy(
-                backupStatus = "恢复失败：${e.message}",
-                error = e.message,
-            )
-        }
-    }
+    ): Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult> =
+        appMaintenanceCoordinator.applyRestoredBackup(
+            data = data,
+            onRestored = ::onBackupRestored,
+            onSuccess = onSuccess,
+        )
 
     /** 从本地备份文件恢复账号与设置，并立即刷新内存态与首页。 */
     fun restoreBackup(onSuccess: () -> Unit = {}) {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(backupStatus = "正在恢复备份…", error = null)
-            runCatching { app.cineark.tv.core.data.backup.BackupManager.restoreFromDisk(getApplication(), graph.serverAccountDao) }
-                .onSuccess { res ->
-                    settingsStore.reload()
-                    val servers = graph.serverRepository.servers()
-                    _uiState.value = _uiState.value.copy(
-                        servers = servers,
-                        backupStatus = "已恢复 ${res.accountCount} 个账号与 ${res.settingCount} 项设置",
-                    )
-                    val active = servers.firstOrNull()
-                    loadServerHome(active)
-                    onSuccess()
-                }
-                .onFailure { e ->
-                    _uiState.value = _uiState.value.copy(
-                        backupStatus = "恢复失败：${e.message}",
-                        error = e.message,
-                    )
-                }
-        }
+        appMaintenanceCoordinator.restoreBackup(
+            onRestored = ::onBackupRestored,
+            onSuccess = onSuccess,
+        )
     }
 
     /** 测试 TMDB 连接（发一次轻量查询）。 */
     fun testTmdbConnection() {
-        viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(tmdbTestStatus = "测试中…")
-            val key = app.cineark.tv.core.di.AppGraph.resolveTmdbKey(
-                settingsStore.state.value.tmdbApiKey,
-                app.cineark.tv.BuildConfig.TMDB_API_KEY,
-            )
-            if (key.isBlank()) {
-                _uiState.value = _uiState.value.copy(tmdbTestStatus = "未配置 API Key（当前走维基兜底）")
-                return@launch
-            }
-            runCatching { graph.metadataRepository.search("Inception") }
-                .onSuccess { hits ->
-                    _uiState.value = _uiState.value.copy(
-                        tmdbTestStatus = if (hits.isNotEmpty()) "连接成功（返回 ${hits.size} 条结果）" else "请求已返回但无匹配（请核对 Key）",
-                    )
-                }
-                .onFailure { e ->
-                    _uiState.value = _uiState.value.copy(tmdbTestStatus = "连接失败：${e.message}")
-                }
-        }
+        appMaintenanceCoordinator.testTmdbConnection()
     }
 
     /** 载入收藏列表（首页「收藏」标签 / 收藏页）。 */
@@ -2822,63 +2698,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 检查 GitHub Releases 更新并自动下载安装匹配 ABI 的安装包（含 SHA-256 校验与进度提示）。 */
     fun checkUpdate() {
-        if (updateJob?.isActive == true) return
-        val ctx = getApplication<android.app.Application>().applicationContext
-        updateJob = viewModelScope.launch {
-            if (!app.cineark.tv.feature.update.GithubReleaseUpdater.isConfigured()) {
-                _uiState.value = _uiState.value.copy(updateStatus = "暂未配置更新通道")
-                return@launch
-            }
-            _uiState.value = _uiState.value.copy(updateStatus = "正在检查 GitHub 更新…")
-            cacheMetaPrefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
-            val curVersion = app.cineark.tv.BuildConfig.VERSION_NAME
-            val rel = runCatching {
-                app.cineark.tv.feature.update.GithubReleaseUpdater.latestRelease(http = graph.httpClient)
-            }.getOrNull()
-            when {
-                rel == null -> _uiState.value = _uiState.value.copy(updateStatus = "检查失败（请检查网络或 GitHub 连通性）")
-                app.cineark.tv.feature.update.GithubReleaseUpdater.isNewerVersion(rel.tag, curVersion) -> {
-                    _uiState.value = _uiState.value.copy(
-                        updateStatus = "发现新版本 ${rel.tag}，正在准备下载…",
-                        availableUpdateTag = rel.tag,
-                    )
-                    runCatching {
-                        app.cineark.tv.feature.update.UpdateCoordinator.downloadAndInstall(
-                            ctx = ctx,
-                            release = rel,
-                            http = graph.httpClient,
-                            onProgress = { pct ->
-                                _uiState.value = _uiState.value.copy(
-                                    updateStatus = "正在下载 ${rel.tag}… $pct%",
-                                )
-                            },
-                        )
-                    }.onSuccess { outcome ->
-                        val msg = when (outcome) {
-                            app.cineark.tv.feature.update.UpdateCoordinator.UpdateInstallOutcome.PERMISSION_REQUIRED ->
-                                "请先允许「安装未知应用」权限后重试下载 ${rel.tag}"
-                            app.cineark.tv.feature.update.UpdateCoordinator.UpdateInstallOutcome.LAUNCHED_INSTALLER ->
-                                "已启动 ${rel.tag} 安装程序"
-                        }
-                        _uiState.value = _uiState.value.copy(updateStatus = msg)
-                    }.onFailure {
-                        _uiState.value = _uiState.value.copy(updateStatus = "更新失败：${it.message}")
-                    }
-                }
-                else -> _uiState.value = _uiState.value.copy(
-                    updateStatus = "已是最新版本（v$curVersion）",
-                    availableUpdateTag = null,
-                )
-            }
-        }
+        appMaintenanceCoordinator.checkUpdate()
     }
 
     override fun onCleared() {
         super.onCleared()
         stopPlayback()
-    }
-
-    companion object {
-        private const val KEY_LAST_AUTO_UPDATE_CHECK_MS = "last_auto_update_check_at"
     }
 }
