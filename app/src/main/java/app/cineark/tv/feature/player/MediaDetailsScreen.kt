@@ -274,7 +274,7 @@ fun MediaDetailsScreen(
     }
 
     val currentWatchingEpisode = remember(state.episodes, item, state.lastPlayedEpisodeId) {
-        MainViewModel.resolveCurrentWatchingEpisode(state.episodes, item, state.lastPlayedEpisodeId)
+        resolveCurrentWatchingEpisode(state.episodes, item, state.lastPlayedEpisodeId)
     }
     val mediaOwner = if (item?.type == ItemType.SERIES) (state.detailsPreviewEpisode ?: currentWatchingEpisode) else item
     val availableVersions = mediaOwner?.mediaVersions.orEmpty()

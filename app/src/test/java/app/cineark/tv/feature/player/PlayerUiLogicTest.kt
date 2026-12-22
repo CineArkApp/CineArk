@@ -509,31 +509,31 @@ class PlayerUiLogicTest {
         // 显式指定优先
         assertEquals(
             123_000L,
-            MainViewModel.resolveResumePositionMs(123_000L, true, 900_000L, localInProgress, dur),
+            resolveResumePositionMs(123_000L, true, 900_000L, localInProgress, dur),
         )
         // 服务器有有效未完播进度时优先使用服务器进度
         assertEquals(
             900_000L,
-            MainViewModel.resolveResumePositionMs(null, false, 900_000L, localInProgress, dur),
+            resolveResumePositionMs(null, false, 900_000L, localInProgress, dur),
         )
         // 服务器已标记已看且无续播时，绝不复活本地旧进度
         assertEquals(
             0L,
-            MainViewModel.resolveResumePositionMs(null, true, 0L, localInProgress, dur),
+            resolveResumePositionMs(null, true, 0L, localInProgress, dur),
         )
         // 服务器无进度且未看时，回退本地未完播进度
         assertEquals(
             600_000L,
-            MainViewModel.resolveResumePositionMs(null, false, 0L, localInProgress, dur),
+            resolveResumePositionMs(null, false, 0L, localInProgress, dur),
         )
         // >= 90% 的进度视为已完播，不再续播
         assertEquals(
             0L,
-            MainViewModel.resolveResumePositionMs(null, false, 2_200_000L, null, dur),
+            resolveResumePositionMs(null, false, 2_200_000L, null, dur),
         )
         assertEquals(
             0L,
-            MainViewModel.resolveResumePositionMs(
+            resolveResumePositionMs(
                 null,
                 false,
                 0L,
@@ -559,7 +559,7 @@ class PlayerUiLogicTest {
             playbackPositionTicks = null,
             overview = null,
         )
-        val merged = MainViewModel.mergeLibraryItemPreservingExisting(staleBase, freshWatched)
+        val merged = mergeLibraryItemPreservingExisting(staleBase, freshWatched)
         assertTrue(merged.userDataPlayed)
         assertNull(merged.playbackPositionTicks)
         assertEquals("旧简介", merged.overview)

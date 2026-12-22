@@ -44,18 +44,18 @@ class DashboardItemsTest {
             LibraryItem("2", "Frieren", ItemType.SERIES, year = 2023, officialRating = "TV-14", genres = listOf("动画", "奇幻")),
             LibraryItem("3", "Alien", ItemType.MOVIE, year = 1979, officialRating = "R", genres = listOf("恐怖", "科幻")),
         )
-        assertEquals(3, MainViewModel.filterHeroCandidates(pool, "未设置").size)
-        assertEquals(listOf("1", "3"), MainViewModel.filterHeroCandidates(pool, "仅电影").map { it.id })
-        assertEquals(listOf("2"), MainViewModel.filterHeroCandidates(pool, "仅剧集").map { it.id })
-        assertEquals(listOf("2"), MainViewModel.filterHeroCandidates(pool, "PG-13,恐怖").map { it.id })
+        assertEquals(3, filterHeroCandidates(pool, "未设置").size)
+        assertEquals(listOf("1", "3"), filterHeroCandidates(pool, "仅电影").map { it.id })
+        assertEquals(listOf("2"), filterHeroCandidates(pool, "仅剧集").map { it.id })
+        assertEquals(listOf("2"), filterHeroCandidates(pool, "PG-13,恐怖").map { it.id })
 
         val sections = listOf(
             HomeLibrarySection(MediaLibraryView("v_4k", "4K精选"), listOf(pool[0])),
             HomeLibrarySection(MediaLibraryView("v_anime", "日番"), listOf(pool[1])),
         )
-        val excludedIds = MainViewModel.computeExcludedViewItemIds(sections, "4K精选")
+        val excludedIds = computeExcludedViewItemIds(sections, "4K精选")
         assertEquals(setOf("1"), excludedIds)
-        assertEquals(listOf("2", "3"), MainViewModel.filterHeroCandidates(pool, "4K精选", excludedIds).map { it.id })
+        assertEquals(listOf("2", "3"), filterHeroCandidates(pool, "4K精选", excludedIds).map { it.id })
     }
 
     @Test
@@ -73,7 +73,7 @@ class DashboardItemsTest {
             year = 2024,
             tmdbId = 693134L,
         )
-        assertEquals("m2", MainViewModel.matchServerItemForChartWork(byId, candidates)?.id)
+        assertEquals("m2", matchServerItemForChartWork(byId, candidates)?.id)
 
         val byTitle = ChartWork(
             source = ChartSource.DOUBAN,
@@ -82,10 +82,10 @@ class DashboardItemsTest {
             title = "人生切割术",
             year = 2022,
         )
-        assertEquals("s1", MainViewModel.matchServerItemForChartWork(byTitle, candidates)?.id)
+        assertEquals("s1", matchServerItemForChartWork(byTitle, candidates)?.id)
 
         val wrongYear = byTitle.copy(year = 2010)
-        assertNull(MainViewModel.matchServerItemForChartWork(wrongYear, candidates))
+        assertNull(matchServerItemForChartWork(wrongYear, candidates))
     }
 
     @Test
@@ -129,13 +129,13 @@ class DashboardItemsTest {
 
     @Test
     fun resolveLibraryViewTypesMapsKnownAndDirectDirectories() {
-        assertEquals(listOf(ItemType.MOVIE), MainViewModel.resolveLibraryViewTypes("movies"))
-        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveLibraryViewTypes("tvshows"))
-        assertEquals(listOf(ItemType.MUSIC), MainViewModel.resolveLibraryViewTypes("music"))
-        assertTrue(MainViewModel.resolveLibraryViewTypes("boxsets").isEmpty())
-        assertTrue(MainViewModel.resolveLibraryViewTypes("homevideos").isEmpty())
-        assertTrue(MainViewModel.resolveLibraryViewTypes("playlists").isEmpty())
-        assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), MainViewModel.resolveLibraryViewTypes(null))
+        assertEquals(listOf(ItemType.MOVIE), resolveLibraryViewTypes("movies"))
+        assertEquals(listOf(ItemType.SERIES), resolveLibraryViewTypes("tvshows"))
+        assertEquals(listOf(ItemType.MUSIC), resolveLibraryViewTypes("music"))
+        assertTrue(resolveLibraryViewTypes("boxsets").isEmpty())
+        assertTrue(resolveLibraryViewTypes("homevideos").isEmpty())
+        assertTrue(resolveLibraryViewTypes("playlists").isEmpty())
+        assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), resolveLibraryViewTypes(null))
     }
 
 }

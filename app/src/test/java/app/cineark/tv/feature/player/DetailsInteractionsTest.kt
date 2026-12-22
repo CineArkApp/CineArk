@@ -62,13 +62,13 @@ class DetailsInteractionsTest {
         val serverCast = listOf(
             CastMember(name = "白石晴香", character = "CV", profileUrl = "https://srv/1.jpg", serverPersonId = "srv-p1"),
         )
-        val merged = MainViewModel.mergeCastMembers(tmdbCast, serverCast)
+        val merged = mergeCastMembers(tmdbCast, serverCast)
         assertEquals("srv-p1", merged[0].serverPersonId)
         assertEquals(101L, merged[0].tmdbPersonId)
         assertEquals("https://tmdb/1.jpg", merged[0].profileUrl)
         assertNull(merged[1].serverPersonId)
 
-        val fallback = MainViewModel.mergeCastMembers(emptyList(), serverCast)
+        val fallback = mergeCastMembers(emptyList(), serverCast)
         assertEquals(serverCast, fallback)
     }
 
@@ -76,7 +76,7 @@ class DetailsInteractionsTest {
     fun crossServerProviderQueriesAndMatchingPreferIdsThenTitleYear() {
         assertEquals(
             listOf("tmdb.42", "imdb.tt0042", "tvdb.99"),
-            MainViewModel.buildProviderIdQueries(tmdbId = "42", imdbId = "tt0042", tvdbId = "99"),
+            buildProviderIdQueries(tmdbId = "42", imdbId = "tt0042", tvdbId = "99"),
         )
 
         val wrongTitleSameTmdb = LibraryItem(
@@ -92,7 +92,7 @@ class DetailsInteractionsTest {
             type = ItemType.MOVIE,
             year = 2023,
         )
-        val pickedById = MainViewModel.matchCrossServerItem(
+        val pickedById = matchCrossServerItem(
             title = "Different Title",
             year = 2024,
             tmdbId = "42",
@@ -101,7 +101,7 @@ class DetailsInteractionsTest {
         )
         assertEquals("m1", pickedById?.id)
 
-        val pickedByTitle = MainViewModel.matchCrossServerItem(
+        val pickedByTitle = matchCrossServerItem(
             title = "Another Movie",
             year = 2024,
             expectedType = ItemType.MOVIE,
@@ -144,7 +144,7 @@ class DetailsInteractionsTest {
                 ),
             ),
         )
-        val candidates = MainViewModel.buildCrossServerCandidates(srv, item)
+        val candidates = buildCrossServerCandidates(srv, item)
         assertEquals(2, candidates.size)
         assertEquals("NAS-2 · alice", candidates[0].serverLabel)
         assertTrue(candidates[0].resolutionSpec.contains("4K"))
@@ -160,16 +160,16 @@ class DetailsInteractionsTest {
         val season = LibraryItem(id = "sea-1", name = "第1季", type = ItemType.SEASON, seriesId = "ser-99")
         val movie = LibraryItem(id = "m-1", name = "电影", type = ItemType.MOVIE)
 
-        assertEquals("ser-99", MainViewModel.resolveSimilarTargetId(ep))
-        assertEquals("ep-2", MainViewModel.resolveSimilarTargetId(epNoSeries))
-        assertEquals("ser-99", MainViewModel.resolveSimilarTargetId(season))
-        assertEquals("m-1", MainViewModel.resolveSimilarTargetId(movie))
+        assertEquals("ser-99", resolveSimilarTargetId(ep))
+        assertEquals("ep-2", resolveSimilarTargetId(epNoSeries))
+        assertEquals("ser-99", resolveSimilarTargetId(season))
+        assertEquals("m-1", resolveSimilarTargetId(movie))
 
-        assertEquals(listOf(ItemType.MOVIE), MainViewModel.resolveSimilarFallbackTypes(ItemType.MOVIE))
-        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.SERIES))
-        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.EPISODE))
-        assertEquals(listOf(ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(ItemType.SEASON))
-        assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), MainViewModel.resolveSimilarFallbackTypes(null))
+        assertEquals(listOf(ItemType.MOVIE), resolveSimilarFallbackTypes(ItemType.MOVIE))
+        assertEquals(listOf(ItemType.SERIES), resolveSimilarFallbackTypes(ItemType.SERIES))
+        assertEquals(listOf(ItemType.SERIES), resolveSimilarFallbackTypes(ItemType.EPISODE))
+        assertEquals(listOf(ItemType.SERIES), resolveSimilarFallbackTypes(ItemType.SEASON))
+        assertEquals(listOf(ItemType.MOVIE, ItemType.SERIES), resolveSimilarFallbackTypes(null))
     }
 
     @Test
@@ -179,12 +179,12 @@ class DetailsInteractionsTest {
         val epOfSeries1 = LibraryItem(id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1")
         val ep2OfSeries1 = LibraryItem(id = "ep-2", name = "第2集", type = ItemType.EPISODE, seriesId = "ser-1")
 
-        assertTrue(MainViewModel.shouldEmitDetailsNoticeForItem(series, series))
-        assertTrue(MainViewModel.shouldEmitDetailsNoticeForItem(epOfSeries1, series))
-        assertTrue(MainViewModel.shouldEmitDetailsNoticeForItem(epOfSeries1, ep2OfSeries1))
-        assertFalse(MainViewModel.shouldEmitDetailsNoticeForItem(series, otherSeries))
-        assertFalse(MainViewModel.shouldEmitDetailsNoticeForItem(epOfSeries1, otherSeries))
-        assertFalse(MainViewModel.shouldEmitDetailsNoticeForItem(series, null))
+        assertTrue(shouldEmitDetailsNoticeForItem(series, series))
+        assertTrue(shouldEmitDetailsNoticeForItem(epOfSeries1, series))
+        assertTrue(shouldEmitDetailsNoticeForItem(epOfSeries1, ep2OfSeries1))
+        assertFalse(shouldEmitDetailsNoticeForItem(series, otherSeries))
+        assertFalse(shouldEmitDetailsNoticeForItem(epOfSeries1, otherSeries))
+        assertFalse(shouldEmitDetailsNoticeForItem(series, null))
     }
 
     @Test
@@ -263,19 +263,19 @@ class DetailsInteractionsTest {
         // 用户最新播的是第3集（有进度），应覆盖更早有进度的第2集
         assertEquals(
             "e3",
-            MainViewModel.resolveCurrentWatchingEpisode(listOf(ep1, ep2, ep3, ep4), series, lastPlayedEpisodeId = "e3")?.id,
+            resolveCurrentWatchingEpisode(listOf(ep1, ep2, ep3, ep4), series, lastPlayedEpisodeId = "e3")?.id,
         )
         // 第3集刚刚看完后，自动顺延到下一未看集第4集
         val ep3Watched = ep3.copy(userDataPlayed = true, playbackPositionTicks = null)
         assertEquals(
             "e4",
-            MainViewModel.resolveCurrentWatchingEpisode(listOf(ep1, ep2, ep3Watched, ep4), ep3Watched, lastPlayedEpisodeId = "e3")?.id,
+            resolveCurrentWatchingEpisode(listOf(ep1, ep2, ep3Watched, ep4), ep3Watched, lastPlayedEpisodeId = "e3")?.id,
         )
         // 最后一集看完且前面都已看，停留在最后一集
         val allWatched = listOf(ep1, ep2.copy(userDataPlayed = true), ep3Watched, ep4.copy(userDataPlayed = true))
         assertEquals(
             "e4",
-            MainViewModel.resolveCurrentWatchingEpisode(allWatched, allWatched.last(), lastPlayedEpisodeId = "e4")?.id,
+            resolveCurrentWatchingEpisode(allWatched, allWatched.last(), lastPlayedEpisodeId = "e4")?.id,
         )
     }
 
@@ -303,7 +303,7 @@ class DetailsInteractionsTest {
             indexNumber = 5,
             playbackPositionTicks = 9000L,
         )
-        val synced = MainViewModel.syncCurrentEpisodeMetadata(oldEp, newEp)
+        val synced = syncCurrentEpisodeMetadata(oldEp, newEp)
         assertEquals("e5", synced.id)
         assertEquals(9000L, synced.playbackPositionTicks)
         assertEquals("s1", synced.seriesId)
@@ -345,7 +345,7 @@ class DetailsInteractionsTest {
             lastPlayed = 2_000L,
             watched = false,
         )
-        val merged = MainViewModel.mergeLocalPlaybackProgress(srvEpZero, localPos)
+        val merged = mergeLocalPlaybackProgress(srvEpZero, localPos)
         assertEquals(198_050_000L, merged.playbackPositionTicks)
         assertEquals(27_481_450_000L, merged.runTicks)
 
@@ -354,13 +354,13 @@ class DetailsInteractionsTest {
 
         // 服务端已有非零进度时保留服务端值
         val srvWithProgress = srvEpZero.copy(playbackPositionTicks = 500_000_000L)
-        assertEquals(500_000_000L, MainViewModel.mergeLocalPlaybackProgress(srvWithProgress, localPos).playbackPositionTicks)
+        assertEquals(500_000_000L, mergeLocalPlaybackProgress(srvWithProgress, localPos).playbackPositionTicks)
 
         // 已看或本地标完播时不复活旧进度
         val srvPlayed = srvEpZero.copy(userDataPlayed = true)
-        assertNull(MainViewModel.mergeLocalPlaybackProgress(srvPlayed, localPos).playbackPositionTicks)
+        assertNull(mergeLocalPlaybackProgress(srvPlayed, localPos).playbackPositionTicks)
         val localWatched = localPos.copy(watched = true)
-        assertNull(MainViewModel.mergeLocalPlaybackProgress(srvEpZero, localWatched).playbackPositionTicks)
+        assertNull(mergeLocalPlaybackProgress(srvEpZero, localWatched).playbackPositionTicks)
     }
 
     @Test
@@ -373,6 +373,6 @@ class DetailsInteractionsTest {
             "e3" to PlaybackPosition("e3", "s1", 19_805L, 2_748_145L, lastPlayed = 2_000L, watched = false),
             "e4" to PlaybackPosition("e4", "s1", 10L, 2_748_145L, lastPlayed = 3_000L, watched = true),
         )
-        assertEquals("e3", MainViewModel.inferLatestLocalEpisodeId(listOf(e2, e3, e4Watched), positions))
+        assertEquals("e3", inferLatestLocalEpisodeId(listOf(e2, e3, e4Watched), positions))
     }
 }
