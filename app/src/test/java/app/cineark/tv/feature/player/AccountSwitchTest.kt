@@ -4,6 +4,7 @@ import android.app.Application
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CachedHome
@@ -48,6 +49,190 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class AccountSwitchTest {
+    @Test
+    fun homeStartsThirdSectionWhileFirstIsStillPending() = runBlocking {
+        val dir = Files.createTempDirectory("home_window").toFile()
+        val gate = CountDownLatch(1)
+        try {
+            val app = testApp(dir)
+            val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "token", "u")
+            var state = MainUiState(activeServer = server)
+            val active = AtomicInteger()
+            val peak = AtomicInteger()
+            val http = mockHttp { request ->
+                val parent = request.url.queryParameter("ParentId")
+                peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+                try {
+                    if (parent == "v1") gate.await(8, TimeUnit.SECONDS)
+                    if (request.url.encodedPath.endsWith("/Views")) {
+                        200 to """{"Items":[{"Id":"v1","Name":"A"},{"Id":"v2","Name":"B"},{"Id":"v3","Name":"C"}]}"""
+                    } else 200 to """{"Items":[{"Id":"m","Name":"M","Type":"Movie"}]}"""
+                } finally {
+                    active.decrementAndGet()
+                }
+            }
+            val repo = ServerRepository(InMemoryServerDao(), http)
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = app, serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, dir) },
+                homeChartsRepository = { error("unused") }, metadataRepository = { error("unused") },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) }, scope = this,
+                readState = { state }, updateState = { state = it(state) }, currentEpoch = { 1L },
+                onReloadServerHome = {}, reportError = { _, e -> error(e) },
+            )
+            coordinator.startHomeLoad(server, false, 1L)
+            kotlinx.coroutines.withTimeout(4000L) {
+                while (state.librarySections.size < 2) delay(5)
+            }
+            assertEquals(listOf("v2", "v3"), state.librarySections.map { it.view.id })
+            assertEquals(2, peak.get())
+            gate.countDown()
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf("v1", "v2", "v3"), state.librarySections.map { it.view.id })
+        } finally {
+            gate.countDown()
+            dir.deleteRecursively()
+        }
+    }
+
+    private fun searchCoordinator(
+        http: OkHttpClient,
+        timeoutMs: Long,
+        scope: CoroutineScope,
+        read: () -> MainUiState,
+        write: (MainUiState) -> Unit,
+    ): CrossServerAndSearchCoordinator {
+        val repo = ServerRepository(InMemoryServerDao(), http)
+        return CrossServerAndSearchCoordinator(
+            serverRepository = { repo }, metadataRepository = { error("unused") },
+            settingsState = { AppSettingsStore.Settings(searchSource = "媒体库", crossServerSearch = true) },
+            scope = scope, readState = read, updateState = { write(it(read())) },
+            currentEpoch = { 1L }, serverTimeoutMs = timeoutMs,
+        )
+    }
+
+    @Test
+    fun searchPublishesFastGroupsInStableOrderAndLimitsConcurrentServers() = runBlocking {
+        val servers = List(6) { MediaServer("s$it", "S$it", "https://s$it.test", ServerType.JELLYFIN, "token", "u") }
+        var state = MainUiState(activeServer = servers.last(), servers = servers)
+        val gate = CountDownLatch(1)
+        val firstWave = CountDownLatch(3)
+        val peak = AtomicInteger()
+        val active = AtomicInteger()
+        val http = mockHttp { request ->
+            val id = request.url.host.substringBefore('.')
+            peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+            try {
+                firstWave.countDown()
+                firstWave.await(3, TimeUnit.SECONDS)
+                if (id == "s5") gate.await(8, TimeUnit.SECONDS)
+                200 to """{"Items":[{"Id":"$id","Name":"M","Type":"Movie"}]}"""
+            } finally {
+                active.decrementAndGet()
+            }
+        }
+        val coordinator = searchCoordinator(http, 7000L, this, { state }) { state = it }
+        try {
+            coordinator.search("film")
+            kotlinx.coroutines.withTimeout(4000L) {
+                while (state.crossServerSearchGroups.size < 5) delay(5)
+            }
+            assertTrue(state.searchLoading)
+            assertEquals(3, peak.get())
+            assertEquals(servers.dropLast(1), state.crossServerSearchGroups.map { it.server })
+        } finally {
+            gate.countDown()
+        }
+        coroutineContext.job.children.toList().joinAll()
+        assertFalse(state.searchLoading)
+        assertEquals(listOf("s5", "s0", "s1", "s2", "s3", "s4"), state.serverSearchResults.map { it.id })
+    }
+
+    @Test
+    fun crossServerVersionsShowRemoteMatchBeforeLocalAndExcludeCurrentItem() = runBlocking {
+        val local = MediaServer("local", "Local", "https://local.test", ServerType.JELLYFIN, "tok", "u")
+        val remote = local.copy(id = "remote", baseUrl = "https://remote.test")
+        var state = MainUiState(activeServer = local, servers = listOf(remote, local),
+            currentItem = LibraryItem("original", "Movie", ItemType.MOVIE))
+        val gate = CountDownLatch(1)
+        val http = mockHttp { request ->
+            val isLocal = request.url.host == "local.test"
+            if (isLocal) gate.await(6, TimeUnit.SECONDS)
+            val id = if (isLocal) "copy" else "original"
+            val match = """{"Id":"$id","Name":"Movie","Type":"Movie"}"""
+            if (request.url.queryParameter("SearchTerm") != null) {
+                200 to """{"Items":[{"Id":"original","Name":"Movie","Type":"Movie"},$match]}"""
+            } else 200 to match
+        }
+        val coordinator = searchCoordinator(http, 5000L, this, { state }) { state = it }
+        try {
+            coordinator.searchCrossServerVersions(local)
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (state.crossServerVersions.isEmpty()) delay(5)
+            }
+            assertTrue(state.crossServerSearching)
+            assertEquals(remote, state.crossServerVersions.single().server)
+        } finally {
+            gate.countDown()
+        }
+        coroutineContext.job.children.toList().joinAll()
+        assertFalse(state.crossServerSearching)
+        assertEquals(listOf(local, remote), state.crossServerVersions.map { it.server })
+        assertEquals(listOf("copy", "original"), state.crossServerVersions.map { it.item.id })
+    }
+
+    @Test
+    fun manualSearchConsumesDebounceAndSupersededQueryCannotPublish() = runBlocking {
+        val server = MediaServer("test", "Test", "https://search.test", ServerType.JELLYFIN, "token", "u")
+        var state = MainUiState(activeServer = server)
+        val gate = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val http = mockHttp { request ->
+            val term = request.url.queryParameter("SearchTerm")
+            calls.incrementAndGet()
+            if (term == "old") gate.await(5, TimeUnit.SECONDS)
+            200 to """{"Items":[{"Id":"$term","Name":"M","Type":"Movie"}]}"""
+        }
+        val coordinator = searchCoordinator(http, 6000L, this, { state }) { state = it }
+        try {
+            coordinator.search("old")
+            kotlinx.coroutines.withTimeout(3000L) { while (calls.get() == 0) delay(5) }
+            coordinator.scheduleSearch("ignored")
+            coordinator.scheduleSearch("new")
+            coordinator.search(" new ")
+            coordinator.search("new")
+            kotlinx.coroutines.withTimeout(3000L) { while (state.lastSearchQuery != "new") delay(5) }
+        } finally {
+            gate.countDown()
+        }
+        delay(400)
+        assertEquals(2, calls.get())
+        assertEquals("new", state.serverSearchResults.single().id)
+        assertFalse(state.searchLoading)
+    }
+
+    @Test
+    fun timeoutFreesSlotForQueuedSearchAndClearsLoading() = runBlocking {
+        val servers = List(4) { MediaServer("s$it", "S", "https://s$it.test", ServerType.JELLYFIN, "tok", "u") }
+        var state = MainUiState(activeServer = servers.first(), servers = servers)
+        val gate = CountDownLatch(1)
+        val http = mockHttp { request ->
+            if (request.url.host != "s3.test") gate.await(5, TimeUnit.SECONDS)
+            200 to """{"Items":[{"Id":"${request.url.host}","Name":"M","Type":"Movie"}]}"""
+        }
+        try {
+            val coordinator = searchCoordinator(http, 500L, this, { state }) { state = it }
+            coordinator.search("film")
+            val jobs = coroutineContext.job.children.toList()
+            kotlinx.coroutines.withTimeout(3000L) { jobs.joinAll() }
+            assertFalse(state.searchLoading)
+            assertEquals("s3.test", state.serverSearchResults.single().id)
+        } finally {
+            gate.countDown()
+        }
+    }
+
     private class InMemoryServerDao(initial: List<ServerAccount> = emptyList()) : ServerAccountDao {
         private val rows = initial.toMutableList()
         private var nextId = (initial.maxOfOrNull { it.id } ?: 0L) + 1L
@@ -67,6 +252,12 @@ class AccountSwitchTest {
         }
         override suspend fun delete(id: Long) { rows.removeAll { it.id == id } }
         override suspend fun deleteByServerId(serverId: String) { rows.removeAll { it.serverId == serverId } }
+        override suspend fun updateProfileFields(profile: ServerProfileUpdate): Int {
+            val i = rows.indexOfFirst { it.id == profile.id }
+            if (i < 0) return 0
+            rows[i] = rows[i].copy(name = profile.name, username = profile.username, avatarTag = profile.avatarTag)
+            return 1
+        }
         override suspend fun touch(id: Long, ts: Long) {
             val i = rows.indexOfFirst { it.id == id }
             if (i >= 0) rows[i] = rows[i].copy(lastUsed = ts)
@@ -224,7 +415,7 @@ class AccountSwitchTest {
             val active = AtomicInteger()
             val peak = AtomicInteger()
             val hits = AtomicInteger()
-            val ready = CountDownLatch(5)
+            val ready = CountDownLatch(6)
             fun measured(client: OkHttpClient) = client.newBuilder().addInterceptor { chain ->
                 hits.incrementAndGet()
                 peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
@@ -237,19 +428,55 @@ class AccountSwitchTest {
             }.build()
             val api = measured(graph.httpClient)
             val images = measured(graph.imageHttpClient)
+            val preview = measured(graph.previewHttpClient)
+            assertEquals(1, preview.dispatcher.maxRequestsPerHost)
+            assertSame(api.connectionPool, preview.connectionPool)
             assertEquals(3, api.dispatcher.maxRequestsPerHost)
             assertEquals(2, images.dispatcher.maxRequestsPerHost)
             val req = Request.Builder().url("https://jf.test/").build()
             List(32) { index ->
-                async { (if (index % 2 == 0) api else images).execute(req) { it.code } }
+                async { listOf(api, images, preview)[index % 3].execute(req) { it.code } }
             }.awaitAll()
-            assertEquals(5, peak.get())
+            assertEquals(6, peak.get())
             assertEquals(429, images.execute(req.newBuilder().url("https://jf.test/busy").build()) { it.code })
             assertTrue(runCatching { api.execute(req) { it.code } }.isFailure)
+            assertTrue(runCatching { preview.execute(req) { it.code } }.isFailure)
             assertEquals(33, hits.get())
             val player = createStreamingHttpClient(api, "jf.test", activePlayback = true)
             assertEquals(200, player.execute(req) { it.code })
             assertEquals(200, api.execute(req.newBuilder().url("https://other.test/").build()) { it.code })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun homeAndViewSnapshotsRequireMatchingIdentityEvenWithIdenticalServerAndViewIds() = runBlocking {
+        val dir = Files.createTempDirectory("snapshot_scope").toFile()
+        try {
+            val app = testApp(dir)
+            val owner = MediaServer("s", "Home", "https://jf.test", ServerType.JELLYFIN, "tok", "user")
+            val scope = owner.cacheScope()
+            val items = listOf(LibraryItem("private", "Movie", ItemType.MOVIE))
+            LibraryCache.write(app, owner.id, CachedHome(items = items, accountScope = scope))
+            LibraryCache.writeView(app, owner.id, "movies", scope, items)
+            for (other in listOf(
+                owner.copy(userId = "other"),
+                owner.copy(accessToken = "new"),
+                owner.copy(baseUrl = "https://other.test"),
+                owner.copy(type = ServerType.EMBY),
+            )) {
+                assertNull(LibraryCache.read(app, other.id, other.cacheScope()))
+                assertNull(LibraryCache.readView(app, other.id, "movies", other.cacheScope()))
+            }
+            assertEquals(items, LibraryCache.read(app, owner.id, scope)?.items)
+            assertEquals(items, LibraryCache.readView(app, owner.id, "movies", scope))
+            for (path in listOf("home_cache/s.json", "view_cache/s_movies.json")) {
+                val file = File(dir, path)
+                file.writeText(file.readText().replace(",\"accountScope\":\"$scope\"", ""))
+            }
+            assertNull(LibraryCache.read(app, owner.id, scope))
+            assertNull(LibraryCache.readView(app, owner.id, "movies", scope))
         } finally {
             dir.deleteRecursively()
         }
@@ -295,7 +522,7 @@ class AccountSwitchTest {
             assertEquals(1, hits.get())
             assertEquals(2, state.librarySections.size)
             assertEquals("m", state.resumeItems.single().id)
-            assertEquals("m", LibraryCache.read(app, server.id)?.resumeItems?.single()?.id)
+            assertEquals("m", LibraryCache.read(app, server.id, server.cacheScope())?.resumeItems?.single()?.id)
         } finally {
             dir.deleteRecursively()
         }
@@ -410,6 +637,8 @@ class AccountSwitchTest {
 
             val coordinator = newCoordinator()
             coordinator.syncAllAccountProfiles(listOf(server))
+            assertTrue(uiState.activeServer?.avatarUrl.orEmpty().contains("tag1"))
+            assertEquals(uiState.servers.single(), uiState.activeServer)
             val hitsAfterFirst = profileHits.get()
             assertTrue(hitsAfterFirst >= 1)
 
@@ -421,8 +650,12 @@ class AccountSwitchTest {
 
             // 超过冷却期后允许重新同步
             nowMs += 2_000L
+            val newSession = server.copy(accessToken = "replaced")
+            uiState = uiState.copy(activeServer = newSession, servers = listOf(newSession))
             coordinator.syncAllAccountProfiles(listOf(server))
             assertTrue(profileHits.get() > hitsAfterFirst)
+            assertEquals(newSession, uiState.activeServer)
+            assertEquals(listOf(newSession), uiState.servers)
         } finally {
             scope.cancel()
             tempDir.deleteRecursively()
@@ -449,6 +682,7 @@ class AccountSwitchTest {
                     libraryViews = emptyList(),
                     librarySections = emptyList(),
                     cachedAtMs = originalCachedAtMs,
+                    accountScope = server.cacheScope(),
                 ),
             )
 
@@ -478,13 +712,13 @@ class AccountSwitchTest {
                 reportError = { _, e -> e.message.orEmpty() },
                 clockMs = { nowMs },
             )
-            coordinator.recordHomeCacheTimestamp(server.id, originalCachedAtMs)
+            coordinator.recordHomeCacheTimestamp(server, originalCachedAtMs)
 
             // 2 分钟后刷新继续观看：磁盘 cachedAtMs 必须保留全量首页同步时间戳，不得滑动重置软 TTL
             nowMs += 120_000L
             coordinator.refreshResumeFromServer(server)
             assertEquals(listOf("ep-1"), uiState.resumeItems.map { it.id })
-            val afterFirst = LibraryCache.read(app, server.id)
+            val afterFirst = LibraryCache.read(app, server.id, server.cacheScope())
             assertNotNull(afterFirst)
             assertEquals(listOf("ep-1"), afterFirst!!.resumeItems.map { it.id })
             assertEquals("refreshResumeFromServer 不得重置全量首页缓存时间戳", originalCachedAtMs, afterFirst.cachedAtMs)
@@ -508,7 +742,7 @@ class AccountSwitchTest {
             )
             nowMs += 30_000L
             freshCoordinator.refreshResumeFromServer(server)
-            val afterSecond = LibraryCache.read(app, server.id)
+            val afterSecond = LibraryCache.read(app, server.id, server.cacheScope())
             assertNotNull(afterSecond)
             assertEquals("冷回退刷新继续观看仍须保留原始全量首页时间戳", originalCachedAtMs, afterSecond!!.cachedAtMs)
         } finally {
@@ -796,6 +1030,429 @@ class AccountSwitchTest {
             slowGate.countDown()
             scope.cancel()
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun loginSecondServerIsIsolatedFromGlobalLoadingAndClearLoginCancelsInFlight() {
+        val tempDir = Files.createTempDirectory("multi_server_login").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val slowGate = CountDownLatch(1)
+        val slowEntered = CountDownLatch(1)
+        try {
+            val existing = ServerAccount(
+                serverId = "srv-1",
+                userId = "u1",
+                name = "主服一",
+                baseUrl = "https://srv1.test",
+                accessToken = "tok1",
+                type = ServerType.JELLYFIN,
+                username = "bob",
+            )
+            val dao = InMemoryServerDao(listOf(existing))
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                if (req.url.host == "slow.test") {
+                    slowEntered.countDown()
+                    slowGate.await(5, TimeUnit.SECONDS)
+                    return@mockHttp 500 to "{}"
+                }
+                when {
+                    "/System/Info/Public" in url -> 200 to """{"ProductName":"Jellyfin Server","ServerName":"副服二"}"""
+                    "/Users/AuthenticateByName" in url -> 200 to """{"AccessToken":"tok2","ServerId":"jf-2","User":{"Id":"u2","Name":"alice"}}"""
+                    "/Users/u2" in url -> 200 to """{"Id":"u2","Name":"alice"}"""
+                    else -> 200 to "{}"
+                }
+            }
+            val repo = ServerRepository(dao, http, tempDir)
+            val stateLock = Any()
+            // 模拟首页或详情页仍处于全局 loading=true 时进入「添加账号」页
+            var uiState = MainUiState(
+                servers = runBlocking { repo.servers() },
+                serversLoaded = true,
+                loading = true,
+                error = "旧页面错误",
+            )
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = testApp(tempDir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, tempDir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { MetadataRepository(cache = InMemoryMetadataCacheDao(), http = http) },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings() },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+                onReloadServerHome = {},
+                reportError = { _, e -> e.message.orEmpty() },
+            )
+
+            assertFalse("全局 loading=true 不应让添加账号页陷入转圈禁用", uiState.loginLoading)
+            assertNull(uiState.loginError)
+
+            val doneLatch = CountDownLatch(1)
+            var loggedIn: MediaServer? = null
+            coordinator.loginServer(
+                server = MediaServer("srv-2", "https://srv2.test", "https://srv2.test", ServerType.JELLYFIN),
+                username = "alice",
+                password = "secret",
+            ) { srv ->
+                loggedIn = srv
+                doneLatch.countDown()
+            }
+            assertTrue("第二个服务器应顺利登录完成", doneLatch.await(5, TimeUnit.SECONDS))
+            val afterAdd = synchronized(stateLock) { uiState }
+            assertEquals("srv-2", loggedIn?.id)
+            assertEquals("应保留主服并成功新增第二个服务器", 2, afterAdd.servers.size)
+            assertFalse(afterAdd.loginLoading)
+            assertNull(afterAdd.loginError)
+
+            // 验证退出添加账号页时 clearLoginState 能立即取消在途登录并复位 loginLoading
+            val cancelledDone = AtomicInteger(0)
+            coordinator.loginServer(
+                server = MediaServer("srv-3", "https://slow.test", "https://slow.test", ServerType.JELLYFIN),
+                username = "charlie",
+                password = "secret",
+            ) { cancelledDone.incrementAndGet() }
+            assertTrue(slowEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(synchronized(stateLock) { uiState.loginLoading })
+
+            coordinator.clearLoginState()
+            val afterClear = synchronized(stateLock) { uiState }
+            assertFalse(afterClear.loginLoading)
+            assertNull(afterClear.loginError)
+            slowGate.countDown()
+            Thread.sleep(100)
+            assertEquals(0, cancelledDone.get())
+            assertFalse(synchronized(stateLock) { uiState.loginLoading })
+        } finally {
+            slowGate.countDown()
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun removingNonActiveAccountPurgesItsSearchResultsAndCrossServerVersions() = runBlocking {
+        val tempDir = Files.createTempDirectory("remove_non_active_search").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val accA = ServerAccount(
+                serverId = "srv-a",
+                userId = "ua",
+                name = "AccountA",
+                baseUrl = "https://a.test",
+                accessToken = "tok-a",
+                type = ServerType.JELLYFIN,
+                lastUsed = 200L,
+            )
+            val accB = ServerAccount(
+                serverId = "srv-b",
+                userId = "ub",
+                name = "AccountB",
+                baseUrl = "https://b.test",
+                accessToken = "tok-b",
+                type = ServerType.JELLYFIN,
+                lastUsed = 100L,
+            )
+            val dao = InMemoryServerDao(listOf(accA, accB))
+            var onlyBMatches = false
+            val http = mockHttp { req ->
+                val host = req.url.host
+                when {
+                    host == "a.test" && onlyBMatches -> 200 to """{"Items":[]}"""
+                    host == "a.test" -> 200 to """{"Items":[{"Id":"a-1","Name":"Alpha","Type":"Movie"}]}"""
+                    host == "b.test" -> 200 to """{"Items":[{"Id":"b-1","Name":"SecretB","Type":"Movie"}]}"""
+                    else -> 200 to """{"Items":[]}"""
+                }
+            }
+            val repo = ServerRepository(dao, http, tempDir)
+            val initialServers = repo.servers()
+            val srvA = initialServers.first { it.id == "srv-a" }
+            val srvB = initialServers.first { it.id == "srv-b" }
+            val stateLock = Any()
+            var uiState = MainUiState(
+                servers = initialServers,
+                activeServer = srvA,
+                crossServerVersions = listOf(
+                    CrossServerVersionCandidate(
+                        key = "b:b-1",
+                        server = srvB,
+                        item = LibraryItem("b-1", "SecretB", ItemType.MOVIE),
+                        serverLabel = "AccountB",
+                        displayName = "SecretB",
+                        resolutionSpec = "1080P",
+                        detailSpec = "HEVC",
+                    ),
+                ),
+            )
+            val searchCoordinator = CrossServerAndSearchCoordinator(
+                serverRepository = { repo },
+                metadataRepository = { error("unused") },
+                settingsState = { AppSettingsStore.Settings(searchSource = "媒体库", crossServerSearch = true) },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+            )
+            var reloaded = false
+            val homeCoordinator = HomeAndAccountCoordinator(
+                appContext = testApp(tempDir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, tempDir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { error("unused") },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings() },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+                onReloadServerHome = { reloaded = true },
+                reportError = { _, e -> e.message.orEmpty() },
+                onServerRemoved = { removed -> searchCoordinator.onServerRemoved(removed.id) },
+            )
+
+            // 1) A 与 B 均命中跨服搜索，移除非当前账号 B 后，仅保留 A 的结果且不误重刷 A 首页
+            searchCoordinator.search("secret")
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading || uiState.crossServerSearchGroups.size < 2 }) {
+                    delay(10)
+                }
+            }
+            assertEquals(listOf("srv-a", "srv-b"), synchronized(stateLock) { uiState.crossServerSearchGroups.map { it.server.id } })
+
+            homeCoordinator.removeServer(srvB)
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.servers.any { it.id == "srv-b" } }) delay(10)
+            }
+            // 等待 onServerRemoved 回调完成状态清理
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.crossServerSearchGroups.any { it.server.id == "srv-b" } }) delay(10)
+            }
+            val afterRemove1 = synchronized(stateLock) { uiState }
+            assertFalse("移除非当前账号不应触发当前账号首页重载", reloaded)
+            assertEquals(srvA.id, afterRemove1.activeServer?.id)
+            assertEquals(listOf("srv-a"), afterRemove1.crossServerSearchGroups.map { it.server.id })
+            assertEquals(listOf("a-1"), afterRemove1.serverSearchResults.map { it.id })
+            assertTrue("跨服版本候选中也不得残留已删账号", afterRemove1.crossServerVersions.isEmpty())
+
+            // 2) 若跨服搜索结果仅来自非当前账号 B，移除 B 后须清空结果并重置 lastSearchQuery
+            dao.upsert(accB)
+            val refreshed = repo.servers()
+            synchronized(stateLock) { uiState = uiState.copy(servers = refreshed) }
+            onlyBMatches = true
+            searchCoordinator.search("only-b")
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading || uiState.lastSearchQuery != "only-b" }) {
+                    delay(10)
+                }
+            }
+            assertEquals(listOf("b-1"), synchronized(stateLock) { uiState.serverSearchResults.map { it.id } })
+
+            homeCoordinator.removeServer(srvB)
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.serverSearchResults.isNotEmpty() || uiState.lastSearchQuery.isNotEmpty() }) {
+                    delay(10)
+                }
+            }
+            val afterRemove2 = synchronized(stateLock) { uiState }
+            assertTrue(afterRemove2.crossServerSearchGroups.isEmpty())
+            assertTrue(afterRemove2.serverSearchResults.isEmpty())
+            assertEquals("", afterRemove2.lastSearchQuery)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun rapidQueryChangeNeverMixesNewLibraryWithStaleTmdbResults() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val matrixTmdbGate = CountDownLatch(1)
+        val matrixTmdbEntered = CountDownLatch(1)
+        val duneLibGate = CountDownLatch(1)
+        val duneLibEntered = CountDownLatch(1)
+        try {
+            val server = MediaServer("srv-1", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u1")
+            val stateLock = Any()
+            var uiState = MainUiState(activeServer = server, servers = listOf(server))
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    req.url.host == "jf.test" -> {
+                        val term = req.url.queryParameter("SearchTerm").orEmpty()
+                        if (term == "dune") {
+                            duneLibEntered.countDown()
+                            duneLibGate.await(5, TimeUnit.SECONDS)
+                        }
+                        200 to """{"Items":[{"Id":"lib-$term","Name":"Lib $term","Type":"Movie"}]}"""
+                    }
+                    "api.themoviedb.org/3/search/movie" in url -> {
+                        val q = req.url.queryParameter("query").orEmpty()
+                        if (q == "matrix") {
+                            matrixTmdbEntered.countDown()
+                            matrixTmdbGate.await(5, TimeUnit.SECONDS)
+                        }
+                        200 to """{"results":[{"id":${q.hashCode().and(0xFFFF)},"title":"TMDB $q","release_date":"2020-01-01"}]}"""
+                    }
+                    "api.themoviedb.org/3/search/tv" in url -> {
+                        val q = req.url.queryParameter("query").orEmpty()
+                        if (q == "matrix") {
+                            matrixTmdbGate.await(5, TimeUnit.SECONDS)
+                        }
+                        200 to """{"results":[]}"""
+                    }
+                    else -> 404 to "{}"
+                }
+            }
+            val serverRepo = ServerRepository(InMemoryServerDao(), http)
+            val metaRepo = MetadataRepository(InMemoryMetadataCacheDao(), http, tmdbKeyProvider = { "tmdb-key" })
+            val coordinator = CrossServerAndSearchCoordinator(
+                serverRepository = { serverRepo },
+                metadataRepository = { metaRepo },
+                settingsState = { AppSettingsStore.Settings(searchSource = "全部", crossServerSearch = false) },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+            )
+
+            // 先完成旧关键词 batman（媒体库 + TMDB 均有结果）
+            coordinator.search("batman")
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading || uiState.searchResults.isEmpty() }) delay(10)
+            }
+            assertEquals(listOf("lib-batman"), synchronized(stateLock) { uiState.serverSearchResults.map { it.id } })
+            assertEquals(listOf("TMDB batman"), synchronized(stateLock) { uiState.searchResults.map { it.title } })
+
+            // 切换为 matrix：媒体库立刻返回，TMDB 仍阻塞 → 不得将 lib-matrix 与旧 TMDB batman 混排显示
+            coordinator.search("matrix")
+            assertTrue(matrixTmdbEntered.await(3, TimeUnit.SECONDS))
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.serverSearchResults.map { it.id } != listOf("lib-matrix") }) {
+                    delay(10)
+                }
+            }
+            val midState1 = synchronized(stateLock) { uiState }
+            assertEquals(listOf("lib-matrix"), midState1.serverSearchResults.map { it.id })
+            assertTrue("新媒体库结果落盘时必须清空未返回的旧 TMDB 结果", midState1.searchResults.isEmpty())
+            assertTrue(midState1.searchLoading)
+
+            matrixTmdbGate.countDown()
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading }) delay(10)
+            }
+            val doneMatrix = synchronized(stateLock) { uiState }
+            assertEquals(listOf("lib-matrix"), doneMatrix.serverSearchResults.map { it.id })
+            assertEquals(listOf("TMDB matrix"), doneMatrix.searchResults.map { it.title })
+
+            // 反向验证：切换为 dune，TMDB 抢先返回、媒体库阻塞 → 不得将 TMDB dune 与旧 lib-matrix 混排显示
+            coordinator.search("dune")
+            assertTrue(duneLibEntered.await(3, TimeUnit.SECONDS))
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchResults.map { it.title } != listOf("TMDB dune") }) {
+                    delay(10)
+                }
+            }
+            val midState2 = synchronized(stateLock) { uiState }
+            assertEquals(listOf("TMDB dune"), midState2.searchResults.map { it.title })
+            assertTrue("新 TMDB 结果落盘时必须清空未返回的旧媒体库结果", midState2.serverSearchResults.isEmpty())
+            assertTrue(midState2.searchLoading)
+
+            duneLibGate.countDown()
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading }) delay(10)
+            }
+            val doneDune = synchronized(stateLock) { uiState }
+            assertEquals(listOf("lib-dune"), doneDune.serverSearchResults.map { it.id })
+            assertEquals(listOf("TMDB dune"), doneDune.searchResults.map { it.title })
+        } finally {
+            matrixTmdbGate.countDown()
+            duneLibGate.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun allMediaServersReturning503SetsSearchErrorInsteadOfEmptyNoMatch() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val s1 = MediaServer("s1", "S1", "https://s1.test", ServerType.JELLYFIN, "tok1", "u1")
+            val s2 = MediaServer("s2", "S2", "https://s2.test", ServerType.JELLYFIN, "tok2", "u2")
+            val stateLock = Any()
+            var uiState = MainUiState(activeServer = s1, servers = listOf(s1, s2))
+            var mode = "all503"
+            val http = mockHttp { req ->
+                val host = req.url.host
+                when {
+                    host == "api.themoviedb.org" -> 200 to """{"results":[]}"""
+                    mode == "all503" -> 503 to "Service Unavailable"
+                    mode == "allEmpty" -> 200 to """{"Items":[]}"""
+                    mode == "partial503" -> if (host == "s1.test") 503 to "Service Unavailable"
+                    else 200 to """{"Items":[{"Id":"ok-2","Name":"Recovered","Type":"Movie"}]}"""
+                    else -> 200 to """{"Items":[]}"""
+                }
+            }
+            val serverRepo = ServerRepository(InMemoryServerDao(), http)
+            val metaRepo = MetadataRepository(InMemoryMetadataCacheDao(), http, tmdbKeyProvider = { "tmdb-key" })
+            val coordinator = CrossServerAndSearchCoordinator(
+                serverRepository = { serverRepo },
+                metadataRepository = { metaRepo },
+                settingsState = { AppSettingsStore.Settings(searchSource = "全部", crossServerSearch = true) },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+            )
+
+            // 1) 所有媒体服务器均返回 503 且无外部结果：必须设置 searchError，不得误判为无匹配结果，且不污染全局 error
+            coordinator.search("outage")
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading || uiState.lastSearchQuery != "outage" }) delay(10)
+            }
+            val failedState = synchronized(stateLock) { uiState }
+            assertFalse(failedState.searchLoading)
+            assertTrue(failedState.serverSearchResults.isEmpty())
+            assertTrue(failedState.searchResults.isEmpty())
+            assertNotNull("所有媒体服务器 503 时必须输出搜索错误而非静默无结果", failedState.searchError)
+            assertTrue("错误信息应反映 503/服务端不可用: ${failedState.searchError}", failedState.searchError!!.contains("503"))
+            assertNull("搜索错误不得污染首页/库全局 error", failedState.error)
+
+            // 2) 真正返回空结果（HTTP 200 []）时 searchError 为 null（正常展示“无匹配结果”）
+            mode = "allEmpty"
+            // 等待超过 RequestBackoff 3s 冷却期前用独立仓库模拟恢复后的正常查询
+            val cleanRepo = ServerRepository(InMemoryServerDao(), http)
+            val cleanCoordinator = CrossServerAndSearchCoordinator(
+                serverRepository = { cleanRepo },
+                metadataRepository = { metaRepo },
+                settingsState = { AppSettingsStore.Settings(searchSource = "媒体库", crossServerSearch = true) },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+            )
+            cleanCoordinator.search("missing")
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading || uiState.lastSearchQuery != "missing" }) delay(10)
+            }
+            val emptyState = synchronized(stateLock) { uiState }
+            assertNull("正常空搜索不应报错", emptyState.searchError)
+            assertTrue(emptyState.serverSearchResults.isEmpty())
+
+            // 3) 仅部分服务器 503、另一台返回结果时正常展示结果且不报错
+            mode = "partial503"
+            cleanCoordinator.search("partial")
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.searchLoading || uiState.lastSearchQuery != "partial" }) delay(10)
+            }
+            val partialState = synchronized(stateLock) { uiState }
+            assertNull(partialState.searchError)
+            assertEquals(listOf("ok-2"), partialState.serverSearchResults.map { it.id })
+        } finally {
+            scope.cancel()
         }
     }
 }

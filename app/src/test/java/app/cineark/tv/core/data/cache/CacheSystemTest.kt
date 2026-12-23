@@ -7,6 +7,7 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
@@ -114,6 +115,64 @@ class CacheSystemTest {
         assertNull(MediaImageCacheKey.paletteKey(null))
         assertNull(MediaImageCacheKey.paletteKey(""))
         assertNull(MediaImageCacheKey.paletteKey("   "))
+    }
+
+    @Test
+    fun diskIndexTracksOverwritesRemovalAndEvictionWithoutRescans() {
+        val root = Files.createTempDirectory("disk_index").toFile()
+        try {
+            var scans = 0
+            val dir = object : java.io.File(root.path) {
+                override fun listFiles(): Array<java.io.File>? {
+                    scans++
+                    return super.listFiles()
+                }
+            }
+            var now = 10_000L
+            val cache = DiskLruFileCache(dir, 120L, clockMs = { now++ })
+            repeat(50) { cache.put("k$it", ByteArray(10), 1000L) }
+            assertEquals(1, scans)
+            assertNull(cache.get("k45"))
+            assertEquals(10, cache.get("k46")?.size)
+            cache.put("k47", ByteArray(40), 1000L)
+            assertNull(cache.get("k48"))
+            cache.remove("k47")
+            cache.put("extra", ByteArray(40), 1000L)
+            assertNull(cache.get("extra", 30))
+            assertEquals(40, cache.get("extra")?.size)
+            assertEquals(10, cache.get("k49")?.size)
+            assertEquals(1, scans)
+            assertEquals(120L, cache.totalBytes())
+            val reopened = DiskLruFileCache(dir, 120L, clockMs = { now++ })
+            reopened.put("last", ByteArray(10), 1000L)
+            assertNull(reopened.get("k46"))
+            assertEquals(120L, reopened.totalBytes())
+            reopened.clear()
+            reopened.put("fresh", ByteArray(10), 1000L)
+            assertEquals(30L, reopened.totalBytes())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun diskCacheRejectsOversizedEntriesAndClockRollback() {
+        val dir = Files.createTempDirectory("disk_cache_bounds").toFile()
+        try {
+            var now = 100_000L
+            val cache = DiskLruFileCache(dir, maxBytes = 64L, clockMs = { now })
+            cache.put("bif", ByteArray(44), ttlMs = 500L)
+            assertEquals(44, cache.get("bif")?.size)
+            dir.listFiles()!!.single().appendBytes(byteArrayOf(1))
+            assertNull(cache.get("bif"))
+            cache.put("bif", ByteArray(0), ttlMs = 500L)
+            assertEquals(0, cache.get("bif")?.size)
+            now--
+            assertNull(cache.get("bif"))
+            assertEquals(0L, cache.totalBytes())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test
@@ -433,6 +492,27 @@ class CacheSystemTest {
         clearDone.await()
         assertTrue("clear 剥离后的在途请求在等待方取消时仍应取消底层 loader", clearCancelled.get())
         assertEquals("c1-fresh", cache.getIfFresh("c1"))
+    }
+
+    @Test
+    fun concurrentRefreshesShareOneLoadAndReadersWaitForTheNewValue() = runBlocking {
+        val cache = CoalescingTtlCache<String>(maxEntries = 2, ttlMs = 60_000L)
+        cache.getOrLoad("k") { "old" }
+        val gate = CompletableDeferred<Unit>()
+        val calls = AtomicInteger()
+        val results = List(64) { i ->
+            async(start = CoroutineStart.UNDISPATCHED) {
+                cache.getOrLoad("k", forceRefresh = i % 2 == 0) {
+                    calls.incrementAndGet()
+                    gate.await()
+                    "new"
+                }
+            }
+        }
+        gate.complete(Unit)
+        assertEquals(List(64) { "new" }, results.awaitAll())
+        assertEquals(1, calls.get())
+        assertEquals("new", cache.getIfFresh("k"))
     }
 
     @Test

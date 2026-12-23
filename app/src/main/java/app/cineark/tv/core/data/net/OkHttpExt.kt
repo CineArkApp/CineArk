@@ -17,6 +17,7 @@ import kotlin.coroutines.resumeWithException
  */
 suspend fun <T> OkHttpClient.execute(request: Request, read: (Response) -> T): T =
     suspendCancellableCoroutine { cont ->
+        if (!cont.isActive) return@suspendCancellableCoroutine
         val call = newCall(request)
         cont.invokeOnCancellation { runCatching { call.cancel() } }
         call.enqueue(object : Callback {

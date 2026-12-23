@@ -10,6 +10,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
+import androidx.room.Transaction
+import androidx.room.Update
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
@@ -37,6 +39,13 @@ data class ServerAccount(
     @ColumnInfo(name = "default_base_url") val defaultBaseUrl: String = "", // 账号最初的默认线路地址
 )
 
+data class ServerProfileUpdate(
+    val id: Long,
+    val name: String,
+    val username: String,
+    @ColumnInfo(name = "avatar_tag") val avatarTag: String,
+)
+
 @Dao
 interface ServerAccountDao {
     @Query("SELECT * FROM server_account ORDER BY last_used DESC")
@@ -50,6 +59,33 @@ interface ServerAccountDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(account: ServerAccount): Long
+
+    @Update(entity = ServerAccount::class)
+    suspend fun updateProfileFields(profile: ServerProfileUpdate): Int
+
+    /** 网络请求完成后才进入事务，按最新账号检查会话并合并资料。 */
+    @Transaction
+    suspend fun mergeProfile(
+        serverId: String,
+        merge: (ServerAccount) -> ServerProfileUpdate?,
+    ): ServerAccount? {
+        val current = byServerId(serverId) ?: return null
+        val fields = merge(current) ?: return null
+        if (fields.name == current.name && fields.username == current.username && fields.avatarTag == current.avatarTag) {
+            return current
+        }
+        if (updateProfileFields(fields) != 1) return null
+        return current.copy(name = fields.name, username = fields.username, avatarTag = fields.avatarTag)
+    }
+
+    @Transaction
+    suspend fun restoreAccounts(accounts: List<ServerAccount>, commitSettings: () -> Unit) {
+        for (account in accounts) {
+            val localId = byServerId(account.serverId)?.id ?: 0L
+            upsert(account.copy(id = localId))
+        }
+        commitSettings()
+    }
 
     @Query("DELETE FROM server_account WHERE id = :id")
     suspend fun delete(id: Long)

@@ -483,6 +483,10 @@ class MainActivity : ComponentActivity() {
                         if (srv == null) {
                             navigateBack(hasServers, state.currentItem != null)
                         } else {
+                            DisposableEffect(srv.id) {
+                                vm.clearLoginState()
+                                onDispose { vm.clearLoginState() }
+                            }
                             LoginScreen(
                                 server = srv,
                                 state = state,
@@ -500,6 +504,8 @@ class MainActivity : ComponentActivity() {
                     Route.Search -> SearchScreen(
                         state = state,
                         onSearch = { q -> vm.search(q) },
+                        onQueryEdited = vm::scheduleSearch,
+                        onCancelSearch = vm::cancelSearch,
                         onClearSearch = { vm.clearSearch() },
                         onPickLibraryItem = { item -> openDetails(hasServers) { vm.openItem(item) } },
                         onPickCrossServerItem = { srv, item ->
@@ -779,7 +785,11 @@ class MainActivity : ComponentActivity() {
                     )
                     Route.AddAccount -> {
                         DisposableEffect(Unit) {
-                            onDispose { stopQrLogin() }
+                            vm.clearLoginState()
+                            onDispose {
+                                stopQrLogin()
+                                vm.clearLoginState()
+                            }
                         }
                         val localBackupExists = remember(activeRoute) {
                             app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
@@ -831,7 +841,7 @@ class MainActivity : ComponentActivity() {
                         session = vm.currentSession.collectAsState().value,
                         controller = vm.controller.collectAsState().value,
                         settingsStore = vm.settingsStore,
-                        httpClient = vm.httpClient,
+                        httpClient = vm.previewHttpClient,
                         episodes = state.episodes,
                         seasons = state.seasons,
                         selectedSeasonId = state.selectedSeasonId,

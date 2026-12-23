@@ -62,6 +62,7 @@ class ExternalVideoProviderTest {
                               "id": "vi2",
                               "name": { "value": "Official Trailer" },
                               "contentType": { "displayName": { "value": "Trailer" } },
+                              "thumbnail": { "url": "https://m.media-amazon.com/images/M/official-trailer.jpg" },
                               "playbackURLs": [
                                 { "url": "https://imdb-video.media-imdb.com/master.m3u8", "videoMimeType": "M3U8", "videoDefinition": "DEF_AUTO" },
                                 { "url": "https://imdb-video.media-imdb.com/sd.mp4", "videoMimeType": "MP4", "videoDefinition": "DEF_SD" },
@@ -83,10 +84,12 @@ class ExternalVideoProviderTest {
         assertEquals("https://api.graphql.imdb.com/", capturedUrl)
         assertEquals("imdb-web-next", capturedClientHeader)
         assertTrue(capturedBody.contains("primaryVideos"))
+        assertTrue(capturedBody.contains("thumbnail"))
         assertEquals(2, videos.size)
         assertEquals("Official Trailer", videos[0].title)
         assertEquals("https://imdb-video.media-imdb.com/hd720.mp4", videos[0].url)
         assertEquals("DEF_720p", videos[0].quality)
+        assertEquals("https://m.media-amazon.com/images/M/official-trailer.jpg", videos[0].thumbnailUrl)
     }
 
     @Test
@@ -100,7 +103,7 @@ class ExternalVideoProviderTest {
                 {
                   "trailers": [
                     { "title": "幕后花絮", "type": "B", "type_name": "花絮", "video_url": "https://vt3.doubanio.com/clip.mp4" },
-                    { "title": "中国预告片", "type": "A", "type_name": "预告片", "video_url": "https://vt3.doubanio.com/trailer.mp4" }
+                    { "title": "中国预告片", "type": "A", "type_name": "预告片", "cover_url": "https://img1.doubanio.com/trailer.jpg", "video_url": "https://vt3.doubanio.com/trailer.mp4" }
                   ]
                 }
             """.trimIndent()
@@ -111,6 +114,7 @@ class ExternalVideoProviderTest {
         assertEquals(listOf("/rexxar/api/v2/tv/3016187/trailers"), requestedPaths)
         assertEquals("https://m.douban.com/movie/subject/3016187/", capturedReferer)
         assertEquals(listOf("https://vt3.doubanio.com/trailer.mp4", "https://vt3.doubanio.com/clip.mp4"), videos.map { it.url })
+        assertEquals("https://img1.doubanio.com/trailer.jpg", videos[0].thumbnailUrl)
     }
 
     @Test

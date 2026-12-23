@@ -119,14 +119,11 @@ internal class AppMaintenanceCoordinator(
                     danmakuCache = danmakuDiskCache(),
                     bifCache = bifDiskCache(),
                 )
-                before.totalBytes
+                val after = CacheStorageManager.measure(appContext, danmakuDiskCache(), bifDiskCache())
+                (before.totalBytes - after.totalBytes).coerceAtLeast(0L)
             }
                 .onSuccess { freed ->
-                    val label = if (freed >= 1024L) {
-                        "已清理 ${CacheStorageManager.formatBytes(freed)}"
-                    } else {
-                        "已清理"
-                    }
+                    val label = "已释放 ${CacheStorageManager.formatBytes(freed)}"
                     updateState { it.copy(cacheStatus = label) }
                 }
                 .onFailure { e -> updateState { it.copy(cacheStatus = "清除失败：${e.message}") } }

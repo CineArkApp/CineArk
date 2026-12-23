@@ -83,7 +83,6 @@ import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.feature.metadata.AggregatedMetadata
-import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
@@ -181,7 +180,6 @@ internal fun DetailsHeroSection(
     currentWatchingEpisode: LibraryItem?,
     detailsPreviewEpisode: LibraryItem?,
     hasEpisodes: Boolean,
-    externalVideos: List<ExternalVideoProvider.ExternalVideo>,
     isFavorite: Boolean,
     isPlayed: Boolean,
     showCrossServerPanel: Boolean,
@@ -200,7 +198,6 @@ internal fun DetailsHeroSection(
     onToggleFavorite: () -> Unit,
     onTogglePlayed: () -> Unit,
     onOpenCrossServer: () -> Unit,
-    onPlayExternal: (String) -> Unit,
     onJumpDownToEpisodes: () -> Unit,
 ) {
     // 首屏 Hero 区（minHeight=432dp，防止双胶囊出现时顶边裁切，底部干净托出选集标题与分段胶囊）
@@ -417,7 +414,7 @@ internal fun DetailsHeroSection(
             Row(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = if (hasEpisodes && externalVideos.isEmpty()) {
+                modifier = if (hasEpisodes) {
                     Modifier.onPreviewKeyEvent { ev ->
                         if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
                             onJumpDownToEpisodes()
@@ -451,32 +448,6 @@ internal fun DetailsHeroSection(
                     modifier = Modifier.focusRequester(crossServerButtonFocus),
                     onClick = onOpenCrossServer,
                 )
-            }
-
-            if (externalVideos.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .then(
-                            if (hasEpisodes) {
-                                Modifier.onPreviewKeyEvent { ev ->
-                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown) {
-                                        onJumpDownToEpisodes()
-                                        true
-                                    } else false
-                                }
-                            } else Modifier,
-                        ),
-                ) {
-                    externalVideos.forEach { v ->
-                        DetailsSecondaryPill(
-                            text = v.quality ?: v.source,
-                            onClick = { onPlayExternal(v.url) },
-                        )
-                    }
-                }
             }
         }
 
@@ -654,59 +625,6 @@ private fun DetailsPrimaryPill(
                 focused -> ArkFocusText
                 else -> Color.White
             },
-        )
-    }
-}
-
-/** 次要按钮药丸：通透玻璃底 + 白字；聚焦切纯白底深黑字。 */
-@Composable
-private fun DetailsSecondaryPill(
-    text: String,
-    icon: ImageVector? = null,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.06f else 1f,
-        animationSpec = DetailsFocusScaleSpec,
-        label = "detailsSecondaryScale",
-    )
-    Row(
-        modifier = modifier
-            .height(46.dp)
-            .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(DetailsPillShape)
-            .background(if (focused) ArkFocusBg else DetailsGlassBg)
-            .border(1.dp, if (focused) Color.White else DetailsGlassBorder, DetailsPillShape)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        if (icon != null) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (focused) ArkFocusText else Color.White,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else ArkTextPrimary,
         )
     }
 }

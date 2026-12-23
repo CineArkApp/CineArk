@@ -6,7 +6,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import app.cineark.tv.core.data.net.execute
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -57,7 +60,7 @@ object UpdateCoordinator {
         return UpdateInstallOutcome.LAUNCHED_INSTALLER
     }
 
-    private fun download(
+    private suspend fun download(
         ctx: Context,
         release: GithubReleaseUpdater.Release,
         expectedSha: String,
@@ -67,24 +70,26 @@ object UpdateCoordinator {
         val dir = File(ctx.cacheDir, "update").apply { mkdirs() }
         val safeTag = release.tag.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val target = File(dir, "cineark-$safeTag.apk")
-        val tmp = File(dir, "cineark-$safeTag.apk.tmp")
-        if (tmp.exists()) tmp.delete()
         val req = Request.Builder()
             .url(release.apkUrl)
             .header("Accept", "application/octet-stream")
             .build()
         val digest = MessageDigest.getInstance("SHA-256")
+        val context = currentCoroutineContext()
+        val tmp = File.createTempFile("cineark-$safeTag-", ".apk.tmp", dir)
         try {
-            client.newCall(req).execute().use { resp ->
+            client.execute(req) { resp ->
                 check(resp.isSuccessful) { "下载失败 HTTP ${resp.code}" }
                 val body = resp.body ?: error("安装包响应为空")
                 val totalBytes = if (body.contentLength() > 0L) body.contentLength() else release.size
                 var copied = 0L
                 var lastPct = -2
                 body.byteStream().use { input ->
+                    context.ensureActive()
                     tmp.outputStream().use { output ->
                         val buf = ByteArray(16 * 1024)
                         while (true) {
+                            context.ensureActive()
                             val read = input.read(buf)
                             if (read <= 0) break
                             output.write(buf, 0, read)
@@ -129,6 +134,11 @@ object UpdateCoordinator {
     }
 
     fun onUpdated(ctx: Context) {
-        ctx.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+        // 更新成功只清理安装包，保留图片、弹幕和拖动预览缓存。
+        File(ctx.cacheDir, "update").listFiles()?.forEach { file ->
+            if (file.isFile && file.name.startsWith("cineark-") &&
+                (file.name.endsWith(".apk") || file.name.endsWith(".apk.tmp"))
+            ) file.delete()
+        }
     }
 }

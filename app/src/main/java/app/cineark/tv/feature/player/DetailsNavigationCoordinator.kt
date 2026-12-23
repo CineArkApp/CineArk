@@ -83,6 +83,40 @@ internal class DetailsNavigationCoordinator(
         currentDetailServer = null
     }
 
+    /** 移除非当前账号时，清理指向该账号的详情/演职员状态与快照栈，避免残留隐私数据。 */
+    fun onServerRemoved(serverId: String) {
+        snapshotStack.removeServerSnapshots(serverId)
+        if (currentDetailServer?.id == serverId) {
+            cancelPendingDetailLoad()
+            currentDetailServer = null
+            updateState { cur ->
+                cur.copy(
+                    currentItem = null,
+                    currentItemFavoriteOverride = null,
+                    metadata = null,
+                    similarItems = emptyList(),
+                    seasons = emptyList(),
+                    episodes = emptyList(),
+                    selectedSeasonId = null,
+                    lastPlayedEpisodeId = null,
+                    detailsPreviewEpisode = null,
+                    detailsNotice = null,
+                    externalVideos = emptyList(),
+                    crossServerVersions = cur.crossServerVersions.filterNot { it.server.id == serverId },
+                    crossServerSearching = false,
+                    crossServerServerCount = 0,
+                    loading = false,
+                )
+            }
+        }
+        if (readState().personDetails?.server?.id == serverId) {
+            personJob?.cancel()
+            updateState { cur ->
+                if (cur.personDetails?.server?.id == serverId) cur.copy(personDetails = null) else cur
+            }
+        }
+    }
+
     /** 压入当前详情页快照（从详情跳转相似影片/演员作品前调用）。 */
     fun pushDetailSnapshot() {
         snapshotStack.pushDetail(readState(), currentDetailServer)
@@ -117,10 +151,14 @@ internal class DetailsNavigationCoordinator(
         snapshotStack.clear()
     }
 
-    /** 取消进行中的详情加载任务（从详情返回上一页时防旧请求回写覆盖）。 */
+    /** 取消进行中的详情加载任务（从详情返回上一页时防旧请求回写覆盖，同时复位 loading 防止泄漏到其他页面）。 */
     fun cancelPendingDetailLoad() {
+        val hadActive = detailJob?.isActive == true
         detailJob?.cancel()
         episodeLoader.cancelEpisodes()
+        if (hadActive) {
+            updateState { it.copy(loading = false) }
+        }
     }
 
     /** 消费已展示的详情页一次性提示，防止切入其它剧集详情页时重复弹出。 */

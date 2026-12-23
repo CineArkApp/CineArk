@@ -176,7 +176,7 @@ class DeviceRegressionTest {
                 compose.runOnIdle { vm.openServer(account("B")) }
                 compose.waitUntil(5000) {
                     vm.uiState.value.resumeItems.firstOrNull()?.name == "B" &&
-                        runBlocking { LibraryCache.read(context, prefix + "B") } != null
+                        runBlocking { LibraryCache.read(context, prefix + "B", account("B").cacheScope()) } != null
                 }
                 releaseFirst.countDown()
                 assertTrue(finished.await(5, TimeUnit.SECONDS))
@@ -184,8 +184,8 @@ class DeviceRegressionTest {
                 compose.waitForIdle()
                 assertEquals("B", vm.uiState.value.items.single().name)
                 assertEquals("B", vm.uiState.value.resumeItems.single().name)
-                assertNull(runBlocking { LibraryCache.read(context, prefix + "A") })
-                assertEquals("B", runBlocking { LibraryCache.read(context, prefix + "B") }?.items?.single()?.name)
+                assertNull(runBlocking { LibraryCache.read(context, prefix + "A", account("A").cacheScope()) })
+                assertEquals("B", runBlocking { LibraryCache.read(context, prefix + "B", account("B").cacheScope()) }?.items?.single()?.name)
             } finally {
                 releaseFirst.countDown()
                 for (owner in listOf("A", "B")) {
@@ -204,8 +204,8 @@ class DeviceRegressionTest {
         try {
             val snapshotTime = System.currentTimeMillis() - 2000
             for (id in listOf("old", "new", "live")) {
-                LibraryCache.write(isolated, id, CachedHome())
-                LibraryCache.writeView(isolated, id, "movies", emptyList())
+                LibraryCache.write(isolated, id, CachedHome(accountScope = id))
+                LibraryCache.writeView(isolated, id, "movies", id, emptyList())
                 if (id != "new") {
                     File(root, "home_cache/$id.json").setLastModified(snapshotTime - 1000)
                     File(root, "view_cache/${id}_movies.json").setLastModified(snapshotTime - 1000)
@@ -213,11 +213,11 @@ class DeviceRegressionTest {
             }
             LibraryCache.prune(isolated, setOf("live"), nowMs = snapshotTime)
             for (id in listOf("new", "live")) {
-                assertNotNull(LibraryCache.read(isolated, id))
-                assertNotNull(LibraryCache.readView(isolated, id, "movies"))
+                assertNotNull(LibraryCache.read(isolated, id, id))
+                assertNotNull(LibraryCache.readView(isolated, id, "movies", id))
             }
-            assertNull(LibraryCache.read(isolated, "old"))
-            assertNull(LibraryCache.readView(isolated, "old", "movies"))
+            assertNull(LibraryCache.read(isolated, "old", "old"))
+            assertNull(LibraryCache.readView(isolated, "old", "movies", "old"))
         } finally {
             root.deleteRecursively()
         }
@@ -344,7 +344,7 @@ class DeviceRegressionTest {
                 compose.waitUntil(5000) {
                     vm.uiState.value.items.firstOrNull()?.name == "A2" &&
                         vm.uiState.value.resumeItems.firstOrNull()?.name == "A2" &&
-                        runBlocking { LibraryCache.read(context, prefix + "A") }?.items?.firstOrNull()?.name == "A2"
+                        runBlocking { LibraryCache.read(context, prefix + "A", account("A").cacheScope()) }?.items?.firstOrNull()?.name == "A2"
                 }
                 releaseFirstA.countDown()
                 assertTrue(firstAFinished.await(5, TimeUnit.SECONDS))
@@ -352,7 +352,7 @@ class DeviceRegressionTest {
                 compose.waitForIdle()
                 assertEquals("A2", vm.uiState.value.items.single().name)
                 assertEquals("A2", vm.uiState.value.resumeItems.single().name)
-                val cachedA = runBlocking { LibraryCache.read(context, prefix + "A") }
+                val cachedA = runBlocking { LibraryCache.read(context, prefix + "A", account("A").cacheScope()) }
                 assertEquals("A2", cachedA?.items?.single()?.name)
                 assertEquals("A2", cachedA?.resumeItems?.single()?.name)
             } finally {

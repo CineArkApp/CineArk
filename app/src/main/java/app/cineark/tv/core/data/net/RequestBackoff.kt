@@ -4,9 +4,13 @@ import app.cineark.tv.core.data.cache.BoundedLruMap
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import okio.ByteString.Companion.encodeUtf8
 import java.io.IOException
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
+
+/** 避免缓存键保留原始凭据，或因 String.hashCode 相同而串用不同登录会话。 */
+internal fun String.credentialFingerprint(): String = encodeUtf8().sha256().hex()
 
 /** Shared by the API and image dispatchers. Reject queued calls without sleeping on an OkHttp thread. */
 internal class RequestBackoff(
@@ -51,12 +55,12 @@ internal class RequestBackoff(
         val request = chain.request()
         val url = request.url
         val origin = "${url.scheme}://${url.host}:${url.port}"
-        val readKey = "read:$origin"
+        val readKey = if (request.tag(PreviewRequest::class.java) != null) "preview:$origin" else "read:$origin"
         val read = request.method == "GET" || request.method == "HEAD"
         // 失效凭据只影响当前账号。403 可能仅表示没有某个资源的权限。
-        val credential = extractCredential(request)
-        val account = credential?.let { "auth:$origin:${it.hashCode()}" }
-        val endpoint = "denied:$origin:${credential?.hashCode()}:${request.method}:${url.encodedPath}"
+        val credential = extractCredential(request)?.credentialFingerprint()
+        val account = credential?.let { "auth:$origin:$it" }
+        val endpoint = "denied:$origin:$credential:${request.method}:${url.encodedPath}"
         val now = clockMs()
         if (now < (deadlines[origin] ?: 0L)) throw IOException("服务器限流中，请稍后再试 (429)")
         if (account != null && now < (deadlines[account] ?: 0L)) throw IOException("账号认证失败 (401)")
@@ -91,6 +95,8 @@ internal class RequestBackoff(
         private val MEDIA_BROWSER_TOKEN_REGEX = Regex("""(?i)\bToken\s*=\s*"([^"]+)"""")
     }
 }
+
+internal object PreviewRequest
 
 internal fun OkHttpClient.withRequestBackoff(clockMs: () -> Long): OkHttpClient {
     if (interceptors.any { it is RequestBackoff }) return this

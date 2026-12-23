@@ -181,6 +181,8 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             chapters = chapters,
             doubanId = doubanId,
             trickplay = trickplay,
+            originalTitle = o.str("OriginalTitle").takeIf { it.isNotBlank() },
+            seasonName = o.str("SeasonName").takeIf { it.isNotBlank() },
         )
     }
 

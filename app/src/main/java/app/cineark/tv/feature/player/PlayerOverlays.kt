@@ -601,7 +601,11 @@ internal fun SeekPreviewHud(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(fmtMs(previewPosMs), style = MaterialTheme.typography.bodySmall, color = Color.White)
+            Text(
+                fmtMs(previewPosMs),
+                style = if (isMobileTouch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                color = Color.White,
+            )
             Box(Modifier.weight(1f).height(20.dp), contentAlignment = Alignment.CenterStart) {
                 Box(Modifier.fillMaxWidth().height(6.dp).clip(PlayerTrackShape3).background(CineArkGlassBorder))
                 if (maxFrac > 0f) {
@@ -618,7 +622,11 @@ internal fun SeekPreviewHud(
                 }
             }
             val remain = (totalDurMs - previewPosMs).coerceAtLeast(0L)
-            Text("-${fmtMs(remain)}", style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary)
+            Text(
+                "-${fmtMs(remain)}",
+                style = if (isMobileTouch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                color = OsdTextSecondary,
+            )
         }
     }
 }

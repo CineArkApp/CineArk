@@ -36,7 +36,7 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
             InstallStatus.PENDING -> handlePending(context, sessionId, intent)
             InstallStatus.SUCCESS -> {
                 InstallSessionRegistry.remove(sessionId)?.onResult(InstallResult.Success)
-                // 装包会话成功 = 应用已更新：清缓存、提示重启。
+                // 安装成功后清理下载的安装包。
                 if (sessionId >= 0) UpdateCoordinator.onUpdated(context)
             }
             InstallStatus.FAILURE -> {

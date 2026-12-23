@@ -32,4 +32,7 @@ data class DanmakuEpisode(
     val animeId: String,
     val episode: Int,
     val items: List<Danmaku>,
+    val matchedTitle: String? = null,
+    val matchedEpisodeTitle: String? = null,
+    val sourceLabel: String? = null,
 )

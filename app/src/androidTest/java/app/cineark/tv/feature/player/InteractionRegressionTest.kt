@@ -2,6 +2,8 @@ package app.cineark.tv.feature.player
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.input.key.Key
@@ -346,5 +348,134 @@ class InteractionRegressionTest {
         longPress(hasAnyAncestor(hasScrollAction()))
         activate(hasText("移出继续观看") and hasClickAction())
         compose.runOnIdle { assertEquals(resume.id, removed) }
+    }
+
+    @Test
+    fun mobilePlayerCapsuleDeckAndSheetScaleCleanly() {
+        if (tv) return
+        val wav = buildSilentWav(120)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").header("Content-Type", "audio/wav")
+                .header("Content-Length", wav.size.toString()).body(wav.toResponseBody()).build()
+        }.build()
+        val graph = (context.applicationContext as CineArkApplication).graph
+        val richEp = ep.copy(
+            name = "晚宴",
+            seriesName = "药屋少女的呢喃",
+            indexNumber = 12,
+            resolution = "4K",
+            videoRange = "HDR10",
+            audioSummary = "EAC3 5.1",
+        )
+        val controller = compose.runOnIdle {
+            PlayerController(context, graph.danmakuRepository, graph.introRepository, baseHttpClient = client).apply {
+                prepare(PlaySource(richEp.id, "https://example.test/capsule.wav", "wav", true))
+            }
+        }
+        var showSheet by mutableStateOf(false)
+        try {
+            compose.setContent {
+                val config = LocalConfiguration.current
+                val profile = resolveArkUiProfile(
+                    isTvDevice = false,
+                    windowWidthDp = config.screenWidthDp,
+                    windowHeightDp = config.screenHeightDp,
+                )
+                val isLandscape = profile.isLandscape
+                CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
+                    CineArkTheme(profile = profile) {
+                        androidx.compose.foundation.layout.Box(
+                            modifier = androidx.compose.ui.Modifier
+                                .fillMaxSize()
+                                .background(androidx.compose.ui.graphics.Color(0xFF1E293B)),
+                        ) {
+                            if (!showSheet) {
+                                MobilePlayerOsdOverlay(
+                                    session = PlayerSession(item = richEp),
+                                    title = formatPlayerDisplayTitle(richEp),
+                                    controller = controller,
+                                    isLandscape = isLandscape,
+                                    showInfoHud = false,
+                                    markIntroOnBar = true,
+                                    hasEpisodes = true,
+                                    hasNextEpisode = true,
+                                    activeIntroPrompt = null,
+                                    onUserInteraction = {},
+                                    onScrubStateChange = {},
+                                    onExitPlayer = {},
+                                    onTogglePlayPause = {},
+                                    onQuickSeekDelta = {},
+                                    onNextEpisode = {},
+                                    onOpenEpisodes = {},
+                                    onSkipIntro = {},
+                                    onOpenPanelTab = { _, _ -> },
+                                    onToggleInfoHud = {},
+                                    onLockScreen = {},
+                                    onToggleOrientation = {},
+                                )
+                            } else {
+                                MobilePlayerSheetPanel(
+                                    activeTab = OsdPanel.SUBTITLE,
+                                    onTabChange = {},
+                                    subRoute = null,
+                                    onSubRouteChange = {},
+                                    session = PlayerSession(item = richEp),
+                                    controller = controller,
+                                    settings = graph.settingsStore.state.value,
+                                    settingsStore = graph.settingsStore,
+                                    isLandscape = isLandscape,
+                                    aspectMode = PlayerAspectMode.FIT,
+                                    onAspectModeChange = {},
+                                    onSpeedChanged = {},
+                                    showInfoHud = false,
+                                    onToggleInfoHud = {},
+                                    onOpenItemDetails = {},
+                                    onSwitchVersion = {},
+                                    livePosMs = 15_000L,
+                                    liveDurMs = 120_000L,
+                                    onMarkIntroStart = { _, _ -> },
+                                    onMarkIntroEnd = { _, _ -> },
+                                    onMarkOutroStart = { _, _ -> },
+                                    onClearIntroMark = {},
+                                    onClosePanel = {},
+                                    modifier = androidx.compose.ui.Modifier.align(
+                                        if (isLandscape) androidx.compose.ui.Alignment.CenterEnd
+                                        else androidx.compose.ui.Alignment.BottomCenter,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            compose.waitUntil(10_000) { controller.player != null && !controller.isBuffering }
+            compose.waitForIdle()
+            fun assertMinHeightDp(matcher: SemanticsMatcher, minDp: Float) {
+                val b = compose.onNode(matcher).assertIsDisplayed().getUnclippedBoundsInRoot()
+                val h = b.bottom.value - b.top.value
+                assertTrue("${matcher.description} 高度过小: ${h}dp < ${minDp}dp", h >= minDp)
+            }
+            waitFor(hasContentDescription("切换横屏") or hasContentDescription("切换竖屏"))
+            assertMinHeightDp(hasContentDescription("退出播放"), 38f)
+            assertMinHeightDp(hasContentDescription("锁定屏幕"), 38f)
+            assertMinHeightDp(hasContentDescription("暂停") or hasContentDescription("播放"), 44f)
+            assertMinHeightDp(hasContentDescription("快退 10 秒"), 40f)
+            assertMinHeightDp(hasContentDescription("切换横屏") or hasContentDescription("切换竖屏"), 38f)
+            for (chip in listOf("选集", "1x", "字幕", "音轨", "更多")) {
+                val node = compose.onNode(hasText(chip) and hasClickAction())
+                if (exists(hasText(chip) and hasAnyAncestor(hasScrollAction()))) node.performScrollTo()
+                val b = node.assertIsDisplayed().getUnclippedBoundsInRoot()
+                val h = b.bottom.value - b.top.value
+                assertTrue("$chip 胶囊高度过小: ${h}dp", h >= 36f)
+            }
+
+            compose.runOnIdle { showSheet = true }
+            waitFor(hasText("关闭字幕"))
+            assertMinHeightDp(hasText("字幕") and hasClickAction(), 38f)
+            assertMinHeightDp(hasText("关闭字幕") and hasClickAction(), 48f)
+        } finally {
+            instrumentation.runOnMainSync { controller.release() }
+        }
     }
 }

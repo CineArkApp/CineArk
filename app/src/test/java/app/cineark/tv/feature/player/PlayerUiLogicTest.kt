@@ -564,4 +564,58 @@ class PlayerUiLogicTest {
         assertNull(merged.playbackPositionTicks)
         assertEquals("旧简介", merged.overview)
     }
+
+    @Test
+    fun resolveDanmakuMetaAndMergePreservesOriginalTitleAndSeasonName() {
+        // 1. 电影直接使用自身 OriginalTitle，不带季名
+        val movie = LibraryItem(
+            id = "m1",
+            name = "千与千寻",
+            type = ItemType.MOVIE,
+            originalTitle = "千と千尋の神隠し",
+            seasonName = "不应使用的字段",
+        )
+        assertEquals("千と千尋の神隠し" to null, resolveDanmakuMeta(movie, currentItem = null, seasons = emptyList()))
+
+        // 2. 单集绝不误用单集自身 OriginalTitle，应取所属 Series 的 OriginalTitle 并从 seasons 兜底 SeasonName
+        val series = LibraryItem(
+            id = "s1",
+            name = "鬼灭之刃",
+            type = ItemType.SERIES,
+            originalTitle = "鬼滅の刃",
+        )
+        val season2 = LibraryItem(
+            id = "sea2",
+            name = "游郭篇",
+            type = ItemType.SEASON,
+            indexNumber = 2,
+        )
+        val epWithoutSeasonName = LibraryItem(
+            id = "ep1",
+            name = "第1话",
+            type = ItemType.EPISODE,
+            seriesId = "s1",
+            seriesName = "鬼灭之刃",
+            seasonId = "sea2",
+            parentIndexNumber = 2,
+            indexNumber = 1,
+            originalTitle = "Sound Hashira Tengen Uzui",
+        )
+        assertEquals(
+            "鬼滅の刃" to "游郭篇",
+            resolveDanmakuMeta(epWithoutSeasonName, currentItem = series, seasons = listOf(season2)),
+        )
+        // 无 Series 上下文时，单集原片名必须为 null（不得拿单集标题去搜剧名）
+        assertEquals(
+            null to "游郭篇",
+            resolveDanmakuMeta(epWithoutSeasonName, currentItem = null, seasons = listOf(season2)),
+        )
+
+        // 3. mergeLibraryItemPreservingExisting 保留 OriginalTitle 与 SeasonName
+        val base = epWithoutSeasonName.copy(seasonName = "游郭篇")
+        val fresh = epWithoutSeasonName.copy(originalTitle = null, seasonName = null)
+        val merged = mergeLibraryItemPreservingExisting(base, fresh)
+        assertEquals("Sound Hashira Tengen Uzui", merged.originalTitle)
+        assertEquals("游郭篇", merged.seasonName)
+    }
 }

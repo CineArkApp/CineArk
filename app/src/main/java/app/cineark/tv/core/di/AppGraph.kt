@@ -78,6 +78,18 @@ class AppGraph(private val ctx: Context) {
             .build()
     }
 
+    /** 拖动预览单独排队，复用连接池与服务端限流状态。 */
+    val previewHttpClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .dispatcher(okhttp3.Dispatcher().apply {
+                maxRequests = 3
+                maxRequestsPerHost = 1
+            })
+            .callTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(5, TimeUnit.SECONDS)
+            .build()
+    }
+
     private val cacheSwrScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val authDb: AuthDatabase by lazy { AuthDatabase.get(ctx) }
@@ -119,7 +131,7 @@ class AppGraph(private val ctx: Context) {
 
     val serverRepository: ServerRepository by lazy { ServerRepository(serverAccountDao, httpClient, ctx.filesDir) }
     val accountIconCatalogRepository: AccountIconCatalogRepository by lazy {
-        AccountIconCatalogRepository(http = httpClient, filesDir = ctx.filesDir)
+        AccountIconCatalogRepository(http = httpClient, filesDir = ctx.filesDir, avatarHttp = imageHttpClient)
     }
     val metadataRepository: MetadataRepository by lazy {
         MetadataRepository(

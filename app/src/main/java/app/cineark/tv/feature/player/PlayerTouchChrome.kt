@@ -9,25 +9,30 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,11 +44,11 @@ import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lock
@@ -84,6 +89,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -97,8 +103,7 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkErrorSoft
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
-import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
-import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
@@ -119,14 +124,17 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val MobilePillShape = RoundedCornerShape(percent = 50)
-private val MobileHudShape = RoundedCornerShape(14.dp)
-private val MobileBadgeShape = RoundedCornerShape(4.dp)
+private val MobileTopCapsuleShape = RoundedCornerShape(26.dp)
+private val MobileConsoleShapeLand = RoundedCornerShape(24.dp)
+private val MobileConsoleShapePort = RoundedCornerShape(22.dp)
+private val MobileHudShape = RoundedCornerShape(18.dp)
+private val MobileBadgeShape = RoundedCornerShape(5.dp)
 private val MobileTrackShape = RoundedCornerShape(99.dp)
-private val MobileSheetSideShape = RoundedCornerShape(20.dp)
-private val MobileSheetBottomShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 18.dp, bottomEnd = 18.dp)
-private val MobileSheetRowShape = RoundedCornerShape(13.dp)
-private val MobileSheetTabBarShape = RoundedCornerShape(13.dp)
-private val MobileSheetTabShape = RoundedCornerShape(9.dp)
+private val MobileSheetSideShape = RoundedCornerShape(24.dp)
+private val MobileSheetBottomShape = RoundedCornerShape(26.dp)
+private val MobileSheetRowShape = RoundedCornerShape(14.dp)
+private val MobileSheetTabBarShape = RoundedCornerShape(14.dp)
+private val MobileSheetTabShape = RoundedCornerShape(10.dp)
 private val MobileDmFontSteps = listOf("小", "标准", "大")
 private val MobileDmSpeedSteps = listOf("0.75×", "1×", "1.25×", "1.5×")
 private val MobileDmAreaSteps = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
@@ -134,20 +142,35 @@ private val MobileSubSizeSteps = listOf("小", "标准", "大", "特大")
 
 private val MobileTopScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
-        0.0f to Color(0xFF06080C).copy(alpha = 0.84f),
-        0.65f to Color(0xFF06080C).copy(alpha = 0.36f),
+        0.0f to Color(0xFF05070B).copy(alpha = 0.62f),
+        0.65f to Color(0xFF05070B).copy(alpha = 0.20f),
         1.0f to Color.Transparent,
     ),
 )
 private val MobileBottomScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.52f to Color(0xFF05070B).copy(alpha = 0.68f),
-        1.0f to Color(0xFF05070B).copy(alpha = 0.94f),
+        0.48f to Color(0xFF05070B).copy(alpha = 0.34f),
+        1.0f to Color(0xFF05070B).copy(alpha = 0.72f),
     ),
 )
+private val MobileCapsuleGlassBrush = Brush.verticalGradient(
+    listOf(Color(0xFF1C2130).copy(alpha = 0.88f), Color(0xFF0E111A).copy(alpha = 0.93f)),
+)
+private val MobileConsoleGlassBrush = Brush.verticalGradient(
+    listOf(Color(0xFF1D2231).copy(alpha = 0.89f), Color(0xFF0D1018).copy(alpha = 0.95f)),
+)
+private val MobileCapsuleBorderBrush = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.25f), Color.White.copy(alpha = 0.10f)),
+)
+private val MobileProgressFillBrush = Brush.horizontalGradient(
+    listOf(CineArkPrimary, CineArkGoldLight),
+)
+private val MobilePlayGoldBrush = Brush.linearGradient(
+    listOf(CineArkGoldLight, CineArkPrimary),
+)
 private val MobileSheetGlassBrush = Brush.verticalGradient(
-    listOf(CineArkSurfaceElevated.copy(alpha = 0.95f), CineArkBg.copy(alpha = 0.97f)),
+    listOf(CineArkSurfaceElevated.copy(alpha = 0.96f), CineArkBg.copy(alpha = 0.98f)),
 )
 
 private sealed interface TouchGestureHud {
@@ -158,7 +181,7 @@ private sealed interface TouchGestureHud {
 
 /**
  * 手机/平板触控手势层：
- * - 单击显隐播控栏（锁屏态仅显隐左侧解锁按钮）
+ * - 单击显隐悬浮磨砂胶囊台（锁屏态仅显隐左上角解锁胶囊）
  * - 双击左 30% 快退 10s / 中 40% 播放暂停 / 右 30% 快进 10s
  * - 长按播放中临时 2× 倍速（松手或取消必还原）
  * - 横滑调进度 / 左侧竖滑调亮度 / 右侧竖滑调音量（避开顶部与底部 28dp 系统手势区）
@@ -372,29 +395,30 @@ internal fun PlayerTouchGestureLayer(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .displayCutoutPadding()
-                .padding(top = 20.dp),
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(top = 18.dp),
         ) {
             val sp = (hud as? TouchGestureHud.SpeedBoost)?.speed ?: 2.0f
             Row(
                 modifier = Modifier
                     .clip(MobilePillShape)
-                    .background(CineArkPrimary.copy(alpha = 0.92f))
-                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                    .background(MobilePlayGoldBrush)
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), MobilePillShape)
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Speed,
                     contentDescription = null,
-                    tint = Color.Black,
-                    modifier = Modifier.size(16.dp),
+                    tint = ArkFocusText,
+                    modifier = Modifier.size(18.dp),
                 )
                 Text(
-                    text = "${formatSpeedLabel(sp)}× 倍速",
-                    style = MaterialTheme.typography.labelLarge,
+                    text = "${formatSpeedLabel(sp)} 倍速播放中",
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                     fontWeight = FontWeight.Bold,
-                    color = Color.Black,
+                    color = ArkFocusText,
                 )
             }
         }
@@ -414,22 +438,22 @@ internal fun PlayerTouchGestureLayer(
                 Row(
                     modifier = Modifier
                         .clip(MobileHudShape)
-                        .background(CineArkGlassFillStrong)
-                        .border(1.dp, CineArkGlassBorderStrong, MobileHudShape)
-                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                        .background(MobileCapsuleGlassBrush)
+                        .border(1.dp, MobileCapsuleBorderBrush, MobileHudShape)
+                        .padding(horizontal = 22.dp, vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
-                        tint = ArkAccentGold,
-                        modifier = Modifier.size(22.dp),
+                        tint = CineArkGoldLight,
+                        modifier = Modifier.size(26.dp),
                     )
                     Box(
                         modifier = Modifier
-                            .width(120.dp)
-                            .height(6.dp)
+                            .width(148.dp)
+                            .height(7.dp)
                             .clip(MobileTrackShape)
                             .background(CineArkOnDark.copy(alpha = 0.24f)),
                     ) {
@@ -437,12 +461,15 @@ internal fun PlayerTouchGestureLayer(
                             modifier = Modifier
                                 .fillMaxWidth(lvl.fraction.coerceIn(0f, 1f))
                                 .fillMaxHeight()
-                                .background(ArkAccentGold),
+                                .background(MobileProgressFillBrush),
                         )
                     }
                     Text(
                         text = "${(lvl.fraction * 100f).roundToInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 14.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
                         fontWeight = FontWeight.SemiBold,
                         color = ArkTextPrimary,
                     )
@@ -460,23 +487,23 @@ internal fun PlayerTouchGestureLayer(
                 Row(
                     modifier = Modifier
                         .clip(MobilePillShape)
-                        .background(CineArkGlassFillStrong)
-                        .border(1.dp, CineArkGlassBorderStrong, MobilePillShape)
-                        .padding(horizontal = 18.dp, vertical = 10.dp),
+                        .background(MobileCapsuleGlassBrush)
+                        .border(1.dp, MobileCapsuleBorderBrush, MobilePillShape)
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     if (lbl.icon != null) {
                         Icon(
                             imageVector = lbl.icon,
                             contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
+                            tint = CineArkGoldLight,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                     Text(
                         text = lbl.text,
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
                     )
@@ -486,7 +513,7 @@ internal fun PlayerTouchGestureLayer(
     }
 }
 
-/** 方案 A 锁屏防误触胶囊：左上角紧凑金边提示，不遮挡画面中央与人物。 */
+/** 方案 B 锁屏防误触悬浮胶囊：左上角磨砂金边胶囊，大热区易点且不遮画面中央。 */
 @Composable
 internal fun MobilePlayerLockOverlay(
     visible: Boolean,
@@ -501,25 +528,26 @@ internal fun MobilePlayerLockOverlay(
     ) {
         Row(
             modifier = Modifier
-                .displayCutoutPadding()
-                .padding(start = 16.dp, top = 14.dp)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start + WindowInsetsSides.Top))
+                .padding(start = 18.dp, top = 16.dp)
+                .heightIn(min = 44.dp)
                 .clip(MobilePillShape)
-                .background(CineArkGlassFillStrong)
-                .border(1.dp, ArkAccentGold.copy(alpha = 0.72f), MobilePillShape)
+                .background(MobileCapsuleGlassBrush)
+                .border(1.dp, ArkAccentGold.copy(alpha = 0.78f), MobilePillShape)
                 .arkInteractive(onClick = onUnlock)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Lock,
                 contentDescription = "点击解锁屏幕",
                 tint = CineArkGoldLight,
-                modifier = Modifier.size(16.dp),
+                modifier = Modifier.size(20.dp),
             )
             Text(
                 text = "已锁屏 · 点击解锁",
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                 fontWeight = FontWeight.SemiBold,
                 color = CineArkGoldLight,
                 maxLines = 1,
@@ -529,10 +557,10 @@ internal fun MobilePlayerLockOverlay(
 }
 
 /**
- * 方案 A（极简影院 · 浮动双层坞）手机/平板触控播控外壳：
- * - 顶部柔和渐变：返回 + 两行标题与规格/预计结束时间 + 播放信息 HUD + 锁屏 + 更多；
- * - 中央播放态零遮挡，仅暂停时浮现轻透圆角玻璃播放按钮；
- * - 底部浮动双层坞：自适应粗细进度条（当前时间 / 剩余时间）+ 固定无截断功能行。
+ * 方案 B（悬浮磨砂胶囊台）手机/平板触控播控外壳：
+ * - 顶部左右双悬浮磨砂胶囊：左侧「返回 + 标题/规格徽章/结束时间」，右侧「信息 + 锁屏 + 更多」工具舱；
+ * - 中央播放态零遮挡，仅暂停且非拖动时浮现 72dp 琥珀金边磨砂播放圆钮；
+ * - 底部独立悬空磨砂胶囊台：自适应粗细进度条（36dp 大热区）+ 清晰触控播控键 + 实体磨砂功能胶囊（选集/倍速/字幕/音轨/更多/旋屏）。
  */
 @Composable
 internal fun MobilePlayerOsdOverlay(
@@ -565,6 +593,7 @@ internal fun MobilePlayerOsdOverlay(
     val stats = controller.mediaStats
     val isPlaying = controller.playWhenReady && controller.playerError == null
     val hasActiveSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() != null }
+    val isNonDefaultSpeed = abs(speed - 1f) > 0.02f
 
     val timeSnapshot by produceState(initialValue = Triple(0L, 0L, 0L), player) {
         if (player == null) return@produceState
@@ -585,7 +614,7 @@ internal fun MobilePlayerOsdOverlay(
     val duration = timeSnapshot.second
     val bufferedPos = timeSnapshot.third
     val remainMs = (duration - displayPos).coerceAtLeast(0L)
-    val hPad = if (isLandscape) 20.dp else 14.dp
+    val outerHPad = if (isLandscape) 18.dp else 12.dp
 
     val badges = remember(stats, session.item) {
         buildList {
@@ -620,396 +649,562 @@ internal fun MobilePlayerOsdOverlay(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 顶部柔和暗场栏：返回 + 两行片名/规格 + 播放信息 HUD + 锁屏 + 更多
+        // 顶部柔和暗场渐晕 + 左右双悬浮磨砂胶囊
         Box(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .background(MobileTopScrimBrush)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onUserInteraction,
-                )
-                .displayCutoutPadding()
-                .padding(horizontal = hPad, vertical = if (isLandscape) 12.dp else 10.dp),
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top))
+                .padding(horizontal = outerHPad)
+                .padding(top = if (isLandscape) 14.dp else 10.dp, bottom = 14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 12.dp else 8.dp),
             ) {
-                MobileChromeIcon(
-                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "退出播放",
-                    sizeDp = 36,
-                    iconSizeDp = 21,
-                    onClick = onExitPlayer,
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    Text(
-                        text = title.ifBlank { "正在播放" },
-                        style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (badges.isNotEmpty() || metaLine.isNotBlank()) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                // 左侧悬浮标题胶囊（横屏限宽自适应内容，竖屏占满剩余空间）
+                Box(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .then(if (isLandscape) Modifier.widthIn(max = 520.dp) else Modifier.fillMaxWidth())
+                            .heightIn(min = if (isLandscape) 52.dp else 46.dp)
+                            .clip(MobileTopCapsuleShape)
+                            .background(MobileCapsuleGlassBrush)
+                            .border(1.dp, MobileCapsuleBorderBrush, MobileTopCapsuleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                onClick = onUserInteraction,
+                            )
+                            .padding(
+                                start = if (isLandscape) 5.dp else 4.dp,
+                                end = if (isLandscape) 16.dp else 12.dp,
+                                top = 4.dp,
+                                bottom = 4.dp,
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 6.dp),
+                    ) {
+                        MobileChromeIcon(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "退出播放",
+                            sizeDp = if (isLandscape) 42 else 38,
+                            iconSizeDp = if (isLandscape) 24 else 22,
+                            onClick = onExitPlayer,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(if (isLandscape) 22.dp else 18.dp)
+                                .background(CineArkGlassBorder),
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f, fill = !isLandscape),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            badges.forEach { b ->
-                                Box(
-                                    Modifier
-                                        .clip(MobileBadgeShape)
-                                        .background(Color.White.copy(alpha = 0.13f))
-                                        .padding(horizontal = 4.5.dp, vertical = 1.dp),
+                            Text(
+                                text = title.ifBlank { "正在播放" },
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontSize = if (isLandscape) 16.5.sp else 15.sp,
+                                    lineHeight = if (isLandscape) 21.sp else 19.sp,
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (badges.isNotEmpty() || metaLine.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 ) {
-                                    Text(
-                                        text = b,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = CineArkGoldLight,
-                                        maxLines = 1,
-                                    )
+                                    badges.forEach { b ->
+                                        Box(
+                                            Modifier
+                                                .clip(MobileBadgeShape)
+                                                .background(CineArkPrimary.copy(alpha = 0.17f))
+                                                .border(0.8.dp, CineArkPrimary.copy(alpha = 0.40f), MobileBadgeShape)
+                                                .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                                        ) {
+                                            Text(
+                                                text = b,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontSize = if (isLandscape) 11.sp else 10.5.sp,
+                                                    lineHeight = 13.sp,
+                                                ),
+                                                fontWeight = FontWeight.Bold,
+                                                color = CineArkGoldLight,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    if (metaLine.isNotBlank()) {
+                                        Text(
+                                            text = metaLine,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = if (isLandscape) 12.sp else 11.5.sp,
+                                                lineHeight = 15.sp,
+                                            ),
+                                            color = Color.White.copy(alpha = 0.78f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
-                            }
-                            if (metaLine.isNotBlank()) {
-                                Text(
-                                    text = metaLine,
-                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                                    color = Color.White.copy(alpha = 0.68f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
                             }
                         }
                     }
                 }
-                MobileChromeIcon(
-                    icon = Icons.Rounded.Info,
-                    contentDescription = "播放信息与详情",
-                    tint = if (showInfoHud) CineArkGoldLight else Color.White.copy(alpha = 0.94f),
-                    sizeDp = 36,
-                    iconSizeDp = 19,
-                    onClick = { onToggleInfoHud(); onUserInteraction() },
-                )
-                MobileChromeIcon(
-                    icon = Icons.Rounded.LockOpen,
-                    contentDescription = "锁定屏幕",
-                    sizeDp = 36,
-                    iconSizeDp = 19,
-                    onClick = onLockScreen,
-                )
-                MobileChromeIcon(
-                    icon = Icons.Rounded.MoreHoriz,
-                    contentDescription = "更多选项与详情",
-                    sizeDp = 36,
-                    iconSizeDp = 20,
-                    onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null) },
-                )
+
+                // 右侧悬浮磨砂工具胶囊（播放信息 / 锁屏 / 更多）
+                Row(
+                    modifier = Modifier
+                        .height(if (isLandscape) 52.dp else 46.dp)
+                        .clip(MobilePillShape)
+                        .background(MobileCapsuleGlassBrush)
+                        .border(1.dp, MobileCapsuleBorderBrush, MobilePillShape)
+                        .padding(horizontal = if (isLandscape) 5.dp else 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 2.dp else 1.dp),
+                ) {
+                    MobileChromeIcon(
+                        icon = Icons.Rounded.Info,
+                        contentDescription = "播放信息与详情",
+                        tint = if (showInfoHud) CineArkGoldLight else Color.White.copy(alpha = 0.94f),
+                        active = showInfoHud,
+                        sizeDp = if (isLandscape) 42 else 38,
+                        iconSizeDp = if (isLandscape) 22 else 20,
+                        onClick = { onToggleInfoHud(); onUserInteraction() },
+                    )
+                    MobileChromeIcon(
+                        icon = Icons.Rounded.LockOpen,
+                        contentDescription = "锁定屏幕",
+                        sizeDp = if (isLandscape) 42 else 38,
+                        iconSizeDp = if (isLandscape) 22 else 20,
+                        onClick = onLockScreen,
+                    )
+                    MobileChromeIcon(
+                        icon = Icons.Rounded.MoreHoriz,
+                        contentDescription = "更多选项与详情",
+                        sizeDp = if (isLandscape) 42 else 38,
+                        iconSizeDp = if (isLandscape) 23 else 21,
+                        onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null) },
+                    )
+                }
             }
         }
 
-        // 中央极简：播放态零遮挡；仅暂停且非拖动时浮现轻透玻璃播放圆钮
+        // 中央极简：播放态零遮挡；仅暂停且非拖动时浮现 72dp 琥珀金边磨砂播放圆钮
         if (!isPlaying && scrubbingPosMs == null) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(58.dp)
+                    .size(72.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFF0C0F16).copy(alpha = 0.58f))
-                    .border(1.dp, Color.White.copy(alpha = 0.26f), CircleShape)
+                    .background(MobileCapsuleGlassBrush)
+                    .border(1.5.dp, CineArkPrimary.copy(alpha = 0.65f), CircleShape)
                     .arkInteractive(onClick = { onTogglePlayPause(); onUserInteraction() }),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = Icons.Rounded.PlayArrow,
                     contentDescription = "继续播放",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp),
+                    tint = CineArkGoldLight,
+                    modifier = Modifier.size(38.dp),
                 )
             }
         }
 
-        // 底部浮动双层坞：自适应进度条（当前 / 剩余时间）+ 固定无截断功能行
-        Column(
+        // 底部柔和暗场渐晕 + 独立悬空磨砂胶囊台
+        Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(MobileBottomScrimBrush)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onUserInteraction,
-                )
-                .displayCutoutPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                 .navigationBarsPadding()
-                .padding(horizontal = hPad)
-                .padding(top = 18.dp, bottom = if (isLandscape) 12.dp else 18.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp),
+                .padding(horizontal = outerHPad)
+                .padding(top = 20.dp, bottom = if (isLandscape) 14.dp else 16.dp),
+            contentAlignment = Alignment.BottomCenter,
         ) {
-            if (scrubbingPosMs != null && duration > 0L) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .clip(MobilePillShape)
-                        .background(CineArkGlassFillStrong)
-                        .border(1.dp, ArkAccentGold.copy(alpha = 0.55f), MobilePillShape)
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    Text(
-                        text = "${fmtMs(displayPos)} / ${fmtMs(duration)}",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = CineArkGoldLight,
-                    )
-                }
-            }
-            if (activeIntroPrompt != null && scrubbingPosMs == null) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.End)
-                        .padding(bottom = 2.dp)
-                        .clip(MobilePillShape)
-                        .background(CineArkGlassFillStrong)
-                        .border(1.dp, Color.White.copy(alpha = 0.24f), MobilePillShape)
-                        .arkInteractive(onClick = { onSkipIntro(activeIntroPrompt) })
-                        .padding(horizontal = 12.dp, vertical = 5.dp),
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SkipNext,
-                            contentDescription = null,
-                            tint = CineArkGoldLight,
-                            modifier = Modifier.size(15.dp),
-                        )
-                        Text(
-                            text = resolveSkipSegmentLabel(activeIntroPrompt.kind),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            Column(
+                modifier = Modifier
+                    .then(if (isLandscape) Modifier.widthIn(max = 860.dp) else Modifier)
+                    .fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text(
-                    text = fmtMs(displayPos),
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.94f),
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(28.dp)
-                        .onSizeChanged { trackWidthPx = it.width.toFloat() }
-                        .pointerInput(duration) {
-                            detectTapGestures { offset ->
-                                if (duration > 0L) {
-                                    val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, duration)
-                                    player?.seekTo(target)
-                                    onUserInteraction()
-                                }
-                            }
-                        }
-                        .pointerInput(duration) {
-                            detectHorizontalDragGestures(
-                                onDragStart = { offset ->
-                                    if (duration > 0L) {
-                                        onScrubStateChange(true)
-                                        val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, duration)
-                                        scrubLastPosMs = target
-                                        scrubbingPosMs = target
-                                        onUserInteraction()
-                                    }
-                                },
-                                onHorizontalDrag = { change, _ ->
-                                    if (duration > 0L) {
-                                        change.consume()
-                                        val target = resolveTouchScrubTargetMs(change.position.x, trackWidthPx, duration)
-                                        scrubLastPosMs = target
-                                        scrubbingPosMs = target
-                                        onUserInteraction()
-                                    }
-                                },
-                                onDragEnd = {
-                                    if (scrubbingPosMs != null) {
-                                        player?.seekTo(scrubLastPosMs)
-                                        scrubbingPosMs = null
-                                        onScrubStateChange(false)
-                                        onUserInteraction()
-                                    }
-                                },
-                                onDragCancel = {
-                                    scrubbingPosMs = null
-                                    onScrubStateChange(false)
-                                },
-                            )
-                        },
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    val frac = if (duration > 0L) (displayPos.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                    val bufFrac = if (duration > 0L) (bufferedPos.toFloat() / duration).coerceIn(frac, 1f) else 0f
-                    val trackH = if (scrubbingPosMs != null) 6.dp else 4.dp
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(trackH)
-                            .clip(MobileTrackShape)
-                            .background(CineArkOnDark.copy(alpha = 0.22f)),
-                    )
-                    if (bufFrac > 0f) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(bufFrac)
-                                .height(trackH)
-                                .clip(MobileTrackShape)
-                                .background(CineArkOnDark.copy(alpha = 0.36f)),
-                        )
-                    }
-                    if (frac > 0f) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth(frac)
-                                .height(trackH)
-                                .clip(MobileTrackShape)
-                                .background(ArkAccentGold),
-                        )
-                    }
-                    if (markIntroOnBar && duration > 0L && controller.introSegments.isNotEmpty()) {
-                        ProgressBarIntroMarkers(
-                            segments = controller.introSegments,
-                            durationMs = duration,
-                            modifier = Modifier.fillMaxWidth().height(trackH),
-                        )
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxWidth(frac.coerceAtLeast(0.005f))
-                            .wrapContentWidth(Alignment.End),
-                    ) {
-                        Box(
-                            Modifier
-                                .size(if (scrubbingPosMs != null) 16.dp else 12.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .border(2.dp, ArkAccentGold, CircleShape),
-                        )
-                    }
-                }
-                Text(
-                    text = if (duration > 0L) "-${fmtMs(remainMs)}" else "--:--",
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.5.sp,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    color = Color.White.copy(alpha = 0.62f),
-                )
-            }
-            // 固定无截断功能行（告别右对齐 LazyRow 截半截字）
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
+                // 悬空卫星胶囊：拖拽时间预览 / 跳过片头片尾
+                if (scrubbingPosMs != null && duration > 0L) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.14f))
-                            .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
-                            .arkInteractive(onClick = { onTogglePlayPause(); onUserInteraction() }),
-                        contentAlignment = Alignment.Center,
+                            .align(Alignment.CenterHorizontally)
+                            .clip(MobilePillShape)
+                            .background(MobileCapsuleGlassBrush)
+                            .border(1.dp, ArkAccentGold.copy(alpha = 0.68f), MobilePillShape)
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
                     ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                            contentDescription = if (isPlaying) "暂停" else "播放",
-                            tint = Color.White,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                    MobileChromeIcon(
-                        icon = Icons.Rounded.Replay10,
-                        contentDescription = "快退 10 秒",
-                        sizeDp = 34,
-                        iconSizeDp = 20,
-                        onClick = { onQuickSeekDelta(-10_000L); onUserInteraction() },
-                    )
-                    MobileChromeIcon(
-                        icon = Icons.Rounded.Forward10,
-                        contentDescription = "快进 10 秒",
-                        sizeDp = 34,
-                        iconSizeDp = 20,
-                        onClick = { onQuickSeekDelta(10_000L); onUserInteraction() },
-                    )
-                    if (isLandscape && hasNextEpisode) {
-                        MobileChromeIcon(
-                            icon = Icons.Rounded.SkipNext,
-                            contentDescription = "下一集",
-                            sizeDp = 34,
-                            iconSizeDp = 20,
-                            onClick = { onNextEpisode(); onUserInteraction() },
+                        Text(
+                            text = "${fmtMs(displayPos)} / ${fmtMs(duration)}",
+                            style = MaterialTheme.typography.titleSmall.copy(
+                                fontSize = 14.5.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = CineArkGoldLight,
                         )
                     }
                 }
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 4.dp else 1.dp),
+                if (activeIntroPrompt != null && scrubbingPosMs == null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.End)
+                            .height(38.dp)
+                            .clip(MobilePillShape)
+                            .background(CineArkGlassFillWarm)
+                            .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), MobilePillShape)
+                            .arkInteractive(onClick = { onSkipIntro(activeIntroPrompt) })
+                            .padding(horizontal = 15.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = null,
+                                tint = CineArkGoldLight,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = resolveSkipSegmentLabel(activeIntroPrompt.kind),
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                            )
+                        }
+                    }
+                }
+
+                // 方案 B 核心：独立悬空磨砂胶囊控制台
+                val consoleShape = if (isLandscape) MobileConsoleShapeLand else MobileConsoleShapePort
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(consoleShape)
+                        .background(MobileConsoleGlassBrush)
+                        .border(1.dp, MobileCapsuleBorderBrush, consoleShape)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onUserInteraction,
+                        )
+                        .padding(
+                            horizontal = if (isLandscape) 18.dp else 14.dp,
+                            vertical = if (isLandscape) 12.dp else 12.dp,
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 10.dp),
                 ) {
-                    if (hasEpisodes) {
-                        MobileGhostTextAction(
-                            label = "选集",
-                            onClick = onOpenEpisodes,
+                    // 第 1 层：36dp 舒适触控热区进度条 + 13sp 等宽当前/剩余时间
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = fmtMs(displayPos),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = if (isLandscape) 13.sp else 12.5.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.96f),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                                .onSizeChanged { trackWidthPx = it.width.toFloat() }
+                                .pointerInput(duration) {
+                                    detectTapGestures { offset ->
+                                        if (duration > 0L) {
+                                            val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, duration)
+                                            player?.seekTo(target)
+                                            onUserInteraction()
+                                        }
+                                    }
+                                }
+                                .pointerInput(duration) {
+                                    detectHorizontalDragGestures(
+                                        onDragStart = { offset ->
+                                            if (duration > 0L) {
+                                                onScrubStateChange(true)
+                                                val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, duration)
+                                                scrubLastPosMs = target
+                                                scrubbingPosMs = target
+                                                onUserInteraction()
+                                            }
+                                        },
+                                        onHorizontalDrag = { change, _ ->
+                                            if (duration > 0L) {
+                                                change.consume()
+                                                val target = resolveTouchScrubTargetMs(change.position.x, trackWidthPx, duration)
+                                                scrubLastPosMs = target
+                                                scrubbingPosMs = target
+                                                onUserInteraction()
+                                            }
+                                        },
+                                        onDragEnd = {
+                                            if (scrubbingPosMs != null) {
+                                                player?.seekTo(scrubLastPosMs)
+                                                scrubbingPosMs = null
+                                                onScrubStateChange(false)
+                                                onUserInteraction()
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            scrubbingPosMs = null
+                                            onScrubStateChange(false)
+                                        },
+                                    )
+                                },
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            val frac = if (duration > 0L) (displayPos.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                            val bufFrac = if (duration > 0L) (bufferedPos.toFloat() / duration).coerceIn(frac, 1f) else 0f
+                            val trackH = if (scrubbingPosMs != null) 8.dp else 5.dp
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .height(trackH)
+                                    .clip(MobileTrackShape)
+                                    .background(CineArkOnDark.copy(alpha = 0.22f)),
+                            )
+                            if (bufFrac > 0f) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(bufFrac)
+                                        .height(trackH)
+                                        .clip(MobileTrackShape)
+                                        .background(CineArkOnDark.copy(alpha = 0.40f)),
+                                )
+                            }
+                            if (frac > 0f) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(frac)
+                                        .height(trackH)
+                                        .clip(MobileTrackShape)
+                                        .background(MobileProgressFillBrush),
+                                )
+                            }
+                            if (markIntroOnBar && duration > 0L && controller.introSegments.isNotEmpty()) {
+                                ProgressBarIntroMarkers(
+                                    segments = controller.introSegments,
+                                    durationMs = duration,
+                                    modifier = Modifier.fillMaxWidth().height(trackH),
+                                )
+                            }
+                            val thumbSize = if (scrubbingPosMs != null) 20.dp else 15.dp
+                            val thumbPx = with(LocalDensity.current) { thumbSize.toPx() }
+                            val maxOffsetPx = (trackWidthPx - thumbPx).coerceAtLeast(0f)
+                            Box(
+                                Modifier
+                                    .offset { IntOffset((maxOffsetPx * frac).roundToInt(), 0) }
+                                    .size(thumbSize)
+                                    .clip(CircleShape)
+                                    .background(Color.White)
+                                    .border(2.5.dp, ArkAccentGold, CircleShape),
+                            )
+                        }
+                        Text(
+                            text = if (duration > 0L) "-${fmtMs(remainMs)}" else "--:--",
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontSize = if (isLandscape) 13.sp else 12.5.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = Color.White.copy(alpha = 0.72f),
                         )
                     }
-                    MobileGhostTextAction(
-                        label = formatSpeedLabel(speed),
-                        onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED) },
-                    )
-                    MobileGhostTextAction(
-                        label = "字幕",
-                        activeDot = hasActiveSub,
-                        onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null) },
-                    )
+
+                    // 第 2 层：横屏单行左右舒展布局；竖屏拆为「播控行 + 实体功能胶囊行」拒绝缩字挤压
                     if (isLandscape) {
-                        MobileGhostTextAction(
-                            label = "音轨",
-                            onClick = { onOpenPanelTab(OsdPanel.AUDIO, null) },
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                MobilePlayPauseOrb(
+                                    isPlaying = isPlaying,
+                                    onClick = { onTogglePlayPause(); onUserInteraction() },
+                                )
+                                MobileChromeIcon(
+                                    icon = Icons.Rounded.Replay10,
+                                    contentDescription = "快退 10 秒",
+                                    subtleGlass = true,
+                                    sizeDp = 42,
+                                    iconSizeDp = 24,
+                                    onClick = { onQuickSeekDelta(-10_000L); onUserInteraction() },
+                                )
+                                MobileChromeIcon(
+                                    icon = Icons.Rounded.Forward10,
+                                    contentDescription = "快进 10 秒",
+                                    subtleGlass = true,
+                                    sizeDp = 42,
+                                    iconSizeDp = 24,
+                                    onClick = { onQuickSeekDelta(10_000L); onUserInteraction() },
+                                )
+                                if (hasNextEpisode) {
+                                    MobileChromeIcon(
+                                        icon = Icons.Rounded.SkipNext,
+                                        contentDescription = "下一集",
+                                        subtleGlass = true,
+                                        sizeDp = 42,
+                                        iconSizeDp = 24,
+                                        onClick = { onNextEpisode(); onUserInteraction() },
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState()),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            ) {
+                                if (hasEpisodes) {
+                                    MobileCapsuleActionChip(
+                                        label = "选集",
+                                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                        onClick = onOpenEpisodes,
+                                    )
+                                }
+                                MobileCapsuleActionChip(
+                                    label = formatSpeedLabel(speed),
+                                    active = isNonDefaultSpeed,
+                                    onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED) },
+                                )
+                                MobileCapsuleActionChip(
+                                    label = "字幕",
+                                    icon = Icons.Rounded.Subtitles,
+                                    active = hasActiveSub,
+                                    activeDot = hasActiveSub,
+                                    onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null) },
+                                )
+                                MobileCapsuleActionChip(
+                                    label = "音轨",
+                                    icon = Icons.Rounded.Audiotrack,
+                                    onClick = { onOpenPanelTab(OsdPanel.AUDIO, null) },
+                                )
+                                MobileCapsuleActionChip(
+                                    label = "更多",
+                                    onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null) },
+                                )
+                                MobileChromeIcon(
+                                    icon = Icons.Rounded.ScreenRotation,
+                                    contentDescription = "切换竖屏",
+                                    subtleGlass = true,
+                                    sizeDp = 40,
+                                    iconSizeDp = 21,
+                                    onClick = { onToggleOrientation(); onUserInteraction() },
+                                )
+                            }
+                        }
+                    } else {
+                        // 竖屏主播控行：宽裕圆钮 + 独立旋屏按钮
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                MobilePlayPauseOrb(
+                                    isPlaying = isPlaying,
+                                    onClick = { onTogglePlayPause(); onUserInteraction() },
+                                )
+                                MobileChromeIcon(
+                                    icon = Icons.Rounded.Replay10,
+                                    contentDescription = "快退 10 秒",
+                                    subtleGlass = true,
+                                    sizeDp = 42,
+                                    iconSizeDp = 23,
+                                    onClick = { onQuickSeekDelta(-10_000L); onUserInteraction() },
+                                )
+                                MobileChromeIcon(
+                                    icon = Icons.Rounded.Forward10,
+                                    contentDescription = "快进 10 秒",
+                                    subtleGlass = true,
+                                    sizeDp = 42,
+                                    iconSizeDp = 23,
+                                    onClick = { onQuickSeekDelta(10_000L); onUserInteraction() },
+                                )
+                                if (hasNextEpisode) {
+                                    MobileChromeIcon(
+                                        icon = Icons.Rounded.SkipNext,
+                                        contentDescription = "下一集",
+                                        subtleGlass = true,
+                                        sizeDp = 42,
+                                        iconSizeDp = 23,
+                                        onClick = { onNextEpisode(); onUserInteraction() },
+                                    )
+                                }
+                            }
+                            MobileChromeIcon(
+                                icon = Icons.Rounded.ScreenRotation,
+                                contentDescription = "切换横屏",
+                                subtleGlass = true,
+                                sizeDp = 42,
+                                iconSizeDp = 22,
+                                onClick = { onToggleOrientation(); onUserInteraction() },
+                            )
+                        }
+                        // 竖屏功能胶囊行：38dp 实体磨砂胶囊，全量功能一键直达且绝不缩字
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            if (hasEpisodes) {
+                                MobileCapsuleActionChip(
+                                    label = "选集",
+                                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                    onClick = onOpenEpisodes,
+                                )
+                            }
+                            MobileCapsuleActionChip(
+                                label = formatSpeedLabel(speed),
+                                active = isNonDefaultSpeed,
+                                onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED) },
+                            )
+                            MobileCapsuleActionChip(
+                                label = "字幕",
+                                icon = Icons.Rounded.Subtitles,
+                                active = hasActiveSub,
+                                activeDot = hasActiveSub,
+                                onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null) },
+                            )
+                            MobileCapsuleActionChip(
+                                label = "音轨",
+                                icon = Icons.Rounded.Audiotrack,
+                                onClick = { onOpenPanelTab(OsdPanel.AUDIO, null) },
+                            )
+                            MobileCapsuleActionChip(
+                                label = "更多",
+                                onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null) },
+                            )
+                        }
                     }
-                    if (isLandscape) {
-                        MobileGhostTextAction(
-                            label = "更多",
-                            onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null) },
-                        )
-                    }
-                    MobileChromeIcon(
-                        icon = Icons.Rounded.ScreenRotation,
-                        contentDescription = if (isLandscape) "切换竖屏" else "切换横屏",
-                        sizeDp = 34,
-                        iconSizeDp = 19,
-                        onClick = { onToggleOrientation(); onUserInteraction() },
-                    )
                 }
             }
         }
@@ -1024,9 +1219,9 @@ private enum class MobileSheetTab(val label: String) {
 }
 
 /**
- * 方案 A 原生手机/平板单列磨砂面板（彻底替代 TV Bento 磁贴）：
- * - 横屏：右侧圆角悬浮抽屉（308dp）；竖屏：底部圆角抽屉（带拖柄条）；
- * - 46dp+ 舒适单列触控行，覆盖字幕、音轨、倍速、弹幕、画幅、版本、片头片尾标记、播放技术信息与影片详情。
+ * 方案 B 悬浮磨砂设置抽屉（与底部胶囊台同源材质）：
+ * - 横屏：右侧 356dp 独立悬浮圆角磨砂舱；竖屏：底部圆角悬浮磨砂抽屉（带拖柄条）；
+ * - 52dp+ 舒展单列触控行与 14~15sp 清晰字号，覆盖字幕、音轨、倍速、弹幕、画幅、版本、片头片尾标记、播放信息与影片详情。
  */
 @Composable
 internal fun MobilePlayerSheetPanel(
@@ -1079,18 +1274,18 @@ internal fun MobilePlayerSheetPanel(
     val panelShape = if (isLandscape) MobileSheetSideShape else MobileSheetBottomShape
     val sizingModifier = if (isLandscape) {
         Modifier
-            .displayCutoutPadding()
-            .padding(end = 12.dp, top = 12.dp, bottom = 12.dp)
-            .width(308.dp)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+            .padding(end = 14.dp, top = 14.dp, bottom = 14.dp)
+            .width(356.dp)
             .fillMaxHeight()
     } else {
         Modifier
-            .padding(horizontal = 8.dp)
-            .padding(bottom = 8.dp)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .navigationBarsPadding()
+            .padding(horizontal = 10.dp, vertical = 10.dp)
             .fillMaxWidth()
             .wrapContentHeight()
-            .heightIn(max = 460.dp)
+            .heightIn(max = 520.dp)
     }
 
     Column(
@@ -1098,41 +1293,47 @@ internal fun MobilePlayerSheetPanel(
             .then(sizingModifier)
             .clip(panelShape)
             .background(MobileSheetGlassBrush)
-            .border(1.dp, CineArkGlassBorder, panelShape)
+            .border(1.dp, MobileCapsuleBorderBrush, panelShape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = {},
             )
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
     ) {
         if (!isLandscape) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
-                    .padding(bottom = 8.dp)
-                    .width(36.dp)
+                    .padding(bottom = 10.dp)
+                    .width(40.dp)
                     .height(4.dp)
                     .clip(MobileTrackShape)
-                    .background(Color.White.copy(alpha = 0.24f)),
+                    .background(Color.White.copy(alpha = 0.28f)),
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MobileSheetTabBarShape)
-                .background(Color.Black.copy(alpha = 0.26f))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                .background(Color.Black.copy(alpha = 0.28f))
+                .border(1.dp, CineArkGlassBorder.copy(alpha = 0.55f), MobileSheetTabBarShape)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             MobileSheetTab.entries.forEach { tab ->
                 val isSel = tab == selectedTab
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(34.dp)
+                        .height(40.dp)
                         .clip(MobileSheetTabShape)
-                        .background(if (isSel) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+                        .background(if (isSel) CineArkPrimary.copy(alpha = 0.22f) else Color.Transparent)
+                        .border(
+                            width = 1.dp,
+                            color = if (isSel) CineArkPrimary.copy(alpha = 0.55f) else Color.Transparent,
+                            shape = MobileSheetTabShape,
+                        )
                         .arkInteractive(onClick = {
                             when (tab) {
                                 MobileSheetTab.SUBTITLE -> {
@@ -1157,23 +1358,23 @@ internal fun MobilePlayerSheetPanel(
                 ) {
                     Text(
                         text = tab.label,
-                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                         fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSel) Color.White else ArkTextSecondary,
+                        color = if (isSel) CineArkGoldLight else ArkTextSecondary,
                         maxLines = 1,
                     )
                 }
             }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = isLandscape)
                 .verticalScroll(scrollState),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             when {
                 selectedTab == MobileSheetTab.SUBTITLE -> {
@@ -1232,21 +1433,21 @@ internal fun MobilePlayerSheetPanel(
                     SPEED_OPTIONS.chunked(3).forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             rowItems.forEach { sp ->
                                 val isSel = abs(currentSpeed - sp) < 0.02f
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height(46.dp)
+                                        .height(50.dp)
                                         .clip(MobileSheetRowShape)
                                         .background(
-                                            if (isSel) CineArkPrimary.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.05f),
+                                            if (isSel) CineArkPrimary.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.06f),
                                         )
                                         .border(
                                             width = 1.dp,
-                                            color = if (isSel) ArkAccentGold.copy(alpha = 0.72f) else Color.Transparent,
+                                            color = if (isSel) ArkAccentGold.copy(alpha = 0.78f) else CineArkGlassBorder.copy(alpha = 0.55f),
                                             shape = MobileSheetRowShape,
                                         )
                                         .arkInteractive(onClick = {
@@ -1258,7 +1459,7 @@ internal fun MobilePlayerSheetPanel(
                                 ) {
                                     Text(
                                         text = formatSpeedLabel(sp),
-                                        style = MaterialTheme.typography.titleSmall,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
                                         fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isSel) CineArkGoldLight else Color.White,
                                     )
@@ -1300,18 +1501,19 @@ internal fun MobilePlayerSheetPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(MobileSheetRowShape)
-                            .background(Color.White.copy(alpha = 0.04f))
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                            .background(Color.White.copy(alpha = 0.05f))
+                            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Text(
                             text = if (opSeg != null) "片头 ${fmtMs(opSeg.startMs)}–${fmtMs(opSeg.endMs)}" else "片头：未识别",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
                             color = CineArkInfoSoft,
                         )
                         Text(
                             text = if (edSeg != null) "片尾 ${fmtMs(edSeg.startMs)}–${fmtMs(edSeg.endMs)}" else "片尾：未识别",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
                             color = CineArkWarningSoft,
                         )
                     }
@@ -1429,6 +1631,14 @@ internal fun MobilePlayerSheetPanel(
                                 seasonNumber = session.item.parentIndexNumber,
                                 forceRefresh = true,
                                 releaseYear = session.item.year,
+                                isMovie = when (session.item.type) {
+                                    app.cineark.tv.feature.server.ItemType.MOVIE -> true
+                                    app.cineark.tv.feature.server.ItemType.EPISODE -> false
+                                    else -> null
+                                },
+                                originalTitle = session.danmakuOriginalTitle
+                                    ?: session.item.originalTitle?.takeIf { session.item.type == app.cineark.tv.feature.server.ItemType.MOVIE },
+                                seasonName = session.danmakuSeasonName ?: session.item.seasonName,
                             )
                         },
                     )
@@ -1473,19 +1683,65 @@ internal fun MobilePlayerSheetPanel(
     }
 }
 
+/** 方案 B 主播放/暂停圆钮：暂停时呈琥珀金高亮，播放时呈磨砂高对比圆钮。 */
+@Composable
+private fun MobilePlayPauseOrb(
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(46.dp)
+            .clip(CircleShape)
+            .then(
+                if (isPlaying) {
+                    Modifier
+                        .background(Color.White.copy(alpha = 0.14f))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                } else {
+                    Modifier
+                        .background(MobilePlayGoldBrush)
+                        .border(1.dp, CineArkGoldLight, CircleShape)
+                },
+            )
+            .arkInteractive(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+            contentDescription = if (isPlaying) "暂停" else "播放",
+            tint = if (isPlaying) Color.White else ArkFocusText,
+            modifier = Modifier.size(26.dp),
+        )
+    }
+}
+
 @Composable
 private fun MobileChromeIcon(
     icon: ImageVector,
     contentDescription: String,
     tint: Color = Color.White.copy(alpha = 0.94f),
-    sizeDp: Int = 36,
-    iconSizeDp: Int = 20,
+    active: Boolean = false,
+    subtleGlass: Boolean = false,
+    sizeDp: Int = 42,
+    iconSizeDp: Int = 22,
     onClick: () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .size(sizeDp.dp)
             .clip(CircleShape)
+            .then(
+                when {
+                    active -> Modifier
+                        .background(CineArkPrimary.copy(alpha = 0.22f))
+                        .border(1.dp, CineArkPrimary.copy(alpha = 0.55f), CircleShape)
+                    subtleGlass -> Modifier
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                    else -> Modifier
+                },
+            )
             .arkInteractive(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1498,32 +1754,51 @@ private fun MobileChromeIcon(
     }
 }
 
+/** 方案 B 实体磨砂功能胶囊（选集 / 倍速 / 字幕 / 音轨 / 更多）。 */
 @Composable
-private fun MobileGhostTextAction(
+private fun MobileCapsuleActionChip(
     label: String,
+    icon: ImageVector? = null,
+    active: Boolean = false,
     activeDot: Boolean = false,
     onClick: () -> Unit,
 ) {
     Row(
         modifier = Modifier
-            .height(34.dp)
+            .height(38.dp)
             .clip(MobilePillShape)
+            .background(
+                if (active) CineArkPrimary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.09f),
+            )
+            .border(
+                width = 1.dp,
+                color = if (active) CineArkPrimary.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.15f),
+                shape = MobilePillShape,
+            )
             .arkInteractive(onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = if (icon != null) 12.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (active) CineArkGoldLight else Color.White.copy(alpha = 0.90f),
+                modifier = Modifier.size(17.dp),
+            )
+        }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
-            fontWeight = if (activeDot) FontWeight.SemiBold else FontWeight.Medium,
-            color = Color.White.copy(alpha = 0.92f),
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.5.sp),
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (active) CineArkGoldLight else Color.White.copy(alpha = 0.95f),
             maxLines = 1,
         )
         if (activeDot) {
             Box(
                 Modifier
-                    .size(4.5.dp)
+                    .size(5.dp)
                     .clip(CircleShape)
                     .background(ArkAccentGold),
             )
@@ -1535,8 +1810,8 @@ private fun MobileGhostTextAction(
 private fun MobileSheetSectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.Medium,
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+        fontWeight = FontWeight.SemiBold,
         color = ArkTextSecondary,
         modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
     )
@@ -1553,27 +1828,27 @@ private fun MobileSheetOptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
+            .heightIn(min = 52.dp)
             .clip(MobileSheetRowShape)
-            .background(if (selected) CineArkPrimary.copy(alpha = 0.14f) else Color.White.copy(alpha = 0.045f))
+            .background(if (selected) CineArkPrimary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.055f))
             .border(
                 width = 1.dp,
-                color = if (selected) ArkAccentGold.copy(alpha = 0.58f) else Color.Transparent,
+                color = if (selected) ArkAccentGold.copy(alpha = 0.62f) else CineArkGlassBorder.copy(alpha = 0.45f),
                 shape = MobileSheetRowShape,
             )
             .arkInteractive(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
                     text = title,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                     color = Color.White,
                     maxLines = 1,
@@ -1585,16 +1860,16 @@ private fun MobileSheetOptionRow(
                         modifier = Modifier
                             .clip(MobileBadgeShape)
                             .background(CineArkGlassHighlight)
-                            .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
-                        Text(b, fontSize = 9.5.sp, color = CineArkGoldLight, maxLines = 1)
+                        Text(b, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = CineArkGoldLight, maxLines = 1)
                     }
                 }
             }
             if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
                     color = ArkTextSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -1606,7 +1881,7 @@ private fun MobileSheetOptionRow(
                 imageVector = Icons.Rounded.Check,
                 contentDescription = "已选中",
                 tint = ArkAccentGold,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1624,11 +1899,12 @@ private fun MobileSheetActionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 46.dp)
+            .heightIn(min = 52.dp)
             .clip(MobileSheetRowShape)
-            .background(Color.White.copy(alpha = 0.045f))
+            .background(Color.White.copy(alpha = 0.055f))
+            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
             .arkInteractive(onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -1636,13 +1912,13 @@ private fun MobileSheetActionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = accent.copy(alpha = 0.9f),
-                modifier = Modifier.size(18.dp),
+                tint = accent.copy(alpha = 0.92f),
+                modifier = Modifier.size(20.dp),
             )
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -1651,11 +1927,11 @@ private fun MobileSheetActionRow(
         if (!trailingText.isNullOrBlank()) {
             Text(
                 text = trailingText,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
                 color = if (accent == Color.White) ArkTextSecondary else accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 128.dp),
+                modifier = Modifier.widthIn(max = 140.dp),
             )
         }
         if (showChevron) {
@@ -1663,7 +1939,7 @@ private fun MobileSheetActionRow(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = ArkTextSecondary,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(20.dp),
             )
         }
     }
@@ -1679,16 +1955,17 @@ private fun MobileSheetSegmentedRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MobileSheetRowShape)
-            .background(Color.Black.copy(alpha = 0.24f))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+            .background(Color.Black.copy(alpha = 0.26f))
+            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEach { opt ->
             val active = opt == selected
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(34.dp)
+                    .height(40.dp)
                     .clip(MobileSheetTabShape)
                     .background(if (active) ArkFocusBg else Color.Transparent)
                     .arkInteractive(onClick = { onSelect(opt) }),
@@ -1696,9 +1973,9 @@ private fun MobileSheetSegmentedRow(
             ) {
                 Text(
                     text = opt,
-                    fontSize = 11.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.72f),
+                    color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.78f),
                     maxLines = 1,
                 )
             }
@@ -1711,15 +1988,17 @@ private fun MobileSheetBackRow(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(MobileSheetRowShape)
-            .background(Color.White.copy(alpha = 0.06f))
+            .background(Color.White.copy(alpha = 0.07f))
+            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.50f), MobileSheetRowShape)
             .arkInteractive(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = "返回",
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.5.sp),
+            fontWeight = FontWeight.SemiBold,
             color = CineArkGoldLight,
         )
     }

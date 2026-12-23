@@ -88,76 +88,83 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     private val _state = MutableStateFlow(read())
     val state: StateFlow<Settings> = _state.asStateFlow()
 
-    private fun read() = Settings(
-        danmakuEnabled = prefs.getBoolean(K_DANMAKU, true),
-        danmakuOpacity = prefs.getFloat(K_DANMAKU_OPACITY, 1.0f),
-        skipIntro = prefs.getBoolean(K_SKIP_INTRO, true),
-        skipOutro = prefs.getBoolean(K_SKIP_OUTRO, false),
-        subtitleEnabled = prefs.getBoolean(K_SUBTITLE, true),
-        preferredMetadataLang = prefs.getString(K_LANG, "zh") ?: "zh",
-        tmdbApiKey = prefs.getString(K_TMDB_API_KEY, "") ?: "",
-        seekStepMs = prefs.getLong(K_SEEK_STEP, 30_000L),
-        markIntroOnBar = prefs.getBoolean(K_MARK_INTRO_BAR, true),
-        introSkipBehavior = prefs.getString(K_INTRO_BEHAVIOR, "自动跳过") ?: "自动跳过",
-        introDataSource = if (!prefs.contains(K_INTRO_SOURCE)) {
-            DEFAULT_INTRO_SOURCES
-        } else {
-            val saved = prefs.getString(K_INTRO_SOURCE, "") ?: ""
-            // 平滑迁移旧版默认三源到当前默认 5 源（本地/服务端/章节 + TheIntroDB/AniSkip）；空串代表用户主动全关，必须保留。
-            if (saved == "TheOtherDB,IntroDB,Seekr") DEFAULT_INTRO_SOURCES else saved
-        },
-        doubleBackToExitPlayer = prefs.getBoolean(K_DOUBLE_BACK_EXIT_PLAYER, true),
-        danmakuSource = sanitizeDanmakuSources(prefs.getString(K_DANMAKU_SOURCE, DEFAULT_DANMAKU_SOURCES) ?: DEFAULT_DANMAKU_SOURCES),
-        danmakuCustomUrl = prefs.getString(K_DANMAKU_CUSTOM_URL, "") ?: "",
-        danmakuAutoEnable = prefs.getBoolean(K_DANMAKU_AUTO, true),
-        danmakuRememberChoice = prefs.getBoolean(K_DANMAKU_REMEMBER, true),
-        danmakuFontSize = prefs.getString(K_DANMAKU_FONTSIZE, "标准") ?: "标准",
-        danmakuSpeed = prefs.getString(K_DANMAKU_SPEED, "1×") ?: "1×",
-        danmakuArea = prefs.getString(K_DANMAKU_AREA, "全屏") ?: "全屏",
-        startupPage = prefs.getString(K_STARTUP_PAGE, "首页推荐") ?: "首页推荐",
-        homeRecFilter = prefs.getString(K_HOME_REC_FILTER, "未设置") ?: "未设置",
-        libraryDefaultSort = prefs.getString(K_LIB_DEFAULT_SORT, "添加日期") ?: "添加日期",
-        searchSource = prefs.getString(K_SEARCH_SOURCE, "全部") ?: "全部",
-        seekDelaySec = prefs.getInt(K_SEEK_DELAY_SEC, 1),
-        hideHomeRecommendations = prefs.getBoolean(K_HIDE_HOME_REC, false),
-        landscapePoster = prefs.getBoolean(K_LANDSCAPE_POSTER, false),
-        showCardWatchIndicators = prefs.getBoolean(K_CARD_WATCH_INDICATORS, true),
-        showCardRatings = prefs.getBoolean(K_CARD_RATINGS, true),
-        ratingSources = if (prefs.contains(K_RATING_SOURCES)) {
-            prefs.getString(K_RATING_SOURCES, "") ?: ""
-        } else {
-            DEFAULT_RATING_SOURCES
-        },
-        cardGlowEnabled = prefs.getBoolean(K_CARD_GLOW, true),
-        cardBorderBreathingEnabled = prefs.getBoolean(K_CARD_BORDER_BREATHING, true),
-        crossServerSearch = prefs.getBoolean(K_CROSS_SEARCH, false),
-        strDirectPlay = prefs.getBoolean(K_STR_DIRECT, false),
-        mediaPrefetch = prefs.getBoolean(K_MEDIA_PREFETCH, false),
-        homeRankings = prefs.getBoolean(K_HOME_RANKINGS, false),
-        homeChartLayouts = prefs.getString(K_HOME_CHART_LAYOUTS, "") ?: "",
-        ffmpegAudioDecode = prefs.getBoolean(K_FFMPEG_AUDIO, false),
-        playbackBufferMode = prefs.getString(K_PLAYBACK_BUFFER_MODE, "自动") ?: "自动",
-        customBufferDurationSec = prefs.getInt(K_CUSTOM_BUFFER_DURATION_SEC, 50).coerceIn(15, 180),
-        customBufferMemoryMb = prefs.getInt(K_CUSTOM_BUFFER_MEMORY_MB, 96).coerceIn(32, 256),
-        readAheadEnabled = prefs.getBoolean(K_READ_AHEAD_ENABLED, true),
-        defaultVideoVersion = prefs.getString(K_DEFAULT_VIDEO_VER, "自动") ?: "自动",
-        videoPrefResolution = prefs.getString(K_VIDEO_PREF_RES, "不限") ?: "不限",
-        videoPrefDynamicRange = prefs.getString(K_VIDEO_PREF_RANGE, "不限") ?: "不限",
-        videoPrefAudioCodec = prefs.getString(K_VIDEO_PREF_AUDIO_CODEC, "不限") ?: "不限",
-        videoPrefAudioChannels = prefs.getString(K_VIDEO_PREF_AUDIO_CH, "不限") ?: "不限",
-        videoPrefBitrate = prefs.getString(K_VIDEO_PREF_BITRATE, "最高码率") ?: "最高码率",
-        videoPrefPriority = prefs.getString(K_VIDEO_PREF_PRIORITY, "画质优先") ?: "画质优先",
-        preferredSubtitleVersion = prefs.getString(K_PREF_SUB_VER, "自动") ?: "自动",
-        subtitleSize = prefs.getString(K_SUB_SIZE, "标准") ?: "标准",
-        subtitlePosition = prefs.getString(K_SUB_POS, "标准") ?: "标准",
-        subtitleColor = prefs.getString(K_SUB_COLOR, "白色") ?: "白色",
-        expTmdbThumbFallback = prefs.getBoolean(K_EXP_TMDB_THUMB, false),
-        expUnpinLeftFocus = prefs.getBoolean(K_EXP_UNPIN_FOCUS, false),
-        expTextPrefetch = prefs.getBoolean(K_EXP_TEXT_PREFETCH, false),
-        expComposeLinkSlot = prefs.getBoolean(K_EXP_LINKSLOT, false),
-        expAsyncNetworkReadAhead = prefs.getBoolean(K_EXP_ASYNC_READAHEAD, false),
-        autoCheckUpdate = prefs.getBoolean(K_AUTO_CHECK_UPDATE, true),
-    )
+    private fun read() = decodeSettings(prefs.all)
+
+    /** 备份和正常启动共用同一份类型定义。启动时仅为损坏的字段回退默认值。 */
+    private class SettingsReader(private val values: Map<String, *>, private val strict: Boolean) {
+        private inline fun <reified T : Any> value(key: String, default: T): T {
+            if (key !in values) return default
+            val raw = values[key]
+            if (raw is T && (raw !is Float || raw.isFinite())) return raw
+            require(!strict) { "备份设置类型或数值错误：$key" }
+            return default
+        }
+
+        fun read() = Settings(
+            danmakuEnabled = value(K_DANMAKU, true),
+            danmakuOpacity = value(K_DANMAKU_OPACITY, 1.0f),
+            skipIntro = value(K_SKIP_INTRO, true),
+            skipOutro = value(K_SKIP_OUTRO, false),
+            subtitleEnabled = value(K_SUBTITLE, true),
+            preferredMetadataLang = value(K_LANG, "zh"),
+            tmdbApiKey = value(K_TMDB_API_KEY, ""),
+            seekStepMs = value(K_SEEK_STEP, 30_000L),
+            markIntroOnBar = value(K_MARK_INTRO_BAR, true),
+            introSkipBehavior = value(K_INTRO_BEHAVIOR, "自动跳过"),
+            introDataSource = run {
+                val saved = value(K_INTRO_SOURCE, DEFAULT_INTRO_SOURCES)
+                // 平滑迁移旧版默认三源到当前默认 5 源（本地/服务端/章节 + TheIntroDB/AniSkip）；空串代表用户主动全关，必须保留。
+                if (saved == "TheOtherDB,IntroDB,Seekr") DEFAULT_INTRO_SOURCES else saved
+            },
+            doubleBackToExitPlayer = value(K_DOUBLE_BACK_EXIT_PLAYER, true),
+            danmakuSource = sanitizeDanmakuSources(value(K_DANMAKU_SOURCE, DEFAULT_DANMAKU_SOURCES)),
+            danmakuCustomUrl = value(K_DANMAKU_CUSTOM_URL, ""),
+            danmakuAutoEnable = value(K_DANMAKU_AUTO, true),
+            danmakuRememberChoice = value(K_DANMAKU_REMEMBER, true),
+            danmakuFontSize = value(K_DANMAKU_FONTSIZE, "标准"),
+            danmakuSpeed = value(K_DANMAKU_SPEED, "1×"),
+            danmakuArea = value(K_DANMAKU_AREA, "全屏"),
+            startupPage = value(K_STARTUP_PAGE, "首页推荐"),
+            homeRecFilter = value(K_HOME_REC_FILTER, "未设置"),
+            libraryDefaultSort = value(K_LIB_DEFAULT_SORT, "添加日期"),
+            searchSource = value(K_SEARCH_SOURCE, "全部"),
+            seekDelaySec = value(K_SEEK_DELAY_SEC, 1),
+            hideHomeRecommendations = value(K_HIDE_HOME_REC, false),
+            landscapePoster = value(K_LANDSCAPE_POSTER, false),
+            showCardWatchIndicators = value(K_CARD_WATCH_INDICATORS, true),
+            showCardRatings = value(K_CARD_RATINGS, true),
+            ratingSources = value(K_RATING_SOURCES, DEFAULT_RATING_SOURCES),
+            cardGlowEnabled = value(K_CARD_GLOW, true),
+            cardBorderBreathingEnabled = value(K_CARD_BORDER_BREATHING, true),
+            crossServerSearch = value(K_CROSS_SEARCH, false),
+            strDirectPlay = value(K_STR_DIRECT, false),
+            mediaPrefetch = value(K_MEDIA_PREFETCH, false),
+            homeRankings = value(K_HOME_RANKINGS, false),
+            homeChartLayouts = value(K_HOME_CHART_LAYOUTS, ""),
+            ffmpegAudioDecode = value(K_FFMPEG_AUDIO, false),
+            playbackBufferMode = value(K_PLAYBACK_BUFFER_MODE, "自动"),
+            customBufferDurationSec = value(K_CUSTOM_BUFFER_DURATION_SEC, 50).coerceIn(15, 180),
+            customBufferMemoryMb = value(K_CUSTOM_BUFFER_MEMORY_MB, 96).coerceIn(32, 256),
+            readAheadEnabled = value(K_READ_AHEAD_ENABLED, true),
+            defaultVideoVersion = value(K_DEFAULT_VIDEO_VER, "自动"),
+            videoPrefResolution = value(K_VIDEO_PREF_RES, "不限"),
+            videoPrefDynamicRange = value(K_VIDEO_PREF_RANGE, "不限"),
+            videoPrefAudioCodec = value(K_VIDEO_PREF_AUDIO_CODEC, "不限"),
+            videoPrefAudioChannels = value(K_VIDEO_PREF_AUDIO_CH, "不限"),
+            videoPrefBitrate = value(K_VIDEO_PREF_BITRATE, "最高码率"),
+            videoPrefPriority = value(K_VIDEO_PREF_PRIORITY, "画质优先"),
+            preferredSubtitleVersion = value(K_PREF_SUB_VER, "自动"),
+            subtitleSize = value(K_SUB_SIZE, "标准"),
+            subtitlePosition = value(K_SUB_POS, "标准"),
+            subtitleColor = value(K_SUB_COLOR, "白色"),
+            expTmdbThumbFallback = value(K_EXP_TMDB_THUMB, false),
+            expUnpinLeftFocus = value(K_EXP_UNPIN_FOCUS, false),
+            expTextPrefetch = value(K_EXP_TEXT_PREFETCH, false),
+            expComposeLinkSlot = value(K_EXP_LINKSLOT, false),
+            expAsyncNetworkReadAhead = value(K_EXP_ASYNC_READAHEAD, false),
+            autoCheckUpdate = value(K_AUTO_CHECK_UPDATE, true),
+        )
+    }
 
     fun setDanmakuEnabled(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU, v).apply(); _state.value = read() }
     fun setDanmakuOpacity(v: Float) { prefs.edit().putFloat(K_DANMAKU_OPACITY, v).apply(); _state.value = read() }
@@ -328,6 +335,9 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     }
 
     companion object {
+        internal fun decodeSettings(values: Map<String, *>, strict: Boolean = false): Settings =
+            SettingsReader(values, strict).read()
+
         private const val K_DANMAKU = "danmaku_enabled"
         private const val K_DANMAKU_OPACITY = "danmaku_opacity"
         private const val K_SKIP_INTRO = "skip_intro"

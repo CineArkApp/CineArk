@@ -397,11 +397,13 @@ internal fun DetailsCrossServerListContent(
         }
     } else {
         candidates.forEachIndexed { idx, cand ->
-            CrossServerCandidateRow(
-                candidate = cand,
-                focusRequester = if (idx == 0) firstFocus else null,
-                onClick = { onSelect(cand) },
-            )
+            androidx.compose.runtime.key(cand.key) {
+                CrossServerCandidateRow(
+                    candidate = cand,
+                    focusRequester = if (idx == 0) firstFocus else null,
+                    onClick = { onSelect(cand) },
+                )
+            }
         }
     }
 }
@@ -416,7 +418,7 @@ internal fun DetailsCrossServerVersionPanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(candidates.size, isSearching) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(candidates.isEmpty()) { runCatching { firstFocus.requestFocus() } }
     DetailsSidePanelShell(width = 356.dp, modifier = modifier) {
         Text("搜索其它版本", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsCrossServerListContent(

@@ -106,10 +106,10 @@ fun LoginScreen(
         TvButton(
             text = "登录",
             onClick = { onLogin(user.trim(), pass) },
-            enabled = user.isNotBlank() && !state.loading,
+            enabled = user.isNotBlank() && !state.loginLoading,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (state.loading) CircularProgressIndicator()
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (state.loginLoading) CircularProgressIndicator()
+        state.loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

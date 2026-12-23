@@ -1,6 +1,11 @@
 package app.cineark.tv.feature.update
 
+import android.app.Application
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -14,8 +19,58 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
 
 class GithubReleaseUpdaterTest {
+
+    @Test
+    fun updateCleanupPreservesMediaCaches() {
+        val root = Files.createTempDirectory("update_cleanup").toFile()
+        val app = object : Application() { override fun getCacheDir() = root }
+        try {
+            val apk = File(root, "update/cineark-v1.apk")
+            val snapshot = File(root, "bif_cache/preview.bif")
+            val other = File(root, "update/other.txt")
+            for (file in listOf(apk, snapshot, other)) {
+                file.parentFile!!.mkdirs()
+                file.writeText("test")
+            }
+            UpdateCoordinator.onUpdated(app)
+            assertFalse(apk.exists())
+            assertTrue(snapshot.isFile)
+            assertTrue(other.isFile)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun cancelledDownloadStopsCallAndRemovesPartialFile() = runBlocking {
+        val root = Files.createTempDirectory("update_cancel").toFile()
+        val app = object : Application() { override fun getCacheDir() = root }
+        val started = CompletableDeferred<Unit>()
+        val stopped = CompletableDeferred<Boolean>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            started.complete(Unit)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!chain.call().isCanceled() && System.nanoTime() < deadline) Thread.sleep(5)
+            stopped.complete(chain.call().isCanceled())
+            throw IOException("cancelled")
+        }.build()
+        val release = GithubReleaseUpdater.Release("v1", "https://cdn.test/app.apk", "", 100, sha256 = "0".repeat(64))
+        try {
+            val job = launch { UpdateCoordinator.downloadAndInstall(app, release, client) }
+            withTimeout(5_000) { started.await() }
+            job.cancelAndJoin()
+            assertTrue(withTimeout(5_000) { stopped.await() })
+            assertTrue(File(root, "update").listFiles().orEmpty().isEmpty())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 
     private fun mockHttp(handler: (Request) -> Pair<Int, String>): OkHttpClient =
         OkHttpClient.Builder()

@@ -2,12 +2,15 @@ package app.cineark.tv.core.data.home
 
 import android.content.Context
 import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.CoalescingTtlCache
 import app.cineark.tv.feature.metadata.providers.DoubanProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -29,6 +32,8 @@ class HomeChartsRepository(
     private val tmdb = TmdbProvider(http, tmdbKeyProvider)
     private val douban = DoubanProvider(http)
     private val json = Json { ignoreUnknownKeys = true }
+    private val loads = CoalescingTtlCache.inFlightOnly<List<HomeChartRow>>()
+    private val cacheWrites = Mutex()
 
     @Serializable
     internal data class CachedChartsSnapshot(
@@ -56,32 +61,32 @@ class HomeChartsRepository(
         else -> CachePolicy.CHART_HOT_HARD_TTL_MS
     }
 
-    private suspend fun readRawSnapshot(): CachedChartsSnapshot? = withContext(Dispatchers.IO) {
+    private suspend fun readRawSnapshot(
+        hasKey: Boolean = tmdbKeyProvider().isNotBlank(),
+        lang: String = languageProvider(),
+    ): CachedChartsSnapshot? = withContext(Dispatchers.IO) {
         val file = cacheFile() ?: return@withContext null
         if (!file.exists()) return@withContext null
         runCatching {
             val snap = json.decodeFromString(CachedChartsSnapshot.serializer(), file.readText())
-            val hasKey = tmdbKeyProvider().trim().isNotEmpty()
-            val lang = languageProvider()
             if (snap.hasTmdbKey == hasKey && snap.language == lang && snap.rows.isNotEmpty()) snap else null
         }.getOrNull()
     }
 
     /** 读取 SWR 快照：返回仍在硬过期内的全部榜单及需要后台刷新的软过期榜单集合。 */
-    suspend fun readCachedSnapshot(): ChartsCacheSnapshot? {
-        val snap = readRawSnapshot() ?: return null
-        val now = clockMs()
-        val hasKey = tmdbKeyProvider().trim().isNotEmpty()
+    suspend fun readCachedSnapshot(): ChartsCacheSnapshot? = readRawSnapshot()?.let { snapshot(it, clockMs()) }
+
+    private fun snapshot(snap: CachedChartsSnapshot, now: Long): ChartsCacheSnapshot? {
         val rowByKey = snap.rows.associateBy { it.key }
         val hardValidRows = mutableListOf<HomeChartRow>()
         val staleCharts = linkedSetOf<HomeChart>()
 
         for (chart in HomeChart.entries) {
-            if (chart == HomeChart.TOP_RATED_SERIES && !hasKey) continue
+            if (chart == HomeChart.TOP_RATED_SERIES && !snap.hasTmdbKey) continue
             val row = rowByKey[chart.name]
             val fetchedAt = snap.chartFetchedAtMs[chart.name] ?: snap.fetchedAtMs
             val age = now - fetchedAt
-            if (row != null && age < hardTtlFor(chart)) {
+            if (row != null && age in 0L until hardTtlFor(chart)) {
                 hardValidRows += row
                 if (age >= softTtlFor(chart)) staleCharts += chart
             } else {
@@ -96,9 +101,11 @@ class HomeChartsRepository(
         val snap = readRawSnapshot() ?: return null
         val now = clockMs()
         if (ttlMs != CACHE_TTL_MS) {
-            return if (now - snap.fetchedAtMs < ttlMs) snap.rows else null
+            return snap.rows.takeIf { rows ->
+                rows.all { now - (snap.chartFetchedAtMs[it.key] ?: snap.fetchedAtMs) in 0L until ttlMs }
+            }
         }
-        val swr = readCachedSnapshot() ?: return null
+        val swr = snapshot(snap, now) ?: return null
         return if (swr.staleCharts.isEmpty()) swr.rows else null
     }
 
@@ -140,7 +147,10 @@ class HomeChartsRepository(
     }
 
     suspend fun clearCache() = withContext(Dispatchers.IO) {
-        runCatching { cacheFile()?.delete() }
+        cacheWrites.withLock {
+            loads.clear()
+            runCatching { cacheFile()?.delete() }
+        }
         Unit
     }
 
@@ -151,13 +161,23 @@ class HomeChartsRepository(
      * - 若网络刷新某榜失败或返回空，自动回退仍在硬过期内的旧缓存，避免白屏。
      */
     suspend fun loadCharts(forceRefresh: Boolean = false): List<HomeChartRow> {
-        val hasKey = tmdbKeyProvider().trim().isNotEmpty()
+        val hasKey = tmdbKeyProvider().isNotBlank()
         val lang = languageProvider()
-        val now = clockMs()
+        return loads.getOrLoad("$hasKey|$lang", forceRefresh) { isStale ->
+            loadChartsOnce(forceRefresh, hasKey, lang, isStale)
+        }
+    }
 
-        val rawSnap = if (!forceRefresh) readRawSnapshot() else null
-        val swrSnap = if (!forceRefresh) readCachedSnapshot() else null
-        if (swrSnap != null && swrSnap.staleCharts.isEmpty()) {
+    private suspend fun loadChartsOnce(
+        forceRefresh: Boolean,
+        hasKey: Boolean,
+        lang: String,
+        isStale: () -> Boolean,
+    ): List<HomeChartRow> {
+        val rawSnap = readRawSnapshot(hasKey, lang)
+        val now = clockMs()
+        val swrSnap = rawSnap?.let { snapshot(it, now) }
+        if (!forceRefresh && swrSnap != null && swrSnap.staleCharts.isEmpty()) {
             return swrSnap.rows
         }
 
@@ -172,7 +192,8 @@ class HomeChartsRepository(
             }.awaitAll().toMap()
         }
 
-        val oldRowByKey = rawSnap?.rows?.associateBy { it.key }.orEmpty()
+        val oldRowByKey = swrSnap?.rows?.associateBy { it.key }.orEmpty()
+        val receivedAt = clockMs()
         val mergedRows = mutableListOf<HomeChartRow>()
         val nextTimestamps = LinkedHashMap<String, Long>()
         for (chart in HomeChart.entries) {
@@ -180,18 +201,22 @@ class HomeChartsRepository(
             val fresh = fetchedMap[key]
             if (fresh != null) {
                 mergedRows += fresh
-                nextTimestamps[key] = now
+                nextTimestamps[key] = receivedAt
             } else {
                 val fallback = oldRowByKey[key]
                 val oldTs = rawSnap?.chartFetchedAtMs?.get(key) ?: rawSnap?.fetchedAtMs ?: 0L
-                if (fallback != null && !forceRefresh && now - oldTs < hardTtlFor(chart)) {
+                if (fallback != null && receivedAt - oldTs in 0L until hardTtlFor(chart)) {
                     mergedRows += fallback
                     nextTimestamps[key] = oldTs
                 }
             }
         }
-        if (mergedRows.isNotEmpty()) {
-            writeCache(mergedRows, hasKey, lang, nextTimestamps)
+        if (fetchedMap.values.any { it != null }) {
+            cacheWrites.withLock {
+                if (!isStale() && hasKey == tmdbKeyProvider().isNotBlank() && lang == languageProvider()) {
+                    writeCache(mergedRows, hasKey, lang, nextTimestamps)
+                }
+            }
         }
         return mergedRows
     }

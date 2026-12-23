@@ -1,6 +1,12 @@
 package app.cineark.tv.feature.player
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.colorspace.ColorSpaces
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaChapter
@@ -19,6 +25,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.ResponseBody.Companion.asResponseBody
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -36,6 +43,80 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class SeekThumbnailProviderTest {
+    @Test
+    fun previewInputHonorsLimitEvenWhenLengthIsUnknown() {
+        val bytes = byteArrayOf(1, 2, 3)
+        assertNull(bytes.toResponseBody().readPreviewBytes(2))
+        assertArrayEquals(bytes, bytes.toResponseBody().readPreviewBytes(3))
+        assertNull(okio.Buffer().write(bytes).asResponseBody(null, -1L).readPreviewBytes(2))
+        assertArrayEquals(bytes, okio.Buffer().write(bytes).asResponseBody(null, -1L).readPreviewBytes(3))
+    }
+
+    @Test
+    fun bifDiskAndMissingEntriesAreScopedToRouteUserAndToken() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bif_scope").toFile()
+        try {
+            val disk = app.cineark.tv.core.data.cache.DiskLruFileCache(dir, 100_000L)
+            val server = MediaServer("s", "S", "https://a.test", ServerType.JELLYFIN, "tok", "u")
+            val item = LibraryItem("movie", "Movie", ItemType.MOVIE)
+            val hits = AtomicInteger()
+            val bytes = buildSampleBif(listOf(0 to byteArrayOf(1, 2, 3)))
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                hits.incrementAndGet()
+                if (chain.request().url.host == "a.test") okHttpResponse(chain, 200, bytes)
+                else okHttpResponse(chain, 404)
+            }.build()
+            suspend fun load(srv: MediaServer) {
+                val session = SeekThumbnailSession(srv, item, "src", http, disk)
+                try { session.thumbnailAt(0L) } finally { session.release() }
+            }
+            load(server)
+            load(server)
+            assertEquals(1, hits.get())
+            load(server.copy(userId = "new"))
+            load(server.copy(accessToken = "new"))
+            val alternate = server.copy(baseUrl = "https://b.test")
+            load(alternate)
+            load(alternate)
+            assertEquals(4, hits.get())
+            load(alternate.copy(accessToken = "new"))
+            load(alternate.copy(userId = "new"))
+            assertEquals(6, hits.get())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transientBifFailureRetriesInSameSessionWithoutBlockingApi() = runBlocking {
+        var now = 1_000_000L
+        SeekThumbnailSession.bifClockMs = { now }
+        val hits = AtomicInteger()
+        val http = OkHttpClient.Builder()
+            .addInterceptor(app.cineark.tv.core.data.net.RequestBackoff { now })
+            .addInterceptor { chain ->
+                if (chain.request().url.encodedPath.endsWith("index.bif")) {
+                    hits.incrementAndGet()
+                    okHttpResponse(chain, 503)
+                } else okHttpResponse(chain, 200)
+            }.build()
+        val server = MediaServer("s", "S", "https://a.test", ServerType.JELLYFIN, "tok", "u")
+        val session = SeekThumbnailSession(server, LibraryItem("m", "M", ItemType.MOVIE), "src", http)
+        try {
+            session.thumbnailAt(0L)
+            http.newCall(okhttp3.Request.Builder().url("https://a.test/api").build()).execute().use {
+                assertEquals(200, it.code)
+            }
+            now += 4000L
+            session.thumbnailAt(0L)
+            assertEquals(1, hits.get())
+            now += 6000L
+            session.thumbnailAt(0L)
+            assertEquals(2, hits.get())
+        } finally {
+            session.release()
+        }
+    }
 
     @Before
     fun setUp() {
@@ -503,6 +584,163 @@ class SeekThumbnailProviderTest {
         } finally {
             release.countDown()
             session.release()
+        }
+    }
+
+    private fun fakeImageBitmap(): ImageBitmap = object : ImageBitmap {
+        override val width: Int = 320
+        override val height: Int = 180
+        override val config: ImageBitmapConfig = ImageBitmapConfig.Argb8888
+        override val colorSpace: ColorSpace = ColorSpaces.Srgb
+        override val hasAlpha: Boolean = false
+        override fun readPixels(
+            buffer: IntArray,
+            startX: Int,
+            startY: Int,
+            width: Int,
+            height: Int,
+            bufferOffset: Int,
+            stride: Int,
+        ) = Unit
+        override fun prepareToDraw() = Unit
+    }
+
+    @Test
+    fun bifIndexRejectsTruncatedAndMalformedOffsets() {
+        val valid = buildSampleBif(
+            listOf(
+                0 to byteArrayOf(0x01, 0x02, 0x03, 0x04),
+                10 to byteArrayOf(0x05, 0x06, 0x07, 0x08),
+            ),
+        )
+        assertNotNull(BifIndex.parse(valid))
+
+        // 1. 索引表之后被截断（sentinelEnd 超过实际长度）必须拒绝
+        val truncated = valid.copyOf(valid.size - 2)
+        assertNull("截断的 BIF 不得通过解析", BifIndex.parse(truncated))
+
+        // 2. 偏移量倒挂 / 非严格递增必须拒绝
+        val reversedOffsets = valid.copyOf()
+        // Frame 1 offset 在 64 + 8 + 4 = 76，改为与 Frame 0 相同导致零长度帧
+        reversedOffsets[76] = reversedOffsets[68]
+        reversedOffsets[77] = reversedOffsets[69]
+        reversedOffsets[78] = reversedOffsets[70]
+        reversedOffsets[79] = reversedOffsets[71]
+        assertNull("非单调递增偏移量必须被拒绝", BifIndex.parse(reversedOffsets))
+
+        // 3. 偏移量指向头部/索引表内部必须拒绝
+        val headerOverlap = valid.copyOf()
+        headerOverlap[68] = 16
+        headerOverlap[69] = 0
+        headerOverlap[70] = 0
+        headerOverlap[71] = 0
+        assertNull("偏移量落入索引表之前必须被拒绝", BifIndex.parse(headerOverlap))
+
+        // 4. 时间戳乱序必须拒绝
+        val unsortedTs = buildSampleBif(
+            listOf(
+                20 to byteArrayOf(0x01, 0x02),
+                10 to byteArrayOf(0x03, 0x04),
+            ),
+        )
+        assertNull("乱序时间戳必须被拒绝", BifIndex.parse(unsortedTs))
+    }
+
+    @Test
+    fun corruptCachedBifSelfHealsImmediatelyAndNeverPoisonsSevenDayCache() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("bif_self_heal").toFile()
+        try {
+            val disk = DiskLruFileCache(dir, maxBytes = 1_000_000L, fileExt = "bif")
+            val server = MediaServer("emby-heal", "Emby", "https://emby.test", ServerType.EMBY, "tok", "u1")
+            val item = LibraryItem("m-heal", "Movie", ItemType.MOVIE)
+            val goodFrame = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x11, 0x22)
+            val badFrame = byteArrayOf(0x00, 0x00, 0x00, 0x00)
+            val validBif = buildSampleBif(listOf(0 to goodFrame, 10 to goodFrame))
+            val corruptFirstFrameBif = buildSampleBif(listOf(0 to badFrame, 10 to goodFrame))
+            val corruptSecondFrameBif = buildSampleBif(listOf(0 to goodFrame, 10 to badFrame))
+            val truncatedBif = validBif.copyOf(validBif.size - 2)
+
+            val decoder: (ByteArray, Int, Int, Long) -> BifFrameDecodeResult = { bytes, offset, length, _ ->
+                if (length >= 2 && bytes[offset] == 0xFF.toByte() && bytes[offset + 1] == 0xD8.toByte()) {
+                    BifFrameDecodeResult.Ok(fakeImageBitmap())
+                } else {
+                    BifFrameDecodeResult.Corrupt
+                }
+            }
+
+            val hits = AtomicInteger(0)
+            var responseBytes = corruptFirstFrameBif
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                hits.incrementAndGet()
+                okHttpResponse(chain, 200, responseBytes)
+            }.build()
+
+            fun newSession() = SeekThumbnailSession(server, item, "src-1", http, disk, decoder)
+
+            // 1. 服务端首次下发首帧损坏的 BIF：不得写入 7 天磁盘缓存，恢复后下次会话立刻成功
+            val s1 = newSession()
+            try {
+                assertNull(s1.thumbnailAt(0L))
+                assertEquals("首帧不可解码的 BIF 不得写入磁盘缓存", 0L, disk.totalBytes())
+            } finally {
+                s1.release()
+            }
+
+            responseBytes = validBif
+            val hitsBeforeHeal1 = hits.get()
+            val s2 = newSession()
+            try {
+                assertNotNull("服务端恢复后下次会话应立即拉取并恢复预览", s2.thumbnailAt(0L))
+                assertTrue(hits.get() > hitsBeforeHeal1)
+                assertTrue("正常 BIF 应写入磁盘缓存", disk.totalBytes() > 0L)
+            } finally {
+                s2.release()
+            }
+
+            // 2. 模拟磁盘中已有截断 BIF 缓存：读取即清理坏缓存并自动重拉自愈
+            val bifKey = "bif_v2|${server.cacheScope()}|${item.id.length}:${item.id}|src-1|w320"
+            disk.put(bifKey, truncatedBif, CachePolicy.BIF_TTL_MS)
+            val hitsBeforeTruncated = hits.get()
+            val s3 = newSession()
+            try {
+                assertNotNull("磁盘截断 BIF 应自动删除并重拉自愈", s3.thumbnailAt(0L))
+                assertEquals(hitsBeforeTruncated + 1, hits.get())
+            } finally {
+                s3.release()
+            }
+            // 自愈后再次新建会话应直接命中修复后的磁盘缓存（0 次网络请求）
+            val hitsAfterTruncatedHeal = hits.get()
+            val s3Cached = newSession()
+            try {
+                assertNotNull(s3Cached.thumbnailAt(10_000L))
+                assertEquals(hitsAfterTruncatedHeal, hits.get())
+            } finally {
+                s3Cached.release()
+            }
+
+            // 3. 模拟磁盘中首帧正常但后续帧（10s）损坏的 BIF：拖动到坏帧时同会话自动淘汰坏缓存并重拉自愈
+            disk.put(bifKey, corruptSecondFrameBif, CachePolicy.BIF_TTL_MS)
+            val hitsBeforeMidCorrupt = hits.get()
+            val s4 = newSession()
+            try {
+                assertNotNull("首帧先命中磁盘缓存", s4.thumbnailAt(0L))
+                assertEquals(hitsBeforeMidCorrupt, hits.get())
+                assertNotNull("命中坏帧时应在同会话清除坏缓存并重拉恢复", s4.thumbnailAt(10_000L))
+                assertEquals(hitsBeforeMidCorrupt + 1, hits.get())
+            } finally {
+                s4.release()
+            }
+            // 自愈写回健康缓存后，重新播放不再发网络请求且全帧正常
+            val hitsAfterMidHeal = hits.get()
+            val s5 = newSession()
+            try {
+                assertNotNull(s5.thumbnailAt(10_000L))
+                assertEquals(hitsAfterMidHeal, hits.get())
+            } finally {
+                s5.release()
+            }
+        } finally {
+            dir.deleteRecursively()
         }
     }
 }

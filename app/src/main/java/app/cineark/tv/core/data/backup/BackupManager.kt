@@ -6,7 +6,11 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.settings.AppSettingsStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -45,6 +49,7 @@ object BackupManager {
     const val DEFAULT_FILE_NAME = "cineark-backup.json"
     const val MAX_UPLOAD_BYTES = 4 * 1024 * 1024
     const val MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024
+    private val restoreMutex = Mutex()
 
     data class BackupResult(
         val filePath: String,
@@ -104,6 +109,7 @@ object BackupManager {
     fun decodeSnapshot(rawJson: String): RestoreData {
         val backup = json.decodeFromString(CineArkBackup.serializer(), rawJson)
         require(backup.format == BACKUP_FORMAT) { "不支持的备份格式：${backup.format}" }
+        require(backup.version == BACKUP_VERSION) { "不支持的备份版本：${backup.version}" }
         val accounts = backup.accounts.mapNotNull { entry ->
             val serverId = entry.serverId.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
             val baseUrl = entry.baseUrl.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
@@ -125,7 +131,10 @@ object BackupManager {
                 defaultBaseUrl = entry.defaultBaseUrl.ifBlank { baseUrl },
             )
         }
-        val settings = backup.settings.mapValues { (_, v) -> fromSettingValue(v) }
+        val settings = backup.settings.mapValues { (key, v) ->
+            requireNotNull(fromSettingValue(v)) { "备份设置值无效：$key" }
+        }
+        validateSettings(settings)
         return RestoreData(
             accounts = accounts,
             settings = settings,
@@ -190,13 +199,15 @@ object BackupManager {
         data: RestoreData,
         sourceLabel: String = defaultBackupFile(ctx).absolutePath,
     ): BackupResult = withContext(Dispatchers.IO) {
-        for (acc in data.accounts) {
-            val existing = dao.byServerId(acc.serverId)
-            val target = if (existing != null) acc.copy(id = existing.id) else acc
-            dao.upsert(target)
-        }
+        val settings = data.settings.toMap()
+        validateSettings(settings)
         val prefs = ctx.getSharedPreferences(SETTINGS_PREF_NAME, Context.MODE_PRIVATE)
-        applyPrefs(prefs, data.settings)
+        restoreMutex.withLock {
+            // 写入开始后不在两种存储之间响应取消，避免只恢复其中一部分。
+            withContext(NonCancellable) {
+                restoreValidated(dao, data.accounts, settings, prefs)
+            }
+        }
         BackupResult(
             filePath = sourceLabel,
             accountCount = data.accounts.size,
@@ -211,10 +222,45 @@ object BackupManager {
         applyRestoreData(ctx, dao, data, file.absolutePath)
     }
 
-    private fun applyPrefs(prefs: SharedPreferences, values: Map<String, Any?>) {
+    private fun validateSettings(values: Map<String, Any?>) {
+        AppSettingsStore.decodeSettings(values, strict = true)
+        for ((key, value) in values) {
+            require(value is Boolean || value is Int || value is Long || value is String ||
+                (value is Float && value.isFinite())) { "不支持的备份设置值：$key" }
+        }
+    }
+
+    private suspend fun restoreValidated(
+        dao: ServerAccountDao,
+        accounts: List<ServerAccount>,
+        settings: Map<String, Any?>,
+        prefs: SharedPreferences,
+    ) {
+        val previous = prefs.all
+        var attempted = false
+        try {
+            dao.restoreAccounts(accounts) {
+                if (settings.isNotEmpty()) {
+                    attempted = true
+                    commitPrefs(prefs, settings)
+                }
+            }
+        } catch (failure: Throwable) {
+            // commit 返回 false 时内存也可能已经变更。仅还原本次触及的键。
+            if (attempted) {
+                runCatching { commitPrefs(prefs, settings.keys.associateWith { previous[it] }) }
+                    .exceptionOrNull()?.let { failure.addSuppressed(it) }
+            }
+            throw failure
+        }
+    }
+
+    private fun commitPrefs(prefs: SharedPreferences, values: Map<String, Any?>) {
         val ed = prefs.edit()
         values.forEach { (k, v) ->
             when (v) {
+                null -> ed.remove(k)
+                is Set<*> -> ed.putStringSet(k, v.filterIsInstance<String>().toSet())
                 is Boolean -> ed.putBoolean(k, v)
                 is Int -> ed.putInt(k, v)
                 is Long -> ed.putLong(k, v)
@@ -222,7 +268,7 @@ object BackupManager {
                 is String -> ed.putString(k, v)
             }
         }
-        ed.apply()
+        check(ed.commit()) { "备份设置保存失败" }
     }
 
     private fun toSettingValue(v: Any?): BackupSettingValue = when (v) {
@@ -237,6 +283,7 @@ object BackupManager {
 
     private fun fromSettingValue(sv: BackupSettingValue): Any? {
         val prim = sv.value ?: return null
+        if (prim.isString != (sv.type == BackupSettingType.STRING)) return null
         return when (sv.type) {
             BackupSettingType.NULL -> null
             BackupSettingType.BOOLEAN -> prim.booleanOrNull

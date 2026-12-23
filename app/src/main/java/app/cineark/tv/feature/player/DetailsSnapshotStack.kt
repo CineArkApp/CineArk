@@ -68,6 +68,12 @@ internal class DetailsSnapshotStack {
         personBackStack.clear()
     }
 
+    /** 移除已删除账号对应的历史详情与演职员快照，避免返回栈恢复已删账号数据。 */
+    fun removeServerSnapshots(serverId: String) {
+        detailBackStack.removeAll { it.detailServer?.id == serverId }
+        personBackStack.removeAll { it.server?.id == serverId }
+    }
+
     companion object {
         /** 纯状态恢复函数：仅写回快照字段并清空跨服版本、加载和错误，保留当前账号的新首页数据。 */
         fun restoreDetailState(current: MainUiState, snapshot: DetailSnapshot): MainUiState =

@@ -38,7 +38,7 @@ import okhttp3.OkHttpClient
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val graph = (app as CineArkApplication).graph
-    val httpClient: OkHttpClient get() = graph.httpClient
+    val previewHttpClient: OkHttpClient get() = graph.previewHttpClient
     val settingsStore get() = graph.settingsStore
     val discovered = androidx.startup.AppInitializer.getInstance(app)
         .initializeComponent(ServerDiscoveryInitializer::class.java).found
@@ -106,6 +106,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         currentEpoch = { homeEpoch },
         onReloadServerHome = { server -> loadServerHome(server) },
         reportError = ::reportError,
+        onServerRemoved = { server ->
+            crossServerAndSearchCoordinator.onServerRemoved(server.id)
+            detailsNavigationCoordinator.onServerRemoved(server.id)
+        },
     )
 
     private val detailsNavigationCoordinator: DetailsNavigationCoordinator = DetailsNavigationCoordinator(
@@ -163,14 +167,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val (servers, cached) = withContext(Dispatchers.IO) {
                 val srvs = graph.serverRepository.servers()
                 val firstCache = srvs.firstOrNull()?.let { srv ->
-                    LibraryCache.read(ctx, srv.id)?.takeIf { it.accountScope == null || it.accountScope == srv.cacheScope() }
+                    LibraryCache.read(ctx, srv.id, srv.cacheScope())
                 }
                 srvs to firstCache
             }
             if (startupEpoch != homeEpoch) return@launch
             val active = servers.firstOrNull()
             if (active != null && cached != null && cached.cachedAtMs > 0L) {
-                homeAndAccountCoordinator.recordHomeCacheTimestamp(active.id, cached.cachedAtMs)
+                homeAndAccountCoordinator.recordHomeCacheTimestamp(active, cached.cachedAtMs)
             }
             if (active != null && cached != null && cached.items.isNotEmpty()) {
                 val cachedHero = homeAndAccountCoordinator.buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
@@ -239,9 +243,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 拉取首页全量数据：媒体条目 + 专用续播列表（/Items/Resume）+ 2:1 媒体库视图（/Views）。 */
     private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false) {
         val previous = _uiState.value
-        val switched = server == null || previous.activeServer?.id != server.id ||
-            previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl ||
-            previous.activeServer.accessToken != server.accessToken
+        val switched = server == null || previous.activeServer?.cacheScope() != server.cacheScope()
         // 停播会同步触发进度回调，必须先更新代次，包含 A → B → A 的情况。
         homeEpoch++
         if (switched) accountEpoch++
@@ -336,6 +338,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 登录服务器：登录前自动探测 Emby vs Jellyfin 类型，成功则同步资料并设为活动。 */
     fun loginServer(server: MediaServer, username: String, password: String, onDone: (MediaServer) -> Unit = {}) =
         homeAndAccountCoordinator.loginServer(server, username, password, onDone)
+
+    /** 清理添加账号/登录页自身的加载态与报错，并取消未完成的登录请求。 */
+    fun clearLoginState() = homeAndAccountCoordinator.clearLoginState()
 
     /** Hero 缩略图焦点切换：防抖 700ms 后自动拉取评分聚合与宣传片直链。 */
     fun onHeroItemFocused(item: LibraryItem) = homeAndAccountCoordinator.onHeroItemFocused(item)
@@ -480,6 +485,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 关键词实时搜索：保留上一帧结果防闪烁，并发增量刷新当前/全部已登录媒体库与 TMDB/外部源。 */
     fun search(query: String) = crossServerAndSearchCoordinator.search(query)
+
+    fun scheduleSearch(query: String) = crossServerAndSearchCoordinator.scheduleSearch(query)
+
+    fun cancelSearch() = crossServerAndSearchCoordinator.cancelSearch()
 
     /** 跨服务器 + 同服务器其它媒体库「搜索其它版本」：按 ProviderIds + 标题/年份匹配同源可播副本。 */
     fun searchCrossServerVersions() =

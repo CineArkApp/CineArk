@@ -5,6 +5,7 @@ import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.settings.AppSettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +13,36 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 
 class BackupManagerTest {
+
+    @Test
+    fun invalidTypedSettingsAreRejectedBeforeRestoreButExistingBadValuesUseDefaults() {
+        val bad = mapOf(
+            "danmaku_enabled" to "false",
+            "seek_delay_sec" to 3L,
+            "seek_step_ms" to 10,
+            "danmaku_opacity" to "0.5",
+            "startup_page" to false,
+        )
+        for ((key, value) in bad) {
+            val json = BackupManager.encodeSnapshot(emptyList(), mapOf(key to value))
+            val failure = runCatching { BackupManager.decodeSnapshot(json) }.exceptionOrNull()
+            assertTrue(key, failure is IllegalArgumentException && failure.message.orEmpty().contains(key))
+        }
+        val recovered = AppSettingsStore.decodeSettings(bad + ("skip_intro" to false))
+        assertEquals(AppSettingsStore.Settings(skipIntro = false), recovered)
+        assertEquals("", AppSettingsStore.decodeSettings(mapOf("intro_data_source" to "")).introDataSource)
+    }
+
+    @Test
+    fun incompatibleVersionAndMistypedJsonAreRejected() {
+        val json = BackupManager.encodeSnapshot(emptyList(), mapOf("danmaku_enabled" to false))
+        for (invalid in listOf(
+            json.replace("\"version\": 1", "\"version\": 2"),
+            json.replace("\"value\": false", "\"value\": \"false\""),
+        )) {
+            assertTrue(runCatching { BackupManager.decodeSnapshot(invalid) }.exceptionOrNull() is IllegalArgumentException)
+        }
+    }
 
     @Test
     fun encodeAndDecodeSnapshotRoundTripsAccountsAndTypedSettings() {

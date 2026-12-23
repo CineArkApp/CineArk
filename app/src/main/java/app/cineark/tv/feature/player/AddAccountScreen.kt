@@ -167,7 +167,7 @@ fun AddAccountScreen(
         }
     }
 
-    val submitEnabled = baseUrl.isNotBlank() && user.isNotBlank() && !state.loading
+    val submitEnabled = baseUrl.isNotBlank() && user.isNotBlank() && !state.loginLoading
 
     // 固定 960×540dp 视口布局：不挂载 verticalScroll，不随焦点或错误文案上下跳动。
     Box(
@@ -322,9 +322,9 @@ fun AddAccountScreen(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     when {
-                        state.loading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        state.error != null -> Text(
-                            text = state.error,
+                        state.loginLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        state.loginError != null -> Text(
+                            text = state.loginError,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -455,9 +455,9 @@ fun AddAccountScreen(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 when {
-                    state.loading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                    state.error != null -> Text(
-                        text = state.error,
+                    state.loginLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    state.loginError != null -> Text(
+                        text = state.loginError,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 1,

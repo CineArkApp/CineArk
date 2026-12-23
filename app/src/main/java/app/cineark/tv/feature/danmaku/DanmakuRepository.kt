@@ -3,21 +3,16 @@ package app.cineark.tv.feature.danmaku
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.CoalescingTtlCache
 import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.core.data.net.withRequestBackoff
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -53,127 +48,35 @@ class DanmakuRepository(
 ) {
 
     @Serializable
-    private data class CachedDanmakuPayload(val items: List<Danmaku>)
+    private data class CachedDanmakuPayload(
+        val items: List<Danmaku>,
+        val animeId: String = "",
+        val matchedTitle: String? = null,
+        val matchedEpisodeTitle: String? = null,
+        val sourceLabel: String? = null,
+    )
 
     private data class OnlineFetchResult(
         val items: List<Danmaku>,
         val hadTransientFailure: Boolean = false,
+        val animeId: String = "",
+        val matchedTitle: String? = null,
+        val matchedEpisodeTitle: String? = null,
+        val sourceLabel: String? = null,
     )
 
-    private class InFlightCoalescer {
-        private class Entry(
-            val deferred: CompletableDeferred<List<Danmaku>>,
-            val job: Job,
-            var waiters: Int = 1,
-            @Volatile var stale: Boolean = false,
-        )
-
-        private val lock = Any()
-        private val entries = HashMap<String, Entry>()
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-        suspend fun coalesce(
-            key: String,
-            forceRefresh: Boolean = false,
-            loader: suspend (isStale: () -> Boolean) -> List<Danmaku>,
-        ): List<Danmaku> {
-            currentCoroutineContext().ensureActive()
-            var jobToStart: Job? = null
-            val entry = synchronized(lock) {
-                if (forceRefresh) {
-                    entries.remove(key)?.stale = true
-                    startLocked(key, loader).also { jobToStart = it.job }
-                } else {
-                    val existing = entries[key]
-                    if (existing != null && !existing.stale && existing.waiters > 0) {
-                        existing.waiters++
-                        existing
-                    } else {
-                        startLocked(key, loader).also { jobToStart = it.job }
-                    }
-                }
-            }
-            return try {
-                jobToStart?.start()
-                entry.deferred.await()
-            } finally {
-                val jobToCancel = synchronized(lock) {
-                    entry.waiters--
-                    if (entry.waiters == 0) {
-                        if (entries[key] === entry) {
-                            entries.remove(key)
-                        }
-                        entry.stale = true
-                        entry.job
-                    } else {
-                        null
-                    }
-                }
-                jobToCancel?.cancel()
-            }
-        }
-
-        private fun startLocked(
-            key: String,
-            loader: suspend (isStale: () -> Boolean) -> List<Danmaku>,
-        ): Entry {
-            val deferred = CompletableDeferred<List<Danmaku>>()
-            lateinit var created: Entry
-            val job = scope.launch(start = CoroutineStart.LAZY) {
-                try {
-                    val result = loader { created.stale }
-                    synchronized(lock) {
-                        if (entries[key] === created) {
-                            entries.remove(key)
-                        }
-                    }
-                    deferred.complete(result)
-                } catch (ce: CancellationException) {
-                    synchronized(lock) {
-                        if (entries[key] === created) {
-                            entries.remove(key)
-                        }
-                    }
-                    deferred.cancel(ce)
-                } catch (t: Throwable) {
-                    synchronized(lock) {
-                        if (entries[key] === created) {
-                            entries.remove(key)
-                        }
-                    }
-                    deferred.completeExceptionally(t)
-                } finally {
-                    synchronized(lock) {
-                        if (entries[key] === created) {
-                            entries.remove(key)
-                        }
-                    }
-                }
-            }
-            created = Entry(deferred, job)
-            entries[key] = created
-            return created
-        }
-
-        fun clear() {
-            synchronized(lock) {
-                entries.values.forEach { it.stale = true }
-                entries.clear()
-            }
-        }
-    }
 
     private val http = http.withRequestBackoff(clockMs)
     private val dandanHost = "https://api.dandanplay.net"
     private val base = "$dandanHost/api/v3"
     private val json = Json { ignoreUnknownKeys = true }
     private val onlineNegativeCache = BoundedLruMap<String, Long>(ONLINE_NEGATIVE_CACHE_MAX_ENTRIES)
-    private val onlineInFlight = InFlightCoalescer()
+    private val onlineInFlight = CoalescingTtlCache.inFlightOnly<OnlineFetchResult>()
 
     /** 清空在线弹幕短周期内存负缓存与在途合并表（如用户清除缓存或切换源配置时调用）。 */
     fun clearMemoryCache() {
-        onlineNegativeCache.clear()
         onlineInFlight.clear()
+        onlineNegativeCache.clear()
     }
 
     data class AnimeMatch(val animeId: String, val animeName: String, val episodeCount: Int)
@@ -187,6 +90,8 @@ class DanmakuRepository(
         val animeId: String,
         val animeTitle: String,
         val episodes: List<DandanV2Episode>,
+        val type: String = "",
+        val typeDescription: String = "",
     )
 
     suspend fun searchAnime(keyword: String): List<AnimeMatch> =
@@ -251,8 +156,9 @@ class DanmakuRepository(
     }
 
     /**
-     * 高层入口：仅支持「弹弹play」、「自定义」（优先弹弹play v2、回退 v3）与「仅本地」。
-     * 历史已移除的第三方抓取源标识会被静默忽略，绝不发起任何外部非授权请求。
+     * 高层入口：仅支持「仅本地」、「自定义」（优先弹弹play v2、回退 v3）与「弹弹play」。
+     * 多源遵循严格优先级短路：`仅本地` > `自定义` > `弹弹play`，前序源命中有效弹幕时直接采用，
+     * 避免多源混拼造成时间轴错位或错剧污染；历史已移除的第三方抓取源标识会被静默忽略。
      */
     suspend fun fetchForTitle(
         keyword: String,
@@ -267,6 +173,9 @@ class DanmakuRepository(
         seasonNumber: Int? = null,
         forceRefresh: Boolean = false,
         releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
     ): DanmakuEpisode {
         val tokens = sourceSetting.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }
         val useLocal = tokens.any { it == "仅本地" }
@@ -276,48 +185,70 @@ class DanmakuRepository(
             return DanmakuEpisode("", episode, emptyList())
         }
 
-        val onlineKey = if (useDandan || useCustom) {
-            val ddTag = if (useDandan) "dd" else ""
-            val customTag = if (useCustom) customBaseUrl.trim().trimEnd('/').lowercase() else ""
-            "dm_v1|$ddTag|$customTag|${keyword.trim().lowercase()}|s${seasonNumber ?: 0}|e$episode"
-        } else null
-
-        val (localItems, remoteItems) = coroutineScope {
-            val localDef = if (useLocal) {
-                async {
-                    val fileItems = findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode)
-                        .flatMap { file ->
-                            runCatching { parseDanmakuXml(file.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
-                        }
-                    val remoteLocalItems = localDanmakuUrls
-                        .map { it.trim() }
-                        .filter { it.startsWith("http", ignoreCase = true) }
-                        .distinct()
-                        .flatMap { url -> fetchLocalUrl(url) }
-                    fileItems + remoteLocalItems
-                }
-            } else null
-            val onlineDef = if (onlineKey != null) {
-                async {
-                    fetchOnlineDanmaku(
-                        onlineKey = onlineKey,
-                        useDandan = useDandan,
-                        useCustom = useCustom,
-                        customBaseUrl = customBaseUrl,
-                        keyword = keyword,
-                        episode = episode,
-                        durationMs = durationMs,
-                        seasonNumber = seasonNumber,
-                        forceRefresh = forceRefresh,
-                        releaseYear = releaseYear,
-                    )
-                }
-            } else null
-            localDef?.await().orEmpty() to onlineDef?.await().orEmpty()
+        // 第一优先级：本地/服务端外挂 XML，命中即短路返回，零在线请求且不混入在线弹幕
+        if (useLocal) {
+            val localItems = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val fileItems = findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode, seasonNumber)
+                    .flatMap { file ->
+                        runCatching { parseDanmakuXml(file.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
+                    }
+                val remoteLocalItems = localDanmakuUrls
+                    .map { it.trim() }
+                    .filter { it.startsWith("http", ignoreCase = true) }
+                    .distinct()
+                    .flatMap { url -> fetchLocalUrl(url) }
+                fileItems + remoteLocalItems
+            }
+            if (localItems.isNotEmpty()) {
+                return DanmakuEpisode(
+                    animeId = "",
+                    episode = episode,
+                    items = localItems.distinctBy { "${it.timeMs}:${it.text}" }.sortedBy { it.timeMs },
+                    sourceLabel = "本地",
+                )
+            }
         }
 
-        val combined = localItems + remoteItems
-        return DanmakuEpisode("", episode, combined.distinctBy { "${it.timeMs}:${it.text}" }.sortedBy { it.timeMs })
+        if (!useDandan && !useCustom) {
+            return DanmakuEpisode("", episode, emptyList())
+        }
+
+        val ddTag = if (useDandan) "dd" else ""
+        // 自定义源路径区分大小写，v3 返回结果还取决于服务端裁剪时长；升级 dm_v4 纳入原名/季名并隔离旧版多源混拼缓存。
+        val customTag = if (useCustom) customBaseUrl.trim().trimEnd('/') else ""
+        val movieTag = when (isMovie) {
+            true -> "m1"
+            false -> "m0"
+            null -> "mu"
+        }
+        val normKw = keyword.trim().lowercase()
+        val origTag = originalTitle?.trim()?.lowercase().orEmpty()
+        val seasonNameTag = seasonName?.trim()?.lowercase().orEmpty()
+        val onlineKey = "dm_v4|$ddTag|${customTag.length}:$customTag|${normKw.length}:$normKw|o:${origTag.length}:$origTag|sn:${seasonNameTag.length}:$seasonNameTag|s${seasonNumber ?: -1}|e$episode|y${releaseYear ?: 0}|$movieTag|d$durationMs"
+
+        val online = fetchOnlineDanmaku(
+            onlineKey = onlineKey,
+            useDandan = useDandan,
+            useCustom = useCustom,
+            customBaseUrl = customBaseUrl,
+            keyword = keyword,
+            episode = episode,
+            durationMs = durationMs,
+            seasonNumber = seasonNumber,
+            forceRefresh = forceRefresh,
+            releaseYear = releaseYear,
+            isMovie = isMovie,
+            originalTitle = originalTitle,
+            seasonName = seasonName,
+        )
+        return DanmakuEpisode(
+            animeId = online.animeId,
+            episode = episode,
+            items = online.items.distinctBy { "${it.timeMs}:${it.text}" }.sortedBy { it.timeMs },
+            matchedTitle = online.matchedTitle,
+            matchedEpisodeTitle = online.matchedEpisodeTitle,
+            sourceLabel = online.sourceLabel,
+        )
     }
 
     private suspend fun fetchOnlineDanmaku(
@@ -331,31 +262,57 @@ class DanmakuRepository(
         seasonNumber: Int?,
         forceRefresh: Boolean,
         releaseYear: Int?,
-    ): List<Danmaku> {
-        if (forceRefresh) {
-            onlineNegativeCache.remove(onlineKey)
-        } else {
-            readOnlineCache(onlineKey)?.let { return it }
-            if (isNegativeCached(onlineKey)) return emptyList()
-        }
-        return onlineInFlight.coalesce(onlineKey, forceRefresh = forceRefresh) { isStale ->
-            if (!forceRefresh) {
-                readOnlineCache(onlineKey)?.let { return@coalesce it }
-                if (isNegativeCached(onlineKey)) return@coalesce emptyList()
+        isMovie: Boolean?,
+        originalTitle: String?,
+        seasonName: String?,
+    ): OnlineFetchResult {
+        return onlineInFlight.getOrLoad(onlineKey, forceRefresh = forceRefresh) { isStale ->
+            if (forceRefresh) {
+                onlineNegativeCache.remove(onlineKey)
+            } else {
+                if (isNegativeCached(onlineKey)) return@getOrLoad OnlineFetchResult(emptyList())
+                readOnlineCache(onlineKey)?.let { return@getOrLoad it }
             }
-            val (dandanRes, customRes) = coroutineScope {
-                val dandanDef = if (useDandan) {
-                    async { fetchFromDandanWithCompat(keyword, episode, durationMs, seasonNumber) }
-                } else null
-                val customDef = if (useCustom) {
-                    async { fetchFromCustomBase(customBaseUrl, keyword, episode, durationMs, seasonNumber) }
-                } else null
-                dandanDef?.await() to customDef?.await()
+            // 在线源严格按优先级短路：自定义 > 弹弹play；前序命中直接采纳，未命中/出错时回退下一源
+            var anyTransientFailure = false
+            var winner: OnlineFetchResult? = null
+            if (useCustom) {
+                val customRes = fetchFromCustomBase(
+                    customBaseUrl = customBaseUrl,
+                    keyword = keyword,
+                    episode = episode,
+                    durationMs = durationMs,
+                    seasonNumber = seasonNumber,
+                    releaseYear = releaseYear,
+                    isMovie = isMovie,
+                    originalTitle = originalTitle,
+                    seasonName = seasonName,
+                )
+                if (customRes.items.isNotEmpty()) {
+                    winner = customRes.copy(sourceLabel = "自定义")
+                } else if (customRes.hadTransientFailure) {
+                    anyTransientFailure = true
+                }
             }
-            val fetched = dandanRes?.items.orEmpty() + customRes?.items.orEmpty()
-            val anyTransientFailure =
-                (dandanRes?.hadTransientFailure == true) || (customRes?.hadTransientFailure == true)
-            if (fetched.isNotEmpty()) {
+            if (winner == null && useDandan) {
+                val dandanRes = fetchFromDandanWithCompat(
+                    keyword = keyword,
+                    episode = episode,
+                    durationMs = durationMs,
+                    seasonNumber = seasonNumber,
+                    releaseYear = releaseYear,
+                    isMovie = isMovie,
+                    originalTitle = originalTitle,
+                    seasonName = seasonName,
+                )
+                if (dandanRes.items.isNotEmpty()) {
+                    winner = dandanRes.copy(sourceLabel = "弹弹play")
+                } else if (dandanRes.hadTransientFailure) {
+                    anyTransientFailure = true
+                }
+            }
+            val result = winner ?: OnlineFetchResult(emptyList(), hadTransientFailure = anyTransientFailure)
+            if (result.items.isNotEmpty()) {
                 if (!isStale()) {
                     onlineNegativeCache.remove(onlineKey)
                     if (diskCache != null) {
@@ -364,14 +321,14 @@ class DanmakuRepository(
                         } else {
                             CachePolicy.DANMAKU_OLD_TTL_MS
                         }
-                        writeOnlineCache(onlineKey, fetched, ttlMs)
+                        writeOnlineCache(onlineKey, result, ttlMs, isStale)
                     }
                 }
             } else if (!anyTransientFailure && !isStale()) {
                 diskCache?.remove(onlineKey)
                 onlineNegativeCache[onlineKey] = clockMs()
             }
-            fetched
+            result
         }
     }
 
@@ -386,77 +343,158 @@ class DanmakuRepository(
         }
     }
 
-    private fun readOnlineCache(key: String): List<Danmaku>? {
+    private fun readOnlineCache(key: String): OnlineFetchResult? {
         val gzBytes = diskCache?.get(key) ?: return null
         return runCatching {
             val raw = GZIPInputStream(ByteArrayInputStream(gzBytes)).use { it.readBytes().toString(Charsets.UTF_8) }
-            json.decodeFromString(CachedDanmakuPayload.serializer(), raw).items.takeIf { it.isNotEmpty() }
+            val payload = json.decodeFromString(CachedDanmakuPayload.serializer(), raw)
+            payload.items.takeIf { it.isNotEmpty() }?.let { items ->
+                OnlineFetchResult(
+                    items = items,
+                    animeId = payload.animeId,
+                    matchedTitle = payload.matchedTitle,
+                    matchedEpisodeTitle = payload.matchedEpisodeTitle,
+                    sourceLabel = payload.sourceLabel,
+                )
+            }
         }.getOrNull()
     }
 
-    private fun writeOnlineCache(key: String, items: List<Danmaku>, ttlMs: Long) {
+    private fun writeOnlineCache(key: String, result: OnlineFetchResult, ttlMs: Long, isStale: () -> Boolean) {
         val cache = diskCache ?: return
         runCatching {
-            val raw = json.encodeToString(CachedDanmakuPayload.serializer(), CachedDanmakuPayload(items))
+            val payload = CachedDanmakuPayload(
+                items = result.items,
+                animeId = result.animeId,
+                matchedTitle = result.matchedTitle,
+                matchedEpisodeTitle = result.matchedEpisodeTitle,
+                sourceLabel = result.sourceLabel,
+            )
+            val raw = json.encodeToString(CachedDanmakuPayload.serializer(), payload)
                 .toByteArray(Charsets.UTF_8)
             val bos = ByteArrayOutputStream()
             GZIPOutputStream(bos).use { it.write(raw) }
-            cache.put(key, bos.toByteArray(), ttlMs)
+            if (!isStale()) cache.put(key, bos.toByteArray(), ttlMs)
         }
     }
 
-    /** 弹弹play 官方链路：有凭据优先 v2 签名，否则尝试兼容 v3 与无签名 v2，均支持多季变体。 */
+    /** 弹弹play 官方链路：有凭据优先 v2 签名，否则尝试兼容 v3 与无签名 v2，支持季名/原片名回退与严格匹配过滤。 */
     private suspend fun fetchFromDandanWithCompat(
         keyword: String,
         episode: Int,
         durationMs: Long,
         seasonNumber: Int? = null,
+        releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
     ): OnlineFetchResult {
-        val queries = buildSeasonQueryVariants(keyword, seasonNumber).ifEmpty { listOf(keyword) }
+        val queries = buildOnlineQueryPlan(keyword, originalTitle, seasonNumber, seasonName).ifEmpty { listOf(keyword) }
         if (dandanAppId.isNotBlank() && dandanAppSecret.isNotBlank()) {
             for (q in queries) {
-                val v2 = fetchFromDandanV2Internal(dandanHost, q, episode, dandanAppId, dandanAppSecret)
-                if (v2.items.isNotEmpty()) return OnlineFetchResult(v2.items, hadTransientFailure = false)
+                val v2 = fetchFromDandanV2Internal(
+                    rootUrl = dandanHost,
+                    keyword = q,
+                    episode = episode,
+                    appId = dandanAppId,
+                    appSecret = dandanAppSecret,
+                    matchKeyword = keyword,
+                    seasonNumber = seasonNumber,
+                    releaseYear = releaseYear,
+                    isMovie = isMovie,
+                    originalTitle = originalTitle,
+                    seasonName = seasonName,
+                )
+                if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false)
                 if (v2.hadTransientFailure) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
             }
         }
-        val (matches, searchFailed) = searchAnimeInternal(keyword)
-        if (searchFailed) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
-        val name = matches.firstOrNull()?.animeName?.ifBlank { null } ?: keyword
-        val (v3Ep, epFailed) = fetchEpisodeInternal(name, episode, durationMs)
-        if (v3Ep.items.isNotEmpty()) return OnlineFetchResult(v3Ep.items, hadTransientFailure = false)
-        if (epFailed) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
+        val v3Res = fetchV3WithMatching(
+            keyword = keyword,
+            episode = episode,
+            durationMs = durationMs,
+            seasonNumber = seasonNumber,
+            releaseYear = releaseYear,
+            isMovie = isMovie,
+            originalTitle = originalTitle,
+            seasonName = seasonName,
+            searchFn = { q -> searchAnimeInternal(q) },
+            fetchFn = { name ->
+                val (ep, failed) = fetchEpisodeInternal(name, episode, durationMs)
+                OnlineFetchResult(ep.items, hadTransientFailure = failed, matchedTitle = name)
+            },
+        )
+        if (v3Res.items.isNotEmpty()) return v3Res.copy(hadTransientFailure = false)
+        if (v3Res.hadTransientFailure) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
         if (dandanAppId.isBlank() || dandanAppSecret.isBlank()) {
             for (q in queries) {
-                val v2 = fetchFromDandanV2Internal(dandanHost, q, episode, "", "")
-                if (v2.items.isNotEmpty()) return OnlineFetchResult(v2.items, hadTransientFailure = false)
+                val v2 = fetchFromDandanV2Internal(
+                    rootUrl = dandanHost,
+                    keyword = q,
+                    episode = episode,
+                    appId = "",
+                    appSecret = "",
+                    matchKeyword = keyword,
+                    seasonNumber = seasonNumber,
+                    releaseYear = releaseYear,
+                    isMovie = isMovie,
+                    originalTitle = originalTitle,
+                    seasonName = seasonName,
+                )
+                if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false)
                 if (v2.hadTransientFailure) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
             }
         }
         return OnlineFetchResult(emptyList(), hadTransientFailure = false)
     }
 
-    /** 自定义弹幕服务：优先按弹弹play v2 调用（支持多季变体），404/空结果回退旧版 /api/v3。 */
+    /** 自定义弹幕服务：优先按弹弹play v2 调用（支持季名/原片名变体与严格匹配过滤），404/空结果回退旧版 /api/v3。 */
     private suspend fun fetchFromCustomBase(
         customBaseUrl: String,
         keyword: String,
         episode: Int,
         durationMs: Long,
         seasonNumber: Int? = null,
+        releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
     ): OnlineFetchResult {
         val cleanRoot = customBaseUrl.trim().trimEnd('/')
             .removeSuffix("/api/v3")
             .removeSuffix("/api/v2")
             .trimEnd('/')
-        val queries = buildSeasonQueryVariants(keyword, seasonNumber).ifEmpty { listOf(keyword) }
+        val queries = buildOnlineQueryPlan(keyword, originalTitle, seasonNumber, seasonName).ifEmpty { listOf(keyword) }
         for (q in queries) {
-            val v2 = fetchFromDandanV2Internal(cleanRoot, q, episode, "", "")
-            if (v2.items.isNotEmpty()) return OnlineFetchResult(v2.items, hadTransientFailure = false)
+            val v2 = fetchFromDandanV2Internal(
+                rootUrl = cleanRoot,
+                keyword = q,
+                episode = episode,
+                appId = "",
+                appSecret = "",
+                matchKeyword = keyword,
+                seasonNumber = seasonNumber,
+                releaseYear = releaseYear,
+                isMovie = isMovie,
+                originalTitle = originalTitle,
+                seasonName = seasonName,
+            )
+            if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false)
             if (v2.hadTransientFailure) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
         }
         val v3Base = "$cleanRoot/api/v3"
-        val v3 = fetchEpisodeFromBaseInternal(v3Base, keyword, episode, durationMs)
-        if (v3.items.isNotEmpty()) return OnlineFetchResult(v3.items, hadTransientFailure = false)
+        val v3 = fetchEpisodeFromBaseInternal(
+            apiBase = v3Base,
+            keyword = keyword,
+            episode = episode,
+            durationMs = durationMs,
+            seasonNumber = seasonNumber,
+            releaseYear = releaseYear,
+            isMovie = isMovie,
+            originalTitle = originalTitle,
+            seasonName = seasonName,
+        )
+        if (v3.items.isNotEmpty()) return v3.copy(hadTransientFailure = false)
         return OnlineFetchResult(emptyList(), hadTransientFailure = v3.hadTransientFailure)
     }
 
@@ -467,7 +505,24 @@ class DanmakuRepository(
         episode: Int,
         appId: String = dandanAppId,
         appSecret: String = dandanAppSecret,
-    ): List<Danmaku> = fetchFromDandanV2Internal(rootUrl, keyword, episode, appId, appSecret).items
+        seasonNumber: Int? = null,
+        releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
+    ): List<Danmaku> = fetchFromDandanV2Internal(
+        rootUrl = rootUrl,
+        keyword = keyword,
+        episode = episode,
+        appId = appId,
+        appSecret = appSecret,
+        matchKeyword = keyword,
+        seasonNumber = seasonNumber,
+        releaseYear = releaseYear,
+        isMovie = isMovie,
+        originalTitle = originalTitle,
+        seasonName = seasonName,
+    ).items
 
     private suspend fun fetchFromDandanV2Internal(
         rootUrl: String,
@@ -475,6 +530,12 @@ class DanmakuRepository(
         episode: Int,
         appId: String,
         appSecret: String,
+        matchKeyword: String = keyword,
+        seasonNumber: Int? = null,
+        releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
     ): OnlineFetchResult {
         val cleanRoot = rootUrl.trim().trimEnd('/')
         val searchPath = "/api/v2/search/episodes"
@@ -496,10 +557,51 @@ class DanmakuRepository(
         }
         if (animes.isEmpty()) return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
 
-        val bestAnime = animes.maxByOrNull { scoreDanmakuTitle(keyword, it.animeTitle) }
-            ?: return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
-        val pickedEp = pickDandanV2Episode(bestAnime.episodes, episode)
-            ?: return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
+        val rankedAnimes = animes
+            .map { anime ->
+                val regularEpCount = anime.episodes.count { !isSpecialOrExtraEpisode(it.episodeTitle) }
+                val baseScore = scoreDanmakuTitle(
+                    query = matchKeyword,
+                    candidateTitle = anime.animeTitle,
+                    seasonNumber = seasonNumber,
+                    releaseYear = releaseYear,
+                    candidateType = anime.type,
+                    candidateTypeDescription = anime.typeDescription,
+                    isMovie = isMovie,
+                    candidateEpisodeCount = regularEpCount,
+                    originalTitle = originalTitle,
+                    seasonName = seasonName,
+                )
+                val queryScore = if (keyword != matchKeyword) {
+                    scoreDanmakuTitle(
+                        query = keyword,
+                        candidateTitle = anime.animeTitle,
+                        seasonNumber = seasonNumber,
+                        releaseYear = releaseYear,
+                        candidateType = anime.type,
+                        candidateTypeDescription = anime.typeDescription,
+                        isMovie = isMovie,
+                        candidateEpisodeCount = regularEpCount,
+                        originalTitle = originalTitle,
+                        seasonName = seasonName,
+                    )
+                } else {
+                    baseScore
+                }
+                anime to maxOf(baseScore, queryScore)
+            }
+            .filter { (_, score) -> score >= MIN_ANIME_MATCH_SCORE }
+            .sortedByDescending { (_, score) -> score }
+
+        val matched = rankedAnimes.firstNotNullOfOrNull { (anime, _) ->
+            pickDandanV2Episode(
+                episodes = anime.episodes,
+                episode = episode,
+                seasonNumber = seasonNumber,
+                isMovie = isMovie == true,
+            )?.let { ep -> anime to ep }
+        } ?: return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
+        val (pickedAnime, pickedEp) = matched
         val commentPath = "/api/v2/comment/${pickedEp.episodeId}"
         val commentUrl = "$cleanRoot$commentPath?withRelated=true&chConvert=1"
         return try {
@@ -512,7 +614,13 @@ class DanmakuRepository(
                     )
                 }
                 val items = parseDandanV2Comments(resp.body?.string().orEmpty())
-                OnlineFetchResult(items, hadTransientFailure = searchFailed && items.isEmpty())
+                OnlineFetchResult(
+                    items = items,
+                    hadTransientFailure = searchFailed && items.isEmpty(),
+                    animeId = pickedAnime.animeId,
+                    matchedTitle = pickedAnime.animeTitle,
+                    matchedEpisodeTitle = pickedEp.episodeTitle,
+                )
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -565,60 +673,139 @@ class DanmakuRepository(
         emptyList()
     }
 
+    /** v3 通用搜索与匹配链路：支持季名/原片名补搜，按标题评分与集数范围选优；有候选全不达标时禁止盲选。 */
+    private suspend fun fetchV3WithMatching(
+        keyword: String,
+        episode: Int,
+        durationMs: Long,
+        seasonNumber: Int?,
+        releaseYear: Int?,
+        isMovie: Boolean?,
+        originalTitle: String? = null,
+        seasonName: String? = null,
+        searchFn: suspend (String) -> Pair<List<AnimeMatch>, Boolean>,
+        fetchFn: suspend (String) -> OnlineFetchResult,
+    ): OnlineFetchResult {
+        val searchQueries = buildList {
+            val primaryVariants = buildSeasonQueryVariants(keyword, seasonNumber, seasonName)
+            val hasMeaningfulSeason = extractSeasonSubtitle(cleanSearchKeyword(keyword), seasonName) != null
+            if (hasMeaningfulSeason || (seasonNumber != null && seasonNumber > 1)) {
+                primaryVariants.firstOrNull()?.let(::add)
+                keyword.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            } else {
+                keyword.trim().takeIf { it.isNotEmpty() }?.let(::add)
+            }
+            val orig = originalTitle?.trim().orEmpty()
+            if (orig.isNotEmpty() && normalizeTitleForCompare(orig) != normalizeTitleForCompare(keyword)) {
+                if (seasonNumber != null && seasonNumber > 1) {
+                    buildSeasonQueryVariants(orig, seasonNumber, seasonName?.takeIf { it.all { ch -> ch.code < 128 } })
+                        .firstOrNull()?.let(::add)
+                }
+                add(orig)
+            }
+        }.distinct()
+        var sawNonEmptyCandidates = false
+        for (q in searchQueries) {
+            val (matches, searchFailed) = searchFn(q)
+            if (searchFailed) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
+            if (matches.isNotEmpty()) {
+                sawNonEmptyCandidates = true
+                val picked = pickBestV3AnimeMatch(
+                    matches = matches,
+                    keyword = keyword,
+                    episode = episode,
+                    seasonNumber = seasonNumber,
+                    releaseYear = releaseYear,
+                    isMovie = isMovie,
+                    originalTitle = originalTitle,
+                    seasonName = seasonName,
+                )
+                if (picked != null) {
+                    val res = fetchFn(picked.animeName)
+                    if (res.items.isNotEmpty()) {
+                        return res.copy(animeId = picked.animeId, matchedTitle = picked.animeName)
+                    }
+                    if (res.hadTransientFailure) return res
+                }
+            }
+        }
+        // 仅当搜索完全无结果且非多季/特别篇时，兼容直查原始剧名（防止无搜索接口的旧服务失效）
+        if (!sawNonEmptyCandidates && (seasonNumber == null || seasonNumber == 1)) {
+            return fetchFn(keyword)
+        }
+        return OnlineFetchResult(emptyList(), hadTransientFailure = false)
+    }
+
     private suspend fun fetchEpisodeFromBaseInternal(
         apiBase: String,
         keyword: String,
         episode: Int,
         durationMs: Long,
+        seasonNumber: Int? = null,
+        releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
     ): OnlineFetchResult {
-        var hadTransientFailure = false
-        val searchUrl = "$apiBase/search/animetitle?keyword=${URLEncoder.encode(keyword, "UTF-8")}"
-        val matched = try {
-            http.execute(get(searchUrl)) { resp ->
-                if (!resp.isSuccessful) {
-                    if (isTransientHttpStatus(resp.code)) hadTransientFailure = true
-                    return@execute null
+        return fetchV3WithMatching(
+            keyword = keyword,
+            episode = episode,
+            durationMs = durationMs,
+            seasonNumber = seasonNumber,
+            releaseYear = releaseYear,
+            isMovie = isMovie,
+            originalTitle = originalTitle,
+            seasonName = seasonName,
+            searchFn = { q ->
+                val searchUrl = "$apiBase/search/animetitle?keyword=${URLEncoder.encode(q, "UTF-8")}"
+                try {
+                    http.execute(get(searchUrl)) { resp ->
+                        if (!resp.isSuccessful) {
+                            return@execute emptyList<AnimeMatch>() to isTransientHttpStatus(resp.code)
+                        }
+                        val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+                        if (isJsonErrorEnvelope(root, expectedKey = "animas")) {
+                            return@execute emptyList<AnimeMatch>() to true
+                        }
+                        val arr = root["animas"] as? JsonArray ?: return@execute emptyList<AnimeMatch>() to false
+                        val list = arr.mapNotNull { elem ->
+                            val o = elem as? JsonObject ?: return@mapNotNull null
+                            val name = o.str("animeName").trim()
+                            if (name.isEmpty()) null else AnimeMatch(o.str("anid"), name, o.int("episodeCount") ?: 0)
+                        }
+                        list to false
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    emptyList<AnimeMatch>() to true
                 }
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                if (isJsonErrorEnvelope(root, expectedKey = "animas")) {
-                    hadTransientFailure = true
-                    return@execute null
+            },
+            fetchFn = { matched ->
+                val epUrl = "$apiBase/danmuInfo?aniname=${URLEncoder.encode(matched, "UTF-8")}" +
+                    "&episodenums=$episode&duration=$durationMs"
+                try {
+                    http.execute(get(epUrl)) { resp ->
+                        if (!resp.isSuccessful) {
+                            return@execute OnlineFetchResult(emptyList(), hadTransientFailure = isTransientHttpStatus(resp.code))
+                        }
+                        val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+                        if (isJsonErrorEnvelope(root, expectedKey = "danmakuInfo")) {
+                            return@execute OnlineFetchResult(emptyList(), hadTransientFailure = true)
+                        }
+                        val arr = root["danmakuInfo"] as? JsonArray ?: JsonArray(emptyList())
+                        val items = arr.mapNotNull { mapDanmaku(it as? JsonObject ?: return@mapNotNull null) }
+                        OnlineFetchResult(items, hadTransientFailure = false, matchedTitle = matched)
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    OnlineFetchResult(emptyList(), hadTransientFailure = true)
                 }
-                val arr = root["animas"] as? JsonArray ?: return@execute null
-                (arr.firstOrNull() as? JsonObject)?.str("animeName")?.takeIf { it.isNotBlank() }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            hadTransientFailure = true
-            null
-        } ?: keyword
-        if (hadTransientFailure) {
-            return OnlineFetchResult(emptyList(), hadTransientFailure = true)
-        }
-        val epUrl = "$apiBase/danmuInfo?aniname=${URLEncoder.encode(matched, "UTF-8")}" +
-            "&episodenums=$episode&duration=$durationMs"
-        return try {
-            http.execute(get(epUrl)) { resp ->
-                if (!resp.isSuccessful) {
-                    if (isTransientHttpStatus(resp.code)) hadTransientFailure = true
-                    return@execute OnlineFetchResult(emptyList(), hadTransientFailure = hadTransientFailure)
-                }
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                if (isJsonErrorEnvelope(root, expectedKey = "danmakuInfo")) {
-                    return@execute OnlineFetchResult(emptyList(), hadTransientFailure = true)
-                }
-                val arr = root["danmakuInfo"] as? JsonArray ?: JsonArray(emptyList())
-                val items = arr.mapNotNull { mapDanmaku(it as? JsonObject ?: return@mapNotNull null) }
-                OnlineFetchResult(items, hadTransientFailure = hadTransientFailure && items.isEmpty())
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (_: Exception) {
-            currentCoroutineContext().ensureActive()
-            OnlineFetchResult(emptyList(), hadTransientFailure = true)
-        }
+            },
+        )
     }
 
     private fun parseDandanV2Search(rawJson: String): List<DandanV2Anime> {
@@ -631,22 +818,15 @@ class DanmakuRepository(
             val o = elem as? JsonObject ?: return@mapNotNull null
             val animeId = o.str("animeId").trim()
             val animeTitle = o.str("animeTitle").trim()
+            val type = o.str("type").trim()
+            val typeDescription = o.str("typeDescription").trim()
             val eps = (o["episodes"] as? JsonArray)?.mapNotNull { epElem ->
                 val epObj = epElem as? JsonObject ?: return@mapNotNull null
                 val epId = epObj.str("episodeId").trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
                 DandanV2Episode(epId, epObj.str("episodeTitle").trim())
             }.orEmpty()
-            if (animeTitle.isEmpty() || eps.isEmpty()) null else DandanV2Anime(animeId, animeTitle, eps)
+            if (animeTitle.isEmpty() || eps.isEmpty()) null else DandanV2Anime(animeId, animeTitle, eps, type, typeDescription)
         }
-    }
-
-    private fun pickDandanV2Episode(episodes: List<DandanV2Episode>, episode: Int): DandanV2Episode? {
-        if (episodes.isEmpty()) return null
-        val exact = episodes.firstOrNull { ep ->
-            val num = Regex("""(?<!\d)0*(\d+)(?!\d)""").find(ep.episodeTitle)?.groupValues?.getOrNull(1)?.toIntOrNull()
-            num == episode
-        }
-        return exact ?: episodes.getOrNull((episode - 1).coerceAtLeast(0)) ?: episodes.firstOrNull()
     }
 
     private fun mapDanmaku(o: JsonObject): Danmaku? {
@@ -689,17 +869,90 @@ class DanmakuRepository(
             val errorCode = (root["errorCode"] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
             return successFalse || (errorCode != null && errorCode != 0) || root.containsKey("error")
         }
+        internal const val MIN_ANIME_MATCH_SCORE = 25
         private val XML_D_REGEX = Regex(
             pattern = """<d\s+[^>]*p="([^"]+)"[^>]*>(.*?)</d>""",
             options = setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
         )
         private val INVALID_FILE_CHARS = Regex("""[\\/:*?"<>|]""")
         private val YEAR_PAREN_REGEX = Regex("""\s*[(\[（【](?:19|20)\d{2}[)\]）】]\s*""")
-        private val SEASON_SUFFIX_REGEX = Regex("""\s*(?:第[一二三四五六七八九十百\d]+[季部]|Season\s*\d+|S\d{1,2})\s*$""", RegexOption.IGNORE_CASE)
+        private val YEAR_EXTRACT_PAREN_REGEX = Regex("""[(\[（【]((?:19|20)\d{2})[)\]）】]""")
+        private val YEAR_EXTRACT_TRAILING_REGEX = Regex("""(?<=\s)((?:19|20)\d{2})\s*$""")
+        private val SEASON_SUFFIX_REGEX = Regex(
+            """\s*(?:第\s*[一二三四五六七八九十百零两\d]+\s*[季部]|Season\s*\d+|\d+(?:st|nd|rd|th)\s+Season|S\d{1,2})\s*$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SEASON_CN_REGEX = Regex("""第\s*([一二三四五六七八九十百零两\d]+)\s*[季部]""")
+        private val SEASON_EN_REGEX = Regex("""(?<![a-zA-Z])Season\s*0*(\d{1,2})(?!\d)""", RegexOption.IGNORE_CASE)
+        private val SEASON_ORD_REGEX = Regex("""(?<![a-zA-Z])0*(\d{1,2})(?:st|nd|rd|th)\s+Season(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
+        private val SEASON_S_REGEX = Regex("""(?<![a-zA-Z0-9])S0*(\d{1,2})(?!\d)(?=\s*E\d+|[^a-zA-Z]|$)""", RegexOption.IGNORE_CASE)
+        private val FINAL_SEASON_REGEX = Regex("""最终季|最終季|完结篇|完結篇|(?<![a-zA-Z])Final\s+Season(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
+        private val TRAILING_ROMAN_SEASON_REGEX = Regex("""^[\s:：·•\-—]*(II|III|IV|V|VI|Ⅱ|Ⅲ|Ⅳ|Ⅴ|Ⅵ)$""", RegexOption.IGNORE_CASE)
+        private val TRAILING_ARABIC_SEASON_REGEX = Regex("""^[\s:：·•\-—]*0*([2-9]|1\d|20)$""")
         private val TITLE_NOISE_REGEX = Regex("""[\s:：·•\-—_.,，。!！?？()（）\[\]【】]+""")
         private val VARIANT_PENALTY_TOKENS = listOf("中配", "粤配", "英配", "预告", "花絮", "特辑", "PV", "CM", "总集篇", "reaction")
+        private val SPINOFF_PENALTY_TOKENS = listOf(
+            "剧场版", "劇場版", "电影版", "電影版", "OVA", "OAD", "番外", "特别篇", "特別篇",
+            "真人版", "动态漫", "動態漫", "小剧场", "小劇場", "迷你剧场",
+        )
+        private val SPECIAL_EP_EN_REGEX = Regex(
+            """(?<![a-zA-Z])(?:SP\d*|OVA\d*|OAD\d*|PV\d*|CM\d*|OP\d*|ED\d*|NCOP\d*|NCED\d*|BONUS|SPECIAL|EXTRA|PREVIEW|TRAILER|TEASER|MENU)(?![a-zA-Z])""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val SPECIAL_EP_CN_REGEX = Regex(
+            """特别篇|特別篇|番外|预告|預告|花絮|特辑|特輯|总集篇|總集篇|特典|先导|先導|彩蛋|幕后|幕後|小剧场|小劇場|片花|宣传片|宣傳片|访谈|訪談|精华版|精華版""",
+        )
+        private val FRACTIONAL_EP_REGEX = Regex(
+            """(?:第\s*\d+\.\d+\s*[集话話期回幕]|(?<![a-zA-Z])(?:S\d{1,2}\s*E|EP|Episode|E)[\s._-]*\d+\.\d+|^\s*#?\s*\d+\.\d+(?=\s|$|[-–—.:：]))""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val EP_SE_REGEX = Regex("""(?<![a-zA-Z])S\d{1,2}\s*E0*(\d{1,4})(?!\.\d)(?!\d)""", RegexOption.IGNORE_CASE)
+        private val EP_CN_NUM_REGEX = Regex("""第\s*0*(\d{1,4})\s*[集话話期回幕]""")
+        private val EP_CN_CHAR_REGEX = Regex("""第\s*([一二三四五六七八九十百零两]+)\s*[集话話期回幕]""")
+        private val EP_EN_PREFIX_REGEX = Regex("""(?<![a-zA-Z])(?:EP|Episode)[\s._-]*0*(\d{1,4})(?!\.\d)(?!\d)""", RegexOption.IGNORE_CASE)
+        private val EP_SHORT_E_REGEX = Regex("""(?<![a-zA-Z0-9])E0*(\d{1,4})(?!\.\d)(?![\da-zA-Z])""", RegexOption.IGNORE_CASE)
+        private val EP_HASH_REGEX = Regex("""#0*(\d{1,4})(?!\.\d)(?!\d)""")
+        private val EP_LEADING_NUM_REGEX = Regex("""^\s*0*(\d{1,4})(?!\.\d)(?![\d季部年月日pPkK%％万亿倍岁])(?:\s|$|[-–—.:：、)）\]】])""")
+        private val SPECIAL_EP_NUM_REGEX = Regex(
+            """(?:(?<![a-zA-Z])(?:SP|OVA|OAD|Special)|特别篇|特別篇|番外|特典)[\s#._-]*第?\s*0*(\d{1,3})(?!\.\d)(?!\d)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val LOCAL_TAIL_EP_REGEX = Regex("""^[\s._-]+0*(\d{1,4})$""")
+        private val GENERIC_SEASON_NAME_REGEX = Regex(
+            """^(?:第\s*[一二三四五六七八九十百零两\d]+\s*[季部]|Season\s*0*\d+|\d+(?:st|nd|rd|th)\s+Season|S0*\d+|Specials?|特别篇|特別篇|番外篇?|特典|剧场版|正片|未知季?)$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val LEADING_SEASON_PREFIX_REGEX = Regex(
+            """^(?:第\s*[一二三四五六七八九十百零两\d]+\s*[季部]|Season\s*0*\d+|\d+(?:st|nd|rd|th)\s+Season|S0*\d+)[\s:：·•\-—/]+""",
+            RegexOption.IGNORE_CASE,
+        )
         private const val BASE64_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
         private val jsonCompanion = Json { ignoreUnknownKeys = true }
+
+        private fun normalizeTitleForCompare(raw: String): String =
+            cleanSearchKeyword(raw).lowercase().replace(TITLE_NOISE_REGEX, "")
+
+        /**
+         * 从服务端 `SeasonName` 中提取有区分度的季副标题（如「游郭篇」「最终季」「Alicization」）。
+         * 若仅是通用季名（如「第 2 季」「Season 2」「Specials」）或与主标题重复，则返回 null。
+         */
+        internal fun extractSeasonSubtitle(baseTitle: String, seasonName: String?): String? {
+            val raw = seasonName?.trim().orEmpty()
+            if (raw.isEmpty()) return null
+            val strippedPrefix = LEADING_SEASON_PREFIX_REGEX.replace(raw, "").trim()
+            if (strippedPrefix.isEmpty() || GENERIC_SEASON_NAME_REGEX.matches(strippedPrefix)) return null
+            val cleanBase = cleanSearchKeyword(baseTitle)
+            val nb = cleanBase.lowercase().replace(TITLE_NOISE_REGEX, "")
+            val ns = strippedPrefix.lowercase().replace(TITLE_NOISE_REGEX, "")
+            if (ns.isEmpty() || (nb.isNotEmpty() && ns == nb)) return null
+            if (cleanBase.isNotEmpty() && strippedPrefix.startsWith(cleanBase, ignoreCase = true)) {
+                val tail = strippedPrefix.substring(cleanBase.length)
+                    .trimStart(' ', ':', '：', '-', '—', '·', '•', '/', '　')
+                if (tail.isEmpty() || GENERIC_SEASON_NAME_REGEX.matches(tail)) return null
+                return tail
+            }
+            return strippedPrefix
+        }
 
         private fun chineseSeasonNum(n: Int): String? = when (n) {
             1 -> "一"
@@ -715,20 +968,89 @@ class DanmakuRepository(
             else -> null
         }
 
-        /** 生成多季/去后缀检索词列表，提升第 2 季及以上剧集在弹弹play/自定义源中的命中率。 */
-        internal fun buildSeasonQueryVariants(rawKeyword: String, seasonNumber: Int?): List<String> {
+        internal fun parseChineseNumber(raw: String): Int? {
+            val s = raw.trim()
+            if (s.isEmpty()) return null
+            s.toIntOrNull()?.let { return it }
+            var total = 0
+            var current = 0
+            for (ch in s) {
+                val digit = when (ch) {
+                    '零', '〇' -> 0
+                    '一' -> 1
+                    '二', '两', '兩' -> 2
+                    '三' -> 3
+                    '四' -> 4
+                    '五' -> 5
+                    '六' -> 6
+                    '七' -> 7
+                    '八' -> 8
+                    '九' -> 9
+                    else -> -1
+                }
+                if (digit >= 0) {
+                    current = digit
+                } else {
+                    val unit = when (ch) {
+                        '十' -> 10
+                        '百' -> 100
+                        else -> return null
+                    }
+                    total += (if (current == 0) 1 else current) * unit
+                    current = 0
+                }
+            }
+            val result = total + current
+            return if (result > 0) result else null
+        }
+
+        /** 生成多季/季副标题/去后缀检索词列表，提升独立篇章名及第 2 季及以上剧集的命中率。 */
+        internal fun buildSeasonQueryVariants(
+            rawKeyword: String,
+            seasonNumber: Int?,
+            seasonName: String? = null,
+        ): List<String> {
             val rawKw = rawKeyword.trim()
             if (rawKw.isEmpty()) return emptyList()
             val cleaned = cleanSearchKeyword(rawKw)
             val hasSeasonInRaw = SEASON_SUFFIX_REGEX.containsMatchIn(rawKw)
+            val subtitle = extractSeasonSubtitle(cleaned, seasonName)
             return buildList {
+                if (!subtitle.isNullOrBlank() && cleaned.isNotBlank()) {
+                    add("$cleaned $subtitle")
+                    val splitFirst = subtitle.split('/', '／').firstOrNull()?.trim()
+                    if (!splitFirst.isNullOrBlank() && splitFirst != subtitle && splitFirst.length >= 2) {
+                        add("$cleaned $splitFirst")
+                    }
+                }
                 if (seasonNumber != null && seasonNumber > 1 && !hasSeasonInRaw && cleaned.isNotBlank()) {
                     chineseSeasonNum(seasonNumber)?.let { add("${cleaned}第${it}季") }
                     add("$cleaned 第${seasonNumber}季")
+                    add("$cleaned Season $seasonNumber")
                 }
                 add(rawKw)
                 if (cleaned.isNotBlank() && cleaned != rawKw) add(cleaned)
             }.distinct()
+        }
+
+        /** 组合主标题与服务端 OriginalTitle 的有序检索队列（主标题优先，未命中再回退原片名）。 */
+        internal fun buildOnlineQueryPlan(
+            keyword: String,
+            originalTitle: String? = null,
+            seasonNumber: Int? = null,
+            seasonName: String? = null,
+        ): List<String> {
+            val primary = buildSeasonQueryVariants(keyword, seasonNumber, seasonName)
+            val orig = originalTitle?.trim().orEmpty()
+            if (orig.isEmpty() || normalizeTitleForCompare(orig) == normalizeTitleForCompare(keyword)) {
+                return primary
+            }
+            // 原片名若为外文，仅拼接 ASCII 季副标题（如 Alicization），避免中西文混拼降低命中率
+            val origSeasonName = seasonName?.takeIf { sn ->
+                sn.all { it.code < 128 } || orig.any { it.code in 0x4E00..0x9FFF }
+            }
+            val fallback = buildSeasonQueryVariants(orig, seasonNumber, origSeasonName)
+            return (primary + fallback).distinct()
         }
 
         /** 纯 Kotlin RFC 4648 Base64 编码（兼容 minSdk=24 与纯 JVM 单测）。 */
@@ -857,19 +1179,370 @@ class DanmakuRepository(
         internal fun cleanSearchKeyword(raw: String): String =
             SEASON_SUFFIX_REGEX.replace(YEAR_PAREN_REGEX.replace(raw.trim(), " "), "").trim()
 
-        internal fun scoreDanmakuTitle(query: String, candidateTitle: String): Int {
+        internal fun extractYear(title: String): Int? {
+            YEAR_EXTRACT_PAREN_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            val trailing = YEAR_EXTRACT_TRAILING_REGEX.find(title)
+            if (trailing != null && title.substring(0, trailing.range.first).isNotBlank()) {
+                return trailing.groupValues[1].toIntOrNull()
+            }
+            return null
+        }
+
+        internal fun extractSeasonNumber(title: String, baseTitleHint: String? = null): Int? {
+            SEASON_CN_REGEX.find(title)?.groupValues?.getOrNull(1)?.let(::parseChineseNumber)
+                ?.takeIf { it in 1..50 }?.let { return it }
+            SEASON_EN_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?.takeIf { it in 1..50 }?.let { return it }
+            SEASON_ORD_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?.takeIf { it in 1..50 }?.let { return it }
+            SEASON_S_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                ?.takeIf { it in 0..50 }?.let { return it }
+            if (!baseTitleHint.isNullOrBlank()) {
+                val cleanCand = YEAR_PAREN_REGEX.replace(title.trim(), " ").trim()
+                val cleanBase = cleanSearchKeyword(baseTitleHint)
+                if (cleanBase.isNotEmpty() && cleanCand.length > cleanBase.length &&
+                    cleanCand.startsWith(cleanBase, ignoreCase = true)
+                ) {
+                    val tail = cleanCand.substring(cleanBase.length)
+                    TRAILING_ROMAN_SEASON_REGEX.find(tail)?.groupValues?.getOrNull(1)?.uppercase()?.let { roman ->
+                        return when (roman) {
+                            "II", "Ⅱ" -> 2
+                            "III", "Ⅲ" -> 3
+                            "IV", "Ⅳ" -> 4
+                            "V", "Ⅴ" -> 5
+                            "VI", "Ⅵ" -> 6
+                            else -> null
+                        }
+                    }
+                    TRAILING_ARABIC_SEASON_REGEX.find(tail)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+                }
+            }
+            return null
+        }
+
+        internal fun isSpecialOrExtraEpisode(title: String): Boolean {
+            if (title.isBlank()) return false
+            return SPECIAL_EP_EN_REGEX.containsMatchIn(title) ||
+                SPECIAL_EP_CN_REGEX.containsMatchIn(title) ||
+                FRACTIONAL_EP_REGEX.containsMatchIn(title)
+        }
+
+        /**
+         * 严格提取正片集号：优先识别 S01E05、第N集/话、EP/Episode、#N、行首编号，
+         * 明确忽略季号、年份、小数半集（如 12.5）以及标题正文中的无关数字。
+         */
+        internal fun extractEpisodeNumber(title: String): Int? {
+            if (title.isBlank() || FRACTIONAL_EP_REGEX.containsMatchIn(title)) return null
+            EP_SE_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            EP_CN_NUM_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            EP_EN_PREFIX_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            EP_SHORT_E_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            EP_HASH_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            EP_CN_CHAR_REGEX.find(title)?.groupValues?.getOrNull(1)?.let(::parseChineseNumber)?.let { return it }
+            EP_LEADING_NUM_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { n ->
+                if (n !in 1900..2099) return n
+            }
+            return null
+        }
+
+        internal fun extractSpecialEpisodeNumber(title: String): Int? {
+            if (title.isBlank() || FRACTIONAL_EP_REGEX.containsMatchIn(title)) return null
+            SPECIAL_EP_NUM_REGEX.find(title)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { return it }
+            return extractEpisodeNumber(title)
+        }
+
+        /**
+         * 严格选集：过滤 SP/OVA/预告/总集篇/小数半集，优先精确集号匹配；
+         * 禁止越界或未命中时回退到 `episodes.firstOrNull()` 或盲目数组下标。
+         */
+        internal fun pickDandanV2Episode(
+            episodes: List<DandanV2Episode>,
+            episode: Int,
+            seasonNumber: Int? = null,
+            isMovie: Boolean = false,
+        ): DandanV2Episode? {
+            if (episodes.isEmpty() || episode < 0) return null
+
+            if (seasonNumber == 0) {
+                val specials = episodes.filter { isSpecialOrExtraEpisode(it.episodeTitle) }
+                if (specials.isEmpty()) return null
+                specials.firstOrNull { extractSpecialEpisodeNumber(it.episodeTitle) == episode }?.let { return it }
+                if (episode == 1 && specials.size == 1 && extractSpecialEpisodeNumber(specials[0].episodeTitle) == null) {
+                    return specials[0]
+                }
+                return null
+            }
+
+            val regularEpisodes = episodes.filterNot { isSpecialOrExtraEpisode(it.episodeTitle) }
+            if (regularEpisodes.isEmpty()) return null
+
+            val annotated = regularEpisodes.map { ep -> ep to extractEpisodeNumber(ep.episodeTitle) }
+            annotated.firstOrNull { (_, num) -> num == episode }?.let { (ep, _) -> return ep }
+
+            if (episode == 1 && regularEpisodes.size == 1 && annotated[0].second == null) {
+                return regularEpisodes[0]
+            }
+            if (isMovie) {
+                return null
+            }
+
+            val numbered = annotated.mapNotNull { (ep, num) -> num?.let { ep to it } }
+            if (numbered.isEmpty()) {
+                return if (episode in 1..regularEpisodes.size) regularEpisodes[episode - 1] else null
+            }
+
+            // 续季采用连续高起始绝对集号（如第 2 季 13~24 话）时，按季内相对偏移精确换算。
+            if (seasonNumber != null && seasonNumber > 1 && numbered.size == regularEpisodes.size) {
+                val sorted = numbered.sortedBy { it.second }
+                val minNum = sorted.first().second
+                val isContiguous = sorted.zipWithNext().all { (a, b) -> b.second == a.second + 1 }
+                if (minNum >= 6 && isContiguous && episode in 1..sorted.size) {
+                    return sorted[episode - 1].first
+                }
+            }
+            return null
+        }
+
+        internal fun pickBestV3AnimeMatch(
+            matches: List<AnimeMatch>,
+            keyword: String,
+            episode: Int,
+            seasonNumber: Int? = null,
+            releaseYear: Int? = null,
+            isMovie: Boolean? = null,
+            originalTitle: String? = null,
+            seasonName: String? = null,
+        ): AnimeMatch? {
+            if (matches.isEmpty()) return null
+            return matches
+                .filter { it.animeName.isNotBlank() }
+                .mapNotNull { m ->
+                    if (m.episodeCount > 0 && episode > m.episodeCount) return@mapNotNull null
+                    val score = scoreDanmakuTitle(
+                        query = keyword,
+                        candidateTitle = m.animeName,
+                        seasonNumber = seasonNumber,
+                        releaseYear = releaseYear,
+                        isMovie = isMovie,
+                        candidateEpisodeCount = m.episodeCount.takeIf { it > 0 },
+                        originalTitle = originalTitle,
+                        seasonName = seasonName,
+                    )
+                    if (score < MIN_ANIME_MATCH_SCORE) null else (m to score)
+                }
+                .maxByOrNull { (_, score) -> score }
+                ?.first
+        }
+
+        internal fun scoreDanmakuTitle(query: String, candidateTitle: String): Int =
+            scoreDanmakuTitle(
+                query = query,
+                candidateTitle = candidateTitle,
+                seasonNumber = null,
+                releaseYear = null,
+                candidateType = "",
+                candidateTypeDescription = "",
+                isMovie = null,
+                candidateEpisodeCount = null,
+                originalTitle = null,
+                seasonName = null,
+            )
+
+        internal fun scoreDanmakuTitle(
+            query: String,
+            candidateTitle: String,
+            seasonNumber: Int? = null,
+            releaseYear: Int? = null,
+            candidateType: String = "",
+            candidateTypeDescription: String = "",
+            isMovie: Boolean? = null,
+            candidateEpisodeCount: Int? = null,
+            originalTitle: String? = null,
+            seasonName: String? = null,
+        ): Int {
+            val primaryScore = scoreDanmakuTitleSingle(
+                query = query,
+                candidateTitle = candidateTitle,
+                seasonNumber = seasonNumber,
+                releaseYear = releaseYear,
+                candidateType = candidateType,
+                candidateTypeDescription = candidateTypeDescription,
+                isMovie = isMovie,
+                candidateEpisodeCount = candidateEpisodeCount,
+                seasonName = seasonName,
+            )
+            val orig = originalTitle?.trim().orEmpty()
+            if (orig.isEmpty() || normalizeTitleForCompare(orig) == normalizeTitleForCompare(query)) {
+                return primaryScore
+            }
+            val origScore = scoreDanmakuTitleSingle(
+                query = orig,
+                candidateTitle = candidateTitle,
+                seasonNumber = seasonNumber,
+                releaseYear = releaseYear,
+                candidateType = candidateType,
+                candidateTypeDescription = candidateTypeDescription,
+                isMovie = isMovie,
+                candidateEpisodeCount = candidateEpisodeCount,
+                seasonName = seasonName,
+            )
+            return maxOf(primaryScore, origScore)
+        }
+
+        private fun scoreDanmakuTitleSingle(
+            query: String,
+            candidateTitle: String,
+            seasonNumber: Int?,
+            releaseYear: Int?,
+            candidateType: String,
+            candidateTypeDescription: String,
+            isMovie: Boolean?,
+            candidateEpisodeCount: Int?,
+            seasonName: String?,
+        ): Int {
             val nq = query.lowercase().replace(TITLE_NOISE_REGEX, "")
             val nt = candidateTitle.lowercase().replace(TITLE_NOISE_REGEX, "")
             if (nq.isEmpty() || nt.isEmpty()) return -100
+
+            val baseQuery = cleanSearchKeyword(query)
+            val candSeason = extractSeasonNumber(candidateTitle, baseTitleHint = baseQuery)
+            val baseCandRaw = cleanSearchKeyword(candidateTitle).let { cleaned ->
+                if (candSeason != null && baseQuery.isNotEmpty() && cleaned.length > baseQuery.length &&
+                    cleaned.startsWith(baseQuery, ignoreCase = true)
+                ) {
+                    val tail = cleaned.substring(baseQuery.length)
+                    if (TRAILING_ROMAN_SEASON_REGEX.matches(tail) || TRAILING_ARABIC_SEASON_REGEX.matches(tail)) {
+                        baseQuery
+                    } else {
+                        cleaned
+                    }
+                } else {
+                    cleaned
+                }
+            }
+            val nbq = baseQuery.lowercase().replace(TITLE_NOISE_REGEX, "")
+            val nbt = baseCandRaw.lowercase().replace(TITLE_NOISE_REGEX, "")
+
             var score = when {
                 nt == nq -> 100
-                nt.startsWith(nq) || (nq.length >= 2 && nq.startsWith(nt)) -> 55
-                nq.length >= 2 && nt.contains(nq) -> 25
-                else -> -40
+                nbq.isNotEmpty() && nbt == nbq -> 85
+                nt.startsWith(nq) -> 55 - minOf((nt.length - nq.length) * 3, 25)
+                nbq.length >= 2 && nbt.startsWith(nbq) -> 45 - minOf((nbt.length - nbq.length) * 3, 20)
+                nq.length >= 2 && nq.startsWith(nt) -> {
+                    val remainder = nq.removePrefix(nt)
+                    if (remainder.all { it.isDigit() }) {
+                        // 查询词带明确续集数字（如「流浪地球2」）而候选是无数字首部，禁止错配
+                        -40
+                    } else if (nt.length >= 2 && nt.length * 2 >= nq.length) {
+                        20
+                    } else {
+                        -20
+                    }
+                }
+                nq.length >= 2 && nt.contains(nq) -> 25 - minOf((nt.length - nq.length) * 2, 20)
+                else -> -60
             }
+
+            val seasonSub = extractSeasonSubtitle(baseQuery, seasonName)
+            val normSubParts = seasonSub
+                ?.split('/', '／')
+                ?.map { it.lowercase().replace(TITLE_NOISE_REGEX, "") }
+                ?.filter { it.length >= 2 }
+                .orEmpty()
+            val candMatchesSeasonSub = normSubParts.any { part -> nt.contains(part) }
+
+            val querySeason = seasonNumber ?: extractSeasonNumber(query)
+            val queryHasFinal = FINAL_SEASON_REGEX.containsMatchIn(query) ||
+                (!seasonName.isNullOrBlank() && FINAL_SEASON_REGEX.containsMatchIn(seasonName))
+            val candHasFinal = FINAL_SEASON_REGEX.containsMatchIn(candidateTitle)
+            when {
+                querySeason != null && querySeason > 1 -> {
+                    when {
+                        candMatchesSeasonSub -> score += 35
+                        candSeason == querySeason -> score += 30
+                        candSeason != null && candSeason != querySeason -> score -= 110
+                        candSeason == null && nbt == nbq && !candHasFinal -> score -= 110
+                        normSubParts.isNotEmpty() -> score -= 60
+                    }
+                }
+                querySeason == 1 -> {
+                    when {
+                        candMatchesSeasonSub -> score += 35
+                        candSeason == 1 -> score += 20
+                        candSeason != null && candSeason > 1 -> score -= 110
+                        candHasFinal && !queryHasFinal -> score -= 85
+                        candSeason == null -> score += 10
+                    }
+                }
+                querySeason == 0 -> {
+                    if (candMatchesSeasonSub) score += 20
+                    if (candidateType.equals("ova", ignoreCase = true) ||
+                        candidateType.equals("tvspecial", ignoreCase = true) ||
+                        SPINOFF_PENALTY_TOKENS.any { candidateTitle.contains(it, ignoreCase = true) }
+                    ) {
+                        score += 25
+                    }
+                }
+                else -> {
+                    if (candMatchesSeasonSub) score += 35
+                    if (candSeason != null && candSeason > 1) score -= 35
+                    if (candHasFinal && !queryHasFinal) score -= 35
+                }
+            }
+
             for (tok in VARIANT_PENALTY_TOKENS) {
                 if (candidateTitle.contains(tok, ignoreCase = true) && !query.contains(tok, ignoreCase = true)) {
-                    score -= 35
+                    score -= 40
+                }
+            }
+            if (isMovie != true && querySeason != 0) {
+                for (tok in SPINOFF_PENALTY_TOKENS) {
+                    if (candidateTitle.contains(tok, ignoreCase = true) && !query.contains(tok, ignoreCase = true)) {
+                        score -= 45
+                    }
+                }
+            }
+
+            val normType = candidateType.trim().lowercase()
+            val descMovie = candidateTypeDescription.contains("电影") || candidateTypeDescription.contains("剧场版")
+            val descSeries = candidateTypeDescription.contains("TV", ignoreCase = true) ||
+                candidateTypeDescription.contains("电视剧") || candidateTypeDescription.contains("网剧")
+            when (isMovie) {
+                true -> {
+                    if (normType == "movie" || descMovie || candidateTitle.contains("剧场版") || candidateTitle.contains("电影版")) {
+                        score += 25
+                    }
+                    if (normType == "tvseries" || normType == "web" || descSeries) {
+                        score -= 45
+                    }
+                    if (candidateEpisodeCount != null) {
+                        when {
+                            candidateEpisodeCount >= 4 -> score -= 105
+                            candidateEpisodeCount == 3 -> score -= 20
+                        }
+                    }
+                }
+                false -> {
+                    if (querySeason != 0 && (normType == "movie" || descMovie)) {
+                        score -= 105
+                    } else if (normType == "tvseries" || normType == "web" || descSeries) {
+                        score += 10
+                    }
+                }
+                null -> {
+                    if (querySeason != null && querySeason >= 1 && (normType == "movie" || normType == "ova" || normType == "musicvideo")) {
+                        score -= 45
+                    }
+                }
+            }
+
+            val candYear = extractYear(candidateTitle)
+            if (releaseYear != null && candYear != null) {
+                val diff = kotlin.math.abs(candYear - releaseYear)
+                when {
+                    diff <= 1 -> score += 15
+                    isMovie == true && diff >= 5 -> score -= 110
+                    diff >= 3 -> score -= 35
                 }
             }
             return score
@@ -926,6 +1599,7 @@ class DanmakuRepository(
             itemId: String?,
             keyword: String,
             episode: Int,
+            seasonNumber: Int? = null,
         ): List<File> {
             val found = linkedSetOf<File>()
             if (!streamUrl.isNullOrBlank()) {
@@ -949,12 +1623,27 @@ class DanmakuRepository(
             }
             if (localDanmakuDir != null && localDanmakuDir.isDirectory) {
                 val safeKeyword = keyword.trim().replace(INVALID_FILE_CHARS, "_")
+                val sPad = seasonNumber?.toString()?.padStart(2, '0')
+                val ePad = episode.toString().padStart(2, '0')
                 val exactCandidates = buildList {
                     itemId?.trim()?.takeIf { it.isNotEmpty() }?.let { add("$it.xml") }
                     if (safeKeyword.isNotEmpty()) {
-                        add("${safeKeyword}_$episode.xml")
-                        add("$safeKeyword - $episode.xml")
-                        add("$safeKeyword.xml")
+                        when {
+                            seasonNumber != null && seasonNumber > 1 -> {
+                                add("${safeKeyword}_S${sPad}E${ePad}.xml")
+                                add("${safeKeyword}_S${seasonNumber}E${episode}.xml")
+                                add("${safeKeyword}_第${seasonNumber}季_$episode.xml")
+                            }
+                            seasonNumber == 0 -> {
+                                add("${safeKeyword}_S00E${ePad}.xml")
+                                add("${safeKeyword}_SP$episode.xml")
+                            }
+                            else -> {
+                                add("${safeKeyword}_$episode.xml")
+                                add("$safeKeyword - $episode.xml")
+                                if (episode == 1) add("$safeKeyword.xml")
+                            }
+                        }
                     }
                 }
                 exactCandidates.map { File(localDanmakuDir, it) }
@@ -963,12 +1652,43 @@ class DanmakuRepository(
 
                 val normKw = safeKeyword.lowercase()
                 if (normKw.isNotEmpty()) {
-                    val epRegex = Regex("""(?<!\d)0*$episode(?!\d)""")
-                    val anyDigitRegex = Regex("""\d+""")
                     localDanmakuDir.listFiles { f -> f.isFile && f.canRead() && f.extension.equals("xml", true) }
                         ?.filter { f ->
-                            val stem = f.nameWithoutExtension.lowercase()
-                            stem.contains(normKw) && (!anyDigitRegex.containsMatchIn(stem.removePrefix(normKw)) || epRegex.containsMatchIn(stem))
+                            val stem = f.nameWithoutExtension
+                            val lowerStem = stem.lowercase()
+                            val kwIdx = lowerStem.indexOf(normKw)
+                            if (kwIdx < 0) return@filter false
+                            val tail = stem.substring(kwIdx + normKw.length)
+                            // 文件名末尾单独数字通常是集号而非季号，此处仅识别显式季标识（第X季/Season/S02）
+                            val fileSeason = extractSeasonNumber(stem, baseTitleHint = null)
+                            when {
+                                seasonNumber != null && seasonNumber > 1 -> {
+                                    if (fileSeason != seasonNumber) return@filter false
+                                }
+                                seasonNumber == 1 -> {
+                                    if (fileSeason != null && fileSeason != 1) return@filter false
+                                }
+                                seasonNumber == 0 -> {
+                                    if (fileSeason != 0 && !isSpecialOrExtraEpisode(tail)) return@filter false
+                                }
+                                else -> {
+                                    if (fileSeason != null && fileSeason > 1) return@filter false
+                                }
+                            }
+                            if (seasonNumber == 0) {
+                                val spEp = extractSpecialEpisodeNumber(tail) ?: extractEpisodeNumber(tail)
+                                spEp == episode
+                            } else {
+                                if (isSpecialOrExtraEpisode(tail)) return@filter false
+                                val extractedEp = extractEpisodeNumber(tail)
+                                    ?: LOCAL_TAIL_EP_REGEX.find(tail)?.groupValues?.getOrNull(1)?.toIntOrNull()
+                                        ?.takeIf { it !in 1900..2099 }
+                                if (extractedEp != null) {
+                                    extractedEp == episode
+                                } else {
+                                    tail.trim().isEmpty() && episode == 1 && (seasonNumber == null || seasonNumber == 1)
+                                }
+                            }
                         }
                         ?.forEach { found += it }
                 }

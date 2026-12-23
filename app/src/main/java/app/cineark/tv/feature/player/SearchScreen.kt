@@ -96,7 +96,7 @@ import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -123,6 +123,8 @@ private val SearchFocusScaleSpec = spring<Float>(
 fun SearchScreen(
     state: MainUiState,
     onSearch: (String) -> Unit,
+    onQueryEdited: (String) -> Unit,
+    onCancelSearch: () -> Unit,
     onClearSearch: () -> Unit = {},
     onPick: (TmdbProvider.SearchHit) -> Unit,
     onPickLibraryItem: (LibraryItem) -> Unit = {},
@@ -164,18 +166,8 @@ fun SearchScreen(
             onSearch(trimmed)
         }
     }
-    // 实时防抖搜索：输入每个字后 320ms 自动检索，不抢焦点、不收起输入法。
-    LaunchedEffect(query) {
-        val trimmed = query.trim()
-        if (trimmed.isEmpty()) {
-            onClearSearch()
-            return@LaunchedEffect
-        }
-        val hasExisting = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
-        if (trimmed == state.lastSearchQuery && hasExisting) return@LaunchedEffect
-        delay(320L)
-        onSearch(trimmed)
-    }
+    LaunchedEffect(query.trim()) { onQueryEdited(query) }
+    DisposableEffect(Unit) { onDispose { onCancelSearch() } }
     // 首次进入无结果时仅在 TV 端自动聚焦输入框；触屏端由用户点击直输避免突然弹键盘。
     LaunchedEffect(profile.isTv) {
         if (!profile.isTv) return@LaunchedEffect
@@ -286,11 +278,11 @@ fun SearchScreen(
                 state.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
                 }
-                state.error != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = dimens.pageMarginHorizontal), contentAlignment = Alignment.Center) {
-                    Text(state.error!!, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
-                }
                 !hasResults && isSearchingCurrent -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
+                }
+                state.searchError != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = dimens.pageMarginHorizontal), contentAlignment = Alignment.Center) {
+                    Text(state.searchError!!, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
                 }
                 !hasResults -> Box(
                     Modifier

@@ -470,6 +470,14 @@ internal fun PlayerBentoOsdPanel(
                                     seasonNumber = session.item.parentIndexNumber,
                                     forceRefresh = true,
                                     releaseYear = session.item.year,
+                                    isMovie = when (session.item.type) {
+                                        app.cineark.tv.feature.server.ItemType.MOVIE -> true
+                                        app.cineark.tv.feature.server.ItemType.EPISODE -> false
+                                        else -> null
+                                    },
+                                    originalTitle = session.danmakuOriginalTitle
+                                        ?: session.item.originalTitle?.takeIf { session.item.type == app.cineark.tv.feature.server.ItemType.MOVIE },
+                                    seasonName = session.danmakuSeasonName ?: session.item.seasonName,
                                 )
                             },
                             modifier = Modifier

@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -14,7 +16,7 @@ import kotlinx.coroutines.launch
  * - 命中未过期缓存时直接返回，零网络开销。
  * - 同一 Key 的多个并发调用共享同一个底层请求。
  * - 当某个调用方取消时仅递减等待计数；若全部等待方均取消，立刻取消底层协程以中断 HTTP 请求。
- * - 失效/清空或 forceRefresh 时立刻剥离并标记在途请求为陈旧，防止后续调用合并到旧请求或旧结果回写污染缓存。
+ * - 强刷替换普通加载，并发强刷共享同一次请求。失效或清空后，旧加载不可再写回。
  * - 异常不会写入缓存。
  */
 internal class CoalescingTtlCache<V : Any>(
@@ -25,8 +27,9 @@ internal class CoalescingTtlCache<V : Any>(
     private class InFlightEntry<V>(
         val deferred: CompletableDeferred<V>,
         val job: Job,
+        val forced: Boolean,
         var waiters: Int = 1,
-        var stale: Boolean = false,
+        @Volatile var stale: Boolean = false,
     )
 
     private val lock = Any()
@@ -49,35 +52,30 @@ internal class CoalescingTtlCache<V : Any>(
         }
     }
 
+    /** loader 在 IO 线程执行。持有独立磁盘缓存的调用方应在写入前检查 isStale。 */
     suspend fun getOrLoad(
         key: String,
         forceRefresh: Boolean = false,
         shouldCache: (V) -> Boolean = { true },
-        loader: suspend () -> V,
+        loader: suspend (isStale: () -> Boolean) -> V,
     ): V {
-        var cachedHit: V? = null
+        currentCoroutineContext().ensureActive()
         var jobToStart: Job? = null
-        val entry: InFlightEntry<V>? = synchronized(lock) {
-            if (!forceRefresh) {
-                val hit = getIfFreshLocked(key)
-                if (hit != null) {
-                    cachedHit = hit
-                    null
-                } else {
-                    val existing = inFlight[key]
-                    if (existing != null && !existing.stale && existing.waiters > 0) {
-                        existing.waiters++
-                        existing
-                    } else {
-                        startEntryLocked(key, shouldCache, loader).also { jobToStart = it.job }
-                    }
-                }
+        val entry = synchronized(lock) {
+            val existing = inFlight[key]
+            if (existing != null && (!forceRefresh || existing.forced)) {
+                existing.waiters++
+                existing
             } else {
-                inFlight.remove(key)?.stale = true
-                startEntryLocked(key, shouldCache, loader).also { jobToStart = it.job }
+                if (forceRefresh) {
+                    cache.remove(key)
+                    existing?.stale = true
+                } else {
+                    getIfFreshLocked(key)?.let { return it }
+                }
+                startEntryLocked(key, forceRefresh, shouldCache, loader).also { jobToStart = it.job }
             }
         }
-        if (entry == null) return cachedHit!!
         return try {
             jobToStart?.start()
             entry.deferred.await()
@@ -100,15 +98,16 @@ internal class CoalescingTtlCache<V : Any>(
 
     private fun startEntryLocked(
         key: String,
+        forceRefresh: Boolean,
         shouldCache: (V) -> Boolean,
-        loader: suspend () -> V,
+        loader: suspend (isStale: () -> Boolean) -> V,
     ): InFlightEntry<V> {
         val deferred = CompletableDeferred<V>()
         lateinit var created: InFlightEntry<V>
         val job = loaderScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val value = loader()
-                val cacheable = shouldCache(value)
+                val value = loader { created.stale }
+                val cacheable = ttlMs > 0 && shouldCache(value)
                 synchronized(lock) {
                     if (!created.stale && cacheable) {
                         cache[key] = TimedValue(value, clockMs())
@@ -132,15 +131,9 @@ internal class CoalescingTtlCache<V : Any>(
                     }
                 }
                 deferred.completeExceptionally(t)
-            } finally {
-                synchronized(lock) {
-                    if (inFlight[key] === created) {
-                        inFlight.remove(key)
-                    }
-                }
             }
         }
-        created = InFlightEntry(deferred, job)
+        created = InFlightEntry(deferred, job, forceRefresh)
         inFlight[key] = created
         return created
     }
@@ -172,5 +165,10 @@ internal class CoalescingTtlCache<V : Any>(
             inFlight.values.forEach { it.stale = true }
             inFlight.clear()
         }
+    }
+
+    companion object {
+        /** 只合并在途请求，结果的存储与过期由调用方负责。 */
+        fun <V : Any> inFlightOnly() = CoalescingTtlCache<V>(maxEntries = 1, ttlMs = 0L)
     }
 }

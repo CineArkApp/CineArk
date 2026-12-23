@@ -3,9 +3,11 @@ package app.cineark.tv.feature.server
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -55,6 +57,12 @@ class ServerRepositoryTest {
         }
         override suspend fun delete(id: Long) { rows.removeAll { it.id == id } }
         override suspend fun deleteByServerId(serverId: String) { rows.removeAll { it.serverId == serverId } }
+        override suspend fun updateProfileFields(profile: ServerProfileUpdate): Int {
+            val i = rows.indexOfFirst { it.id == profile.id }
+            if (i < 0) return 0
+            rows[i] = rows[i].copy(name = profile.name, username = profile.username, avatarTag = profile.avatarTag)
+            return 1
+        }
         override suspend fun touch(id: Long, ts: Long) {
             val i = rows.indexOfFirst { it.id == id }
             if (i >= 0) rows[i] = rows[i].copy(lastUsed = ts)
@@ -75,6 +83,52 @@ class ServerRepositoryTest {
                     .build()
             })
             .build()
+
+    @Test
+    fun lateProfileSyncCannotRevertRouteLoginOrDeletion() = runBlocking {
+        for (change in listOf("route", "login", "delete", "rename")) {
+            val dao = FakeServerDao()
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val repo = ServerRepository(dao, mockHttp { req ->
+                if (req.url.encodedPath.endsWith("/Users/u")) {
+                    entered.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    200 to """{"Name":"remote","PrimaryImageTag":"remote-tag"}"""
+                } else 200 to """{"ServerName":"Remote"}"""
+            })
+            repo.addServer(ServerAccount(serverId = "s", userId = "u", name = "https://jf.test",
+                baseUrl = "https://jf.test", accessToken = "old", type = ServerType.JELLYFIN))
+            val server = repo.servers().single()
+            val sync = async(Dispatchers.IO) { repo.syncAccountProfile(server) }
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                when (change) {
+                    "route" -> repo.selectServerRoute("s", "https://route.test")
+                    "login" -> dao.upsert(dao.all().single().copy(accessToken = "new"))
+                    "delete" -> repo.removeByServerId("s")
+                    "rename" -> repo.updateProfile("s", "Custom", "Local")
+                }
+            } finally {
+                release.countDown()
+            }
+            val result = sync.await()
+            val row = dao.byServerId("s")
+            if (change == "rename") {
+                assertEquals("Custom", result?.name)
+                assertEquals("Local", row?.username)
+                assertEquals("remote-tag", row?.avatarTag)
+            } else {
+                assertNull(change, result)
+                assertTrue(row?.avatarTag.isNullOrEmpty())
+                when (change) {
+                    "route" -> assertEquals("https://route.test", row?.baseUrl)
+                    "login" -> assertEquals("new", row?.accessToken)
+                    "delete" -> assertNull(row)
+                }
+            }
+        }
+    }
 
     @Test
     fun jellyfinLoginPersistsTokenAndUserId() = runBlocking {
@@ -326,6 +380,61 @@ class ServerRepositoryTest {
             assertTrue(repo.userViews(server).isEmpty())
             assertEquals(4, hits.get())
         }
+    }
+
+    @Test
+    fun concurrentLibraryReadsShareOnlyIdenticalInFlightRequests() = runBlocking {
+        val gate = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "Aa", "u")
+        val repo = ServerRepository(FakeServerDao(), mockHttp {
+            calls.incrementAndGet()
+            gate.await(10, TimeUnit.SECONDS)
+            200 to """{"Items":[{"Id":"m","Type":"Movie","Name":"Movie"}],"TotalRecordCount":1}"""
+        })
+        val batch = List(160) { index ->
+            async(start = CoroutineStart.UNDISPATCHED) {
+                when (index % 10) {
+                    0 -> repo.browse(server, limit = 100)
+                    1 -> repo.browsePage(server).items
+                    2 -> repo.browsePage(server, start = 100).items
+                    3 -> repo.browsePage(server, filters = "IsPlayed").items
+                    4 -> repo.browse(server, limit = 100, includeHeroFields = true)
+                    5 -> repo.browsePage(server.copy(accessToken = "BB")).items
+                    6 -> repo.resumeItems(server)
+                    7 -> repo.search(server, "one")
+                    8 -> repo.search(server, "two")
+                    else -> repo.latestItems(server)
+                }
+            }
+        }
+        gate.countDown()
+        assertTrue(batch.awaitAll().all { it.single().id == "m" })
+        assertEquals(9, calls.get())
+        repo.browsePage(server)
+        repo.resumeItems(server)
+        assertEquals(11, calls.get())
+    }
+
+    @Test
+    fun credentialsWithMatchingStringHashCodesHaveIndependentCacheAndBackoff() = runBlocking {
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "Aa", "u")
+        val other = server.copy(accessToken = "BB")
+        val hits = AtomicInteger()
+        val repo = ServerRepository(FakeServerDao(), mockHttp { req ->
+            hits.incrementAndGet()
+            if (req.header("X-Emby-Token") == "Aa" && req.url.encodedPath.endsWith("/Resume")) {
+                401 to "{}"
+            } else {
+                200 to """{"Items":[]}"""
+            }
+        })
+        repo.userViews(server)
+        repo.userViews(other)
+        assertEquals(2, hits.get())
+        assertTrue(runCatching { repo.resumeItems(server) }.isFailure)
+        assertTrue(repo.resumeItems(other).isEmpty())
+        assertEquals(4, hits.get())
     }
 
     @Test
@@ -836,5 +945,55 @@ class ServerRepositoryTest {
         assertFalse("Jellyfin 头像 URL 不应泄漏 api_key: $jfAvatar", "api_key=" in jfAvatar)
         val emAvatar = servers.getValue("em-av").defaultAvatarUrl!!
         assertTrue("Emby 头像 URL 应对特殊 token 编码: $emAvatar", "api_key=tok%2B1%2F2%3D3%26x" in emAvatar)
+    }
+
+    @Test
+    fun detectServerTypeShortCircuitsOnTransportFailure() = runBlocking {
+        val hits = AtomicInteger()
+        val http = OkHttpClient.Builder().addInterceptor {
+            hits.incrementAndGet()
+            throw java.io.IOException("Connection refused")
+        }.build()
+        val repo = ServerRepository(FakeServerDao(), http)
+        assertEquals(ServerType.JELLYFIN, repo.detectServerType("http://127.0.0.1:1", ServerType.JELLYFIN))
+        assertEquals("传输层不可达时不应再发第二次 /emby 探测请求", 1, hits.get())
+    }
+
+    @Test
+    fun itemDetailAndEpisodesRequestAndParseOriginalTitleAndSeasonName() = runBlocking {
+        val seenUrls = mutableListOf<String>()
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            seenUrls += u
+            when {
+                u.contains("/Items/m-orig") -> 200 to """
+                    {"Id":"m-orig","Name":"千与千寻","OriginalTitle":"千と千尋の神隠し","Type":"Movie","ProductionYear":2001}
+                """.trimIndent()
+                u.contains("/Shows/s-1/Episodes") -> 200 to """
+                    {"Items":[
+                      {"Id":"ep-1","Name":"音柱·宇髄天元","OriginalTitle":"Sound Hashira Tengen Uzui","Type":"Episode","SeriesId":"s-1","SeriesName":"鬼灭之刃","SeasonId":"sea-2","SeasonName":"游郭篇","ParentIndexNumber":2,"IndexNumber":1}
+                    ]}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val srv = MediaServer(
+            id = "jf-orig",
+            name = "JF",
+            baseUrl = "https://orig.jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val repo = ServerRepository(FakeServerDao(), http)
+
+        val movie = repo.itemDetail(srv, "m-orig")!!
+        assertEquals("千と千尋の神隠し", movie.originalTitle)
+        assertTrue("DETAIL_FIELDS 应请求 OriginalTitle 与 SeasonName：$seenUrls", seenUrls.any { "OriginalTitle" in it && "SeasonName" in it })
+
+        val eps = repo.episodes(srv, "sea-2", "s-1")
+        assertEquals(1, eps.size)
+        assertEquals("游郭篇", eps[0].seasonName)
+        assertEquals("Sound Hashira Tengen Uzui", eps[0].originalTitle)
     }
 }

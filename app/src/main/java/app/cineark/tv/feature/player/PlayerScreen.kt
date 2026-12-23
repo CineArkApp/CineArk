@@ -160,14 +160,13 @@ fun PlayerScreen(
     var lastSeekKeyAtMs by remember { mutableLongStateOf(0L) }
     var lastSeekDir by remember { mutableIntStateOf(0) }
     var consecutiveSeekCount by remember { mutableIntStateOf(0) }
-    var previewBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
 
     val thumbnailContext = LocalContext.current
     val bifDiskCache = remember(thumbnailContext) {
         (thumbnailContext.applicationContext as? CineArkApplication)?.graph?.bifDiskCache
     }
     val thumbnailSession = remember(
-        session?.server?.id,
+        session?.server,
         session?.item?.id,
         session?.playSource?.mediaSourceId,
         httpClient,
@@ -185,6 +184,7 @@ fun PlayerScreen(
             )
         } else null
     }
+    var previewBitmap by remember(thumbnailSession) { mutableStateOf<ImageBitmap?>(null) }
     DisposableEffect(thumbnailSession) {
         onDispose { thumbnailSession?.release() }
     }
@@ -844,7 +844,7 @@ fun PlayerScreen(
                     if (isMobileTouch) {
                         Modifier
                             .displayCutoutPadding()
-                            .padding(start = 16.dp, top = 56.dp, end = 16.dp)
+                            .padding(start = 18.dp, top = 74.dp, end = 18.dp)
                     } else {
                         Modifier.padding(start = 36.dp, top = 28.dp)
                     },
@@ -940,7 +940,7 @@ fun PlayerScreen(
             )
         }
 
-        // 底部播控栏：手机/平板使用方案 A 极简影院浮动双层坞；TV 保持现有 6 颗图文胶囊控制栏 V2
+        // 底部播控栏：手机/平板使用方案 B 悬浮磨砂胶囊台；TV 保持现有 6 颗图文胶囊控制栏 V2
         if (osdVisible && seekPreviewMs == null && !hasModalOverlay && controller != null) {
             if (isMobileTouch) {
                 MobilePlayerOsdOverlay(

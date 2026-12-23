@@ -8,6 +8,7 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.DiskLruFileCache
+import app.cineark.tv.core.data.net.PreviewRequest
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaChapter
@@ -31,7 +32,58 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
-import java.util.concurrent.ConcurrentHashMap
+import okhttp3.ResponseBody
+
+internal fun ResponseBody.readPreviewBytes(limit: Int): ByteArray? {
+    val length = contentLength()
+    if (length > limit) return null
+    val source = source()
+    if (length >= 0) {
+        val bytes = ByteArray(length.toInt())
+        source.readFully(bytes)
+        return bytes.takeIf { source.exhausted() }
+    }
+    if (source.request(limit + 1L)) return null
+    return source.readByteArray()
+}
+
+internal sealed interface BifFrameDecodeResult {
+    data class Ok(val bitmap: ImageBitmap) : BifFrameDecodeResult
+    data object Corrupt : BifFrameDecodeResult
+    data object Unavailable : BifFrameDecodeResult
+}
+
+private const val UNSET_DECODE_DIM = -2
+
+private fun decodeBifFrameDefault(bytes: ByteArray, offset: Int, length: Int, maxPixels: Long): BifFrameDecodeResult {
+    val bounds = BitmapFactory.Options().apply {
+        inJustDecodeBounds = true
+        outWidth = UNSET_DECODE_DIM
+        outHeight = UNSET_DECODE_DIM
+    }
+    BitmapFactory.decodeByteArray(bytes, offset, length, bounds)
+    // 纯 JVM 单测（unitTests.isReturnDefaultValues = true）下 Android Stub 不写入 bounds。
+    if (bounds.outWidth == UNSET_DECODE_DIM && bounds.outHeight == UNSET_DECODE_DIM) {
+        return BifFrameDecodeResult.Unavailable
+    }
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return BifFrameDecodeResult.Corrupt
+    }
+    if (bounds.outWidth.toLong() * bounds.outHeight > maxPixels) {
+        return BifFrameDecodeResult.Unavailable
+    }
+    val bmp = BitmapFactory.decodeByteArray(bytes, offset, length)
+        ?: return BifFrameDecodeResult.Corrupt
+    return BifFrameDecodeResult.Ok(bmp.asImageBitmap())
+}
+
+private fun decodePreview(bytes: ByteArray, offset: Int, length: Int, maxPixels: Long): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, offset, length, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0 ||
+        bounds.outWidth.toLong() * bounds.outHeight > maxPixels) return null
+    return BitmapFactory.decodeByteArray(bytes, offset, length)
+}
 
 /** Trickplay 雪碧图瓦片坐标（纯逻辑，可单测）。 */
 internal data class TrickplayTileCoord(
@@ -96,7 +148,11 @@ internal class BifIndex private constructor(
     val frameCount: Int get() = timestampsMs.size
 
     /** 二分定位最接近 [positionMs] 且不超过它的关键帧 JPEG 字节段。 */
-    fun frameBytesAt(positionMs: Long): ByteArray? {
+    fun frameBytesAt(positionMs: Long): ByteArray? = withFrame(positionMs) { data, start, length ->
+        data.copyOfRange(start, start + length)
+    }
+
+    fun <T> withFrame(positionMs: Long, decode: (ByteArray, Int, Int) -> T?): T? {
         if (timestampsMs.isEmpty()) return null
         val target = positionMs.coerceAtLeast(0L)
         var lo = 0
@@ -114,7 +170,7 @@ internal class BifIndex private constructor(
         val start = offsets[best]
         val end = offsets[best + 1]
         if (start < 0 || end <= start || end > bytes.size) return null
-        return bytes.copyOfRange(start, end)
+        return decode(bytes, start, end - start)
     }
 
     companion object {
@@ -139,14 +195,21 @@ internal class BifIndex private constructor(
             val offsets = IntArray(count + 1)
             for (i in 0 until count) {
                 val entryOff = HEADER_SIZE + i * 8
-                val ts = readIntLE(bytes, entryOff).toLong() and 0xFFFFFFFFL
+                val rawTs = readIntLE(bytes, entryOff).toLong() and 0xFFFFFFFFL
+                if (rawTs == 0xFFFFFFFFL) return null
+                val tsMs = rawTs * multiplierMs
+                if (tsMs < 0L || (i > 0 && tsMs < timestampsMs[i - 1])) return null
                 val off = readIntLE(bytes, entryOff + 4)
-                timestampsMs[i] = ts * multiplierMs
+                if (off < indexTableEnd || off >= bytes.size) return null
+                if (i > 0 && off <= offsets[i - 1]) return null
+                timestampsMs[i] = tsMs
                 offsets[i] = off
             }
             val endEntryOff = HEADER_SIZE + count * 8
             val sentinelEnd = readIntLE(bytes, endEntryOff + 4)
-            offsets[count] = if (sentinelEnd > 0) sentinelEnd.coerceIn(0, bytes.size) else bytes.size
+            val endOffset = if (sentinelEnd == 0) bytes.size else sentinelEnd
+            if (endOffset <= offsets[count - 1] || endOffset > bytes.size) return null
+            offsets[count] = endOffset
             return BifIndex(bytes = bytes, timestampsMs = timestampsMs, offsets = offsets)
         }
 
@@ -164,13 +227,21 @@ internal class BifIndex private constructor(
  * 2. Emby `.bif` / Jellyscrub 兼容索引（懒加载一次，上限 16MB，404 静默降级）
  * 3. 服务器章节缩略图（Chapters[].ImageTag）
  */
-class SeekThumbnailSession(
+class SeekThumbnailSession internal constructor(
     private val server: MediaServer,
     private val item: LibraryItem,
     private val mediaSourceId: String?,
     private val http: OkHttpClient,
-    private val bifCache: DiskLruFileCache? = null,
+    private val bifCache: DiskLruFileCache?,
+    private val bifFrameDecoder: (ByteArray, Int, Int, Long) -> BifFrameDecodeResult,
 ) {
+    constructor(
+        server: MediaServer,
+        item: LibraryItem,
+        mediaSourceId: String?,
+        http: OkHttpClient,
+        bifCache: DiskLruFileCache? = null,
+    ) : this(server, item, mediaSourceId, http, bifCache, ::decodeBifFrameDefault)
     private val base = server.baseUrl.trimEnd('/')
     private val token = server.accessToken.orEmpty()
     private val isEmby = server.type == ServerType.EMBY
@@ -207,11 +278,13 @@ class SeekThumbnailSession(
     }
 
     private val bifMutex = Mutex()
-    @Volatile private var bifAttempted = false
+    private var bifFailedAt: Long? = null
+    private val bifKey = "bif_v2|${server.cacheScope()}|${item.id.length}:${item.id}|${mediaSourceId.orEmpty()}|w320"
     @Volatile private var bifIndex: BifIndex? = null
+    @Volatile private var bifLoadedFromCache: Boolean = false
 
-    private val chapterCache = ConcurrentHashMap<Int, ImageBitmap>()
-    private val chapterMisses = ConcurrentHashMap.newKeySet<Int>()
+    private val chapterCache = BoundedLruMap<Int, ImageBitmap>(12)
+    private val chapterRetryAt = BoundedLruMap<Int, Long>(64)
 
     @Volatile private var released = false
 
@@ -276,11 +349,14 @@ class SeekThumbnailSession(
                 val job = tileFetchScope.launch(start = CoroutineStart.LAZY) {
                     try {
                         var missing = false
-                        val fetched = fetchBitmap(tileUrl) { missing = true }
+                        val fetched = fetchBitmap(tileUrl, MAX_TILE_PIXELS) { missing = true }
                         synchronized(tileLock) {
                             if (inFlightTiles[tileUrl] === created) {
                                 if (!released && fetched != null) {
                                     tileCache[tileIndex] = fetched
+                                    while (tileCache.values.sumOf { it.allocationByteCount.toLong() } > MAX_TILE_BYTES) {
+                                        tileCache.remove(tileCache.keys.first())
+                                    }
                                     tileRetryAt.remove(tileIndex)
                                 } else if (!released) {
                                     val delayMs = if (missing) 15 * CachePolicy.MINUTE_MS else 3_000L
@@ -340,95 +416,140 @@ class SeekThumbnailSession(
     }
 
     private suspend fun loadBifFrame(positionMs: Long): ImageBitmap? {
-        if (!bifAttempted) {
-            bifMutex.withLock {
-                if (!bifAttempted && !released) {
-                    val cacheKey = "bif_v1|${server.id}|${item.id}|${mediaSourceId.orEmpty()}|w320"
-                    val negKey = "${server.id}|${item.id}|${mediaSourceId.orEmpty()}"
-                    val cachedBytes = bifCache?.get(cacheKey)
-                    if (cachedBytes != null) {
-                        val cachedParsed = BifIndex.parse(cachedBytes)
-                        if (cachedParsed != null) {
-                            bifIndex = cachedParsed
-                            bifNegativeCache.remove(negKey)
-                            bifAttempted = true
-                            return@withLock
+        val loaded = bifIndex?.let { it to bifLoadedFromCache } ?: bifMutex.withLock {
+            if (released) return null
+            bifIndex?.let { it to bifLoadedFromCache } ?: loadBifIndex(skipCache = false)?.also { (parsed, fromCache) ->
+                synchronized(tileLock) {
+                    if (released) return null
+                    bifIndex = parsed
+                    bifLoadedFromCache = fromCache
+                }
+            }
+        } ?: return null
+        val (idx, fromCache) = loaded
+        when (val decoded = decodeBifFrameAt(idx, positionMs)) {
+            is BifFrameDecodeResult.Ok -> return decoded.bitmap
+            BifFrameDecodeResult.Unavailable -> return null
+            BifFrameDecodeResult.Corrupt -> {
+                if (!fromCache) {
+                    // 刚拉取的 BIF 存在坏帧：立即移除 7 天磁盘缓存，避免后续播放继续命中坏文件。
+                    bifCache?.remove(bifKey)
+                    return null
+                }
+                // 磁盘缓存中的 BIF 帧损坏：清理坏缓存并在当前会话立即重拉一次自愈。
+                val refreshed = bifMutex.withLock {
+                    if (released) return null
+                    if (bifIndex === idx) {
+                        bifCache?.remove(bifKey)
+                        bifIndex = null
+                        bifLoadedFromCache = false
+                    }
+                    bifIndex ?: loadBifIndex(skipCache = true)?.first?.also { parsed ->
+                        synchronized(tileLock) {
+                            if (released) return null
+                            bifIndex = parsed
+                            bifLoadedFromCache = false
                         }
                     }
-                    val nowMs = bifClockMs()
-                    val negativeStoredAt = bifNegativeCache[negKey]
-                    if (negativeStoredAt != null) {
-                        val age = nowMs - negativeStoredAt
-                        if (age in 0L until BIF_NEGATIVE_CACHE_TTL_MS) {
-                            bifAttempted = true
-                            return@withLock
-                        } else {
-                            bifNegativeCache.remove(negKey)
-                        }
+                } ?: return null
+                return when (val retryDecoded = decodeBifFrameAt(refreshed, positionMs)) {
+                    is BifFrameDecodeResult.Ok -> retryDecoded.bitmap
+                    BifFrameDecodeResult.Corrupt -> {
+                        bifCache?.remove(bifKey)
+                        null
                     }
-                    val srcParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let {
-                        "&MediaSourceId=${URLEncoder.encode(it, "UTF-8")}"
-                    }.orEmpty()
-                    val candidateUrls = if (isEmby) {
-                        listOf(
-                            "$base/emby/Videos/${item.id}/index.bif?Width=320$srcParam",
-                            "$base/Videos/${item.id}/index.bif?Width=320$srcParam",
-                        )
-                    } else {
-                        listOf(
-                            "$base/Videos/${item.id}/index.bif?Width=320$srcParam",
-                        )
-                    }
-                    var allDefinitiveNotFound = candidateUrls.isNotEmpty()
-                    for (url in candidateUrls) {
-                        when (val res = fetchBifBytesCapped(url, MAX_BIF_BYTES)) {
-                            is BifFetchResult.Success -> {
-                                val parsed = BifIndex.parse(res.bytes)
-                                if (parsed != null) {
-                                    bifIndex = parsed
-                                    bifCache?.put(cacheKey, res.bytes, CachePolicy.BIF_TTL_MS)
-                                    bifNegativeCache.remove(negKey)
-                                    allDefinitiveNotFound = false
-                                    break
-                                } else {
-                                    allDefinitiveNotFound = false
-                                }
-                            }
-                            BifFetchResult.DefinitiveNotFound -> Unit
-                            BifFetchResult.TransientFailure -> {
-                                allDefinitiveNotFound = false
-                            }
-                        }
-                    }
-                    if (bifIndex == null && allDefinitiveNotFound) {
-                        bifNegativeCache[negKey] = bifClockMs()
-                    }
-                    bifAttempted = true
+                    BifFrameDecodeResult.Unavailable -> null
                 }
             }
         }
-        val idx = bifIndex ?: return null
-        val jpeg = idx.frameBytesAt(positionMs) ?: return null
-        return runCatching {
-            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)?.asImageBitmap()
-        }.getOrNull()
+    }
+
+    private fun decodeBifFrameAt(idx: BifIndex, positionMs: Long): BifFrameDecodeResult = runCatching {
+        idx.withFrame(positionMs) { bytes, offset, length ->
+            bifFrameDecoder(bytes, offset, length, MAX_FRAME_PIXELS)
+        } ?: BifFrameDecodeResult.Corrupt
+    }.getOrDefault(BifFrameDecodeResult.Corrupt)
+
+    private fun isSampleFrameCorrupt(idx: BifIndex): Boolean =
+        decodeBifFrameAt(idx, 0L) == BifFrameDecodeResult.Corrupt
+
+    private suspend fun loadBifIndex(skipCache: Boolean = false): Pair<BifIndex, Boolean>? {
+        val now = bifClockMs()
+        if (!skipCache) {
+            bifFailedAt?.let { if (now - it in 0L until BIF_RETRY_MS) return null }
+        }
+        val cacheKey = bifKey
+        val missingAt = bifNegativeCache[cacheKey]
+        if (missingAt != null && now - missingAt in 0L until BIF_NEGATIVE_CACHE_TTL_MS) return null
+        if (!skipCache) {
+            bifCache?.get(cacheKey, MAX_BIF_BYTES)?.let { bytes ->
+                val parsed = BifIndex.parse(bytes)
+                if (parsed != null && !isSampleFrameCorrupt(parsed)) {
+                    return parsed to true
+                }
+                bifCache.remove(cacheKey)
+            }
+        }
+        val srcParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let {
+            "&MediaSourceId=${URLEncoder.encode(it, "UTF-8")}"
+        }.orEmpty()
+        val candidateUrls = if (isEmby) {
+            listOf(
+                "$base/emby/Videos/${item.id}/index.bif?Width=320$srcParam",
+                "$base/Videos/${item.id}/index.bif?Width=320$srcParam",
+            )
+        } else {
+            listOf(
+                "$base/Videos/${item.id}/index.bif?Width=320$srcParam",
+            )
+        }
+        var allMissing = true
+        for (url in candidateUrls) {
+            if (released) return null
+            when (val res = fetchBifBytesCapped(url, MAX_BIF_BYTES)) {
+                is BifFetchResult.Success -> {
+                    val parsed = BifIndex.parse(res.bytes)
+                    if (parsed != null && !isSampleFrameCorrupt(parsed)) {
+                        bifCache?.put(cacheKey, res.bytes, CachePolicy.BIF_TTL_MS)
+                        bifNegativeCache.remove(cacheKey)
+                        return parsed to false
+                    }
+                    allMissing = false
+                }
+                BifFetchResult.DefinitiveNotFound -> Unit
+                BifFetchResult.TransientFailure -> allMissing = false
+            }
+        }
+        if (allMissing) bifNegativeCache[cacheKey] = bifClockMs() else bifFailedAt = bifClockMs()
+        return null
     }
 
     private suspend fun loadChapterFrame(positionMs: Long): ImageBitmap? {
         val (chIdx, tag) = findChapterImageIndex(item.chapters, positionMs) ?: return null
         chapterCache[chIdx]?.let { return it }
-        if (chapterMisses.contains(chIdx)) return null
+        if (released) return null
+        chapterRetryAt[chIdx]?.let { if (it - System.nanoTime() > 0L) return null }
         val prefix = if (isEmby) "$base/emby" else base
         val encTag = URLEncoder.encode(tag, "UTF-8")
         val url = "$prefix/Items/${item.id}/Images/Chapter/$chIdx?maxWidth=320&tag=$encTag"
-        val bmp = fetchBitmap(url) { chapterMisses.add(chIdx) }?.asImageBitmap()
-        if (bmp != null) chapterCache[chIdx] = bmp
+        var missing = false
+        val bmp = fetchBitmap(url, MAX_FRAME_PIXELS) { missing = true }?.asImageBitmap()
+        synchronized(tileLock) {
+            if (released) return null
+            if (bmp != null) {
+                chapterCache[chIdx] = bmp
+                chapterRetryAt.remove(chIdx)
+            } else {
+                val delayMs = if (missing) 15 * CachePolicy.MINUTE_MS else 3_000L
+                chapterRetryAt[chIdx] = System.nanoTime() + delayMs * 1_000_000L
+            }
+        }
         return bmp
     }
 
     private fun thumbnailRequest(url: String): Request {
         val target = if (isEmby) "$url&api_key=${URLEncoder.encode(token, "UTF-8")}" else url
-        return Request.Builder().url(target).apply {
+        return Request.Builder().url(target).tag(PreviewRequest::class.java, PreviewRequest).apply {
             if (!isEmby) {
                 header("X-Emby-Token", token)
                 header("Authorization", "MediaBrowser Client=\"CineArk\", Token=\"$token\"")
@@ -436,13 +557,13 @@ class SeekThumbnailSession(
         }.build()
     }
 
-    private suspend fun fetchBitmap(url: String, onMissing: () -> Unit = {}): Bitmap? = try {
+    private suspend fun fetchBitmap(url: String, maxPixels: Long, onMissing: () -> Unit): Bitmap? = try {
         val req = thumbnailRequest(url)
         http.execute(req) { resp ->
             if (resp.code == 404 || resp.code == 405 || resp.code == 410) onMissing()
             if (!resp.isSuccessful) return@execute null
-            val bytes = resp.body?.bytes() ?: return@execute null
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            val bytes = resp.body?.readPreviewBytes(MAX_IMAGE_BYTES) ?: return@execute null
+            decodePreview(bytes, 0, bytes.size, maxPixels)
         }
     } catch (ce: CancellationException) {
         throw ce
@@ -460,20 +581,8 @@ class SeekThumbnailSession(
             if (!resp.isSuccessful) {
                 return@execute BifFetchResult.TransientFailure
             }
-            val cl = resp.body?.contentLength() ?: -1L
-            if (cl > maxBytes) return@execute BifFetchResult.TransientFailure
-            val stream = resp.body?.byteStream() ?: return@execute BifFetchResult.TransientFailure
-            val buf = ByteArray(16 * 1024)
-            val out = java.io.ByteArrayOutputStream()
-            var total = 0
-            while (true) {
-                val n = stream.read(buf)
-                if (n <= 0) break
-                total += n
-                if (total > maxBytes) return@execute BifFetchResult.TransientFailure
-                out.write(buf, 0, n)
-            }
-            BifFetchResult.Success(out.toByteArray())
+            val bytes = resp.body?.readPreviewBytes(maxBytes) ?: return@execute BifFetchResult.TransientFailure
+            BifFetchResult.Success(bytes)
         }
     } catch (ce: CancellationException) {
         throw ce
@@ -494,12 +603,18 @@ class SeekThumbnailSession(
             inFlightTiles.clear()
         }
         bifIndex = null
+        bifLoadedFromCache = false
         chapterCache.clear()
-        chapterMisses.clear()
+        chapterRetryAt.clear()
     }
 
     companion object {
         private const val MAX_CACHED_TILES = 4
+        private const val MAX_TILE_BYTES = 32L * 1024 * 1024
+        private const val MAX_TILE_PIXELS = MAX_TILE_BYTES / 4
+        private const val MAX_FRAME_PIXELS = 512L * 512
+        private const val MAX_IMAGE_BYTES = 6 * 1024 * 1024
+        private const val BIF_RETRY_MS = 10_000L
         private const val MAX_BIF_BYTES = 16 * 1024 * 1024
         private const val BIF_NEGATIVE_CACHE_MAX_ENTRIES = 64
         internal const val BIF_NEGATIVE_CACHE_TTL_MS = 30L * CachePolicy.MINUTE_MS

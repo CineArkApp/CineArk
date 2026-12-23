@@ -56,11 +56,16 @@ object LibraryCache {
         },
     )
 
-    suspend fun read(ctx: Context, serverId: String): CachedHome? = withContext(Dispatchers.IO) {
+    // 首页、视图统一在反序列化后验证归属。没有账号标识的旧快照也必须重新拉取。
+    private fun readSnapshot(f: File, accountScope: String): CachedHome? {
+        if (accountScope.isBlank() || !f.isFile) return null
+        return json.decodeFromString(CachedHome.serializer(), f.readText())
+            .takeIf { it.accountScope == accountScope }
+    }
+
+    suspend fun read(ctx: Context, serverId: String, accountScope: String): CachedHome? = withContext(Dispatchers.IO) {
         runCatching {
-            val f = file(ctx, serverId)
-            if (!f.exists()) return@runCatching null
-            json.decodeFromString(CachedHome.serializer(), f.readText()).normalized()
+            readSnapshot(file(ctx, serverId), accountScope)?.normalized()
         }.getOrNull()
     }
 
@@ -83,6 +88,7 @@ object LibraryCache {
     }
 
     suspend fun write(ctx: Context, serverId: String, home: CachedHome) = withContext(Dispatchers.IO) {
+        require(!home.accountScope.isNullOrBlank())
         runCatching {
             val f = file(ctx, serverId)
             val stamped = if (home.cachedAtMs > 0L) home else home.copy(cachedAtMs = System.currentTimeMillis())
@@ -111,18 +117,21 @@ object LibraryCache {
         return File(File(ctx.filesDir, "view_cache"), "$safe.json")
     }
 
-    suspend fun readView(ctx: Context, serverId: String, viewId: String): List<LibraryItem>? = withContext(Dispatchers.IO) {
+    suspend fun readView(
+        ctx: Context, serverId: String, viewId: String, accountScope: String,
+    ): List<LibraryItem>? = withContext(Dispatchers.IO) {
         runCatching {
-            val f = viewFile(ctx, serverId, viewId)
-            if (!f.exists()) return@runCatching null
-            json.decodeFromString(CachedHome.serializer(), f.readText()).normalized().items
+            readSnapshot(viewFile(ctx, serverId, viewId), accountScope)?.normalized()?.items
         }.getOrNull()
     }
 
-    suspend fun writeView(ctx: Context, serverId: String, viewId: String, items: List<LibraryItem>) = withContext(Dispatchers.IO) {
+    suspend fun writeView(
+        ctx: Context, serverId: String, viewId: String, accountScope: String, items: List<LibraryItem>,
+    ) = withContext(Dispatchers.IO) {
+        require(accountScope.isNotBlank())
         runCatching {
             val f = viewFile(ctx, serverId, viewId)
-            val payload = CachedHome(items = items, cachedAtMs = System.currentTimeMillis())
+            val payload = CachedHome(items = items, cachedAtMs = System.currentTimeMillis(), accountScope = accountScope)
             writeTextAtomic(f, json.encodeToString(CachedHome.serializer(), payload))
         }
         Unit

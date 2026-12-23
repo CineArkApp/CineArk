@@ -1596,6 +1596,9 @@ class PlayerController(
         seasonNumber: Int? = null,
         forceRefresh: Boolean = false,
         releaseYear: Int? = null,
+        isMovie: Boolean? = null,
+        originalTitle: String? = null,
+        seasonName: String? = null,
     ) {
         val q = animeName.trim()
         if (q.isBlank()) {
@@ -1614,8 +1617,8 @@ class PlayerController(
             message = "搜索「$q」弹幕…",
         )
         danmakuJob = scope.launch {
-            val timeline = withContext(Dispatchers.Default) {
-                val ep = runCatching {
+            val (ep, timeline) = withContext(Dispatchers.Default) {
+                val loaded = runCatching {
                     danmakuRepo.fetchForTitle(
                         keyword = q,
                         episode = episode,
@@ -1629,21 +1632,32 @@ class PlayerController(
                         seasonNumber = seasonNumber,
                         forceRefresh = forceRefresh,
                         releaseYear = releaseYear,
+                        isMovie = isMovie,
+                        originalTitle = originalTitle,
+                        seasonName = seasonName,
                     )
                 }.getOrElse {
                     android.util.Log.w("CineArkPlayer", "Danmaku load failed for $q", it)
                     app.cineark.tv.feature.danmaku.DanmakuEpisode("", episode, emptyList())
                 }
-                DanmakuTimeline(ep.items)
+                loaded to DanmakuTimeline(loaded.items)
             }
             if (timeline.items.isNotEmpty()) {
                 danmakuContext.replace(timeline)
                 if (player != null) startTicker()
+                val detailSuffix = listOfNotNull(
+                    ep.sourceLabel?.takeIf { it.isNotBlank() },
+                    ep.matchedTitle?.takeIf { it.isNotBlank() && !it.equals(q, ignoreCase = true) },
+                ).joinToString(" · ")
                 danmakuState = DanmakuLoadState(
                     loading = false,
                     count = timeline.items.size,
                     query = q,
-                    message = "已加载 ${timeline.items.size} 条弹幕",
+                    message = if (detailSuffix.isNotEmpty()) {
+                        "已加载 ${timeline.items.size} 条弹幕（$detailSuffix）"
+                    } else {
+                        "已加载 ${timeline.items.size} 条弹幕"
+                    },
                 )
             } else {
                 danmakuState = DanmakuLoadState(

@@ -23,27 +23,40 @@ class DiskLruFileCache(
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     private val lock = Any()
+    private data class Entry(val size: Long, val created: Long, val expires: Long)
 
-    fun get(key: String): ByteArray? = synchronized(lock) {
+    // 每个缓存目录由一个实例管理。首次写入或 prune 时从文件头恢复，之后按增量更新。
+    private var index: LinkedHashMap<File, Entry>? = null
+    private var indexedBytes = 0L
+
+    fun get(key: String, maxPayloadBytes: Int = Int.MAX_VALUE): ByteArray? = synchronized(lock) {
         val file = fileFor(key)
-        if (!file.isFile) return null
+        if (!file.isFile) {
+            forgetLocked(file)
+            return null
+        }
+        val size = file.length()
+        if (size - HEADER_BYTES > maxPayloadBytes && size <= maxBytes) return null
         val now = clockMs()
         val parsed = runCatching {
+            // 在分配内存前拒绝损坏或超限的文件，BIF 直接读到最终数组，避免扩容和整份复制。
+            if (size !in HEADER_BYTES..maxBytes || size - HEADER_BYTES > Int.MAX_VALUE) return@runCatching null
             DataInputStream(FileInputStream(file).buffered()).use { input ->
                 val magic = ByteArray(MAGIC.size)
                 input.readFully(magic)
                 if (!magic.contentEquals(MAGIC)) return@use null
-                input.readLong() // createdAtMs
+                val createdAtMs = input.readLong()
                 val expiresAtMs = input.readLong()
-                if (now >= expiresAtMs) return@use EXPIRED_SENTINEL
-                input.readBytes()
+                if (now !in createdAtMs until expiresAtMs) return@use null
+                ByteArray((size - HEADER_BYTES).toInt()).also { input.readFully(it) }
             }
         }.getOrNull()
-        if (parsed == null || parsed === EXPIRED_SENTINEL) {
-            runCatching { file.delete() }
+        if (parsed == null) {
+            deleteLocked(file)
             return null
         }
         runCatching { file.setLastModified(now) }
+        index?.get(file) // 同步内存 LRU 的访问顺序
         return parsed
     }
 
@@ -54,9 +67,14 @@ class DiskLruFileCache(
         val now = clockMs()
         val expiresAtMs = if (Long.MAX_VALUE - now < ttlMs) Long.MAX_VALUE else now + ttlMs
         runCatching {
-            if (!dir.exists()) dir.mkdirs()
-            val target = fileFor(key)
-            val tmp = File(dir, "${sha256Hex(key)}.tmp")
+            if (!dir.exists()) {
+                index = null
+                dir.mkdirs()
+            }
+            if (index == null) rebuildLocked(now)
+            val hash = sha256Hex(key)
+            val target = File(dir, "$hash.$fileExt")
+            val tmp = File(dir, "$hash.tmp")
             DataOutputStream(FileOutputStream(tmp).buffered()).use { out ->
                 out.write(MAGIC)
                 out.writeLong(now)
@@ -72,35 +90,26 @@ class DiskLruFileCache(
                 }
             }
             target.setLastModified(now)
-        }
-        evictIfNeededLocked(now)
-    }
-
-    fun remove(key: String): Unit = synchronized(lock) {
-        runCatching { fileFor(key).delete() }
+            forgetLocked(target)
+            index?.put(target, Entry(entrySize, now, expiresAtMs))
+            indexedBytes += entrySize
+            evictIfNeededLocked(now)
+        }.onFailure { index = null }
         Unit
     }
 
+    fun remove(key: String): Unit = synchronized(lock) {
+        deleteLocked(fileFor(key))
+    }
+
     fun prune(): Unit = synchronized(lock) {
-        if (!dir.isDirectory) return
         val now = clockMs()
-        val files = dir.listFiles() ?: return
-        for (file in files) {
-            if (!file.isFile) continue
-            if (file.name.endsWith(".tmp", ignoreCase = true)) {
-                runCatching { file.delete() }
-                continue
-            }
-            if (!file.name.endsWith(".$fileExt", ignoreCase = true)) continue
-            val valid = isHeaderValidAndUnexpired(file, now)
-            if (!valid) {
-                runCatching { file.delete() }
-            }
-        }
+        rebuildLocked(now)
         evictIfNeededLocked(now)
     }
 
     fun clear(): Unit = synchronized(lock) {
+        index = null
         if (!dir.isDirectory) return
         dir.listFiles()?.forEach { file ->
             if (file.isFile) runCatching { file.delete() }
@@ -113,46 +122,65 @@ class DiskLruFileCache(
         dir.listFiles()?.sumOf { if (it.isFile) it.length() else 0L } ?: 0L
     }
 
-    private fun evictIfNeededLocked(now: Long) {
-        if (!dir.isDirectory) return
-        val entries = dir.listFiles()
-            ?.filter { it.isFile && it.name.endsWith(".$fileExt", ignoreCase = true) }
-            ?: return
-        var total = entries.sumOf { it.length() }
-        if (total <= maxBytes) return
-        // 先剔除已过期或损坏文件
-        val remaining = mutableListOf<File>()
-        for (file in entries) {
-            if (!isHeaderValidAndUnexpired(file, now)) {
-                total -= file.length()
+    private fun forgetLocked(file: File) {
+        index?.remove(file)?.let { indexedBytes -= it.size }
+    }
+
+    private fun deleteLocked(file: File) {
+        if (runCatching { file.delete() || !file.exists() }.getOrDefault(false)) forgetLocked(file)
+        else index = null
+    }
+
+    private fun rebuildLocked(now: Long) {
+        index = null
+        indexedBytes = 0L
+        val files = dir.listFiles() ?: return
+        val entries = LinkedHashMap<File, Entry>(files.size, 0.75f, true)
+        val byAccess = files.filter { it.isFile }.map { it to it.lastModified() }.sortedBy { it.second }
+        for ((file, _) in byAccess) {
+            if (file.name.endsWith(".tmp", ignoreCase = true)) {
                 runCatching { file.delete() }
-            } else {
-                remaining += file
+                continue
             }
+            if (!file.name.endsWith(".$fileExt", ignoreCase = true)) continue
+            val entry = readEntry(file)
+            if (entry == null || now !in entry.created until entry.expires) {
+                if (runCatching { file.delete() }.getOrDefault(false)) continue
+            }
+            val value = entry ?: Entry(file.length(), 0L, 0L)
+            entries[file] = value
+            indexedBytes += value.size
         }
-        if (total <= maxBytes) return
-        // 按 lastModified 升序淘汰最久未访问文件
-        remaining.sortBy { it.lastModified() }
-        for (file in remaining) {
-            if (total <= maxBytes) break
-            val len = file.length()
-            if (runCatching { file.delete() }.getOrDefault(false)) {
-                total -= len
+        index = entries
+    }
+
+    private fun evictIfNeededLocked(now: Long) {
+        val entries = index ?: return
+        if (indexedBytes <= maxBytes) return
+        // 优先删除已过期项，再按访问顺序淘汰。满容量时也无需再次扫描目录或读取文件头。
+        for (expiredOnly in listOf(true, false)) {
+            val iterator = entries.iterator()
+            while (iterator.hasNext() && indexedBytes > maxBytes) {
+                val (file, entry) = iterator.next()
+                if (expiredOnly && now in entry.created until entry.expires) continue
+                if (runCatching { file.delete() || !file.exists() }.getOrDefault(false)) {
+                    iterator.remove()
+                    indexedBytes -= entry.size
+                }
             }
         }
     }
 
-    private fun isHeaderValidAndUnexpired(file: File, now: Long): Boolean = runCatching {
-        if (file.length() < HEADER_BYTES) return@runCatching false
+    private fun readEntry(file: File): Entry? = runCatching {
+        val size = file.length()
+        if (size !in HEADER_BYTES..maxBytes) return@runCatching null
         DataInputStream(FileInputStream(file).buffered()).use { input ->
             val magic = ByteArray(MAGIC.size)
             input.readFully(magic)
-            if (!magic.contentEquals(MAGIC)) return@use false
-            input.readLong() // createdAtMs
-            val expiresAtMs = input.readLong()
-            now < expiresAtMs
+            if (!magic.contentEquals(MAGIC)) return@use null
+            Entry(size, input.readLong(), input.readLong())
         }
-    }.getOrDefault(false)
+    }.getOrNull()
 
     private fun fileFor(key: String): File = File(dir, "${sha256Hex(key)}.$fileExt")
 
@@ -170,7 +198,6 @@ class DiskLruFileCache(
     companion object {
         private val MAGIC = byteArrayOf(0x43, 0x41, 0x52, 0x4B) // "CARK"
         private const val HEADER_BYTES = 20L
-        private val EXPIRED_SENTINEL = ByteArray(0)
         private val HEX = "0123456789abcdef".toCharArray()
     }
 }

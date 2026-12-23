@@ -1,10 +1,12 @@
 package app.cineark.tv.core.data.net
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.EventListener
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -21,8 +23,24 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class OkHttpExtTest {
+    @Test
+    fun alreadyCancelledCallerDoesNotEnqueueFallbackRequests() = runBlocking {
+        val calls = AtomicInteger()
+        val http = OkHttpClient.Builder().eventListenerFactory {
+            calls.incrementAndGet()
+            EventListener.NONE
+        }.addInterceptor { throw IOException("cancelled") }.build()
+        val request = Request.Builder().url("https://example.test/").build()
+        launch {
+            cancel()
+            repeat(64) { runCatching { http.execute(request) { it.code } } }
+        }.join()
+        assertEquals(0, calls.get())
+    }
+
     @Test
     fun readsOffCallerThreadAndClosesBodyEvenWhenParsingFails() = runBlocking {
         val caller = Thread.currentThread()

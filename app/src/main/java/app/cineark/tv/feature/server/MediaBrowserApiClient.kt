@@ -704,24 +704,24 @@ abstract class MediaBrowserApiClient(
         }
 
         private const val RESUME_FIELDS =
-            "ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"
+            "ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,OriginalTitle,SeriesName,SeriesId,SeasonName,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"
 
         private const val LIST_FIELDS =
             "PrimaryImageAspectRatio,$RESUME_FIELDS"
 
         private const val SEARCH_FIELDS =
-            "PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,ProviderIds,UserData"
+            "PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,OriginalTitle,SeriesName,SeriesId,SeasonName,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,ProviderIds,UserData"
 
         private const val PROVIDER_FIELDS =
-            "PrimaryImageAspectRatio,ProductionYear,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeasonId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,ProviderIds,MediaSources,UserData"
+            "PrimaryImageAspectRatio,ProductionYear,CommunityRating,CriticRating,RunTimeTicks,OriginalTitle,SeriesName,SeriesId,SeasonId,SeasonName,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,ProviderIds,MediaSources,UserData"
 
         private const val FAVORITES_FIELDS =
-            "PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,SeriesName,SeriesId,SeasonId,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"
+            "PrimaryImageAspectRatio,ProductionYear,EndDate,Status,CommunityRating,CriticRating,RunTimeTicks,OriginalTitle,SeriesName,SeriesId,SeasonId,SeasonName,SeriesPrimaryImageTag,ParentThumbItemId,ParentThumbImageTag,BackdropImageTags,UserData"
 
         private const val DETAIL_FIELDS =
-            "ProductionYear,EndDate,Status,Genres,CommunityRating,CriticRating,RunTimeTicks,BackdropImageTags,Overview,OfficialRating,Studios,People,ProviderIds,SeriesName,SeriesId,SeasonId,UserData,MediaSources,Chapters"
+            "ProductionYear,EndDate,Status,Genres,CommunityRating,CriticRating,RunTimeTicks,BackdropImageTags,Overview,OfficialRating,OriginalTitle,Studios,People,ProviderIds,SeriesName,SeriesId,SeasonId,SeasonName,UserData,MediaSources,Chapters"
 
         private const val EPISODE_FIELDS =
-            "Overview,CommunityRating,CriticRating,MediaSources,ProviderIds,UserData,RunTimeTicks,SeriesName,SeriesId,SeasonId,SeriesPrimaryImageTag,Chapters"
+            "Overview,CommunityRating,CriticRating,MediaSources,ProviderIds,UserData,RunTimeTicks,OriginalTitle,SeriesName,SeriesId,SeasonId,SeasonName,SeriesPrimaryImageTag,Chapters"
     }
 }

@@ -159,6 +159,8 @@ data class LibraryItem(
     val chapters: List<MediaChapter> = emptyList(), // 章节与服务端 MarkerType 标记
     val doubanId: String? = null,        // ProviderIds.Douban / DoubanId
     val trickplay: Map<String, TrickplayInfo> = emptyMap(), // Jellyfin Trickplay 缩略图规格（按 mediaSourceId）
+    val originalTitle: String? = null,   // 服务端 OriginalTitle（电影/剧集原片名）
+    val seasonName: String? = null,      // 服务端 SeasonName（单集所属季名，如「游郭篇」「第二季」）
 ) {
     /** 卡片下方主标题：单集优先展示所属剧集名。 */
     fun cardTitleText(): String =

@@ -652,7 +652,7 @@ private fun EpisodeCardsStrip(
     val dimens = LocalArkDimens.current
     val isCompactMobile = profile.isMobileLayout
     val cardWidth = when {
-        compactDrawerStyle -> if (isCompactMobile) 168.dp else 208.dp
+        compactDrawerStyle -> if (isCompactMobile && !profile.isLandscape) 176.dp else 208.dp
         profile.isTv -> 276.dp
         isCompactMobile -> 184.dp
         else -> dimens.landscapeCardWidth

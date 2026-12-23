@@ -564,19 +564,32 @@ internal class PlaybackSessionCoordinator(
             ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
             ctrl.setDanmakuEnabled(s.danmakuEnabled && s.danmakuAutoEnable)
             ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
+            val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
+                item = item,
+                currentItem = readState().currentItem,
+                seasons = readState().seasons,
+            )
+            publishPlayback(
+                ctrl = ctrl,
+                item = item,
+                activeVersionId = chosenVersion?.id,
+                source = source,
+                server = server,
+                danmakuOriginalTitle = initialDanmakuOrigTitle,
+                danmakuSeasonName = initialDanmakuSeasonName,
+            )
             if (s.danmakuEnabled && s.danmakuAutoEnable) {
-                val ep = (item.indexNumber ?: 1)
-                ctrl.loadDanmaku(
-                    animeName = item.seriesName ?: item.name,
-                    episode = ep,
+                loadDanmakuForController(
+                    server = server,
+                    ctrl = ctrl,
+                    item = item,
                     durationMs = durationMs,
-                    sourceSetting = s.danmakuSource,
-                    customBaseUrl = s.danmakuCustomUrl,
-                    seasonNumber = item.parentIndexNumber,
-                    releaseYear = item.year,
+                    settings = s,
+                    playbackEpoch = playbackEpoch,
+                    initialOriginalTitle = initialDanmakuOrigTitle,
+                    initialSeasonName = initialDanmakuSeasonName,
                 )
             }
-            publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)
             onReady?.invoke()
             // 若开启媒体预取，延迟 4s 仅预解析下一集播放源元数据，不在播放中再开第二路媒体流连接，防止触发服务端并发流限制。
             if (s.mediaPrefetch) {
@@ -663,12 +676,76 @@ internal class PlaybackSessionCoordinator(
         }
     }
 
+    private fun loadDanmakuForController(
+        server: MediaServer,
+        ctrl: PlayerController,
+        item: LibraryItem,
+        durationMs: Long,
+        settings: AppSettingsStore.Settings,
+        playbackEpoch: Long,
+        initialOriginalTitle: String?,
+        initialSeasonName: String?,
+    ) {
+        val ep = item.indexNumber ?: 1
+        val queryName = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name
+        val isMovie = when (item.type) {
+            ItemType.MOVIE -> true
+            ItemType.EPISODE -> false
+            else -> null
+        }
+        if (item.type == ItemType.EPISODE && initialOriginalTitle == null && !item.seriesId.isNullOrBlank()) {
+            scope.launch {
+                val seriesDetail = runCatching { serverRepository().itemDetail(server, item.seriesId) }.getOrNull()
+                if (playbackEpoch != currentEpoch()) return@launch
+                val resolvedOrig = seriesDetail?.originalTitle?.takeIf { it.isNotBlank() }
+                val resolvedSeason = initialSeasonName
+                    ?: resolveDanmakuMeta(item, seriesDetail ?: readState().currentItem, readState().seasons).second
+                if (resolvedOrig != null || resolvedSeason != initialSeasonName) {
+                    val cur = _currentSession.value
+                    if (cur != null && cur.item.id == item.id) {
+                        _currentSession.value = cur.copy(
+                            danmakuOriginalTitle = resolvedOrig ?: cur.danmakuOriginalTitle,
+                            danmakuSeasonName = resolvedSeason ?: cur.danmakuSeasonName,
+                        )
+                    }
+                }
+                ctrl.loadDanmaku(
+                    animeName = queryName,
+                    episode = ep,
+                    durationMs = durationMs,
+                    sourceSetting = settings.danmakuSource,
+                    customBaseUrl = settings.danmakuCustomUrl,
+                    seasonNumber = item.parentIndexNumber,
+                    releaseYear = seriesDetail?.year ?: item.year,
+                    isMovie = isMovie,
+                    originalTitle = resolvedOrig,
+                    seasonName = resolvedSeason,
+                )
+            }
+        } else {
+            ctrl.loadDanmaku(
+                animeName = queryName,
+                episode = ep,
+                durationMs = durationMs,
+                sourceSetting = settings.danmakuSource,
+                customBaseUrl = settings.danmakuCustomUrl,
+                seasonNumber = item.parentIndexNumber,
+                releaseYear = item.year,
+                isMovie = isMovie,
+                originalTitle = initialOriginalTitle,
+                seasonName = initialSeasonName,
+            )
+        }
+    }
+
     private fun publishPlayback(
         ctrl: PlayerController,
         item: LibraryItem,
         activeVersionId: String? = null,
         source: PlaySource? = null,
         server: MediaServer? = null,
+        danmakuOriginalTitle: String? = null,
+        danmakuSeasonName: String? = null,
     ) {
         _controller.value?.release()
         windowFocusTracker.reset()
@@ -677,6 +754,8 @@ internal class PlaybackSessionCoordinator(
             activeVersionId = activeVersionId,
             playSource = source,
             server = server,
+            danmakuOriginalTitle = danmakuOriginalTitle,
+            danmakuSeasonName = danmakuSeasonName,
         )
         _controller.value = ctrl
         updateState { it.copy(loading = false) }

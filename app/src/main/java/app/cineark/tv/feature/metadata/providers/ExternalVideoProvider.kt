@@ -33,6 +33,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
         val url: String,
         val source: String,   // "douban" | "imdb"
         val quality: String? = null,
+        val thumbnailUrl: String? = null,
     )
 
     /** 豆瓣预告片（subject id，支持区分电影/剧集并自动互退）。 */
@@ -141,6 +142,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
             val url = o.str("video_url").ifBlank { o.str("url") }.trim()
             if (!isHttpUrl(url)) return@mapNotNull null
             val title = o.str("title").trim().ifBlank { "预告片" }
+            val thumbUrl = o.str("cover_url").ifBlank { o.str("medium") }.trim().takeIf(::isHttpUrl)
             val type = o.str("type").trim().uppercase()
             val typeName = o.str("type_name").trim()
             val priority = when {
@@ -148,7 +150,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
                 "预告" in title -> 1
                 else -> 2
             }
-            priority to ExternalVideo(title = title, url = url, source = "douban")
+            priority to ExternalVideo(title = title, url = url, source = "douban", thumbnailUrl = thumbUrl)
         }
             .sortedBy { it.first }
             .map { it.second }
@@ -164,6 +166,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
                   id
                   name { value }
                   contentType { displayName { value } }
+                  thumbnail { url }
                   playbackURLs { url videoMimeType videoDefinition }
                 }
               }
@@ -177,6 +180,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
           video(id: ${'$'}id) {
             id
             name { value }
+            thumbnail { url }
             playbackURLs { url videoMimeType videoDefinition }
           }
         }
@@ -240,6 +244,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
         val scored = mutableListOf<Pair<Int, ExternalVideo>>()
         for ((nodeIdx, node) in nodes.withIndex()) {
             val title = ((node["name"] as? JsonObject)?.str("value").orEmpty()).trim().ifBlank { "IMDb 预告片" }
+            val thumbUrl = (node["thumbnail"] as? JsonObject)?.str("url")?.trim()?.takeIf(::isHttpUrl)
             val contentType = (((node["contentType"] as? JsonObject)?.get("displayName") as? JsonObject)
                 ?.str("value").orEmpty()).lowercase()
             val nodeRank = when {
@@ -260,6 +265,7 @@ class ExternalVideoProvider(private val http: OkHttpClient) {
                     url = url,
                     source = "imdb",
                     quality = def.ifBlank { mime.ifBlank { null } },
+                    thumbnailUrl = thumbUrl,
                 )
             }.minByOrNull { it.first }
             if (bestForNode != null) {

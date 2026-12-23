@@ -42,6 +42,8 @@ internal fun mergeLibraryItemPreservingExisting(base: LibraryItem, fresh: Librar
         chapters = fresh.chapters.ifEmpty { base.chapters },
         doubanId = fresh.doubanId ?: base.doubanId,
         trickplay = fresh.trickplay.ifEmpty { base.trickplay },
+        originalTitle = fresh.originalTitle?.takeIf { it.isNotBlank() } ?: base.originalTitle,
+        seasonName = fresh.seasonName?.takeIf { it.isNotBlank() } ?: base.seasonName,
     )
 
 /** 统一续播位置解析：优先服务器未完播进度；服务器已标已看时不复活本地旧进度。 */
@@ -336,6 +338,8 @@ internal fun syncCurrentEpisodeMetadata(
 ): LibraryItem = targetEpisode.copy(
     seriesId = targetEpisode.seriesId?.takeIf { it.isNotBlank() } ?: current.seriesId,
     seriesName = targetEpisode.seriesName?.takeIf { it.isNotBlank() } ?: current.seriesName,
+    seasonName = targetEpisode.seasonName?.takeIf { it.isNotBlank() }
+        ?: current.seasonName?.takeIf { !it.isBlank() && current.seasonId != null && current.seasonId == targetEpisode.seasonId },
     overview = targetEpisode.overview?.takeIf { it.isNotBlank() } ?: current.overview,
     genres = targetEpisode.genres.ifEmpty { current.genres },
     communityRating = targetEpisode.communityRating ?: current.communityRating,
@@ -356,6 +360,34 @@ internal fun syncCurrentEpisodeMetadata(
         targetEpisode.mediaVersions
     },
 )
+
+/** 解析弹幕检索用的原片名与季名：单集绝不误用单集自身 OriginalTitle，仅复用所属 Series 的 OriginalTitle。 */
+internal fun resolveDanmakuMeta(
+    item: LibraryItem,
+    currentItem: LibraryItem?,
+    seasons: List<LibraryItem>,
+): Pair<String?, String?> {
+    val resolvedSeasonName = if (item.type == ItemType.EPISODE) {
+        item.seasonName?.takeIf { it.isNotBlank() }
+            ?: seasons.firstOrNull { s ->
+                (!item.seasonId.isNullOrBlank() && s.id == item.seasonId) ||
+                    (item.parentIndexNumber != null && s.indexNumber == item.parentIndexNumber)
+            }?.name?.takeIf { it.isNotBlank() }
+    } else {
+        null
+    }
+    val resolvedOriginalTitle = when (item.type) {
+        ItemType.MOVIE -> item.originalTitle?.takeIf { it.isNotBlank() }
+        ItemType.EPISODE -> {
+            val matchedSeries = currentItem?.takeIf {
+                it.type == ItemType.SERIES && !item.seriesId.isNullOrBlank() && it.id == item.seriesId
+            }
+            matchedSeries?.originalTitle?.takeIf { it.isNotBlank() }
+        }
+        else -> item.originalTitle?.takeIf { it.isNotBlank() }
+    }
+    return resolvedOriginalTitle to resolvedSeasonName
+}
 
 /** 合并本地 Room 续播进度到媒体条目：仅当条目未标已看、本地未完播且服务端未返回有效进度时补齐。 */
 internal fun mergeLocalPlaybackProgress(

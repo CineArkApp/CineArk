@@ -57,7 +57,10 @@ data class MainUiState(
     val itemFavoriteOverrides: Map<String, Boolean> = emptyMap(),
     val metadata: AggregatedMetadata? = null,
     val loading: Boolean = false,
+    val loginLoading: Boolean = false,
+    val loginError: String? = null,
     val searchLoading: Boolean = false,
+    val searchError: String? = null,
     val lastSearchQuery: String = "",
     val error: String? = null,
     val searchResults: List<app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit> = emptyList(),
@@ -139,4 +142,6 @@ data class PlayerSession(
     val playSource: PlaySource? = null,
     val server: MediaServer? = null,
     val setupError: String? = null,
+    val danmakuOriginalTitle: String? = null,
+    val danmakuSeasonName: String? = null,
 )

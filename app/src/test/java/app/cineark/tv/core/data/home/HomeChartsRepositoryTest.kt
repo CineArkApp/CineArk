@@ -1,7 +1,12 @@
 package app.cineark.tv.core.data.home
 
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -15,6 +20,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class HomeChartsRepositoryTest {
 
@@ -32,6 +40,35 @@ class HomeChartsRepositoryTest {
                     .build()
             })
             .build()
+
+    @Test
+    fun simultaneousChartLoadsShareRequestsAndClearPreventsLateWrites() = runBlocking {
+        val dir = Files.createTempDirectory("charts_concurrent").toFile()
+        val started = CompletableDeferred<Unit>()
+        val gate = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val http = mockHttp {
+            calls.incrementAndGet()
+            started.complete(Unit)
+            gate.await(10, TimeUnit.SECONDS)
+            200 to """{"subject_collection_items":[{"id":"1","title":"test","pic":{"large":"https://img/a.jpg"}}]}"""
+        }
+        val repo = HomeChartsRepository(http, { "" }, cacheDir = dir)
+        try {
+            val readers = List(32) {
+                async(start = CoroutineStart.UNDISPATCHED) { repo.loadCharts() }
+            }
+            withTimeout(5_000) { started.await() }
+            repo.clearCache()
+            gate.countDown()
+            assertTrue(readers.awaitAll().all { it.size == 5 })
+            assertEquals(5, calls.get())
+            assertNull(repo.readCachedSnapshot())
+        } finally {
+            gate.countDown()
+            dir.deleteRecursively()
+        }
+    }
 
     @Test
     fun loadsTmdbAndDoubanChartsWithCacheAndKeyInvalidation() = runBlocking {
@@ -227,6 +264,10 @@ class HomeChartsRepositoryTest {
             assertEquals(6, afterFail.size)
             assertTrue(requested.none { "discover/movie" in it || "discover/tv" in it })
             assertTrue(afterFail.any { it.key == HomeChart.TRENDING_MOVIES.name && it.works.first().title == "热映电影" })
+            assertEquals(initial, repo.loadCharts(forceRefresh = true))
+            assertTrue(HomeChart.TRENDING_MOVIES in requireNotNull(repo.readCachedSnapshot()).staleCharts)
+            nowMs += 65L * 3_600_000L
+            assertTrue(repo.loadCharts(forceRefresh = true).none { it.key == HomeChart.TRENDING_MOVIES.name })
         } finally {
             tempDir.deleteRecursively()
         }

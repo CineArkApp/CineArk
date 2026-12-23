@@ -2,6 +2,7 @@ package app.cineark.tv.feature.player
 
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackPositionDao
@@ -62,6 +63,7 @@ class DetailsActionHandlerTest {
         override suspend fun upsert(account: ServerAccount): Long = 1L
         override suspend fun delete(id: Long) = Unit
         override suspend fun deleteByServerId(serverId: String) = Unit
+        override suspend fun updateProfileFields(profile: ServerProfileUpdate) = 0
         override suspend fun touch(id: Long, ts: Long) = Unit
     }
 

@@ -3,6 +3,8 @@ package app.cineark.tv.feature.player
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.feature.metadata.CastMember
+import app.cineark.tv.feature.metadata.Trailer
+import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.LibraryItemParser
@@ -374,5 +376,63 @@ class DetailsInteractionsTest {
             "e4" to PlaybackPosition("e4", "s1", 10L, 2_748_145L, lastPlayed = 3_000L, watched = true),
         )
         assertEquals("e3", inferLatestLocalEpisodeId(listOf(e2, e3, e4Watched), positions))
+    }
+
+    @Test
+    fun formatExternalVideoQualityAndBadgeCleanRawImdbDefinitions() {
+        assertEquals("720p", formatExternalVideoQuality("DEF_720p"))
+        assertEquals("480p", formatExternalVideoQuality("DEF_480p"))
+        assertEquals("1080p", formatExternalVideoQuality("DEF_1080p"))
+        assertEquals("SD", formatExternalVideoQuality("DEF_SD"))
+        assertNull(formatExternalVideoQuality("DEF_AUTO"))
+        assertNull(formatExternalVideoQuality("MP4"))
+        assertNull(formatExternalVideoQuality(null))
+
+        assertEquals("IMDb · 720p", formatExternalVideoBadge("imdb", "DEF_720p"))
+        assertEquals("IMDb · 480p", formatExternalVideoBadge("imdb", "DEF_480p"))
+        assertEquals("IMDb", formatExternalVideoBadge("imdb", "DEF_AUTO"))
+        assertEquals("豆瓣", formatExternalVideoBadge("douban", null))
+    }
+
+    @Test
+    fun buildDetailsTrailerItemsMergesExternalVideosAndMetadataTrailersWithFallbackThumb() {
+        val ext1 = ExternalVideoProvider.ExternalVideo(
+            title = "Official Trailer",
+            url = "https://imdb-video.media-imdb.com/t1.mp4",
+            source = "imdb",
+            quality = "DEF_720p",
+            thumbnailUrl = "https://m.media-amazon.com/images/t1.jpg",
+        )
+        val ext2 = ExternalVideoProvider.ExternalVideo(
+            title = " ",
+            url = "https://imdb-video.media-imdb.com/t2.mp4",
+            source = "imdb",
+            quality = "DEF_480p",
+            thumbnailUrl = null,
+        )
+        val extDup = ext1.copy(title = "Duplicate")
+        val ytTrailer = Trailer(name = "PV 1", site = "YouTube", key = "abc123XYZ")
+
+        val merged = buildDetailsTrailerItems(
+            externalVideos = listOf(ext1, ext2, extDup),
+            trailers = listOf(ytTrailer),
+            fallbackBackdropUrl = "https://img.local/backdrop.jpg",
+        )
+
+        assertEquals(3, merged.size)
+        val first = merged[0] as DetailsTrailerItem.External
+        assertEquals("Official Trailer", first.title)
+        assertEquals("https://m.media-amazon.com/images/t1.jpg", first.thumbnailUrl)
+        assertEquals("IMDb · 720p", first.badgeText)
+
+        val second = merged[1] as DetailsTrailerItem.External
+        assertEquals("预告片", second.title)
+        assertEquals("https://img.local/backdrop.jpg", second.thumbnailUrl)
+        assertEquals("IMDb · 480p", second.badgeText)
+
+        val third = merged[2] as DetailsTrailerItem.Metadata
+        assertEquals("PV 1", third.title)
+        assertEquals("https://i.ytimg.com/vi/abc123XYZ/mqdefault.jpg", third.thumbnailUrl)
+        assertEquals("YouTube", third.badgeText)
     }
 }

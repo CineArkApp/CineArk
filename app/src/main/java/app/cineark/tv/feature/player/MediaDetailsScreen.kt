@@ -461,7 +461,6 @@ fun MediaDetailsScreen(
                 currentWatchingEpisode = currentWatchingEpisode,
                 detailsPreviewEpisode = state.detailsPreviewEpisode,
                 hasEpisodes = state.episodes.isNotEmpty(),
-                externalVideos = state.externalVideos,
                 isFavorite = isFavorite,
                 isPlayed = isPlayed,
                 showCrossServerPanel = showCrossServerPanel,
@@ -483,7 +482,6 @@ fun MediaDetailsScreen(
                     onSearchCrossServerVersions()
                     showCrossServerPanel = true
                 },
-                onPlayExternal = onPlayExternal,
                 onJumpDownToEpisodes = jumpDownToEpisodes,
             )
 
@@ -536,11 +534,18 @@ fun MediaDetailsScreen(
                 )
             }
 
-            val trailers = md?.trailers ?: emptyList()
-            if (trailers.isNotEmpty()) {
+            val trailerItems = remember(state.externalVideos, md?.trailers, backdrop) {
+                buildDetailsTrailerItems(
+                    externalVideos = state.externalVideos,
+                    trailers = md?.trailers.orEmpty(),
+                    fallbackBackdropUrl = backdrop,
+                )
+            }
+            if (trailerItems.isNotEmpty()) {
                 DetailsTrailerRow(
-                    trailers = trailers,
+                    items = trailerItems,
                     onTrailerClick = onTrailerClick,
+                    onPlayExternal = onPlayExternal,
                     sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
