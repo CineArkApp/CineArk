@@ -1,6 +1,6 @@
 # CineArk 大文件拆分方案（P2 维护性治理）
 
-**状态**　已完成代码拆分、双端单测/设备回归、Lint 与 Debug/Release 分 ABI 构建验收（基线 `c9a65e8`，最终代码提交 `7a9b165`；第 6.3 节真机/交互手工走查待验证）。
+**状态**　拆分基线为 `c9a65e8`，原拆分验收版本为 `7a9b165`。后续独立手机和 TV 模拟器的交互回归见第 6.5 节。物理设备手工走查仍待验证。
 
 **目标**　让页面组件、业务规则和异步任务各有明确的维护位置。移动端和 TV 端的界面、焦点、导航、播放行为及对外接口保持一致。验收以行为和测试结果为准，文件行数只用于定位维护成本。
 
@@ -149,7 +149,8 @@
 | 入口 | 协作边界 |
 | --- | --- |
 | `openSearchHit`、`openChartWork`、`openItemOnServer` | 保留各入口原有的搜索、详情、预取取消顺序。由相应所有者处理任务，搜索模块不得另建详情或预取任务 |
-| `playCrossServerCandidate`、`deepLinkOpen` | 门面协调详情服务器、旧会话、连播标志和新起播。候选选择逻辑只提供结果 |
+| `playCrossServerCandidate` | 门面协调详情服务器和新起播，候选选择逻辑只提供结果 |
+| `deepLinkOpen` | 门面查询目标、切换详情、发出导航事件。播放模块用同一个 `playbackJob` 管理异步解析和起播，仅在会话发布后通知门面。无可播分集或已取消时不得跳转 |
 | `clearMediaCache` | 门面依次调用播放预取、首页元数据与预告片、媒体库缓存的清理入口 |
 | `restoreBackup` | 维护模块负责恢复数据，门面按原顺序处理账号状态与首页重载 |
 | `loadServerHome`、`onCleared` | 门面决定何时刷新、切号、停止播放和释放资源，各域只处理自己持有的任务 |
@@ -158,10 +159,14 @@
 
 **首页刷新与切号**
 
-1. 每次进入 `loadServerHome()`，先在主线程同步递增 `accountEpoch`，再取消原 `homeJob`。异步回写保留请求启动时的代次，防止第一次 A 的延迟结果污染第二次 A。
-2. 按现有条件计算 `switched`。目标服务器为空，或服务器 ID、用户 ID、基础地址任一变化时进入切号分支。同服同用户普通刷新仍会更新代次，但不能触发全量重置或停止播放。
+1. 每次进入 `loadServerHome()`，在主线程判断 `switched`。目标服务器为空，或服务器 ID、用户 ID、基础地址任一变化时，视为切号。
+2. 取消原 `homeJob` 之前，始终递增首页请求代次 `homeEpoch`，仅在切号时递增 `accountEpoch`。同服刷新使旧首页请求失效，保留当前播放会话的进度同步、播完和连播回调。
 3. 仅在切号分支按原顺序停止活动播放或起播任务、取消相关任务、清理导航快照和缓存、应用 `previous.forAccount(server)`。目标为空时结束，否则启动新的首页加载。保留原有取消范围。
 4. 旧请求即使未响应取消，也不能把旧账号内容写回当前界面或污染当前缓存。检查同一账号快速刷新和 A → B → A 两类场景。
+
+**分集请求与详情返回**
+
+- 返回上级详情、切换详情目标或重新选季时，取消旧分集任务并更新 `episodeGeneration`。季列表、分集和播后刷新等异步结果写回前须核对请求所属的详情或季，避免旧结果覆盖恢复后的快照。
 
 **播放停止与进度上报**
 
@@ -207,7 +212,8 @@
 | 场景 | 操作与预期 |
 | --- | --- |
 | A → B → A | 延迟首次 A 的响应，第二次 A 返回不同内容后再释放旧响应。首页、续播与缓存均保持第二次 A 的结果 |
-| 同服刷新 | 播放中重载相同服务器、用户和地址。旧首页响应失效，播放会话和控制器持续工作 |
+| 同服刷新 | 播放中重载相同服务器、用户和地址。旧首页响应失效，控制器持续工作。电影播完触发一次完成事件，未取消连播的剧集自动进入下一集 |
+| 同服跨剧返回 | 从 A 进入 B，延迟 B 的分集响应。返回 A 后放行 B 的请求并等待任务结束，确认详情、选中季和分集仍属于 A |
 | 停止播放与切号交错 | 延迟旧会话上报，切到新账号并触发重复停止回调。原服务器只收到一次停止上报，已看状态符合原规则，新账号界面无旧进度 |
 | 详情与预取竞争 | 连续打开搜索结果、榜单条目和跨服候选，延迟旧详情响应。最终详情、预取目标和起播服务器一致 |
 | 连续切集 | 先取消连播或关闭跳过提示，再切换剧集。按剧集重置的标记不串集，页面级状态遵循原生命周期 |
@@ -239,6 +245,23 @@
 | Phase 3 #5（`DetailsNavigationCoordinator`） | `6d39f65` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过 | 接管 `detailJob`、`personJob`、`episodesJob`、导航栈与季集；跨域取消顺序留门面 |
 | Phase 3 #6（`PlaybackSessionCoordinator`） | `7a9b165` | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug`（A+B 组） | JVM 每端 278/278；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；双端 Debug 构建通过（`MainViewModel.kt` 3,592 → 550 行） | 接管 `playbackJob`、`prefetchJob` 与独立 `playbackReportScope` |
 | 最终验收（A+B+C 全量） | `7a9b165`（本记录随后提交） | `flow_tv_1080p` AVD (API 36)；`tvDebug` / `mobileDebug` / `tvRelease` / `mobileRelease` (`-PsplitAbi=true`) | JVM 每端 278/278（6.1 全部 10 个重点测试类 0 失败 0 跳过）；设备测试每端 11/11；Lint 每端 0 错误、191 警告（`DIFF: NONE`）；2 个 Debug 包（`app-tv-debug.apk` 42.97 MB、`app-mobile-debug.apk` 42.97 MB）+ 4 个未签名 Release 分 ABI 包（`tv-arm64-v8a` 9.76 MB、`tv-armeabi-v7a` 8.38 MB、`mobile-arm64-v8a` 9.35 MB、`mobile-armeabi-v7a` 7.98 MB）及 `lintVital` 全部通过 | 物理 TV 与物理移动端 6.3 人工交互走查待验证；移动端 `connectedMobileDebugAndroidTest` 在 `flow_tv_1080p` 上完成（无物理手机/手机 AVD），后续真机验证后补记 |
+
+### 6.5 独立设备交互回归与深链调整
+
+本轮基于 `be48af1` 和工作区 P1 修复。两台模拟器均运行 Android 16（API 36），使用 ADB 序列号分别安装对应变体的应用和测试 APK。复测前用 `adb devices` 和 `adb -s <序列号> emu avd name` 核对映射，端口可能随启动方式变化。
+
+| 变体 | AVD | 本次序列号 | 屏幕 |
+| --- | --- | --- | --- |
+| Mobile Debug | `cineark_phone_api36`（Pixel 6，Google APIs x86_64） | `emulator-5564` | 1080 × 2400，420 dpi |
+| TV Debug | `flow_tv_1080p`（Android TV x86_64） | `emulator-5562` | 1920 × 1080，320 dpi |
+
+[页面交互测试](../app/src/androidTest/java/app/cineark/tv/feature/player/InteractionRegressionTest.kt) 使用实际 Compose 页面和本地样例数据。设置页检查评分子页、父行焦点和协议滚动。首页检查遥控器上下切换、续播长按移除、经详情进入演员和相似影片后逐级返回、滚动位置恢复及回顶。详情页检查版本、音轨、跨服面板、单集长按和简介返回。播放器使用离线音频，覆盖暂停、快进提交、控制栏隐藏、双击返回、手机锁屏与解锁、TV 选集抽屉和设置面板。
+
+[设备回归测试](../app/src/androidTest/java/app/cineark/tv/feature/player/DeviceRegressionTest.kt) 另覆盖窄屏 0、1、2、3、6 个评分、片头提示、连播、切号和延迟响应。深链用例通过本地模拟媒体服务验证 Intent 参数、连续打开时取消旧请求、详情未命中时回退到媒体库查询，以及空剧集不会重复导航。
+
+回归中修复了 TV 首页焦点任务同步完成时访问未初始化变量的问题，以及手机单集简介返回时误关底层菜单的问题。调整深链前，两端分别通过 19/19 项设备用例。
+
+深链调整后，TV 与 Mobile 各通过 20/20 项设备测试和 278/278 项 JVM 测试，无失败或跳过。双端 Debug 构建成功，Lint 各有 0 个错误、191 个警告、4 个提示。本次通过 AndroidJUnitRunner 在指定设备上执行，原始日志保存在本机构建目录 `app/build/reports/p2-interactions/`。本轮未复测 Release 构建或物理设备。
 
 ## 7. 后续单独评审
 

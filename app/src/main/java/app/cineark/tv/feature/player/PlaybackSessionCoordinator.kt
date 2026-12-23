@@ -56,7 +56,6 @@ internal class PlaybackSessionCoordinator(
     private val updateState: ((MainUiState) -> MainUiState) -> Unit,
     private val currentEpoch: () -> Long,
     private val detailServer: () -> MediaServer?,
-    private val onSetDetailServer: (MediaServer?) -> Unit,
     private val onEnsureEpisodesLoaded: suspend (MediaServer, LibraryItem) -> Unit,
     private val onRefreshResumeFromServer: suspend (MediaServer) -> Unit,
     private val onRefreshSeriesEpisodesAfterPlayback: suspend (MediaServer, LibraryItem) -> Unit,
@@ -66,10 +65,6 @@ internal class PlaybackSessionCoordinator(
 
     private val _controller = MutableStateFlow<PlayerController?>(null)
     val controller: StateFlow<PlayerController?> = _controller.asStateFlow()
-
-    /** 一次性导航事件（深链播放就绪后请求跳到 Player 页）。 */
-    private val _navigateToPlayer = MutableStateFlow(0)
-    val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
 
     /** 一次性事件（播放结束且无下一集可连播时通知退出播放页回到详情页）。 */
     private val _playbackCompleted = MutableStateFlow(0)
@@ -160,22 +155,17 @@ internal class PlaybackSessionCoordinator(
         autoNextSuppressedItemId = itemId
     }
 
-    /** cineark://open deep link。 */
-    fun deepLinkOpen(itemId: String) {
+    /** 将异步选源和起播纳入同一个任务，切号、停止或新的播放请求都可取消它。 */
+    fun playWhenResolved(
+        resolve: suspend () -> Pair<MediaServer, LibraryItem>?,
+        onReady: () -> Unit,
+    ) {
         playbackJob?.cancel()
         playbackJob = scope.launch {
-            val repo = serverRepository()
-            val server = readState().activeServer ?: repo.activeServer() ?: return@launch
-            val item = repo.itemDetail(server, itemId)
-                ?: runCatching { repo.browse(server).firstOrNull { it.id == itemId } }.getOrNull()
-                ?: return@launch
+            val (server, item) = resolve() ?: return@launch
             ensureActive()
-            onSetDetailServer(server)
-            if (readState().currentItem?.id != item.id) {
-                updateState { it.copy(currentItem = item) }
-            }
-            startPlayback(server, item)
-            _navigateToPlayer.value += 1
+            autoNextSuppressedItemId = null
+            startPlayback(server, item, onReady = onReady)
         }
     }
 
@@ -347,6 +337,7 @@ internal class PlaybackSessionCoordinator(
         version: MediaVersion? = null,
         overrideResumeMs: Long? = null,
         preferredAudio: MediaAudioTrack? = null,
+        onReady: (() -> Unit)? = null,
     ) {
         try {
             val repo = serverRepository()
@@ -581,6 +572,7 @@ internal class PlaybackSessionCoordinator(
                 )
             }
             publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)
+            onReady?.invoke()
             // 若开启媒体预取，延迟 4s 避开首帧抢带宽，在后台预取下一集流头。
             if (s.mediaPrefetch) {
                 val eps = readState().episodes

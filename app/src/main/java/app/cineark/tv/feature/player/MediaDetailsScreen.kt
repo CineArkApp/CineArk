@@ -719,7 +719,14 @@ fun MediaDetailsScreen(
                 menuEpisode = null
             }
             if (profile.useBottomSheetForPanels) {
-                ArkAdaptiveSheet(visible = true, onDismiss = dismissEpMenu, title = epLabel) {
+                // 手机底部面板后注册返回处理器，优先关闭其上层的简介或版本列表。
+                ArkAdaptiveSheet(visible = true, title = epLabel, onDismiss = {
+                    when {
+                        overviewOverride != null -> overviewOverride = null
+                        menuEpisodeSubVersions -> menuEpisodeSubVersions = false
+                        else -> dismissEpMenu()
+                    }
+                }) {
                     if (menuEpisodeSubVersions) {
                         DetailsVersionListContent(
                             subtitle = null,

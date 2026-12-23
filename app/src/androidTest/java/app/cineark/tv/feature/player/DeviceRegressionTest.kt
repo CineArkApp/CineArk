@@ -17,11 +17,13 @@ import androidx.compose.ui.test.*
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
+import app.cineark.tv.app.MainActivity
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.core.data.cache.db.MetadataCache
@@ -44,7 +46,9 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.MediaServer
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
@@ -108,9 +112,11 @@ class DeviceRegressionTest {
             enabledSources = setOf("豆瓣", "IMDb", "TMDB", "烂番茄", "Bangumi", "媒体库"),
         )
         assertEquals(6, badges.size)
+        var count by mutableStateOf(0)
+        val summary = "剧情 / 科幻 · 2026 · PG-13"
         compose.setContent {
             Column(Modifier.width(240.dp)) {
-                HeroFacts("剧情 / 科幻 · 2026 · PG-13", badges, compact = true)
+                HeroFacts(summary, badges.take(count), compact = true)
             }
         }
         // 中英文的字形高度不同，检查纵向中心和完整可见性。
@@ -118,13 +124,20 @@ class DeviceRegressionTest {
             val bounds = compose.onNodeWithText(text).getUnclippedBoundsInRoot()
             return (bounds.top.value + bounds.bottom.value) / 2
         }
-        val y = centerY("豆瓣")
-        for (badge in badges) {
-            val label = compose.onNodeWithText(badge.source)
-            label.performScrollTo().assertIsDisplayed()
-            compose.onNodeWithText(badge.scoreText).performScrollTo().assertIsDisplayed()
-            assertEquals(y, centerY(badge.source), 1f)
-            assertEquals(y, centerY(badge.scoreText), 1f)
+        for (size in listOf(0, 1, 2, 3, 6)) {
+            compose.runOnIdle { count = size }
+            val bottom = compose.onNodeWithText(summary).assertIsDisplayed().getUnclippedBoundsInRoot().bottom
+            badges.drop(size).forEach { compose.onNodeWithText(it.source).assertDoesNotExist() }
+            if (size == 0) continue
+            val y = centerY(badges.first().source)
+            for (badge in badges.take(size)) {
+                val label = compose.onNodeWithText(badge.source)
+                label.performScrollTo().assertIsDisplayed()
+                assertTrue(label.getUnclippedBoundsInRoot().top >= bottom)
+                compose.onNodeWithText(badge.scoreText).performScrollTo().assertIsDisplayed()
+                assertEquals(y, centerY(badge.source), 1f)
+                assertEquals(y, centerY(badge.scoreText), 1f)
+            }
         }
     }
 
@@ -270,16 +283,6 @@ class DeviceRegressionTest {
         } finally {
             instrumentation.runOnMainSync { controller.release() }
         }
-    }
-
-    private fun buildSilentWav(durationSec: Int): ByteArray {
-        val sampleRate = 8000
-        val dataSize = sampleRate * 2 * durationSec
-        return ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray()).putInt(16)
-            putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
-            put("data".toByteArray()).putInt(dataSize)
-        }.array()
     }
 
     private fun wavMockResponse(wav: ByteArray): MockResponse =
@@ -428,10 +431,198 @@ class DeviceRegressionTest {
                 assertSame(activeController, vm.controller.value)
                 assertEquals("m1", vm.currentSession.value?.item?.id)
                 assertNotNull(vm.controller.value?.player)
+                val completed = vm.playbackCompleted.value
+                compose.runOnIdle { activeController.player!!.seekTo(9_000) }
+                compose.waitUntil(15_000) { activeController.playbackEnded }
+                compose.runOnIdle { assertEquals(completed + 1, vm.playbackCompleted.value) }
             } finally {
                 releaseFirstHome.countDown()
                 compose.runOnIdle { vm.stopPlayback() }
                 File(context.filesDir, "home_cache/${prefix}S.json").delete()
+            }
+        }
+    }
+
+    @Test
+    fun deepLinkOnlyNavigatesForLatestPlayableTarget() {
+        val audio = buildSilentWav(60)
+        val delayed = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val fallback = AtomicBoolean(false)
+        val movie = """{"Id":"new","Type":"Movie","Name":"New","RunTimeTicks":600000000,"MediaSources":[{"Id":"src","Container":"wav"}]}"""
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        "/Users/S/Items/old" in path -> {
+                            delayed.countDown()
+                            release.await(15, TimeUnit.SECONDS)
+                            MockResponse().setBody(movie.replace("new", "old"))
+                        }
+                        "/Users/S/Items/empty" in path -> MockResponse().setBody(
+                            """{"Id":"empty","Type":"Series","Name":"Empty"}""",
+                        )
+                        "/Users/S/Items/new" in path -> MockResponse().setResponseCode(404)
+                        "/Users/S/Items?" in path && fallback.get() ->
+                            MockResponse().setBody("""{"Items":[$movie],"TotalRecordCount":1}""")
+                        "/Videos/new/stream" in path -> wavMockResponse(audio)
+                        "/Sessions/" in path -> MockResponse().setResponseCode(204)
+                        "/PlaybackInfo" in path -> MockResponse().setResponseCode(404)
+                        else -> MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                    }
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val srv = MediaServer(
+                id = UUID.randomUUID().toString(), name = "S", userId = "S", type = ServerType.JELLYFIN,
+                baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
+            )
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+            fun open(id: String) = compose.runOnIdle {
+                val parent = vm.viewModelScope.coroutineContext.job
+                val before = parent.children.toSet()
+                vm.deepLinkOpen(id)
+                parent.children.single { it !in before }
+            }
+            try {
+                compose.runOnIdle { vm.openServer(srv) }
+                compose.waitUntil(10_000) { !vm.uiState.value.loading }
+                val old = open("old")
+                assertTrue(delayed.await(5, TimeUnit.SECONDS))
+                fallback.set(true)
+                val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("cineark://open?itemId=new"))
+                val latest = open(requireNotNull(MainActivity.itemId(intent)))
+                release.countDown()
+                runBlocking { withTimeout(15_000) { old.join(); latest.join() } }
+                assertTrue(old.isCancelled)
+                assertEquals(1, vm.navigateToPlayer.value)
+                assertEquals("new", vm.uiState.value.currentItem?.id)
+                assertEquals("new", vm.currentSession.value?.item?.id)
+                assertEquals(srv, vm.currentSession.value?.server)
+                assertNotNull(vm.controller.value)
+                compose.runOnIdle { vm.stopPlayback() }
+                intent.putExtra("cineark.tv.itemId", "empty")
+                val empty = open(requireNotNull(MainActivity.itemId(intent)))
+                runBlocking { withTimeout(10_000) { empty.join() } }
+                assertNull(vm.currentSession.value)
+                assertEquals("无可播分集", vm.uiState.value.error)
+                assertEquals(1, vm.navigateToPlayer.value)
+            } finally {
+                release.countDown()
+                compose.runOnIdle { vm.stopPlayback() }
+                File(context.filesDir, "home_cache/${srv.id}.json").delete()
+            }
+        }
+    }
+
+    @Test
+    fun sameServerRefreshKeepsAutoNextForPlayingEpisode() {
+        val audio = buildSilentWav(5)
+        val episodes = (1..2).map { n ->
+            """{"Id":"ep$n","Type":"Episode","Name":"Episode $n","SeriesId":"show","SeasonId":"season","IndexNumber":$n,"RunTimeTicks":50000000,"MediaSources":[{"Id":"src$n","Container":"wav"}]}"""
+        }
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    return when {
+                        "/Videos/" in path -> wavMockResponse(audio)
+                        "/PlaybackInfo" in path -> MockResponse().setResponseCode(404)
+                        "/Sessions/" in path || "/PlayedItems/" in path -> MockResponse().setResponseCode(204)
+                        "ParentId=season" in path || "/Shows/show/Episodes" in path ->
+                            MockResponse().setBody("""{"Items":[${episodes.joinToString()}],"TotalRecordCount":2}""")
+                        "/Users/S/Items/ep1" in path -> MockResponse().setBody(episodes.first())
+                        "/Users/S/Items/ep2" in path -> MockResponse().setBody(episodes.last())
+                        else -> MockResponse().setBody("""{"Items":[],"TotalRecordCount":0}""")
+                    }
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val srv = MediaServer(
+                id = UUID.randomUUID().toString(), name = "S", userId = "S", type = ServerType.JELLYFIN,
+                baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
+            )
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+            try {
+                compose.runOnIdle {
+                    vm.openServer(srv)
+                    vm.selectSeason("season")
+                }
+                compose.waitUntil(5000) { vm.uiState.value.episodes.size == 2 }
+                compose.runOnIdle { vm.play(vm.uiState.value.episodes.first()) }
+                compose.waitUntil(10_000) { vm.currentSession.value?.server == srv }
+                val first = vm.controller.value!!
+                compose.runOnIdle { vm.openServer(srv) }
+                compose.waitUntil(15_000) { first.playbackEnded || vm.controller.value !== first }
+                compose.runOnIdle { assertEquals("ep2", vm.currentSession.value?.item?.id) }
+                compose.waitUntil(10_000) { vm.controller.value !== first && vm.currentSession.value?.server == srv }
+            } finally {
+                compose.runOnIdle { vm.stopPlayback() }
+                File(context.filesDir, "home_cache/${srv.id}.json").delete()
+            }
+        }
+    }
+
+    @Test
+    fun returningToSeriesIgnoresLateEpisodesFromNestedDetail() {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.path.orEmpty()
+                    if ("/Shows/" in path && "/Episodes?" in path) {
+                        val series = if ("SeasonId=seasonB" in path) "B" else "A"
+                        if (series == "B") {
+                            started.countDown()
+                            release.await(15, TimeUnit.SECONDS)
+                        }
+                        return MockResponse().setBody(
+                            """{"Items":[{"Id":"ep$series","Name":"Episode","Type":"Episode","SeriesId":"$series","SeasonId":"season$series"}]}""",
+                        )
+                    }
+                    return MockResponse().setResponseCode(404)
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            val srv = MediaServer(
+                id = UUID.randomUUID().toString(), name = "S", userId = "S", type = ServerType.JELLYFIN,
+                baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
+            )
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+            fun open(id: String) {
+                vm.openItemOnServer(srv, LibraryItem(id = id, name = id, type = ItemType.SERIES))
+                vm.cancelPendingDetailLoad()
+            }
+            try {
+                compose.runOnIdle {
+                    open("A")
+                    vm.selectSeason("seasonA")
+                }
+                compose.waitUntil(5000) { vm.uiState.value.episodes.singleOrNull()?.id == "epA" }
+                val pending = compose.runOnIdle {
+                    vm.pushDetailSnapshot()
+                    open("B")
+                    // 等待这次选季的任务真正结束，避免只等到服务器响应就提前断言。
+                    val parent = vm.viewModelScope.coroutineContext.job
+                    val before = parent.children.toSet()
+                    vm.selectSeason("seasonB")
+                    parent.children.single { it !in before }
+                }
+                assertTrue(started.await(5, TimeUnit.SECONDS))
+                compose.runOnIdle { assertTrue(vm.popDetailSnapshot()) }
+                release.countDown()
+                runBlocking { withTimeout(10_000) { pending.join() } }
+                val restored = vm.uiState.value
+                assertEquals("A", restored.currentItem?.id)
+                assertEquals("seasonA", restored.selectedSeasonId)
+                assertEquals(listOf("epA"), restored.episodes.map { it.id })
+            } finally {
+                release.countDown()
             }
         }
     }
@@ -915,4 +1106,14 @@ class DeviceRegressionTest {
             graph.settingsStore.setSkipIntro(prevSkipIntro)
         }
     }
+}
+
+internal fun buildSilentWav(durationSec: Int): ByteArray {
+    val sampleRate = 8000
+    val dataSize = sampleRate * 2 * durationSec
+    return ByteBuffer.allocate(44 + dataSize).order(ByteOrder.LITTLE_ENDIAN).apply {
+        put("RIFF".toByteArray()).putInt(36 + dataSize).put("WAVEfmt ".toByteArray()).putInt(16)
+        putShort(1).putShort(1).putInt(sampleRate).putInt(sampleRate * 2).putShort(2).putShort(16)
+        put("data".toByteArray()).putInt(dataSize)
+    }.array()
 }

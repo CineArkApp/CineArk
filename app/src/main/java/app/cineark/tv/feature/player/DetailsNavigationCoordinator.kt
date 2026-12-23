@@ -61,6 +61,8 @@ internal class DetailsNavigationCoordinator(
     private var detailJob: Job? = null
     private var personJob: Job? = null
     private var episodesJob: Job? = null
+    // 选季、详情和播放回调都可能补充分集。离开详情或重新选季时，旧请求一并失效。
+    private var episodeGeneration = 0L
     private var detailsNoticeTick = 0
     private var currentDetailServer: MediaServer? = null
     private val detailBackStack = ArrayDeque<DetailSnapshot>()
@@ -69,15 +71,16 @@ internal class DetailsNavigationCoordinator(
     fun detailServer(): MediaServer? = currentDetailServer ?: readState().activeServer
 
     fun setDetailServer(server: MediaServer?) {
+        if (detailServer() != server) cancelEpisodes()
         currentDetailServer = server
     }
 
-    fun cancelEpisodes() {
+    private fun cancelEpisodes() {
+        episodeGeneration++
         episodesJob?.cancel()
     }
 
     fun onAccountSwitched() {
-        episodesJob?.cancel()
         clearNavigationSnapshots()
         currentDetailServer = null
     }
@@ -105,7 +108,7 @@ internal class DetailsNavigationCoordinator(
 
     /** 弹出并恢复上一级详情页快照；栈空返回 false。 */
     fun popDetailSnapshot(): Boolean {
-        detailJob?.cancel()
+        cancelPendingDetailLoad()
         val snap = detailBackStack.removeLastOrNull() ?: return false
         currentDetailServer = snap.detailServer
         updateState {
@@ -146,7 +149,7 @@ internal class DetailsNavigationCoordinator(
 
     /** 清空详情与演职员快照栈（resetTo / 切换账号时调用）。 */
     fun clearNavigationSnapshots() {
-        detailJob?.cancel()
+        cancelPendingDetailLoad()
         personJob?.cancel()
         detailBackStack.clear()
         personBackStack.clear()
@@ -155,6 +158,7 @@ internal class DetailsNavigationCoordinator(
     /** 取消进行中的详情加载任务（从详情返回上一页时防旧请求回写覆盖）。 */
     fun cancelPendingDetailLoad() {
         detailJob?.cancel()
+        cancelEpisodes()
     }
 
     private fun emitDetailsNotice(message: String) {
@@ -229,10 +233,13 @@ internal class DetailsNavigationCoordinator(
             return
         }
         val server = detailServer() ?: return
+        val generation = episodeGeneration
         scope.launch {
             val epoch = currentEpoch()
             val list = runCatching { serverRepository().seasons(server, seriesId) }.getOrDefault(emptyList())
-            if (epoch != currentEpoch() || detailServer()?.id != server.id || readState().currentItem?.id != seriesId) return@launch
+            if (generation != episodeGeneration || epoch != currentEpoch() ||
+                detailServer()?.id != server.id || readState().currentItem?.id != seriesId
+            ) return@launch
             val first = list.firstOrNull()
             updateState { it.copy(seasons = list, selectedSeasonId = first?.id) }
             if (first != null) loadEpisodes(first.id, seriesId)
@@ -288,13 +295,24 @@ internal class DetailsNavigationCoordinator(
     private fun loadEpisodes(seasonId: String, seriesId: String? = null) {
         val server = detailServer() ?: return
         val epoch = currentEpoch()
-        episodesJob?.cancel()
+        cancelEpisodes()
+        val generation = episodeGeneration
+        fun stillSelected(): Boolean {
+            val state = readState()
+            val item = state.currentItem
+            val currentSeries = item?.seriesId ?: item?.id?.takeIf { item.type == ItemType.SERIES }
+            return generation == episodeGeneration && epoch == currentEpoch() &&
+                detailServer()?.id == server.id && state.selectedSeasonId == seasonId &&
+                (currentSeries == null || currentSeries == seriesId)
+        }
         episodesJob = scope.launch {
             val repo = serverRepository()
             val list = runCatching { repo.episodes(server, seasonId, seriesId) }.getOrDefault(emptyList())
+            ensureActive()
+            if (!stillSelected()) return@launch
             val (mergedList, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, list)
             ensureActive()
-            if (epoch != currentEpoch() || detailServer()?.id != server.id) return@launch
+            if (!stillSelected()) return@launch
             val effectiveLastPlayedId = readState().lastPlayedEpisodeId ?: inferredLastPlayedId
             updateState {
                 it.copy(
@@ -319,7 +337,7 @@ internal class DetailsNavigationCoordinator(
                         }
                     } else candidate
                     ensureActive()
-                    if (epoch == currentEpoch() && readState().currentItem?.id == cur.id) {
+                    if (stillSelected() && readState().currentItem?.id == cur.id) {
                         updateState { it.copy(detailsPreviewEpisode = detailed) }
                     }
                 }
@@ -327,14 +345,8 @@ internal class DetailsNavigationCoordinator(
         }
     }
 
-    /** 在指定服务器上加载条目详情（调用前由门面按原顺序取消搜索/详情/预取/跨服/分集任务）。 */
-    fun loadItemOnServer(
-        targetServer: MediaServer?,
-        item: LibraryItem,
-        fromCrossServer: Boolean = true,
-    ) {
-        val server = targetServer ?: readState().activeServer
-        val epoch = currentEpoch()
+    /** 详情页和深链共用目标切换，避免将上一个条目的季集或版本带入新播放。 */
+    fun prepareItem(server: MediaServer?, item: LibraryItem) {
         currentDetailServer = server
         updateState {
             it.copy(
@@ -356,6 +368,17 @@ internal class DetailsNavigationCoordinator(
                 error = null,
             )
         }
+    }
+
+    /** 在指定服务器上加载条目详情（由门面先取消旧任务）。 */
+    fun loadItemOnServer(
+        targetServer: MediaServer?,
+        item: LibraryItem,
+        fromCrossServer: Boolean = true,
+    ) {
+        val server = targetServer ?: readState().activeServer
+        val epoch = currentEpoch()
+        prepareItem(server, item)
         detailJob = scope.launch {
             val repo = serverRepository()
             val metaRepo = metadataRepository()
@@ -702,6 +725,12 @@ internal class DetailsNavigationCoordinator(
         if (readState().episodes.any { it.id == ep.id }) return
         val repo = serverRepository()
         val epoch = currentEpoch()
+        val generation = episodeGeneration
+        val initialItemId = readState().currentItem?.id
+        val initialSeasonId = readState().selectedSeasonId
+        fun stillCurrent(): Boolean = generation == episodeGeneration && epoch == currentEpoch() &&
+            detailServer()?.id == server.id && readState().currentItem?.id == initialItemId &&
+            readState().selectedSeasonId == initialSeasonId
         val seasonId = ep.seasonId?.takeIf { it.isNotBlank() }
         val seriesId = ep.seriesId?.takeIf { it.isNotBlank() }
         var loadedSeasons: List<LibraryItem> = emptyList()
@@ -721,9 +750,9 @@ internal class DetailsNavigationCoordinator(
                 }
             }
         }
-        if (eps.isNotEmpty() && epoch == currentEpoch()) {
+        if (eps.isNotEmpty() && stillCurrent()) {
             val (mergedEps, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, eps)
-            if (epoch != currentEpoch()) return
+            if (!stillCurrent()) return
             updateState { cur ->
                 cur.copy(
                     seasons = loadedSeasons.ifEmpty { cur.seasons },
@@ -739,6 +768,7 @@ internal class DetailsNavigationCoordinator(
     suspend fun refreshSeriesEpisodesAfterPlayback(server: MediaServer, item: LibraryItem) {
         if (item.type != ItemType.EPISODE) return
         val epoch = currentEpoch()
+        val generation = episodeGeneration
         if (detailServer()?.id != server.id) return
         val cur = readState()
         val targetSeasonId = cur.selectedSeasonId ?: item.seasonId ?: return
@@ -751,7 +781,7 @@ internal class DetailsNavigationCoordinator(
             repo.episodes(server, targetSeasonId, item.seriesId)
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
         val latestState = readState()
-        if (latestState.selectedSeasonId != targetSeasonId) return
+        if (generation != episodeGeneration || latestState.selectedSeasonId != targetSeasonId) return
         val (mergedWithDb, _) = mergeEpisodesWithLocalPositions(server.id, refreshed)
         val localPlayedEp = latestState.episodes.firstOrNull { it.id == item.id }
         val mergedEpisodes = if (localPlayedEp != null &&
@@ -795,7 +825,10 @@ internal class DetailsNavigationCoordinator(
             }
         }
         val afterRefresh = readState()
-        if (epoch != currentEpoch() || detailServer()?.id != server.id || afterRefresh.selectedSeasonId != targetSeasonId) return
+        if (generation != episodeGeneration || epoch != currentEpoch() ||
+            detailServer()?.id != server.id || afterRefresh.selectedSeasonId != targetSeasonId ||
+            afterRefresh.currentItem?.id != latestState.currentItem?.id
+        ) return
         updateState {
             it.copy(
                 currentItem = nextCurrentItem,

@@ -69,6 +69,7 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -695,8 +696,7 @@ private fun DashboardContent(
                     return@let
                 }
                 pendingFavSectionIdx = targetIdx
-                lateinit var job: Job
-                job = favScope.launch {
+                val job = favScope.launch(start = CoroutineStart.LAZY) {
                     try {
                         focusDashboardLazySection(
                             verticalListState = favoritesListState,
@@ -705,10 +705,11 @@ private fun DashboardContent(
                             targetRequester = req,
                         )
                     } finally {
-                        if (favNavJob === job) pendingFavSectionIdx = null
+                        if (favNavJob === coroutineContext[Job]) pendingFavSectionIdx = null
                     }
                 }
                 favNavJob = job
+                job.start()
             }
         }
         val resolvedFavReturn = remember(activeReturnFocus, favSectionEntries) {
@@ -834,8 +835,7 @@ private fun DashboardContent(
     val navigateUpToHero: () -> Unit = {
         verticalNavJob?.cancel()
         pendingHomeSectionIdx = 0
-        lateinit var job: Job
-        job = coroutineScope.launch {
+        val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
             try {
                 val heroVis = listState.firstVisibleItemIndex == 0
                 val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
@@ -860,10 +860,11 @@ private fun DashboardContent(
                     listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
                 }
             } finally {
-                if (verticalNavJob === job) pendingHomeSectionIdx = null
+                if (verticalNavJob === coroutineContext[Job]) pendingHomeSectionIdx = null
             }
         }
         verticalNavJob = job
+        job.start()
     }
     val homeSectionEntries = remember(
         showHero, heroItems, resumeItems, libraryViews, homeCharts, librarySections, orderedTypes, groups,
@@ -933,8 +934,8 @@ private fun DashboardContent(
                     // 目标行已在视口内：0ms 同步交接焦点，交由 verticalPivotSpec 单次弹簧到位。
                 } else {
                     pendingHomeSectionIdx = targetIdx
-                    lateinit var job: Job
-                    job = coroutineScope.launch {
+                    // 目标已可见时请求焦点可能同步完成，必须先登记任务再执行 finally。
+                    val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
                         try {
                             focusDashboardLazySection(
                                 verticalListState = listState,
@@ -943,10 +944,11 @@ private fun DashboardContent(
                                 targetRequester = req,
                             )
                         } finally {
-                            if (verticalNavJob === job) pendingHomeSectionIdx = null
+                            if (verticalNavJob === coroutineContext[Job]) pendingHomeSectionIdx = null
                         }
                     }
                     verticalNavJob = job
+                    job.start()
                 }
             }
         }

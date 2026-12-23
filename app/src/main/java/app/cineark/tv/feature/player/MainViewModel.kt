@@ -21,6 +21,8 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +47,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private val externalVideoProvider by lazy { ExternalVideoProvider(graph.httpClient) }
+    // 同服刷新只淘汰上次首页请求。切号时再使播放、详情等账号相关回调失效。
+    private var homeEpoch = 0L
     private var accountEpoch = 0L
 
     private inline fun updateUiState(transform: (MainUiState) -> MainUiState) {
@@ -99,7 +103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         scope = viewModelScope,
         readState = { _uiState.value },
         updateState = { transform -> updateUiState(transform) },
-        currentEpoch = { accountEpoch },
+        currentEpoch = { homeEpoch },
         onReloadServerHome = { server -> loadServerHome(server) },
         reportError = ::reportError,
     )
@@ -135,7 +139,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updateState = { transform -> updateUiState(transform) },
         currentEpoch = { accountEpoch },
         detailServer = { detailsNavigationCoordinator.detailServer() },
-        onSetDetailServer = { server -> detailsNavigationCoordinator.setDetailServer(server) },
         onEnsureEpisodesLoaded = { server, ep -> detailsNavigationCoordinator.ensureEpisodesLoadedForEpisode(server, ep) },
         onRefreshResumeFromServer = { server -> homeAndAccountCoordinator.refreshResumeFromServer(server) },
         onRefreshSeriesEpisodesAfterPlayback = { server, item ->
@@ -147,7 +150,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val heroTrailerUrl: StateFlow<String?> get() = homeAndAccountCoordinator.heroTrailerUrl
     val currentSession: StateFlow<PlayerSession?> get() = playbackSessionCoordinator.currentSession
     val controller: StateFlow<PlayerController?> get() = playbackSessionCoordinator.controller
-    val navigateToPlayer: StateFlow<Int> get() = playbackSessionCoordinator.navigateToPlayer
+    private val _navigateToPlayer = MutableStateFlow(0)
+    val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
     val playbackCompleted: StateFlow<Int> get() = playbackSessionCoordinator.playbackCompleted
 
     init {
@@ -155,13 +159,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val st = settingsStore.state.value
             val ctx = getApplication<Application>()
             // 单次 IO 读取账号列表与首服首页缓存，原子化落定首屏路由与每日推荐 Hero，彻底消除闪烁登录页。
-            val startupEpoch = accountEpoch
+            val startupEpoch = homeEpoch
             val (servers, cached) = withContext(Dispatchers.IO) {
                 val srvs = graph.serverRepository.servers()
                 val firstCache = srvs.firstOrNull()?.let { LibraryCache.read(ctx, it.id) }
                 srvs to firstCache
             }
-            if (startupEpoch != accountEpoch) return@launch
+            if (startupEpoch != homeEpoch) return@launch
             val active = servers.firstOrNull()
             if (active != null && cached != null && cached.items.isNotEmpty()) {
                 val cachedHero = homeAndAccountCoordinator.buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
@@ -224,12 +228,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 拉取首页全量数据：媒体条目 + 专用续播列表（/Items/Resume）+ 2:1 媒体库视图（/Views）。 */
     private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false) {
-        // 主线程先使所有旧请求失效。即使 A → B → A，也不能接受第一次 A 的结果。
-        accountEpoch++
-        homeAndAccountCoordinator.cancelHomeLoad()
         val previous = _uiState.value
         val switched = server == null || previous.activeServer?.id != server.id ||
             previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl
+        // 停播会同步触发进度回调，必须先更新代次，包含 A → B → A 的情况。
+        homeEpoch++
+        if (switched) accountEpoch++
+        homeAndAccountCoordinator.cancelHomeLoad()
         if (switched) {
             if (playbackSessionCoordinator.hasActivePlayback()) stopPlayback()
             libraryBrowseCoordinator.onAccountSwitched()
@@ -240,7 +245,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.value = previous.forAccount(server)
         }
         if (server == null) return
-        homeAndAccountCoordinator.startHomeLoad(server, skipCacheRead, epoch = accountEpoch)
+        homeAndAccountCoordinator.startHomeLoad(server, skipCacheRead, epoch = homeEpoch)
     }
 
     // —— 导航快照栈 ——
@@ -431,7 +436,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         detailsNavigationCoordinator.cancelPendingDetailLoad()
         playbackSessionCoordinator.cancelPrefetch()
         crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
-        detailsNavigationCoordinator.cancelEpisodes()
         detailsNavigationCoordinator.loadItemOnServer(targetServer, item, fromCrossServer)
     }
 
@@ -518,8 +522,36 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 用户在结尾倒计时卡片点击「取消」后，抑制当前集的自动连播。 */
     fun setAutoNextSuppressed(itemId: String?) = playbackSessionCoordinator.setAutoNextSuppressed(itemId)
 
-    /** cineark://open deep link。 */
-    fun deepLinkOpen(itemId: String) = playbackSessionCoordinator.deepLinkOpen(itemId)
+    /** 深链解析、详情切换和导航由门面编排。查询和准备播放共用同一个可取消任务。 */
+    fun deepLinkOpen(itemId: String) {
+        if (itemId.isBlank()) return
+        val epoch = accountEpoch
+        playbackSessionCoordinator.playWhenResolved(
+            resolve = {
+                val repo = graph.serverRepository
+                val server = _uiState.value.activeServer ?: repo.activeServer() ?: return@playWhenResolved null
+                val item = repo.itemDetail(server, itemId) ?: run {
+                    currentCoroutineContext().ensureActive()
+                    runCatching { repo.browse(server).firstOrNull { it.id == itemId } }.getOrNull()
+                }
+                currentCoroutineContext().ensureActive()
+                if (item == null || epoch != accountEpoch) return@playWhenResolved null
+
+                val sameTarget = detailsNavigationCoordinator.detailServer()?.id == server.id &&
+                    _uiState.value.currentItem?.id == item.id
+                if (!sameTarget) {
+                    detailsNavigationCoordinator.cancelPendingDetailLoad()
+                    playbackSessionCoordinator.cancelPrefetch()
+                    crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
+                    detailsNavigationCoordinator.prepareItem(server, item)
+                }
+                server to item
+            },
+            onReady = {
+                if (epoch == accountEpoch) _navigateToPlayer.value += 1
+            },
+        )
+    }
 
     /** 播放一个外部视频 URL（预告片/IMDb）。 */
     fun playExternal(url: String) = playbackSessionCoordinator.playExternal(url)
