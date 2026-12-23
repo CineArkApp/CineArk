@@ -12,6 +12,7 @@ import org.junit.Test
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -163,6 +164,32 @@ class LanServerDiscoveryTest {
                 secondBatch.forEach { it.join() }
             }
             assertTrue(secondBatch.all { it.isCancelled })
+
+            // 显式等待第 3 批发出探测包并进入 10s 阻塞 receive，再验证 stop() 跨平台立刻解除阻塞
+            val drainBuf = ByteArray(2048)
+            for (sink in listOf(silentA, silentB)) {
+                sink.soTimeout = 20
+                while (true) {
+                    try {
+                        sink.receive(DatagramPacket(drainBuf, drainBuf.size))
+                    } catch (_: SocketTimeoutException) {
+                        break
+                    }
+                }
+                sink.soTimeout = 2_000
+            }
+            discovery.start()
+            val thirdBatch = discovery.activeProbeJobs()
+            assertEquals(2, thirdBatch.size)
+            silentA.receive(DatagramPacket(drainBuf, drainBuf.size))
+            silentB.receive(DatagramPacket(drainBuf, drainBuf.size))
+
+            discovery.stop()
+            assertTrue(discovery.activeProbeJobs().isEmpty())
+            withTimeout(2_000L) {
+                thirdBatch.forEach { it.join() }
+            }
+            assertTrue(thirdBatch.all { it.isCancelled })
         } finally {
             discovery.stop()
             silentA.close()

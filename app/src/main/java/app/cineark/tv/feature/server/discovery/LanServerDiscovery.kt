@@ -50,6 +50,7 @@ class LanServerDiscovery internal constructor(
     private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
     private var probeJobs: List<Job> = emptyList()
+    private val activeSockets = mutableSetOf<DatagramSocket>()
     private val _found = MutableStateFlow<List<MediaServer>>(emptyList())
     val found: StateFlow<List<MediaServer>> = _found
 
@@ -74,6 +75,9 @@ class LanServerDiscovery internal constructor(
     private fun cancelProbesLocked() {
         probeJobs.forEach { it.cancel() }
         probeJobs = emptyList()
+        val socketsToClose = activeSockets.toList()
+        activeSockets.clear()
+        socketsToClose.forEach { runCatching { it.close() } }
     }
 
     private suspend fun jellyfinProbe() = runUdpProbe(
@@ -106,11 +110,18 @@ class LanServerDiscovery internal constructor(
         parse: (String, String?) -> MediaServer?,
     ) {
         withContext(dispatcher) {
+            val job = currentCoroutineContext()[Job]
             try {
                 DatagramSocket().use { sock ->
-                    val closeHandle = currentCoroutineContext()[Job]?.invokeOnCompletion {
-                        runCatching { sock.close() }
+                    val registered = synchronized(lock) {
+                        if (job == null || !job.isActive) {
+                            false
+                        } else {
+                            activeSockets.add(sock)
+                            true
+                        }
                     }
+                    if (!registered) return@use
                     try {
                         if (!currentCoroutineContext().isActive) return@use
                         if (enableBroadcast) sock.broadcast = true
@@ -138,7 +149,7 @@ class LanServerDiscovery internal constructor(
                             parse(text, reply.address?.hostAddress)?.let(::add)
                         }
                     } finally {
-                        closeHandle?.dispose()
+                        synchronized(lock) { activeSockets.remove(sock) }
                     }
                 }
             } catch (e: CancellationException) {

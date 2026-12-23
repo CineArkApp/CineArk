@@ -5,13 +5,18 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -59,8 +64,16 @@ class DashboardHomeRegressionTest {
         }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     private fun screen(content: @Composable () -> Unit) {
+        if (tv) {
+            InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        }
         compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(tv) {
+                if (tv) inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
             val config = LocalConfiguration.current
             val profile = resolveArkUiProfile(tv, windowWidthDp = config.screenWidthDp, windowHeightDp = config.screenHeightDp)
             CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
