@@ -1,0 +1,505 @@
+package app.cineark.tv.feature.player
+
+import app.cineark.tv.core.auth.store.db.ServerAccount
+import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.player.db.PlaybackPosition
+import app.cineark.tv.core.player.db.PlaybackPositionDao
+import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.ServerRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class DetailsActionHandlerTest {
+
+    private val serverA = MediaServer(
+        id = "srv-a",
+        name = "主服 A",
+        baseUrl = "http://a.test:8096",
+        type = ServerType.JELLYFIN,
+        accessToken = "tok-a",
+        userId = "ua",
+    )
+
+    private val serverB = MediaServer(
+        id = "srv-b",
+        name = "跨服 B",
+        baseUrl = "http://b.test:8096",
+        type = ServerType.JELLYFIN,
+        accessToken = "tok-b",
+        userId = "ub",
+    )
+
+    private class FakeServerAccountDao : ServerAccountDao {
+        override suspend fun all(): List<ServerAccount> = emptyList()
+        override suspend fun byServerId(serverId: String): ServerAccount? = null
+        override suspend fun active(): ServerAccount? = null
+        override suspend fun upsert(account: ServerAccount): Long = 1L
+        override suspend fun delete(id: Long) = Unit
+        override suspend fun deleteByServerId(serverId: String) = Unit
+        override suspend fun touch(id: Long, ts: Long) = Unit
+    }
+
+    private class FakePlaybackPositionDao(
+        initial: List<PlaybackPosition> = emptyList(),
+    ) : PlaybackPositionDao {
+        val rows = initial.associateBy { it.serverId to it.itemId }.toMutableMap()
+        val deletedKeys = CopyOnWriteArrayList<Pair<String, String>>()
+        val upserted = CopyOnWriteArrayList<PlaybackPosition>()
+
+        override suspend fun get(serverId: String, itemId: String): PlaybackPosition? =
+            rows[serverId to itemId]
+
+        override suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition> =
+            itemIds.mapNotNull { rows[serverId to it] }
+
+        override suspend fun upsert(pos: PlaybackPosition) {
+            rows[pos.serverId to pos.itemId] = pos
+            upserted += pos
+        }
+
+        override suspend fun markWatched(serverId: String, itemId: String) {
+            rows[serverId to itemId]?.let { rows[serverId to itemId] = it.copy(watched = true) }
+        }
+
+        override suspend fun delete(serverId: String, itemId: String) {
+            deletedKeys += serverId to itemId
+            rows.remove(serverId to itemId)
+        }
+
+        override suspend fun prune(cutoff: Long) {
+            rows.entries.removeAll { it.value.lastPlayed < cutoff }
+        }
+    }
+
+    private fun mockHttp(handler: (Request) -> Pair<Int, String>): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val (code, body) = handler(req)
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message(if (code in 200..299) "OK" else "ERR")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+
+    private fun launchAndCaptureChild(scope: CoroutineScope, block: () -> Unit): Job {
+        val parent = scope.coroutineContext[Job]!!
+        val before = parent.children.toSet()
+        block()
+        return parent.children.single { it !in before }
+    }
+
+    @Test
+    fun crossServerSameIdFavoriteAndPlayedDoNotMutateHomeListOrTriggerHomeRefresh() {
+        val requestedHosts = CopyOnWriteArrayList<String>()
+        val http = mockHttp { req ->
+            requestedHosts += "${req.method}:${req.url.host}:${req.url.encodedPath}"
+            200 to "{}"
+        }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao(
+            initial = listOf(
+                PlaybackPosition(itemId = "dup-1", serverId = serverA.id, positionMs = 45_000L, durationMs = 1_200_000L),
+                PlaybackPosition(itemId = "dup-1", serverId = serverB.id, positionMs = 20_000L, durationMs = 1_200_000L),
+            ),
+        )
+        val homeItem = LibraryItem(
+            id = "dup-1",
+            name = "主服影片",
+            type = ItemType.MOVIE,
+            userDataFavorite = false,
+            userDataPlayed = false,
+            playbackPositionTicks = 450_000_000L,
+        )
+        val remoteItem = LibraryItem(
+            id = "dup-1",
+            name = "跨服同ID影片",
+            type = ItemType.MOVIE,
+            userDataFavorite = false,
+            userDataPlayed = false,
+            playbackPositionTicks = 200_000_000L,
+        )
+        var state = MainUiState(
+            activeServer = serverA,
+            items = listOf(homeItem),
+            currentItem = remoteItem,
+            currentItemFavoriteOverride = false,
+        )
+        val stateLock = Any()
+        val loadFavoritesCount = AtomicInteger(0)
+        val refreshResumeCount = AtomicInteger(0)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { 1L },
+                detailServer = { serverB },
+                onLoadFavorites = { loadFavoritesCount.incrementAndGet() },
+                onRefreshResumeFromServer = { refreshResumeCount.incrementAndGet() },
+                onReloadSelectedSeason = {},
+            )
+
+            val favEvents = CopyOnWriteArrayList<String>()
+            val favJob = launchAndCaptureChild(scope) {
+                handler.toggleFavorite { ok ->
+                    val notice = synchronized(stateLock) { state.detailsNotice?.second }
+                    favEvents += "onResult:$ok:notice=$notice"
+                }
+            }
+            runBlocking { withTimeout(5_000) { favJob.join() } }
+
+            val afterFav = synchronized(stateLock) { state }
+            assertEquals(true, afterFav.currentItem?.userDataFavorite)
+            assertEquals(true, afterFav.currentItemFavoriteOverride)
+            assertFalse("跨服收藏不应修改主服 items 列表", afterFav.items.single().userDataFavorite)
+            assertEquals("跨服收藏不应触发主服收藏刷新", 0, loadFavoritesCount.get())
+            assertEquals(listOf("onResult:true:notice=已加入收藏"), favEvents)
+            assertTrue(requestedHosts.any { it.startsWith("POST:b.test:/Users/ub/FavoriteItems/dup-1") })
+
+            val playedEvents = CopyOnWriteArrayList<String>()
+            val playedJob = launchAndCaptureChild(scope) {
+                handler.togglePlayed { ok ->
+                    val notice = synchronized(stateLock) { state.detailsNotice?.second }
+                    playedEvents += "onResult:$ok:notice=$notice"
+                }
+            }
+            runBlocking { withTimeout(5_000) { playedJob.join() } }
+
+            val afterPlayed = synchronized(stateLock) { state }
+            assertEquals(true, afterPlayed.currentItem?.userDataPlayed)
+            assertNull(afterPlayed.currentItem?.playbackPositionTicks)
+            assertFalse("跨服标已看不应修改主服 items 列表", afterPlayed.items.single().userDataPlayed)
+            assertEquals(450_000_000L, afterPlayed.items.single().playbackPositionTicks)
+            assertEquals("跨服标已看不应触发主服续播刷新", 0, refreshResumeCount.get())
+            assertEquals(listOf(serverB.id to "dup-1"), dao.deletedKeys)
+            assertNotNull("主服本地进度不应被跨服操作删除", dao.rows[serverA.id to "dup-1"])
+            assertEquals(listOf("onResult:true:notice=已标为已看"), playedEvents)
+            assertTrue(requestedHosts.any { it.startsWith("POST:b.test:/Users/ub/PlayedItems/dup-1") })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun favoriteAndPlayedHandleSuccessFailureAndEpochInvalidationInOrder() {
+        val shouldFail = AtomicInteger(0)
+        val blockNext = AtomicInteger(0)
+        val reqStarted = CountDownLatch(1)
+        val releaseReq = CountDownLatch(1)
+        val http = mockHttp {
+            if (blockNext.get() == 1) {
+                reqStarted.countDown()
+                releaseReq.await(10, TimeUnit.SECONDS)
+            }
+            if (shouldFail.get() == 1) 500 to "{}" else 200 to "{}"
+        }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao(
+            initial = listOf(PlaybackPosition(itemId = "m1", serverId = serverA.id, positionMs = 10_000L, durationMs = 600_000L)),
+        )
+        val movie = LibraryItem(id = "m1", name = "测试电影", type = ItemType.MOVIE)
+        var state = MainUiState(
+            activeServer = serverA,
+            items = listOf(movie),
+            currentItem = movie,
+        )
+        val stateLock = Any()
+        val epoch = AtomicInteger(1)
+        val events = CopyOnWriteArrayList<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { epoch.get().toLong() },
+                detailServer = { serverA },
+                onLoadFavorites = { events += "loadFavorites" },
+                onRefreshResumeFromServer = { events += "refreshResume:${it.id}" },
+                onReloadSelectedSeason = { events += "reloadSeason:$it" },
+            )
+
+            // 1) 同服收藏成功：状态更新 → 刷新收藏 → 提示 → onResult(true)
+            val favOkJob = launchAndCaptureChild(scope) {
+                handler.toggleFavorite { ok ->
+                    events += "favResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
+                }
+            }
+            runBlocking { withTimeout(5_000) { favOkJob.join() } }
+            assertEquals(listOf("loadFavorites", "favResult:true:已加入收藏"), events)
+            assertTrue(synchronized(stateLock) { state.items.single().userDataFavorite })
+            assertEquals(true, synchronized(stateLock) { state.itemFavoriteOverrides["m1"] })
+
+            // 2) 收藏失败：不刷新收藏、发失败提示并回调 onResult(false)
+            events.clear()
+            shouldFail.set(1)
+            val favFailJob = launchAndCaptureChild(scope) {
+                handler.toggleFavorite { ok ->
+                    events += "favResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
+                }
+            }
+            runBlocking { withTimeout(5_000) { favFailJob.join() } }
+            assertEquals(listOf("favResult:false:收藏失败"), events)
+            assertTrue(synchronized(stateLock) { state.currentItem?.userDataFavorite == true })
+
+            // 3) 已看失败：不删除本地进度、不刷新续播、发失败提示并回调 onResult(false)
+            events.clear()
+            val playedFailJob = launchAndCaptureChild(scope) {
+                handler.togglePlayed { ok ->
+                    events += "playedResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
+                }
+            }
+            runBlocking { withTimeout(5_000) { playedFailJob.join() } }
+            assertEquals(listOf("playedResult:false:状态更新失败"), events)
+            assertTrue(dao.deletedKeys.isEmpty())
+            assertFalse(synchronized(stateLock) { state.currentItem?.userDataPlayed == true })
+
+            // 4) 请求途中切号（epoch 变化）：不写回状态、不弹提示、不触发 onResult
+            events.clear()
+            shouldFail.set(0)
+            blockNext.set(1)
+            val staleJob = launchAndCaptureChild(scope) {
+                handler.togglePlayed { ok -> events += "staleResult:$ok" }
+            }
+            assertTrue(reqStarted.await(5, TimeUnit.SECONDS))
+            epoch.incrementAndGet()
+            releaseReq.countDown()
+            runBlocking { withTimeout(5_000) { staleJob.join() } }
+            assertTrue(events.isEmpty())
+            assertFalse(synchronized(stateLock) { state.currentItem?.userDataPlayed == true })
+        } finally {
+            releaseReq.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun toggleSeriesPlayedReloadsSelectedSeasonViaCoordinatorAndUpdatesEpisodes() {
+        val seasonReloadCount = AtomicInteger(0)
+        val seasonReloaded = CountDownLatch(1)
+        val http = mockHttp { req ->
+            val url = req.url.toString()
+            when {
+                "/Users/ua/PlayedItems/ser-1" in url -> 200 to "{}"
+                "/Shows/ser-1/Episodes" in url && "SeasonId=sea-1" in url -> {
+                    seasonReloadCount.incrementAndGet()
+                    seasonReloaded.countDown()
+                    200 to """{"Items":[{"Id":"ep-1","Name":"第1集","Type":"Episode","SeriesId":"ser-1","SeasonId":"sea-1","IndexNumber":1,"UserData":{"Played":true}},{"Id":"ep-2","Name":"第2集","Type":"Episode","SeriesId":"ser-1","SeasonId":"sea-1","IndexNumber":2,"UserData":{"Played":true}}]}"""
+                }
+                "/Users/ua/Items/ep-1" in url ->
+                    200 to """{"Id":"ep-1","Name":"第1集","Type":"Episode","SeriesId":"ser-1","SeasonId":"sea-1","IndexNumber":1,"UserData":{"Played":true}}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao(
+            initial = listOf(
+                PlaybackPosition(itemId = "ep-1", serverId = serverA.id, positionMs = 10_000L, durationMs = 2_400_000L),
+                PlaybackPosition(itemId = "ep-2", serverId = serverA.id, positionMs = 20_000L, durationMs = 2_400_000L),
+            ),
+        )
+        val series = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES)
+        val ep1 = LibraryItem(id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "sea-1", playbackPositionTicks = 100_000_000L)
+        val ep2 = LibraryItem(id = "ep-2", name = "第2集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "sea-1", playbackPositionTicks = 200_000_000L)
+        var state = MainUiState(
+            activeServer = serverA,
+            items = listOf(series),
+            currentItem = series,
+            selectedSeasonId = "sea-1",
+            episodes = listOf(ep1, ep2),
+            detailsPreviewEpisode = ep1,
+        )
+        val stateLock = Any()
+        val refreshResumeCalls = CopyOnWriteArrayList<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val coordinator = DetailsNavigationCoordinator(
+                serverRepository = { repo },
+                metadataRepository = { error("unused") },
+                playbackPositionDao = { dao },
+                externalVideoProvider = { error("unused") },
+                settingsState = { AppSettingsStore.Settings() },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { 1L },
+                currentSessionItemSeriesId = { null },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = { refreshResumeCalls += it.id },
+                onSchedulePrefetch = { _, _ -> },
+            )
+
+            val done = CountDownLatch(1)
+            coordinator.togglePlayed { ok ->
+                assertTrue(ok)
+                done.countDown()
+            }
+            assertTrue(done.await(5, TimeUnit.SECONDS))
+            assertTrue("整剧标记后必须重新加载当前选中季", seasonReloaded.await(5, TimeUnit.SECONDS))
+            runBlocking {
+                val parent = scope.coroutineContext[Job]!!
+                withTimeout(5_000) {
+                    parent.children.toList().forEach { it.join() }
+                }
+            }
+
+            val finalState = synchronized(stateLock) { state }
+            assertEquals(1, seasonReloadCount.get())
+            assertEquals(listOf(serverA.id), refreshResumeCalls)
+            assertEquals(setOf(serverA.id to "ep-1", serverA.id to "ep-2"), dao.deletedKeys.toSet())
+            assertTrue(finalState.currentItem?.userDataPlayed == true)
+            assertTrue(finalState.episodes.all { it.userDataPlayed && it.playbackPositionTicks == null })
+            assertEquals("已标为已看", finalState.detailsNotice?.second)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun staleNoticeTickDoesNotClearNewerNotice() {
+        val http = mockHttp { 200 to "{}" }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao()
+        val movie = LibraryItem(id = "m1", name = "电影", type = ItemType.MOVIE)
+        var state = MainUiState(activeServer = serverA, currentItem = movie)
+        val stateLock = Any()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { 1L },
+                detailServer = { serverA },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = {},
+                onReloadSelectedSeason = {},
+            )
+
+            val job1 = launchAndCaptureChild(scope) { handler.toggleFavorite() }
+            runBlocking { withTimeout(5_000) { job1.join() } }
+            val firstNotice = synchronized(stateLock) { state.detailsNotice }
+            assertEquals(1 to "已加入收藏", firstNotice)
+
+            val job2 = launchAndCaptureChild(scope) { handler.togglePlayed() }
+            runBlocking { withTimeout(5_000) { job2.join() } }
+            val secondNotice = synchronized(stateLock) { state.detailsNotice }
+            assertEquals(2 to "已标为已看", secondNotice)
+
+            // 消费旧 tick 不应清掉新提示
+            handler.consumeDetailsNotice(1)
+            assertEquals(2 to "已标为已看", synchronized(stateLock) { state.detailsNotice })
+
+            // 消费当前 tick 后正常清空
+            handler.consumeDetailsNotice(2)
+            assertNull(synchronized(stateLock) { state.detailsNotice })
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun removeFromResumeOptimisticallyRemovesResetsServerAndLocalAndChecksEpoch() {
+        val calls = CopyOnWriteArrayList<String>()
+        val blockSecond = AtomicInteger(0)
+        val reqStarted = CountDownLatch(1)
+        val releaseReq = CountDownLatch(1)
+        val http = mockHttp { req ->
+            calls += "${req.method}:${req.url.encodedPath}"
+            if (blockSecond.get() == 1 && req.method == "POST") {
+                reqStarted.countDown()
+                releaseReq.await(10, TimeUnit.SECONDS)
+            }
+            200 to "{}"
+        }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao()
+        val item1 = LibraryItem(id = "r1", name = "续播1", type = ItemType.MOVIE, runTicks = 12_000_000_000L)
+        val item2 = LibraryItem(id = "r2", name = "续播2", type = ItemType.MOVIE, runTicks = 6_000_000_000L)
+        var state = MainUiState(activeServer = serverA, resumeItems = listOf(item1, item2))
+        val stateLock = Any()
+        val epoch = AtomicInteger(1)
+        val refreshedServers = CopyOnWriteArrayList<String>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { epoch.get().toLong() },
+                detailServer = { serverA },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = { refreshedServers += it.id },
+                onReloadSelectedSeason = {},
+            )
+
+            val job1 = launchAndCaptureChild(scope) { handler.removeFromResume(item1) }
+            // 同步乐观移除
+            assertEquals(listOf("r2"), synchronized(stateLock) { state.resumeItems.map { it.id } })
+            runBlocking { withTimeout(5_000) { job1.join() } }
+
+            assertEquals(
+                listOf("POST:/Users/ua/PlayedItems/r1", "DELETE:/Users/ua/PlayedItems/r1"),
+                calls,
+            )
+            val saved = dao.rows[serverA.id to "r1"]
+            assertNotNull(saved)
+            assertEquals(0L, saved?.positionMs)
+            assertEquals(1_200_000L, saved?.durationMs)
+            assertFalse(saved?.watched == true)
+            assertEquals(listOf(serverA.id), refreshedServers)
+
+            // 切号后不再触发旧账号续播刷新
+            blockSecond.set(1)
+            val job2 = launchAndCaptureChild(scope) { handler.removeFromResume(item2) }
+            assertTrue(reqStarted.await(5, TimeUnit.SECONDS))
+            epoch.incrementAndGet()
+            releaseReq.countDown()
+            runBlocking { withTimeout(5_000) { job2.join() } }
+            assertEquals(listOf(serverA.id), refreshedServers)
+        } finally {
+            releaseReq.countDown()
+            scope.cancel()
+        }
+    }
+}
