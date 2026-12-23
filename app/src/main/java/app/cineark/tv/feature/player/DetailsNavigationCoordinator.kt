@@ -185,7 +185,7 @@ internal class DetailsNavigationCoordinator(
                 val initialSimilarDef = async {
                     if (server != null) {
                         runCatching { repo.similarItems(server, initialSimilarTargetId, 12) }
-                            .getOrDefault(emptyList())
+                            .getOrNull()
                     } else emptyList()
                 }
                 // 先等待单条详情补齐 ProviderIds/评分/类型（绝不让 null 覆盖原有的 communityRating 等字段）。
@@ -233,15 +233,15 @@ internal class DetailsNavigationCoordinator(
                 }
                 // 相似推荐独立异步落地：单集改用 seriesId，空结果按同类型/全库兜底，不被慢速外部元数据请求阻塞。
                 if (server != null) {
-                    launch {
+                    launch recommendations@{
                         val targetId = resolveSimilarTargetId(finalItem)
                         val excludeIds = setOfNotNull(finalItem.id, finalItem.seriesId, item.id)
                         val directHits = if (targetId == initialSimilarTargetId) {
-                            initialSimilarDef.await()
+                            initialSimilarDef.await() ?: return@recommendations
                         } else {
                             initialSimilarDef.cancel()
                             runCatching { repo.similarItems(server, targetId, 12) }
-                                .getOrDefault(emptyList())
+                                .getOrNull() ?: return@recommendations
                         }.filterNot { it.id in excludeIds }.distinctBy { it.id }
                         val similar = if (directHits.isNotEmpty()) {
                             directHits.take(12)

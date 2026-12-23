@@ -123,9 +123,12 @@ internal fun createStreamingHttpClient(
     primaryHost: String?,
     primaryHostHeaders: Map<String, String> = emptyMap(),
     requiredHttpHeaders: Map<String, String> = emptyMap(),
+    activePlayback: Boolean = false,
 ): OkHttpClient {
     val sanitizedRequiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(requiredHttpHeaders)
     return baseClient.newBuilder()
+        // 正在播放的媒体分段不应被海报或目录的请求冷却打断。
+        .apply { if (activePlayback) interceptors().removeAll { it is app.cineark.tv.core.data.net.RequestBackoff } }
         .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)

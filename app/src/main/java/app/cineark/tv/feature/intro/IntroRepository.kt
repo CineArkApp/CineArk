@@ -340,7 +340,7 @@ class IntroRepository(
                     if (isEnabled("introdb")) {
                         val hasExtId = !req.tvdbId.isNullOrBlank() || !req.tmdbId.isNullOrBlank() || !req.imdbId.isNullOrBlank()
                         if (hasExtId) {
-                            val key = "v4|${req.tvdbId.orEmpty().trim()}|${req.tmdbId.orEmpty().trim()}|${req.imdbId.orEmpty().trim()}|s${req.seasonNumber ?: ""}|e${req.episodeNumber ?: ""}"
+                            val key = "v4|${req.tvdbId.orEmpty().trim()}|${req.tmdbId.orEmpty().trim()}|${req.imdbId.orEmpty().trim()}|s${req.seasonNumber ?: ""}|e${req.episodeNumber ?: ""}|${req.durationMs}"
                             add(
                                 async {
                                     cachedCloudSegments(PROVIDER_INTRODB, key) {
@@ -367,7 +367,7 @@ class IntroRepository(
                             !req.anilistId.isNullOrBlank() ||
                             (req.isAnimeHint && !req.title.isNullOrBlank())
                         if (canQueryAniSkip) {
-                            val key = "as|${req.malId.orEmpty().trim()}|${req.anilistId.orEmpty().trim()}|${req.title.orEmpty().trim().lowercase()}|e${req.episodeNumber}"
+                            val key = "as|${req.malId.orEmpty().trim()}|${req.anilistId.orEmpty().trim()}|${req.title.orEmpty().trim().lowercase()}|e${req.episodeNumber}|${req.durationMs}"
                             add(
                                 async {
                                     cachedCloudSegments(PROVIDER_ANISKIP, key) {
@@ -499,7 +499,7 @@ class IntroRepository(
         internal const val PROVIDER_OTHERDB = "intro_otherdb_v1"
         internal const val PROVIDER_SEEKR = "intro_seekr_v1"
         private fun isTransientHttpStatus(code: Int): Boolean =
-            code == 401 || code == 403 || code == 408 || code == 429 || code >= 500
+            code !in 200..299 && code !in setOf(404, 405, 410)
         private val SOURCE_TIERS = mapOf(
             "manual" to 0,
             "server" to 1,

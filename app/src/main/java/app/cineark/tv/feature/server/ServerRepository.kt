@@ -13,6 +13,11 @@ import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CoalescingTtlCache
 import app.cineark.tv.core.data.cache.TimedValue
 import app.cineark.tv.core.data.net.execute
+import app.cineark.tv.core.data.net.withRequestBackoff
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import app.cineark.tv.feature.intro.IntroSegment
 import app.cineark.tv.feature.server.emby.EmbyClient
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
@@ -27,10 +32,11 @@ import java.io.File
  */
 class ServerRepository(
     private val dao: ServerAccountDao,
-    private val http: OkHttpClient = OkHttpClient(),
+    http: OkHttpClient = OkHttpClient(),
     private val filesDir: File? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    private val http = http.withRequestBackoff(clockMs)
     private data class NullableItem(val item: LibraryItem?)
 
     private val itemDetailCache = CoalescingTtlCache<NullableItem>(
@@ -75,6 +81,13 @@ class ServerRepository(
     )
     private val jellyfinSegmentsModeCache = BoundedLruMap<String, TimedValue<MediaSegmentsEndpointMode>>(32)
 
+    private val revisions = MutableStateFlow<Map<String, Long>>(emptyMap())
+    internal val libraryRevisions = revisions.asStateFlow()
+
+    private fun bumpLibraryRevision(serverId: String) {
+        revisions.update { it + (serverId to ((it[serverId] ?: 0L) + 1L)) }
+    }
+
     private fun serverScopeKey(server: MediaServer): String =
         "${server.id}|${server.userId.orEmpty()}|${normalizeBaseUrl(server.baseUrl)}|${server.accessToken.orEmpty().hashCode()}"
 
@@ -90,6 +103,7 @@ class ServerRepository(
         localTrailersCache.invalidateIf { it.startsWith(prefix) }
         mediaSegmentsCache.invalidateIf { it.startsWith(prefix) }
         jellyfinSegmentsModeCache.removeIf { it.startsWith(prefix) }
+        bumpLibraryRevision(serverId)
     }
 
     /** 清空所有只读内存缓存（响应「清除本地缓存」）。 */
@@ -105,13 +119,13 @@ class ServerRepository(
         jellyfinSegmentsModeCache.clear()
     }
 
-    private fun invalidatePlaybackAndItemState(server: MediaServer, itemId: String, includeFavorites: Boolean = false) {
+    private fun invalidatePlaybackAndItemState(server: MediaServer, itemId: String) {
         val scope = serverScopeKey(server)
         itemDetailCache.invalidate("$scope|$itemId")
         episodesCache.invalidateIf { it.startsWith("$scope|") }
-        if (includeFavorites) {
-            favoritesCache.invalidateIf { it.startsWith("$scope|") }
-        }
+        favoritesCache.invalidateIf { it.startsWith("$scope|") }
+        seasonsCache.invalidateIf { it.startsWith("$scope|") }
+        bumpLibraryRevision(server.id)
     }
 
     suspend fun servers(): List<MediaServer> = dao.all().map { it.toServer() }
@@ -309,14 +323,13 @@ class ServerRepository(
     /** 标记/取消收藏。 */
     suspend fun setFavorite(server: MediaServer, itemId: String, favorite: Boolean): Boolean =
         client(server).setFavorite(itemId, favorite).also { ok ->
-            if (ok) invalidatePlaybackAndItemState(server, itemId, includeFavorites = true)
+            if (ok) invalidatePlaybackAndItemState(server, itemId)
         }
 
     /** 剧集的季列表（短周期缓存 + 并发合并）。 */
     suspend fun seasons(server: MediaServer, seriesId: String): List<LibraryItem> =
         seasonsCache.getOrLoad(
             key = "${serverScopeKey(server)}|$seriesId",
-            shouldCache = { it.isNotEmpty() },
         ) {
             client(server).seasons(seriesId)
         }
@@ -325,7 +338,6 @@ class ServerRepository(
     suspend fun episodes(server: MediaServer, seasonId: String, seriesId: String? = null): List<LibraryItem> =
         episodesCache.getOrLoad(
             key = "${serverScopeKey(server)}|${seriesId.orEmpty()}|$seasonId",
-            shouldCache = { it.isNotEmpty() },
         ) {
             client(server).episodes(seasonId, seriesId)
         }
@@ -443,7 +455,7 @@ class ServerRepository(
                 emptyList()
             } else {
                 mediaSegmentsCache.getOrLoad(
-                    key = "$scope|$itemId",
+                    key = "$scope|$itemId|$durationMs",
                     shouldCache = { it.authoritative },
                 ) {
                     val mode = currentJellyfinSegmentsMode(scope)
@@ -489,7 +501,6 @@ class ServerRepository(
         userViewsCache.getOrLoad(
             key = serverScopeKey(server),
             forceRefresh = forceRefresh,
-            shouldCache = { it.isNotEmpty() },
         ) {
             client(server).userViews()
         }
@@ -503,14 +514,13 @@ class ServerRepository(
     ): List<LibraryItem> {
         val latest = client(server).latestItems(parentId, limit)
         if (latest.isNotEmpty()) return latest
-        return runCatching { browse(server, parentId = parentId, limit = limit, types = fallbackTypes) }.getOrDefault(emptyList())
+        return browse(server, parentId = parentId, limit = limit, types = fallbackTypes)
     }
 
     /** 相似影视推荐（/Items/{id}/Similar；短周期缓存 + 并发合并）。 */
     suspend fun similarItems(server: MediaServer, itemId: String, limit: Int = 12): List<LibraryItem> =
         similarCache.getOrLoad(
-            key = "${serverScopeKey(server)}|$itemId|$limit",
-            shouldCache = { it.isNotEmpty() },
+            key = "${serverScopeKey(server)}|direct|$itemId|$limit",
         ) {
             client(server).similarItems(itemId, limit)
         }
@@ -534,29 +544,29 @@ class ServerRepository(
         excludeIds: Set<String> = setOfNotNull(itemId.takeIf { it.isNotBlank() }),
         limit: Int = 12,
     ): List<LibraryItem> {
-        if (itemId.isNotBlank()) {
-            val direct = runCatching { similarItems(server, itemId, limit) }
-                .getOrDefault(emptyList())
-                .filterNot { it.id in excludeIds }
-                .distinctBy { it.id }
-            if (direct.isNotEmpty()) return direct.take(limit)
-        }
         val cleanGenres = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
-        if (cleanGenres.isNotEmpty()) {
-            val byGenre = runCatching { itemsByGenres(server, cleanGenres, types, excludeIds, limit) }
-                .getOrDefault(emptyList())
-            if (byGenre.isNotEmpty()) return byGenre.take(limit)
+        val key = "${serverScopeKey(server)}|fallback|$itemId|$cleanGenres|$types|${excludeIds.sorted()}|$limit"
+        return try {
+            similarCache.getOrLoad(key) {
+                if (itemId.isNotBlank()) {
+                    val direct = similarItems(server, itemId, limit).filterNot { it.id in excludeIds }.distinctBy { it.id }
+                    if (direct.isNotEmpty()) return@getOrLoad direct.take(limit)
+                }
+                if (cleanGenres.isNotEmpty()) {
+                    val genre = itemsByGenres(server, cleanGenres, types, excludeIds, limit)
+                    if (genre.isNotEmpty()) return@getOrLoad genre
+                }
+                val top = itemsByGenres(server, emptyList(), types, excludeIds, limit)
+                val broadTypes = listOf(ItemType.MOVIE, ItemType.SERIES)
+                if (top.isNotEmpty() || types == broadTypes) top
+                else itemsByGenres(server, emptyList(), broadTypes, excludeIds, limit)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            // 异常须在缓存加载器外处理，且不得继续发起降级请求。
+            emptyList()
         }
-        val sameTypeTop = runCatching { itemsByGenres(server, emptyList(), types, excludeIds, limit) }
-            .getOrDefault(emptyList())
-        if (sameTypeTop.isNotEmpty()) return sameTypeTop.take(limit)
-        val broadTypes = listOf(ItemType.MOVIE, ItemType.SERIES)
-        if (types != broadTypes) {
-            return runCatching { itemsByGenres(server, emptyList(), broadTypes, excludeIds, limit) }
-                .getOrDefault(emptyList())
-                .take(limit)
-        }
-        return emptyList()
     }
 
     /** 媒体库站内搜索（/Users/{uid}/Items?SearchTerm=...）。 */
@@ -684,8 +694,12 @@ class ServerRepository(
         val cleanBase = normalizeBaseUrl(baseUrl)
         val serverDefaultAvatar = userId.takeIf { it.isNotBlank() }?.let { uid ->
             val pathPrefix = if (type == ServerType.EMBY) "$cleanBase/emby" else cleanBase
-            val tagPart = avatarTag.takeIf { it.isNotBlank() }?.let { "&tag=$it" }.orEmpty()
-            val tokPart = accessToken.takeIf { it.isNotBlank() }?.let { "&api_key=$it" }.orEmpty()
+            val tagPart = avatarTag.takeIf { it.isNotBlank() }?.let { "&tag=${java.net.URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+            val tokPart = if (type == ServerType.EMBY) {
+                accessToken.takeIf { it.isNotBlank() }?.let { "&api_key=${java.net.URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+            } else {
+                ""
+            }
             "$pathPrefix/Users/$uid/Images/Primary?maxWidth=256&quality=85$tagPart$tokPart"
         }
         val avatarOverride = AccountAvatarPresets.decodeAvatarOverride(avatarOverrideJson)

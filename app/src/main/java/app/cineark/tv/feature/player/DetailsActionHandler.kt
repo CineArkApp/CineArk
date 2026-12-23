@@ -67,6 +67,13 @@ internal class DetailsActionHandler(
                     cur.copy(
                         currentItem = if (cur.currentItem?.id == item.id) updated else cur.currentItem,
                         items = if (isActive) cur.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.items,
+                        resumeItems = if (isActive) cur.resumeItems.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.resumeItems,
+                        librarySections = if (isActive) cur.librarySections.map { sec ->
+                            sec.copy(items = sec.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it })
+                        } else cur.librarySections,
+                        libraryViewItems = if (isActive) cur.libraryViewItems?.map {
+                            if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it
+                        } else cur.libraryViewItems,
                         episodes = cur.episodes.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it },
                         detailsPreviewEpisode = cur.detailsPreviewEpisode?.let { prev ->
                             if (prev.id == item.id) prev.copy(userDataFavorite = nextFav) else prev
@@ -122,11 +129,19 @@ internal class DetailsActionHandler(
                 }
                 if (epoch != currentEpoch()) return@launch
                 updateState { cur ->
+                    val isActive = server.id == cur.activeServer?.id
                     cur.copy(
                         currentItem = if (cur.currentItem?.id == item.id) updated else cur.currentItem,
-                        items = if (server.id == cur.activeServer?.id) {
+                        libraryViewItems = if (isActive) cur.libraryViewItems?.map {
+                            if (it.id == item.id) it.copy(userDataPlayed = nextPlayed, playbackPositionTicks = updated.playbackPositionTicks) else it
+                        } else cur.libraryViewItems,
+                        items = if (isActive) {
                             cur.items.map { if (it.id == item.id) updated else it }
                         } else cur.items,
+                        librarySections = if (isActive) cur.librarySections.map { sec ->
+                            sec.copy(items = sec.items.map { if (it.id == item.id) updated else it })
+                        } else cur.librarySections,
+                        favorites = if (isActive) cur.favorites.map { if (it.id == item.id) updated else it } else cur.favorites,
                         episodes = when {
                             isSeries -> cur.episodes.map {
                                 it.copy(

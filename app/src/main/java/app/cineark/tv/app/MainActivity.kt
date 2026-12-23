@@ -342,6 +342,9 @@ class MainActivity : ComponentActivity() {
                 val configuredStartRoute = startupRoute(appSettings.startupPage)
                 // 首屏路由：无服务器直达 AddAccount；有服务器按设置项「启动页面」（首页推荐/谁在看/收藏）落页。
                 val activeRoute = navState.active(hasServers, configuredStartRoute)
+                if (activeRoute == Route.Library) {
+                    LaunchedEffect(state.activeServer?.id) { vm.observeLibraryChanges() }
+                }
                 LaunchedEffect(state.serversLoaded, hasServers) {
                     if (state.serversLoaded && navState.current == null && hasServers) {
                         val tab = startupDashboardTab(appSettings.startupPage)
@@ -588,6 +591,7 @@ class MainActivity : ComponentActivity() {
                                     srv.id == active.id &&
                                     srv.userId == active.userId &&
                                     srv.baseUrl == active.baseUrl &&
+                                    srv.accessToken == active.accessToken &&
                                     state.items.isNotEmpty()
                                 if (srv != null && !sameActive) {
                                     vm.openServer(srv)

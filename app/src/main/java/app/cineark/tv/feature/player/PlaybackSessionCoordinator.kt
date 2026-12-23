@@ -734,6 +734,11 @@ internal class PlaybackSessionCoordinator(
             cur.copy(
                 currentItem = nextCurrentItem,
                 items = if (updateHome) cur.items.map(mark) else cur.items,
+                librarySections = if (updateHome) cur.librarySections.map { sec ->
+                    sec.copy(items = sec.items.map(mark))
+                } else cur.librarySections,
+                libraryViewItems = if (updateHome) cur.libraryViewItems?.map(mark) else cur.libraryViewItems,
+                favorites = if (updateHome) cur.favorites.map(mark) else cur.favorites,
                 episodes = nextEpisodes,
                 lastPlayedEpisodeId = nextLastPlayedId,
                 detailsPreviewEpisode = nextPreview,

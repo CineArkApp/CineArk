@@ -208,6 +208,29 @@ class SeekThumbnailProviderTest {
     }
 
     @Test
+    fun repeatedSeeksInMissingTileMakeOneRequest() = runBlocking {
+        val hits = AtomicInteger()
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            if (chain.request().url.encodedPath.endsWith("/0.jpg") &&
+                chain.request().url.queryParameter("api_key") == null &&
+                chain.request().header("Authorization").orEmpty().contains("Token=\"token\"")
+            ) hits.incrementAndGet()
+            okHttpResponse(chain, 404)
+        }.build()
+        val server = MediaServer("jf", "JF", "https://jf.test", ServerType.JELLYFIN, "token")
+        val info = TrickplayInfo(width = 320, height = 180, tileWidth = 10, tileHeight = 10,
+            thumbnailCount = 200, intervalMs = 10_000)
+        val item = LibraryItem("m", "Demo", ItemType.MOVIE, trickplay = mapOf("src" to info))
+        val session = SeekThumbnailSession(server, item, "src", http)
+        try {
+            repeat(6) { session.thumbnailAt(it * 10_000L) }
+            assertEquals(1, hits.get())
+        } finally {
+            session.release()
+        }
+    }
+
+    @Test
     fun cancellingTrickplayWaiterPreservesSharedDownloadUntilLastWaiterCancels() = runBlocking {
         val trickplayHits = AtomicInteger(0)
         val sharedStarted = CountDownLatch(1)
@@ -280,17 +303,21 @@ class SeekThumbnailProviderTest {
             while (session.inFlightTileWaiterCount() != 1 && System.nanoTime() < d2) delay(5)
             assertEquals(1, session.inFlightTileWaiterCount())
 
+            w2.cancelAndJoin()
+            // 同一瓦片上连续拖动，上一等待方被取消后新等待方仍可复用下载。
+            val next = async(Dispatchers.Default) { session.thumbnailAt(20_000L) }
+            while (session.inFlightTileWaiterCount() == 0 && System.nanoTime() < d2) delay(5)
             sharedGate.countDown()
-            w2.await()
+            next.await()
             assertFalse("仍有其他等待方时不得取消共享瓦片 HTTP 请求", sharedCallCanceled.get())
             assertEquals(1, trickplayHits.get())
 
-            // 场景 2：唯一等待方取消时，底层 OkHttp Call 必须立刻收到取消信号
+            // 场景 2：唯一等待方取消时，宽限期结束后取消底层请求
             val solo = launch(Dispatchers.Default) { session.thumbnailAt(1_000_000L) }
             assertTrue(soloStarted.await(3, TimeUnit.SECONDS))
             solo.cancelAndJoin()
             assertTrue(soloFinished.await(3, TimeUnit.SECONDS))
-            assertTrue("唯一等待方取消时应立即取消底层 OkHttp Call", soloCallCanceled.get())
+            assertTrue("唯一等待方取消时应在宽限期后取消底层 OkHttp Call", soloCallCanceled.get())
         } finally {
             sharedGate.countDown()
             session.release()
@@ -442,5 +469,40 @@ class SeekThumbnailProviderTest {
             it.release()
         }
         assertEquals("405/410 应与 404 一样写入跨会话负缓存", 2, hits410.get())
+    }
+
+    @Test
+    fun sixRapidCancelledPreviewLoadsOnSameTileReuseSingleDownload() = runBlocking {
+        val tileHits = AtomicInteger(0)
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (chain.request().url.encodedPath.endsWith("/0.jpg")) {
+                    tileHits.incrementAndGet()
+                    started.countDown()
+                    release.await(3, TimeUnit.SECONDS)
+                    okHttpResponse(chain, 200, byteArrayOf(1, 2, 3), "image/jpeg")
+                } else {
+                    okHttpResponse(chain, 404)
+                }
+            }
+            .build()
+        val info = TrickplayInfo(width = 320, height = 180, tileWidth = 10, tileHeight = 10, thumbnailCount = 200, intervalMs = 10_000)
+        val server = MediaServer("jf-drag", "JF", "https://jf.test", ServerType.JELLYFIN, "tok")
+        val item = LibraryItem("m-drag", "Demo", ItemType.MOVIE, trickplay = mapOf("src" to info))
+        val session = SeekThumbnailSession(server, item, "src", http)
+        try {
+            repeat(6) { idx ->
+                val job = launch(Dispatchers.Default) { session.thumbnailAt(idx * 10_000L) }
+                if (idx == 0) assertTrue(started.await(3, TimeUnit.SECONDS))
+                delay(15)
+                job.cancelAndJoin()
+            }
+            assertEquals("同一张缩略图连续取消重发 6 次应复用同一在途下载", 1, tileHits.get())
+        } finally {
+            release.countDown()
+            session.release()
+        }
     }
 }

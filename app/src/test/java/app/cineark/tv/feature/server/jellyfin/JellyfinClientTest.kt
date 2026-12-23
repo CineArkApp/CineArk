@@ -383,7 +383,7 @@ class JellyfinClientTest {
         }
         val src = JellyfinClient(server, http).playSource("m-local", mediaSourceId = "src-local")
         assertEquals(
-            "https://jf.test/jellyfin/Videos/m-local/stream.mkv?Static=true&api_key=tok-jf",
+            "https://jf.test/jellyfin/Videos/m-local/stream.mkv?Static=true",
             src.streamUrl,
         )
         assertTrue(src.directPlay)
@@ -411,14 +411,15 @@ class JellyfinClientTest {
         val client = JellyfinClient(server, http)
         val fallback = client.playSource("m-1", mediaSourceId = "src-1")
         assertEquals(1, calls)
-        assertEquals("https://jf.test/Videos/m-1/stream?api_key=tok-jf&static=true&MediaSourceId=src-1", fallback.streamUrl)
+        assertEquals("https://jf.test/Videos/m-1/stream?static=true&MediaSourceId=src-1", fallback.streamUrl)
         assertTrue(fallback.directPlay)
         assertEquals("tok-jf", fallback.requestHeaders["X-Emby-Token"])
         assertTrue(fallback.requestHeaders["Authorization"].orEmpty().contains("Token=\"tok-jf\""))
 
         val hls = client.playSource("m-1", deviceProfile = "hls", mediaSourceId = "src-1")
         assertEquals("HLS 模式不应请求 PlaybackInfo", 1, calls)
-        assertEquals("https://jf.test/videos/m-1/master.m3u8?api_key=tok-jf&MediaSourceId=src-1", hls.streamUrl)
+        assertEquals("https://jf.test/videos/m-1/master.m3u8?MediaSourceId=src-1", hls.streamUrl)
+        assertEquals("tok-jf", hls.requestHeaders["X-Emby-Token"])
         assertFalse(hls.directPlay)
         assertEquals("ts", hls.container)
     }

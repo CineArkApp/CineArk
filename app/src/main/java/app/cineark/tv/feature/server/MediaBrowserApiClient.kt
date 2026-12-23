@@ -33,11 +33,12 @@ abstract class MediaBrowserApiClient(
     protected val base: String = normalizeScheme(server.baseUrl)
     protected val apiRoot: String = if (emby) "$base/emby" else base
     protected val token: String? = server.accessToken?.takeIf { it.isNotBlank() }
+    private val encodedToken: String? = token?.let { URLEncoder.encode(it, "UTF-8") }
     internal val parser: LibraryItemParser = LibraryItemParser(base, token, emby = emby)
     internal val httpClientForTest: OkHttpClient get() = http
     protected val json: Json = Json
-    protected val apiKeyParam: String = if (emby && !token.isNullOrBlank()) "&api_key=$token" else ""
-    protected val apiKeyQuery: String = if (emby && !token.isNullOrBlank()) "?api_key=$token" else ""
+    protected val apiKeyParam: String = if (emby && !encodedToken.isNullOrBlank()) "&api_key=$encodedToken" else ""
+    protected val apiKeyQuery: String = if (emby && !encodedToken.isNullOrBlank()) "?api_key=$encodedToken" else ""
 
     protected open val detailExtraFields: String = ""
     protected abstract val browseErrorPrefix: String
@@ -124,7 +125,7 @@ abstract class MediaBrowserApiClient(
         return http.execute(authed(url)) { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("$browseErrorPrefix${resp.code}")
             val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-            val arr = root["Items"] as? JsonArray ?: return@execute LibraryPage(emptyList(), 0)
+            val arr = root["Items"] as? JsonArray ?: error("媒体库响应缺少 Items")
             val list = arr.mapNotNull { (it as? JsonObject)?.let { o -> parser.mapItem(o, imageMaxWidth = 400) } }
             val total = root.int("TotalRecordCount") ?: list.size
             LibraryPage(items = list, totalCount = total)
@@ -135,7 +136,7 @@ abstract class MediaBrowserApiClient(
     suspend fun localTrailers(itemId: String): List<LibraryItem> {
         val uid = userIdOrNull() ?: return emptyList()
         val url = "$apiRoot/Users/$uid/Items/$itemId/LocalTrailers$apiKeyQuery"
-        return parser.list(http, authed(url), 400)
+        return parser.list(http, authed(url), 400, optionalEndpoint = true)
     }
 
     /** 单条完整详情（按需拉取 Overview/OfficialRating/Studios/People/ProviderIds/MediaSources/Chapters）。 */
@@ -174,31 +175,29 @@ abstract class MediaBrowserApiClient(
         val uid = userIdOrNull() ?: return emptyList()
         val parentPart = parentId?.takeIf { it.isNotBlank() }?.let { "&ParentId=$it" }.orEmpty()
         val url = "$apiRoot/Users/$uid/Items/Latest?Limit=$limit$parentPart&Fields=$LIST_FIELDS$apiKeyParam"
-        return parser.list(http, authed(url), 400)
+        return parser.list(http, authed(url), 400, optionalEndpoint = true)
     }
 
     /** 用户媒体库分类视图（GET /Users/{uid}/Views）。 */
     suspend fun userViews(): List<MediaLibraryView> {
         val uid = userIdOrNull() ?: return emptyList()
         val url = "$apiRoot/Users/$uid/Views$apiKeyQuery"
-        return runCatching {
-            http.execute(authed(url)) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                val arr = json.parseToJsonElement(resp.body!!.string()).jsonObject["Items"] as? JsonArray
-                    ?: return@execute emptyList()
-                arr.mapNotNull { elem ->
-                    val o = elem as? JsonObject ?: return@mapNotNull null
-                    val id = o.str("Id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    val name = o.str("Name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                    MediaLibraryView(
-                        id = id,
-                        name = name,
-                        collectionType = o.str("CollectionType").takeIf { it.isNotBlank() },
-                        imageUrl = parser.primaryImageUrl(o, maxWidth = 640),
-                    )
-                }
+        return http.execute(authed(url)) { resp ->
+            check(resp.isSuccessful) { "媒体库目录请求失败 HTTP ${resp.code}" }
+            val arr = json.parseToJsonElement(resp.body!!.string()).jsonObject["Items"] as? JsonArray
+                ?: error("媒体库目录响应缺少 Items")
+            arr.mapNotNull { elem ->
+                val o = elem as? JsonObject ?: return@mapNotNull null
+                val id = o.str("Id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val name = o.str("Name").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                MediaLibraryView(
+                    id = id,
+                    name = name,
+                    collectionType = o.str("CollectionType").takeIf { it.isNotBlank() },
+                    imageUrl = parser.primaryImageUrl(o, maxWidth = 640),
+                )
             }
-        }.getOrDefault(emptyList())
+        }
     }
 
     /** 站内媒体库搜索（GET /Users/{uid}/Items?SearchTerm=...&Recursive=true）。 */
@@ -263,7 +262,7 @@ abstract class MediaBrowserApiClient(
     suspend fun similarItems(itemId: String, limit: Int = 12): List<LibraryItem> {
         val uidPart = userIdOrNull()?.let { "&UserId=$it" }.orEmpty()
         val url = "$apiRoot/Items/$itemId/Similar?Limit=$limit$uidPart&Fields=$LIST_FIELDS$apiKeyParam"
-        return parser.list(http, authed(url), 400)
+        return parser.list(http, authed(url), 400, optionalEndpoint = true)
     }
 
     /** 按类型或高分/最近入库兜底推荐（用于 /Similar 返回空或未入库条目详情）。 */
@@ -298,7 +297,7 @@ abstract class MediaBrowserApiClient(
     suspend fun seasons(seriesId: String): List<LibraryItem> {
         val params = buildList {
             userIdOrNull()?.let { add("UserId=$it") }
-            if (emby && !token.isNullOrBlank()) add("api_key=$token")
+            if (emby && !encodedToken.isNullOrBlank()) add("api_key=$encodedToken")
         }
         val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
         val url = "$apiRoot/Shows/$seriesId/Seasons$query"
@@ -310,7 +309,7 @@ abstract class MediaBrowserApiClient(
         val uidPart = userIdOrNull()?.let { "&UserId=$it" }.orEmpty()
         if (!seriesId.isNullOrBlank()) {
             val showUrl = "$apiRoot/Shows/$seriesId/Episodes?SeasonId=$seasonId$uidPart&Fields=$EPISODE_FIELDS$apiKeyParam"
-            val list = parser.list(http, authed(showUrl), 400)
+            val list = parser.list(http, authed(showUrl), 400, optionalEndpoint = true)
             if (list.isNotEmpty()) return list
         }
         val fallbackUrl = "${itemsPrefix()}ParentId=$seasonId&IncludeItemTypes=Episode&SortBy=IndexNumber,SortName&SortOrder=Ascending&Fields=$EPISODE_FIELDS$apiKeyParam"
@@ -336,7 +335,7 @@ abstract class MediaBrowserApiClient(
         return toggleUserItemFlag("$apiRoot/Users/$uid/PlayedItems/$itemId$apiKeyQuery", played)
     }
 
-    /** 上报开始播放（POST /Sessions/Playing，失败时回退无状态 PlayingItems 接口）。 */
+    /** 上报开始播放（POST /Sessions/Playing，不支持时回退无状态 PlayingItems 接口）。 */
     suspend fun reportPlaybackStart(
         itemId: String,
         mediaSourceId: String? = null,
@@ -352,7 +351,7 @@ abstract class MediaBrowserApiClient(
             positionTicks = positionTicks,
             isPaused = false,
         )
-        if (ok) return true
+        if (ok != null) return ok
         val uid = userIdOrNull() ?: return false
         val encSrc = URLEncoder.encode(effectiveSourceId, "UTF-8")
         val sessionParam = playSessionId?.takeIf { it.isNotBlank() }
@@ -363,7 +362,7 @@ abstract class MediaBrowserApiClient(
         return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
     }
 
-    /** 上报播放进度（POST /Sessions/Playing/Progress，失败时回退无状态 PlayingItems/Progress 接口）。 */
+    /** 上报播放进度（POST /Sessions/Playing/Progress，不支持时回退无状态 PlayingItems/Progress 接口）。 */
     suspend fun reportPlaybackProgress(
         itemId: String,
         mediaSourceId: String? = null,
@@ -382,7 +381,7 @@ abstract class MediaBrowserApiClient(
             isPaused = isPaused,
             eventName = if (isPaused) "Pause" else "TimeUpdate",
         )
-        if (ok) return true
+        if (ok != null) return ok
         val uid = userIdOrNull() ?: return false
         val encSrc = URLEncoder.encode(effectiveSourceId, "UTF-8")
         val sessionParam = playSessionId?.takeIf { it.isNotBlank() }
@@ -393,7 +392,7 @@ abstract class MediaBrowserApiClient(
         return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
     }
 
-    /** 上报停止播放（POST /Sessions/Playing/Stopped，失败时回退无状态 DELETE PlayingItems 接口）。 */
+    /** 上报停止播放（POST /Sessions/Playing/Stopped，不支持时回退无状态 DELETE PlayingItems 接口）。 */
     suspend fun reportPlaybackStopped(
         itemId: String,
         mediaSourceId: String? = null,
@@ -411,7 +410,7 @@ abstract class MediaBrowserApiClient(
             isPaused = true,
             isStopped = true,
         )
-        if (ok) return true
+        if (ok != null) return ok
         val uid = userIdOrNull() ?: return false
         val encSrc = URLEncoder.encode(effectiveSourceId, "UTF-8")
         val sessionParam = playSessionId?.takeIf { it.isNotBlank() }
@@ -434,6 +433,7 @@ abstract class MediaBrowserApiClient(
         return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
     }
 
+    // null 表示服务端不支持该端点，只有这种情况才尝试旧版接口。
     private suspend fun postPlaybackEvent(
         url: String,
         itemId: String,
@@ -443,7 +443,7 @@ abstract class MediaBrowserApiClient(
         isPaused: Boolean,
         eventName: String? = null,
         isStopped: Boolean = false,
-    ): Boolean {
+    ): Boolean? {
         val body = buildJsonObject {
             put("ItemId", itemId)
             put("MediaSourceId", mediaSourceId?.takeIf { it.isNotBlank() } ?: itemId)
@@ -460,7 +460,16 @@ abstract class MediaBrowserApiClient(
             .header("Content-Type", "application/json")
             .post(body.toJsonRequestBody())
             .build()
-        return runCatching { http.execute(req) { it.isSuccessful } }.getOrDefault(false)
+        return try {
+            http.execute(req) { response ->
+                when (response.code) {
+                    404, 405, 501 -> null
+                    else -> response.isSuccessful
+                }
+            }
+        } catch (_: java.io.IOException) {
+            false
+        }
     }
 
     private suspend fun fetchJsonObject(url: String): JsonObject? = runCatching {
@@ -552,7 +561,7 @@ abstract class MediaBrowserApiClient(
             extraParams: List<String> = emptyList(),
         ): String {
             val params = buildList {
-                token?.takeIf { it.isNotBlank() }?.let { add("api_key=$it") }
+                token?.takeIf { it.isNotBlank() }?.let { add("api_key=${URLEncoder.encode(it, "UTF-8")}") }
                 addAll(extraParams)
             }
             return if (params.isEmpty()) endpoint else "$endpoint?${params.joinToString("&")}"
@@ -574,7 +583,7 @@ abstract class MediaBrowserApiClient(
             val tok = token?.takeIf { it.isNotBlank() } ?: return joined
             if (joined.contains("api_key=", ignoreCase = true)) return joined
             val sep = if (joined.contains('?')) "&" else "?"
-            return "$joined${sep}api_key=$tok"
+            return "$joined${sep}api_key=${URLEncoder.encode(tok, "UTF-8")}"
         }
 
         /** 构造仅 DirectPlay 的 PlaybackInfo 请求体，禁止服务端触发转码。 */

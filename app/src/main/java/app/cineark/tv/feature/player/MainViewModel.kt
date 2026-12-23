@@ -7,7 +7,6 @@ import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.backup.BackupManager
-import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.startup.ServerDiscoveryInitializer
@@ -163,7 +162,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val startupEpoch = homeEpoch
             val (servers, cached) = withContext(Dispatchers.IO) {
                 val srvs = graph.serverRepository.servers()
-                val firstCache = srvs.firstOrNull()?.let { LibraryCache.read(ctx, it.id) }
+                val firstCache = srvs.firstOrNull()?.let { srv ->
+                    LibraryCache.read(ctx, srv.id)?.takeIf { it.accountScope == null || it.accountScope == srv.cacheScope() }
+                }
                 srvs to firstCache
             }
             if (startupEpoch != homeEpoch) return@launch
@@ -217,11 +218,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             // 冷启动后台刷新：首页快照仍在 3 分钟软周期内且栏目完整时，仅轻量同步继续观看，避免冷启动重打整套库接口。
             if (active != null) {
-                val homeCacheFresh = cached != null &&
-                    cached.items.isNotEmpty() &&
-                    cached.cachedAtMs > 0L &&
-                    (System.currentTimeMillis() - cached.cachedAtMs) in 0L until CachePolicy.SERVER_HOME_SOFT_TTL_MS &&
-                    (cached.libraryViews.isEmpty() || cached.librarySections.isNotEmpty())
+                val homeCacheFresh = cached?.isFreshFor(active, System.currentTimeMillis()) == true
                 if (homeCacheFresh) {
                     launch { homeAndAccountCoordinator.refreshResumeFromServer(active) }
                 } else {
@@ -243,7 +240,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false) {
         val previous = _uiState.value
         val switched = server == null || previous.activeServer?.id != server.id ||
-            previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl
+            previous.activeServer.userId != server.userId || previous.activeServer.baseUrl != server.baseUrl ||
+            previous.activeServer.accessToken != server.accessToken
         // 停播会同步触发进度回调，必须先更新代次，包含 A → B → A 的情况。
         homeEpoch++
         if (switched) accountEpoch++
@@ -371,6 +369,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 媒体库滚动触底加载下一页（每次追加 100 条直到拉完 TotalRecordCount）。 */
     fun loadMoreLibrary() = libraryBrowseCoordinator.loadMoreLibrary()
+
+    suspend fun observeLibraryChanges() = libraryBrowseCoordinator.observeLibraryChanges()
 
     // —— 缓存、备份、TMDB 测试与应用更新 ——
 

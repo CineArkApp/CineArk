@@ -55,20 +55,21 @@ class IntroDbProvider(
             .url(url)
             .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
             .build()
-        return runCatching {
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                parseV4Media(json.parseToJsonElement(resp.body!!.string()).jsonObject, durationMs)
-            }
-        }.getOrNull().orEmpty()
+        return http.execute(req) { resp ->
+            if (!resp.isSuccessful) return@execute emptyList()
+            parseV4Media(json.parseToJsonElement(resp.body!!.string()).jsonObject, durationMs)
+        }
     }
 
     internal fun parseV4Media(root: JsonObject, durationMs: Long = 0L): List<IntroSegment> {
-        // 兼容 v4 可能的直接对象或包裹在 data 中的结构
+        // 兼容 v4 可能的直接对象或包裹在 data 中的结构；显式错误 JSON 不得被当成合法空片头写入负缓存。
         val target = (root["data"] as? JsonObject) ?: root
+        if (root.isNotEmpty() && hasErrorEnvelope(root)) {
+            error("Invalid IntroDB response")
+        }
         val out = mutableListOf<IntroSegment>()
         fun collect(field: String, kind: IntroKind, label: String, confidence: Float) {
-            val arr = target[field] as? JsonArray ?: return
+            val arr = target[field]?.let { it as? JsonArray ?: error("Invalid IntroDB $field") } ?: return
             for (elem in arr) {
                 val o = elem as? JsonObject ?: continue
                 val startMs = (o["start_ms"] as? JsonPrimitive)?.longOrNull
@@ -94,19 +95,19 @@ class IntroDbProvider(
             val url = "$host/intros?anilist_id=$anilistId&type=$type"
             val req = Request.Builder().url(url)
                 .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}").build()
-            val list = runCatching {
-                http.execute(req) { resp ->
-                    if (!resp.isSuccessful) return@execute emptyList()
-                    parseLegacy(json.parseToJsonElement(resp.body!!.string()).jsonObject)
-                }
-            }.getOrNull() ?: continue
+            val list = http.execute(req) { resp ->
+                if (!resp.isSuccessful) return@execute emptyList()
+                parseLegacy(json.parseToJsonElement(resp.body!!.string()).jsonObject)
+            }
             if (list.isNotEmpty()) return list
         }
         return emptyList()
     }
 
     private fun parseLegacy(root: JsonObject): List<IntroSegment> {
-        val arr = (root["data"] as? JsonArray) ?: (root["intros"] as? JsonArray) ?: return emptyList()
+        if (root.isEmpty()) return emptyList()
+        val arr = (root["data"] as? JsonArray) ?: (root["intros"] as? JsonArray)
+            ?: error("Invalid IntroDB legacy response")
         return arr.mapNotNull { elem ->
             val o = elem as? JsonObject ?: return@mapNotNull null
             val kind = if (((o["type"] as? JsonPrimitive)?.intOrNull ?: 0) == 1) IntroKind.ED else IntroKind.OP
@@ -120,5 +121,11 @@ class IntroDbProvider(
             val confidence = ((o["confidence"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat()
             IntroSegment(kind, start, end, display, "introdb", confidence)
         }
+    }
+
+    private fun hasErrorEnvelope(root: JsonObject): Boolean {
+        val knownMediaKeys = setOf("intro", "recap", "credits", "preview", "data", "tvdb_id", "tmdb_id", "imdb_id")
+        if (knownMediaKeys.any { it in root }) return false
+        return "error" in root || "message" in root || "statusCode" in root
     }
 }

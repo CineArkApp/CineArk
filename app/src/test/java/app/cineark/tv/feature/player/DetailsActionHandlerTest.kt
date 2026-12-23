@@ -502,4 +502,65 @@ class DetailsActionHandlerTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun toggleFavoriteAndPlayedAlsoSynchronizeHomeSectionsAndFavoritesLists() {
+        val http = mockHttp { 200 to "{}" }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao()
+        val movie = LibraryItem(
+            id = "m-sync",
+            name = "同步测试",
+            type = ItemType.MOVIE,
+            userDataFavorite = false,
+            userDataPlayed = false,
+            playbackPositionTicks = 123_000_000L,
+        )
+        val section = app.cineark.tv.feature.server.HomeLibrarySection(
+            view = app.cineark.tv.feature.server.MediaLibraryView("v1", "电影", "movies", null),
+            items = listOf(movie),
+        )
+        var state = MainUiState(
+            activeServer = serverA,
+            currentItem = movie,
+            items = listOf(movie),
+            resumeItems = listOf(movie),
+            favorites = emptyList(),
+            librarySections = listOf(section),
+        )
+        val stateLock = Any()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { 1L },
+                detailServer = { serverA },
+                onLoadFavorites = {
+                    synchronized(stateLock) {
+                        state = state.copy(favorites = listOf(movie.copy(userDataFavorite = true)))
+                    }
+                },
+                onRefreshResumeFromServer = {},
+                onReloadSelectedSeason = {},
+            )
+            val favJob = launchAndCaptureChild(scope) { handler.toggleFavorite() }
+            runBlocking { withTimeout(5_000) { favJob.join() } }
+            val afterFav = synchronized(stateLock) { state }
+            assertTrue(afterFav.librarySections.single().items.single().userDataFavorite)
+            assertTrue(afterFav.resumeItems.single().userDataFavorite)
+
+            val playedJob = launchAndCaptureChild(scope) { handler.togglePlayed() }
+            runBlocking { withTimeout(5_000) { playedJob.join() } }
+            val afterPlayed = synchronized(stateLock) { state }
+            assertTrue(afterPlayed.librarySections.single().items.single().userDataPlayed)
+            assertNull(afterPlayed.librarySections.single().items.single().playbackPositionTicks)
+            assertTrue(afterPlayed.favorites.single().userDataPlayed)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

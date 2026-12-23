@@ -21,6 +21,7 @@ data class CachedHome(
     val libraryViews: List<MediaLibraryView> = emptyList(),
     val librarySections: List<HomeLibrarySection> = emptyList(),
     val cachedAtMs: Long = 0L,
+    val accountScope: String? = null,
 )
 
 object LibraryCache {
@@ -90,6 +91,21 @@ object LibraryCache {
         Unit
     }
 
+    private fun profileFile(ctx: Context, serverId: String) =
+        File(ctx.filesDir, "home_cache/${safeKey(serverId)}.profile")
+
+    suspend fun profileSyncedAt(ctx: Context, id: String, scope: String): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val lines = profileFile(ctx, id).readLines()
+            lines.getOrNull(1)?.toLongOrNull()?.takeIf { lines.firstOrNull() == scope }
+        }.getOrNull()
+    }
+
+    suspend fun recordProfileSync(ctx: Context, id: String, scope: String, time: Long) = withContext(Dispatchers.IO) {
+        runCatching { writeTextAtomic(profileFile(ctx, id), "$scope\n$time") }
+        Unit
+    }
+
     private fun viewFile(ctx: Context, serverId: String, viewId: String): File {
         val safe = safeKey("${serverId}_${viewId}")
         return File(File(ctx.filesDir, "view_cache"), "$safe.json")
@@ -123,9 +139,9 @@ object LibraryCache {
         val homeDir = File(ctx.filesDir, "home_cache")
         if (homeDir.isDirectory) {
             homeDir.listFiles()?.forEach { f ->
-                if (!f.isFile || !f.name.endsWith(".json", ignoreCase = true)) return@forEach
+                if (!f.isFile || f.extension.lowercase() !in setOf("json", "profile")) return@forEach
                 if (f.name == CHARTS_FILE_NAME) return@forEach
-                val base = f.name.removeSuffix(".json")
+                val base = f.nameWithoutExtension
                 if (base !in validSafeIds && f.lastModified() < nowMs) {
                     runCatching { f.delete() }
                 }

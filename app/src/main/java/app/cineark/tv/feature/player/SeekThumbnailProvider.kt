@@ -22,6 +22,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -187,6 +188,7 @@ class SeekThumbnailSession(
         val deferred: CompletableDeferred<Bitmap?>,
         val job: Job,
         var waiters: Int = 1,
+        var pendingCancel: Job? = null,
     )
 
     private sealed interface BifFetchResult {
@@ -198,6 +200,7 @@ class SeekThumbnailSession(
     private val tileLock = Any()
     private val tileFetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inFlightTiles = HashMap<String, InFlightTile>()
+    private val tileRetryAt = BoundedLruMap<Int, Long>(64)
     private val tileCache = object : LinkedHashMap<Int, Bitmap>(6, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean =
             size > MAX_CACHED_TILES
@@ -239,9 +242,8 @@ class SeekThumbnailSession(
         }
         val tileBitmap = cached ?: run {
             val encSrc = URLEncoder.encode(srcId, "UTF-8")
-            val encTok = URLEncoder.encode(token, "UTF-8")
             val prefix = if (isEmby) "$base/emby" else base
-            val url = "$prefix/Videos/${item.id}/Trickplay/${info.width}/${coord.tileIndex}.jpg?mediaSourceId=$encSrc&api_key=$encTok"
+            val url = "$prefix/Videos/${item.id}/Trickplay/${info.width}/${coord.tileIndex}.jpg?mediaSourceId=$encSrc"
             loadOrJoinTileBitmap(coord.tileIndex, url) ?: return null
         }
         return runCatching {
@@ -261,7 +263,11 @@ class SeekThumbnailSession(
             if (released) return null
             tileCache[tileIndex]?.takeIf { !it.isRecycled }?.let { return it }
             val existing = inFlightTiles[tileUrl]
-            if (existing != null && existing.waiters > 0 && !existing.deferred.isCompleted) {
+            val retryAt = tileRetryAt[tileIndex]
+            if (retryAt != null && retryAt - System.nanoTime() > 0L) return null
+            if (existing != null && !existing.deferred.isCompleted) {
+                existing.pendingCancel?.cancel()
+                existing.pendingCancel = null
                 existing.waiters += 1
                 existing
             } else {
@@ -269,12 +275,17 @@ class SeekThumbnailSession(
                 lateinit var created: InFlightTile
                 val job = tileFetchScope.launch(start = CoroutineStart.LAZY) {
                     try {
-                        val fetched = fetchBitmap(tileUrl)
+                        var missing = false
+                        val fetched = fetchBitmap(tileUrl) { missing = true }
                         synchronized(tileLock) {
-                            if (!released && fetched != null) {
-                                tileCache[tileIndex] = fetched
-                            }
                             if (inFlightTiles[tileUrl] === created) {
+                                if (!released && fetched != null) {
+                                    tileCache[tileIndex] = fetched
+                                    tileRetryAt.remove(tileIndex)
+                                } else if (!released) {
+                                    val delayMs = if (missing) 15 * CachePolicy.MINUTE_MS else 3_000L
+                                    tileRetryAt[tileIndex] = System.nanoTime() + delayMs * 1_000_000L
+                                }
                                 inFlightTiles.remove(tileUrl)
                             }
                         }
@@ -307,18 +318,24 @@ class SeekThumbnailSession(
             jobToStart?.start()
             entry.deferred.await()
         } finally {
-            val jobToCancel = synchronized(tileLock) {
+            synchronized(tileLock) {
                 entry.waiters -= 1
-                if (entry.waiters <= 0) {
-                    if (inFlightTiles[tileUrl] === entry) {
-                        inFlightTiles.remove(tileUrl)
+                if (entry.waiters == 0 && inFlightTiles[tileUrl] === entry) {
+                    // 同一张瓦片内的下一次预览可接管下载。离开播放页仍立即取消整个会话。
+                    entry.pendingCancel = tileFetchScope.launch {
+                        delay(350L)
+                        val cancel = synchronized(tileLock) {
+                            if (entry.waiters == 0 && inFlightTiles[tileUrl] === entry) {
+                                inFlightTiles.remove(tileUrl)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        if (cancel) entry.job.cancel()
                     }
-                    if (!entry.deferred.isCompleted) entry.job else null
-                } else {
-                    null
                 }
             }
-            jobToCancel?.cancel()
         }
     }
 
@@ -349,18 +366,17 @@ class SeekThumbnailSession(
                             bifNegativeCache.remove(negKey)
                         }
                     }
-                    val encTok = URLEncoder.encode(token, "UTF-8")
                     val srcParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let {
                         "&MediaSourceId=${URLEncoder.encode(it, "UTF-8")}"
                     }.orEmpty()
                     val candidateUrls = if (isEmby) {
                         listOf(
-                            "$base/emby/Videos/${item.id}/index.bif?Width=320$srcParam&api_key=$encTok",
-                            "$base/Videos/${item.id}/index.bif?Width=320$srcParam&api_key=$encTok",
+                            "$base/emby/Videos/${item.id}/index.bif?Width=320$srcParam",
+                            "$base/Videos/${item.id}/index.bif?Width=320$srcParam",
                         )
                     } else {
                         listOf(
-                            "$base/Videos/${item.id}/index.bif?Width=320$srcParam&api_key=$encTok",
+                            "$base/Videos/${item.id}/index.bif?Width=320$srcParam",
                         )
                     }
                     var allDefinitiveNotFound = candidateUrls.isNotEmpty()
@@ -404,20 +420,26 @@ class SeekThumbnailSession(
         if (chapterMisses.contains(chIdx)) return null
         val prefix = if (isEmby) "$base/emby" else base
         val encTag = URLEncoder.encode(tag, "UTF-8")
-        val encTok = URLEncoder.encode(token, "UTF-8")
-        val url = "$prefix/Items/${item.id}/Images/Chapter/$chIdx?maxWidth=320&tag=$encTag&api_key=$encTok"
-        val bmp = fetchBitmap(url)?.asImageBitmap()
-        if (bmp != null) {
-            chapterCache[chIdx] = bmp
-        } else {
-            chapterMisses.add(chIdx)
-        }
+        val url = "$prefix/Items/${item.id}/Images/Chapter/$chIdx?maxWidth=320&tag=$encTag"
+        val bmp = fetchBitmap(url) { chapterMisses.add(chIdx) }?.asImageBitmap()
+        if (bmp != null) chapterCache[chIdx] = bmp
         return bmp
     }
 
-    private suspend fun fetchBitmap(url: String): Bitmap? = try {
-        val req = Request.Builder().url(url).build()
+    private fun thumbnailRequest(url: String): Request {
+        val target = if (isEmby) "$url&api_key=${URLEncoder.encode(token, "UTF-8")}" else url
+        return Request.Builder().url(target).apply {
+            if (!isEmby) {
+                header("X-Emby-Token", token)
+                header("Authorization", "MediaBrowser Client=\"CineArk\", Token=\"$token\"")
+            }
+        }.build()
+    }
+
+    private suspend fun fetchBitmap(url: String, onMissing: () -> Unit = {}): Bitmap? = try {
+        val req = thumbnailRequest(url)
         http.execute(req) { resp ->
+            if (resp.code == 404 || resp.code == 405 || resp.code == 410) onMissing()
             if (!resp.isSuccessful) return@execute null
             val bytes = resp.body?.bytes() ?: return@execute null
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -429,7 +451,7 @@ class SeekThumbnailSession(
     }
 
     private suspend fun fetchBifBytesCapped(url: String, maxBytes: Int): BifFetchResult = try {
-        val req = Request.Builder().url(url).build()
+        val req = thumbnailRequest(url)
         http.execute(req) { resp ->
             val code = resp.code
             if (code == 404 || code == 405 || code == 410) {

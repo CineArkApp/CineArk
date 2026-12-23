@@ -107,14 +107,15 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
     ): PlaySource {
         val sourceParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" }
+        // 本地流通过请求头鉴权，不向分段和直连 URL 追加账号凭据。
         val stream = buildStreamUrl(
             endpoint = "$base/Videos/$id/stream",
-            token = token,
+            token = null,
             extraParams = listOfNotNull("static=true", sourceParam),
         )
         val hls = buildStreamUrl(
             endpoint = "$base/videos/$id/master.m3u8",
-            token = token,
+            token = null,
             extraParams = listOfNotNull(sourceParam),
         )
         val streamAuthHeaders = buildMap {
@@ -151,7 +152,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
                     itemId = id,
                     baseUrl = base,
                     apiRoot = apiRoot,
-                    token = token,
+                    token = null,
                     mediaSourceId = mediaSourceId,
                     externalSubtitles = externalSubtitles,
                     serverAuthHeaders = streamAuthHeaders,
@@ -203,6 +204,10 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
             }
         }
 
+        // 超时、响应格式异常或明确限流时，不再继续探测旧插件。
+        fun stopProbe(code: Int?): Boolean = code == null || code == 401 || code == 403 ||
+            code == 408 || code == 429 || code in 502..504
+
         suspend fun probeLegacy(nativeDefinitivelyUnsupported: Boolean): MediaSegmentsProbeResult {
             var allDefinitivelyUnsupported = nativeDefinitivelyUnsupported
             val legacyCandidates = listOf(
@@ -214,7 +219,10 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
                 if (code != null && code in 200..299) {
                     return MediaSegmentsProbeResult(segs, legacyMode, authoritative = true)
                 }
-                if (code == null || code !in UNSUPPORTED_SEGMENT_STATUS_CODES) {
+                if (stopProbe(code)) {
+                    return MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNKNOWN, authoritative = false)
+                }
+                if (code !in UNSUPPORTED_SEGMENT_STATUS_CODES) {
                     allDefinitivelyUnsupported = false
                 }
             }
@@ -253,7 +261,10 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         if (nativeCode != null && nativeCode in 200..299) {
             return MediaSegmentsProbeResult(nativeSegs, MediaSegmentsEndpointMode.NATIVE, authoritative = true)
         }
-        return probeLegacy(nativeDefinitivelyUnsupported = nativeCode != null && nativeCode in UNSUPPORTED_SEGMENT_STATUS_CODES)
+        if (stopProbe(nativeCode)) {
+            return MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNKNOWN, authoritative = false)
+        }
+        return probeLegacy(nativeDefinitivelyUnsupported = nativeCode in UNSUPPORTED_SEGMENT_STATUS_CODES)
     }
 
     companion object {
@@ -277,8 +288,8 @@ internal data class MediaSegmentsProbeResult(
 
 /** 解析 Jellyfin 10.10+ 原生 GET /MediaSegments/{itemId} 响应。 */
 internal fun parseJellyfinMediaSegments(rawJson: String, durationMs: Long = 0L): List<IntroSegment> {
-    val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
-    val items = root["Items"] as? JsonArray ?: return emptyList()
+    val root = Json.parseToJsonElement(rawJson).jsonObject
+    val items = root["Items"] as? JsonArray ?: error("MediaSegments 响应缺少 Items")
     return items.mapNotNull { elem ->
         val o = elem as? JsonObject ?: return@mapNotNull null
         val type = o.str("Type").lowercase()
@@ -303,7 +314,7 @@ internal fun parseJellyfinMediaSegments(rawJson: String, durationMs: Long = 0L):
 
 /** 解析 Jellyfin 10.9 及更早版本 Intro-Skipper 插件响应（秒级浮点时间戳）。 */
 internal fun parseLegacyIntroSkipper(rawJson: String, durationMs: Long = 0L): List<IntroSegment> {
-    val root = runCatching { Json.parseToJsonElement(rawJson) as? JsonObject }.getOrNull() ?: return emptyList()
+    val root = Json.parseToJsonElement(rawJson).jsonObject
     val out = mutableListOf<IntroSegment>()
     fun parseObj(obj: JsonObject?, kind: IntroKind, label: String) {
         if (obj == null) return

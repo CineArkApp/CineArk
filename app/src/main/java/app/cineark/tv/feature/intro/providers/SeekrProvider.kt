@@ -29,21 +29,19 @@ class SeekrProvider(private val http: OkHttpClient) {
     suspend fun skipPoints(fileHash: String, durationMs: Long): List<IntroSegment> {
         val url = "$base/v1/skip?hash=$fileHash&duration=$durationMs"
         val req = Request.Builder().url(url).header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}").build()
-        return runCatching {
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                val arr = root["points"] as? JsonArray ?: return@execute emptyList()
-                arr.mapNotNull { elem ->
-                    val o = elem as? JsonObject ?: return@mapNotNull null
-                    val typeStr = (o["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
-                    val kind = if (typeStr == "ed") IntroKind.ED else IntroKind.OP
-                    val start = (o["start"] as? JsonPrimitive)?.longOrNull ?: 0L
-                    val end = (o["end"] as? JsonPrimitive)?.longOrNull ?: 0L
-                    val votes = ((o["votes"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat().coerceIn(0f, 1f)
-                    IntroSegment(kind, start, end, typeStr.takeIf { it.isNotBlank() }, "seekr", votes)
-                }
+        return http.execute(req) { resp ->
+            if (!resp.isSuccessful) return@execute emptyList()
+            val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            val arr = root["points"] as? JsonArray ?: error("Invalid Seekr response")
+            arr.mapNotNull { elem ->
+                val o = elem as? JsonObject ?: return@mapNotNull null
+                val typeStr = (o["type"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                val kind = if (typeStr == "ed") IntroKind.ED else IntroKind.OP
+                val start = (o["start"] as? JsonPrimitive)?.longOrNull ?: 0L
+                val end = (o["end"] as? JsonPrimitive)?.longOrNull ?: 0L
+                val votes = ((o["votes"] as? JsonPrimitive)?.doubleOrNull ?: 1.0).toFloat().coerceIn(0f, 1f)
+                IntroSegment(kind, start, end, typeStr.takeIf { it.isNotBlank() }, "seekr", votes)
             }
-        }.getOrNull() ?: emptyList()
+        }
     }
 }

@@ -55,13 +55,11 @@ class AniSkipProvider(
             .url(url)
             .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
             .build()
-        return runCatching {
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                parseSkipTimes(root)
-            }
-        }.getOrNull().orEmpty()
+        return http.execute(req) { resp ->
+            if (!resp.isSuccessful) return@execute emptyList()
+            val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            parseSkipTimes(root)
+        }
     }
 
     internal suspend fun resolveMalId(anilistId: String?, title: String?): String? {
@@ -101,14 +99,13 @@ class AniSkipProvider(
             .post(body)
             .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
             .build()
-        val found = runCatching {
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute null
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                val media = (root["data"] as? JsonObject)?.get("Media") as? JsonObject
-                (media?.get("idMal") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.toString()
-            }
-        }.getOrNull()
+        val found = http.execute(req) { resp ->
+            check(resp.isSuccessful) { "AniList HTTP ${resp.code}" }
+            val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            check("errors" !in root && "data" in root)
+            val media = (root["data"] as? JsonObject)?.get("Media") as? JsonObject
+            (media?.get("idMal") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.toString()
+        }
         malCache[cacheKey] = found.orEmpty()
         if (cacheDao != null) {
             val writeNow = clockMs()
@@ -145,7 +142,11 @@ class AniSkipProvider(
     }
 
     internal fun parseSkipTimes(root: JsonObject): List<IntroSegment> {
-        val results = root["results"] as? JsonArray ?: return emptyList()
+        val results = root["results"] as? JsonArray ?: run {
+            val found = (root["found"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull()
+            if (found == false && "error" !in root) return emptyList()
+            error("Invalid AniSkip response")
+        }
         return results.mapNotNull { elem ->
             val o = elem as? JsonObject ?: return@mapNotNull null
             val typeStr = (o["skipType"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()

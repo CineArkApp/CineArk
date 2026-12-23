@@ -195,6 +195,8 @@ fun PlayerScreen(
             previewBitmap = null
             return@LaunchedEffect
         }
+        // 快速连按或拖动时只加载最后停留的预览。
+        delay(150L)
         val bmp = thumbnailSession.thumbnailAt(target)
         if (seekPreviewMs == target) {
             previewBitmap = bmp

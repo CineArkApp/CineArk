@@ -18,17 +18,23 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         it.groupValues[1].lowercase() + "://"
     }
     private val apiBase = if (emby) "$base/emby" else base
-    private val imageAuth = if (emby && !token.isNullOrBlank()) "api_key=$token&" else ""
+    private val encodedToken = token?.takeIf { it.isNotBlank() }?.let { java.net.URLEncoder.encode(it, "UTF-8") }
+    private val imageAuth = if (emby && !encodedToken.isNullOrBlank()) "api_key=$encodedToken&" else ""
 
-    suspend fun list(http: OkHttpClient, request: Request, width: Int? = null): List<LibraryItem> =
-        runCatching {
-            http.execute(request) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                val elem = Json.parseToJsonElement(resp.body!!.string())
-                val items = (elem as? JsonArray) ?: (elem as? JsonObject)?.get("Items") as? JsonArray
-                items.orEmpty().mapNotNull { (it as? JsonObject)?.let { o -> mapItem(o, width) } }
-            }
-        }.getOrDefault(emptyList())
+    // 只有合法空数组或明确不支持的可选接口才允许被缓存为空、触发备用查询。
+    suspend fun list(
+        http: OkHttpClient,
+        request: Request,
+        width: Int? = null,
+        optionalEndpoint: Boolean = false,
+    ): List<LibraryItem> = http.execute(request) { resp ->
+        if (optionalEndpoint && resp.code in setOf(404, 405, 501)) return@execute emptyList()
+        if (!resp.isSuccessful) throw java.io.IOException("媒体列表请求失败 HTTP ${resp.code}")
+        val elem = Json.parseToJsonElement(resp.body!!.string())
+        val items = (elem as? JsonArray) ?: (elem as? JsonObject)?.get("Items") as? JsonArray
+            ?: throw java.io.IOException("媒体列表响应缺少 Items")
+        items.mapNotNull { (it as? JsonObject)?.let { o -> mapItem(o, width) } }
+    }
 
     fun extractPrimaryImageTag(o: JsonObject): String? {
         (o["ImageTags"] as? JsonObject)?.str("Primary")?.takeIf { it.isNotBlank() }?.let { return it }

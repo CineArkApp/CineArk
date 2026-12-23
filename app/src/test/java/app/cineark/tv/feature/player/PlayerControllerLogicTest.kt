@@ -17,6 +17,17 @@ import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 class PlayerControllerLogicTest {
+    @Test
+    fun pauseEventsAreMergedUntilSeekResumeOrNewSession() {
+        val filter = PauseReportFilter()
+        assertTrue(filter.accept(1000, true))
+        assertFalse(filter.accept(1010, true))
+        assertTrue(filter.accept(8000, true))
+        assertTrue(filter.accept(8000, false))
+        assertTrue(filter.accept(8000, true))
+        filter.reset()
+        assertTrue(filter.accept(8000, true))
+    }
 
     @Test
     fun progressHeartbeatIntervalIs20SecondsAndSuppressesWhenDebouncedReportPending() {
@@ -66,6 +77,16 @@ class PlayerControllerLogicTest {
                 lastReportAtMs = 1_000L,
                 positionMs = 25_000L,
                 hasPendingDebouncedReport = true,
+            ),
+        )
+        // 暂停态不得继续触发周期心跳
+        assertFalse(
+            shouldSendPeriodicProgressReport(
+                nowMs = 30_000L,
+                lastReportAtMs = 1_000L,
+                positionMs = 25_000L,
+                hasPendingDebouncedReport = false,
+                playing = false,
             ),
         )
     }

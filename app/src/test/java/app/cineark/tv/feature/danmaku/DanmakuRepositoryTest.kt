@@ -387,8 +387,10 @@ class DanmakuRepositoryTest {
         val dir = java.nio.file.Files.createTempDirectory("danmaku-disk-cache").toFile()
         try {
             var calls = 0
+            var empty = false
             val http = mockHttp { req ->
                 calls++
+                if (empty) return@mockHttp 200 to """{"animas":[]}"""
                 val url = req.url.toString()
                 when {
                     url.contains("/search/animetitle") -> 200 to """{"animas":[{"anid":"a1","animeName":"缓存测试番","episodeCount":12}]}"""
@@ -412,6 +414,14 @@ class DanmakuRepositoryTest {
             val refreshed = repo.fetchForTitle("缓存测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play", releaseYear = 2018, forceRefresh = true)
             assertTrue(calls > callsAfterFirst)
             assertTrue(refreshed.items.first().text != first.items.first().text)
+
+            empty = true
+            assertTrue(repo.fetchForTitle("缓存测试番", episode = 1, durationMs = 1_400_000L,
+                sourceSetting = "弹弹play", releaseYear = 2018, forceRefresh = true).items.isEmpty())
+            val afterEmpty = calls
+            assertTrue(repo.fetchForTitle("缓存测试番", episode = 1, durationMs = 1_400_000L,
+                sourceSetting = "弹弹play", releaseYear = 2018).items.isEmpty())
+            assertEquals(afterEmpty, calls)
         } finally {
             dir.deleteRecursively()
         }
@@ -462,6 +472,24 @@ class DanmakuRepositoryTest {
     }
 
     @Test
+    fun rateLimitedCustomDanmakuDoesNotFanOutAcrossSeasonNamesOrApiVersions() = runBlocking {
+        var now = 10_000L
+        val hits = AtomicInteger()
+        val repo = DanmakuRepository(http = mockHttp {
+            hits.incrementAndGet()
+            429 to "{}"
+        }, clockMs = { now })
+        suspend fun fetch() = repo.fetchForTitle("测试番", episode = 1, durationMs = 1_400_000L,
+            sourceSetting = "自定义", customBaseUrl = "https://custom.test", seasonNumber = 2)
+        assertTrue(fetch().items.isEmpty())
+        assertTrue(fetch().items.isEmpty())
+        assertEquals(1, hits.get())
+        now += 60_000L
+        assertTrue(fetch().items.isEmpty())
+        assertEquals(2, hits.get())
+    }
+
+    @Test
     fun transientNetworkAnd5xxErrorsDoNotWriteOnlineNegativeCache() = runBlocking {
         val mode = AtomicInteger(0) // 0=IOException, 1=503, 2=200 OK
         val calls = AtomicInteger(0)
@@ -478,7 +506,8 @@ class DanmakuRepositoryTest {
                 }
             }
         }
-        val repo = DanmakuRepository(http = http)
+        var nowMs = 10_000L
+        val repo = DanmakuRepository(http = http, clockMs = { nowMs })
 
         // 1. IOException 不写负缓存
         assertTrue(repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play").items.isEmpty())
@@ -487,12 +516,17 @@ class DanmakuRepositoryTest {
 
         // 2. HTTP 503 重试发起了真实请求且同样不写负缓存
         mode.set(1)
+        nowMs += 2_999L
+        assertTrue(repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play").items.isEmpty())
+        assertEquals(callsAfterIo, calls.get())
+        nowMs++
         assertTrue(repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play").items.isEmpty())
         val callsAfter503 = calls.get()
         assertTrue(callsAfter503 > callsAfterIo)
 
         // 3. 服务恢复后重试立即拿到真实弹幕
         mode.set(2)
+        nowMs += 3_000L
         val recovered = repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
         assertEquals(listOf("恢复后弹幕"), recovered.items.map { it.text })
     }
@@ -584,5 +618,81 @@ class DanmakuRepositoryTest {
 
         val retry = repo.fetchForTitle("取消测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
         assertEquals(listOf("取消后重试成功"), retry.items.map { it.text })
+    }
+
+    @Test
+    fun customDanmakuShortCircuitsOn500And401And200ErrorPayloadWithoutNegativeCaching() = runBlocking {
+        var now = 20_000L
+        val mode = AtomicInteger(0) // 0=500, 1=401, 2=200 error JSON, 3=200 OK
+        val hits = AtomicInteger()
+        val repo = DanmakuRepository(
+            http = mockHttp { req ->
+                hits.incrementAndGet()
+                val url = req.url.toString()
+                when (mode.get()) {
+                    0 -> 500 to "Internal Error"
+                    1 -> 401 to """{"error":"unauthorized"}"""
+                    2 -> 200 to """{"success":false,"errorCode":500,"errorMessage":"busy"}"""
+                    else -> when {
+                        url.contains("/api/v2/search/episodes") ->
+                            200 to """{"animes":[{"animeId":1,"animeTitle":"测试番第二季","episodes":[{"episodeId":101,"episodeTitle":"第1话"}]}]}"""
+                        url.contains("/api/v2/comment/101") ->
+                            200 to """{"count":1,"comments":[{"cid":1,"p":"1.0,1,16777215,u","m":"恢复成功"}]}"""
+                        else -> 404 to "{}"
+                    }
+                }
+            },
+            clockMs = { now },
+        )
+
+        // 500 时立即短路：仅发 1 次请求，不遍历其余季名也不回退 v3
+        assertTrue(
+            repo.fetchForTitle("测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "自定义", customBaseUrl = "https://custom.err.test", seasonNumber = 2).items.isEmpty(),
+        )
+        assertEquals(1, hits.get())
+
+        // 401 时立即短路：仅新增 1 次请求
+        mode.set(1)
+        assertTrue(
+            repo.fetchForTitle("测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "自定义", customBaseUrl = "https://custom.err.test", seasonNumber = 2).items.isEmpty(),
+        )
+        assertEquals(2, hits.get())
+
+        // 跳过 401 退避后，HTTP 200 错误 JSON（搜索接口）同样立即短路且不写负缓存
+        now += 11_000L
+        mode.set(2)
+        assertTrue(
+            repo.fetchForTitle("测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "自定义", customBaseUrl = "https://custom.err.test", seasonNumber = 2).items.isEmpty(),
+        )
+        assertEquals(3, hits.get())
+
+        // 评论接口返回 HTTP 200 错误 JSON 也不得污染负缓存
+        val commentErrMode = AtomicInteger(0)
+        val commentRepo = DanmakuRepository(
+            http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("/api/v2/search/episodes") ->
+                        200 to """{"animes":[{"animeId":1,"animeTitle":"评论错包番","episodes":[{"episodeId":202,"episodeTitle":"第1话"}]}]}"""
+                    url.contains("/api/v2/comment/202") && commentErrMode.get() == 0 ->
+                        200 to """{"success":false,"errorCode":500,"errorMessage":"comment busy"}"""
+                    url.contains("/api/v2/comment/202") ->
+                        200 to """{"count":1,"comments":[{"cid":2,"p":"2.0,1,16777215,u","m":"评论恢复"}]}"""
+                    else -> 404 to "{}"
+                }
+            },
+            clockMs = { now },
+        )
+        assertTrue(
+            commentRepo.fetchForTitle("评论错包番", episode = 1, durationMs = 1_400_000L, sourceSetting = "自定义", customBaseUrl = "https://custom.comment.test").items.isEmpty(),
+        )
+        commentErrMode.set(1)
+        val commentRecovered = commentRepo.fetchForTitle("评论错包番", episode = 1, durationMs = 1_400_000L, sourceSetting = "自定义", customBaseUrl = "https://custom.comment.test")
+        assertEquals(listOf("评论恢复"), commentRecovered.items.map { it.text })
+
+        // 恢复后无需强制刷新即可直接命中真实弹幕
+        mode.set(3)
+        val recovered = repo.fetchForTitle("测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "自定义", customBaseUrl = "https://custom.err.test", seasonNumber = 2)
+        assertEquals(listOf("恢复成功"), recovered.items.map { it.text })
     }
 }

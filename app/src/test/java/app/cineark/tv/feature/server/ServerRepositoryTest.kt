@@ -297,6 +297,117 @@ class ServerRepositoryTest {
     }
 
     @Test
+    fun malformedNativeSegmentsDoNotTriggerLegacyProbesOrCacheEmptyResults() = runBlocking {
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u")
+        val hits = AtomicInteger()
+        val repo = ServerRepository(FakeServerDao(), mockHttp {
+            when (hits.incrementAndGet()) {
+                1 -> 200 to "<html>Proxy error</html>"
+                2 -> 200 to """{"error":"unavailable"}"""
+                else -> 200 to """{"Items":[{"Type":"Intro","StartTicks":10000000,"EndTicks":900000000}]}"""
+            }
+        })
+        repeat(2) { assertTrue(repo.mediaSegments(server, "episode").isEmpty()) }
+        repeat(2) { assertEquals(1, repo.mediaSegments(server, "episode").size) }
+        assertEquals(3, hits.get())
+    }
+
+    @Test
+    fun validEmptySeasonAndEpisodeListsAreReused() = runBlocking {
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u")
+        val hits = AtomicInteger()
+        val repo = ServerRepository(FakeServerDao(), mockHttp {
+            hits.incrementAndGet()
+            200 to """{"Items":[]}"""
+        })
+        repeat(2) {
+            assertTrue(repo.seasons(server, "show").isEmpty())
+            assertTrue(repo.episodes(server, "season", "show").isEmpty())
+            assertTrue(repo.userViews(server).isEmpty())
+            assertEquals(4, hits.get())
+        }
+    }
+
+    @Test
+    fun expiredCredentialsDoNotBlockAnotherAccount() = runBlocking {
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "old", "u")
+        val hits = AtomicInteger()
+        val repo = ServerRepository(FakeServerDao(), mockHttp { request ->
+            hits.incrementAndGet()
+            if (request.header("X-Emby-Token") == "old") 401 to "{}" else 200 to """{"Items":[]}"""
+        })
+        assertTrue(runCatching { repo.favorites(server) }.isFailure)
+        assertTrue(runCatching { repo.resumeItems(server) }.isFailure)
+        assertEquals(1, hits.get())
+        assertTrue(repo.favorites(server.copy(accessToken = "new")).isEmpty())
+        assertEquals(2, hits.get())
+    }
+
+    @Test
+    fun rateLimitStopsFallbackAndOtherReadsUntilRetryAfter() = runBlocking {
+        var now = 10_000L
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u")
+        val hits = AtomicInteger()
+        val http = mockHttp {
+            if (hits.incrementAndGet() == 1) 429 to "{}"
+            else 200 to """{"Items":[{"Id":"m","Name":"Movie","Type":"Movie"}]}"""
+        }.newBuilder().apply {
+            interceptors().add(0, Interceptor { chain ->
+                chain.proceed(chain.request()).newBuilder().header("Retry-After", "17").build()
+            })
+        }.build()
+        val repo = ServerRepository(FakeServerDao(), http, clockMs = { now })
+        assertTrue(repo.similarItemsWithFallback(server, "id", listOf("Action"), listOf(ItemType.MOVIE)).isEmpty())
+        now += 16_999L
+        assertTrue(runCatching { repo.latestItems(server, "p") }.isFailure)
+        assertTrue(runCatching { repo.episodes(server, "season", "series") }.isFailure)
+        assertEquals(1, hits.get())
+        now++
+        assertEquals("m", repo.similarItemsWithFallback(server, "id").single().id)
+        assertEquals(2, hits.get())
+    }
+
+    @Test
+    fun emptyRecommendationChainIsCachedAndDurationChangesInvalidateOutro() = runBlocking {
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u")
+        val hits = AtomicInteger()
+        val repo = ServerRepository(FakeServerDao(), mockHttp {
+            hits.incrementAndGet()
+            if (it.url.encodedPath.contains("MediaSegments")) 200 to """{"Items":[{"Type":"Outro","StartTicks":100000000}]}"""
+            else 200 to """{"Items":[]}"""
+        })
+        repeat(2) {
+            assertTrue(repo.similarItemsWithFallback(server, "m", listOf("Action"), listOf(ItemType.MOVIE)).isEmpty())
+            assertEquals(4, hits.get())
+        }
+        assertTrue(repo.mediaSegments(server, "m", 0L).isEmpty())
+        assertEquals(60_000L, repo.mediaSegments(server, "m", 60_000L).single().endMs)
+    }
+
+    @Test
+    fun failedReadsDoNotPoisonFavoritesOrLocalTrailersAndFailedPostsDoNotFanOut() = runBlocking {
+        var now = 100_000L
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u")
+        val hits = AtomicInteger()
+        var fail = true
+        val repo = ServerRepository(FakeServerDao(), mockHttp {
+            hits.incrementAndGet()
+            if (fail) 503 to "{}" else 200 to """{"Items":[{"Id":"m","Name":"Movie","Type":"Movie"}]}"""
+        }, clockMs = { now })
+        assertFalse(repo.reportPlaybackStart(server, "m"))
+        assertEquals(1, hits.get())
+        assertTrue(runCatching { repo.favorites(server) }.isFailure)
+        now += 3000L
+        assertTrue(runCatching { repo.localTrailers(server, "m") }.isFailure)
+        assertEquals(3, hits.get())
+        now += 3000L
+        fail = false
+        assertEquals("m", repo.favorites(server).single().id)
+        assertEquals("m", repo.localTrailers(server, "m").single().id)
+        assertEquals(5, hits.get())
+    }
+
+    @Test
     fun similarItemsWithFallbackUsesDirectThenGenreThenSameTypeThenBroad() = runBlocking {
         val server = MediaServer(
             id = "s1",
@@ -670,5 +781,60 @@ class ServerRepositoryTest {
         assertTrue(dao.rows.isEmpty())
         assertEquals("Movie-2", repo.itemDetail(srv, "m-1")?.name)
         assertEquals(2, detailHits.get())
+    }
+
+    @Test
+    fun embyAndJellyfinRateLimitWithRetryAfterBlocksSimilarLatestAndEpisodes() = runBlocking {
+        for (type in listOf(ServerType.JELLYFIN, ServerType.EMBY)) {
+            var now = 50_000L
+            val hits = AtomicInteger()
+            val http = OkHttpClient.Builder().addInterceptor { chain ->
+                hits.incrementAndGet()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(429)
+                    .message("Too Many Requests")
+                    .header("Retry-After", "60")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            }.build()
+            val server = MediaServer("s-$type", type.name, "https://${type.name.lowercase()}.test", type, "tok", "u1")
+            val repo = ServerRepository(FakeServerDao(), http, clockMs = { now })
+
+            assertTrue(repo.similarItemsWithFallback(server, "m1", listOf("Action"), listOf(ItemType.MOVIE)).isEmpty())
+            assertTrue(repo.similarItemsWithFallback(server, "m1", listOf("Action"), listOf(ItemType.MOVIE)).isEmpty())
+            assertTrue(runCatching { repo.latestItems(server, "lib1") }.isFailure)
+            assertTrue(runCatching { repo.episodes(server, "season1", "series1") }.isFailure)
+            assertEquals("$type 收到 429 Retry-After=60 后应仅发 1 次请求", 1, hits.get())
+
+            now += 60_000L
+            assertTrue(runCatching { repo.latestItems(server, "lib1") }.isFailure)
+            assertEquals("$type 超过 Retry-After 后允许重新尝试一次且不级联", 2, hits.get())
+        }
+    }
+
+    @Test
+    fun jellyfinAvatarOmitsApiKeyWhileEmbyEncodesSpecialTokenCharacters() = runBlocking {
+        val dao = FakeServerDao()
+        dao.upsert(
+            ServerAccount(
+                serverId = "jf-av", userId = "u1", name = "JF", baseUrl = "https://jf.test",
+                accessToken = "tok+1/2=3&x", type = ServerType.JELLYFIN, avatarTag = "tag1",
+            ),
+        )
+        dao.upsert(
+            ServerAccount(
+                serverId = "em-av", userId = "u2", name = "EM", baseUrl = "https://em.test",
+                accessToken = "tok+1/2=3&x", type = ServerType.EMBY, avatarTag = "tag2",
+            ),
+        )
+        val repo = ServerRepository(dao, OkHttpClient())
+        val servers = repo.servers().associateBy { it.id }
+
+        val jfAvatar = servers.getValue("jf-av").defaultAvatarUrl!!
+        assertFalse("Jellyfin 头像 URL 不应泄漏 api_key: $jfAvatar", "api_key=" in jfAvatar)
+        val emAvatar = servers.getValue("em-av").defaultAvatarUrl!!
+        assertTrue("Emby 头像 URL 应对特殊 token 编码: $emAvatar", "api_key=tok%2B1%2F2%3D3%26x" in emAvatar)
     }
 }

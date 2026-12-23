@@ -357,6 +357,7 @@ class IntroRepositoryTest {
                     when (introDbMode.get()) {
                         0 -> throw IOException("introdb network drop")
                         1 -> 500 to """{"error":"boom"}"""
+                        2 -> 200 to "<html>Bad gateway</html>"
                         else -> 200 to """{"intro":[{"start_ms":15000,"end_ms":95000}]}"""
                     }
                 }
@@ -380,6 +381,9 @@ class IntroRepositoryTest {
         assertTrue(repo.build(introReq).segments.isEmpty())
         assertTrue(store.values.none { it.isNegative })
         introDbMode.set(2)
+        assertTrue(repo.build(introReq).segments.isEmpty())
+        assertTrue(store.values.none { it.isNegative })
+        introDbMode.set(3)
         val introOk = repo.build(introReq)
         assertEquals(1, introOk.segments.size)
         assertEquals(15_000L, introOk.segments[0].startMs)
@@ -565,5 +569,57 @@ class IntroRepositoryTest {
         val retry = repo.build(req)
         assertEquals(1, retry.segments.size)
         assertEquals(5_000L, retry.segments[0].startMs)
+    }
+
+    @Test
+    fun malformedJsonErrorEnvelopesAcrossAllProvidersDoNotPoison24HourNegativeCache() = runBlocking {
+        val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        val dao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+            override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+            override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
+            override suspend fun clearAllTables() { store.clear() }
+        }
+        val mode = AtomicInteger(0) // 0=200 error JSON, 1=200 HTML, 2=200 valid data
+        val http = mockHttp { req ->
+            when (mode.get()) {
+                0 -> 200 to """{"error":"upstream gateway error","statusCode":502}"""
+                1 -> 200 to "<html><body>502 Bad Gateway</body></html>"
+                else -> when {
+                    req.url.host.contains("introdb") -> 200 to """{"intro":[{"start_ms":10000,"end_ms":90000}]}"""
+                    req.url.host.contains("aniskip") -> 200 to """{"found":true,"results":[{"interval":{"startTime":12.0,"endTime":92.0},"skipType":"op"}]}"""
+                    req.url.host.contains("seekr") -> 200 to """{"points":[{"type":"ed","start":1200000,"end":1290000,"votes":0.9}]}"""
+                    req.url.host.contains("theotherdb") -> 200 to """{"segments":[{"start":15000,"end":95000,"label":"Other OP"}]}"""
+                    else -> 404 to "{}"
+                }
+            }
+        }
+        val repo = IntroRepository(http = http, cache = dao)
+        val req = IntroLookupRequest(
+            itemId = "ep_err_json",
+            tvdbId = "81189",
+            malId = "9253",
+            fileHash = "hash-err",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            durationMs = 1_440_000L,
+            preferredSource = "TheIntroDB,AniSkip,TheOtherDB,Seekr",
+        )
+
+        // 200 错误 JSON 与 200 HTML 均不得污染 24h 负缓存
+        assertTrue(repo.build(req).segments.isEmpty())
+        assertTrue("200 error JSON 不得写入负缓存: ${store.values}", store.values.none { it.isNegative })
+
+        mode.set(1)
+        assertTrue(repo.build(req).segments.isEmpty())
+        assertTrue("200 HTML 不得写入负缓存: ${store.values}", store.values.none { it.isNegative })
+
+        // 服务恢复后立即命中真实片头片尾
+        mode.set(2)
+        val recovered = repo.build(req)
+        assertTrue(recovered.segments.any { it.kind == IntroKind.OP && it.source == "introdb" })
+        assertTrue(recovered.segments.any { it.kind == IntroKind.ED && it.source == "seekr" })
     }
 }

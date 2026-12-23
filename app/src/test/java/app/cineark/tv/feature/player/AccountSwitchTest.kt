@@ -8,9 +8,10 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.core.data.net.execute
+import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.data.home.HomeChartsRepository
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -20,7 +21,13 @@ import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -197,6 +204,149 @@ class AccountSwitchTest {
     }
 
     @Test
+    fun apiAndImageQueuesLimitConcurrentCallsAndShareRateLimits() = runBlocking {
+        val dir = Files.createTempDirectory("dispatcher_test").toFile()
+        try {
+            val graph = AppGraph(testApp(dir))
+            val active = AtomicInteger()
+            val peak = AtomicInteger()
+            val hits = AtomicInteger()
+            val ready = CountDownLatch(5)
+            fun measured(client: OkHttpClient) = client.newBuilder().addInterceptor { chain ->
+                hits.incrementAndGet()
+                peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
+                ready.countDown()
+                ready.await(3, TimeUnit.SECONDS)
+                active.decrementAndGet()
+                val status = if (chain.request().url.encodedPath == "/busy") 429 else 200
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(status).message("mock").body("{}".toResponseBody()).build()
+            }.build()
+            val api = measured(graph.httpClient)
+            val images = measured(graph.imageHttpClient)
+            assertEquals(3, api.dispatcher.maxRequestsPerHost)
+            assertEquals(2, images.dispatcher.maxRequestsPerHost)
+            val req = Request.Builder().url("https://jf.test/").build()
+            List(32) { index ->
+                async { (if (index % 2 == 0) api else images).execute(req) { it.code } }
+            }.awaitAll()
+            assertEquals(5, peak.get())
+            assertEquals(429, images.execute(req.newBuilder().url("https://jf.test/busy").build()) { it.code })
+            assertTrue(runCatching { api.execute(req) { it.code } }.isFailure)
+            assertEquals(33, hits.get())
+            val player = createStreamingHttpClient(api, "jf.test", activePlayback = true)
+            assertEquals(200, player.execute(req) { it.code })
+            assertEquals(200, api.execute(req.newBuilder().url("https://other.test/").build()) { it.code })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun switchingBackOnlyRefreshesResumeAndFailurePreservesSnapshot() = runBlocking {
+        val dir = Files.createTempDirectory("home_switch").toFile()
+        try {
+            val app = testApp(dir)
+            val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "token", "u")
+            var state = MainUiState(activeServer = server)
+            val hits = AtomicInteger()
+            var failResume = false
+            val http = mockHttp { request ->
+                hits.incrementAndGet()
+                when {
+                    request.url.encodedPath.endsWith("/Resume") && failResume -> 503 to "{}"
+                    request.url.encodedPath.endsWith("/Views") -> 200 to
+                        """{"Items":[{"Id":"v1","Name":"A","CollectionType":"movies"},{"Id":"v2","Name":"B","CollectionType":"movies"}]}"""
+                    else -> 200 to """{"Items":[{"Id":"m","Name":"M","Type":"Movie"}]}"""
+                }
+            }
+            val repo = ServerRepository(InMemoryServerDao(), http)
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = app, serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, dir) },
+                homeChartsRepository = { error("unused") }, metadataRepository = { error("unused") },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) }, scope = this,
+                readState = { state }, updateState = { state = it(state) }, currentEpoch = { 1L },
+                onReloadServerHome = {}, reportError = { _, e -> error(e) },
+            )
+            coordinator.startHomeLoad(server, false, 1L)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(6, hits.getAndSet(0))
+            assertEquals(2, state.librarySections.size)
+            coordinator.onAccountSwitched()
+            state = MainUiState(activeServer = server)
+            failResume = true
+            coordinator.startHomeLoad(server, false, 1L)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(1, hits.get())
+            assertEquals(2, state.librarySections.size)
+            assertEquals("m", state.resumeItems.single().id)
+            assertEquals("m", LibraryCache.read(app, server.id)?.resumeItems?.single()?.id)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun removingFavoriteInvalidatesFilteredLibraryPage() = runBlocking {
+        val dir = Files.createTempDirectory("favorite_filter").toFile()
+        try {
+            val server = MediaServer("s", "S", "https://jf.test", ServerType.JELLYFIN, "token", "u")
+            val data = """{"Items":[{"Id":"m","Name":"M","Type":"Movie"}],"TotalRecordCount":1}"""
+            val hits = AtomicInteger()
+            var favorite = true
+            val repo = ServerRepository(InMemoryServerDao(), mockHttp { request ->
+                when {
+                    request.url.encodedPath.contains("/FavoriteItems/") -> {
+                        favorite = request.method == "POST"
+                        200 to "{}"
+                    }
+                    request.url.queryParameter("Filters") == "IsFavorite" -> {
+                        hits.incrementAndGet()
+                        200 to if (favorite) data else """{"Items":[],"TotalRecordCount":0}"""
+                    }
+                    else -> 200 to data
+                }
+            })
+            var state = MainUiState(activeServer = server)
+            val browser = LibraryBrowseCoordinator(testApp(dir), repo,
+                { AppSettingsStore.Settings(libraryDefaultSort = "名称") }, this,
+                { state }, { state = it(state) }, { 1L }, { _, e -> error(e) })
+            suspend fun settled() = coroutineContext.job.children.toList().joinAll()
+            browser.openLibraryView(null)
+            settled()
+            browser.reloadLibraryWithOptions("SortName", false, false, "IsFavorite")
+            settled()
+            assertEquals("m", state.libraryViewItems?.single()?.id)
+            assertTrue(repo.setFavorite(server, "m", false))
+            browser.reloadLibraryWithOptions("SortName", false, false, null)
+            settled()
+            browser.reloadLibraryWithOptions("SortName", false, false, "IsFavorite")
+            settled()
+            assertEquals(2, hits.get())
+            assertEquals(0, state.libraryViewItems?.size)
+
+            // 模拟重新收藏后从详情页回到媒体库，observeLibraryChanges 应自动重拉当前 IsFavorite 筛选。
+            favorite = true
+            assertTrue(repo.setFavorite(server, "m", true))
+            val observer = launch { browser.observeLibraryChanges() }
+            try {
+                val deadline = System.currentTimeMillis() + 3_000L
+                while ((state.libraryViewItems?.size ?: 0) == 0 && System.currentTimeMillis() < deadline) {
+                    delay(15)
+                }
+                assertEquals(3, hits.get())
+                assertEquals("m", state.libraryViewItems?.single()?.id)
+            } finally {
+                observer.cancel()
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun accountProfileSyncRespectsCooldownWindow() = runBlocking {
         val tempDir = Files.createTempDirectory("profile_sync_test").toFile()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -228,7 +378,7 @@ class AccountSwitchTest {
             val repo = ServerRepository(dao, http, clockMs = { nowMs })
             val server = repo.servers().single()
             var uiState = MainUiState(servers = listOf(server), activeServer = server)
-            val coordinator = HomeAndAccountCoordinator(
+            fun newCoordinator() = HomeAndAccountCoordinator(
                 appContext = testApp(tempDir),
                 serverRepository = { repo },
                 accountIconCatalogRepository = { AccountIconCatalogRepository(http, tempDir) },
@@ -245,6 +395,7 @@ class AccountSwitchTest {
                 clockMs = { nowMs },
             )
 
+            val coordinator = newCoordinator()
             coordinator.syncAllAccountProfiles(listOf(server))
             val hitsAfterFirst = profileHits.get()
             assertTrue(hitsAfterFirst >= 1)
@@ -252,6 +403,7 @@ class AccountSwitchTest {
             // 冷却期内再次同步应直接跳过
             nowMs += CachePolicy.SERVER_ACCOUNT_SYNC_COOLDOWN_MS - 1_000L
             coordinator.syncAllAccountProfiles(listOf(server))
+            newCoordinator().syncAllAccountProfiles(listOf(server))
             assertEquals("冷却期内重复进谁在看不得再次同步资料", hitsAfterFirst, profileHits.get())
 
             // 超过冷却期后允许重新同步

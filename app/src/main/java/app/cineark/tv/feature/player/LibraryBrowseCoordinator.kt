@@ -49,6 +49,22 @@ internal class LibraryBrowseCoordinator(
     private var libraryReloadJob: Job? = null
     private var libraryViewsJob: Job? = null
     private var favoritesJob: Job? = null
+    private var activeRevision = 0L
+
+    private fun revision(serverId: String) = serverRepository.libraryRevisions.value[serverId] ?: 0L
+
+    /** 离开媒体库期间只失效缓存，回到媒体库才刷新当前筛选。 */
+    suspend fun observeLibraryChanges() {
+        serverRepository.libraryRevisions.collect {
+            val id = readState().activeServer?.id ?: return@collect
+            if (activeLibraryCacheViewId != null && activeRevision != revision(id)) {
+                reloadLibraryWithOptions(
+                    activeLibrarySortBy, activeLibrarySortOrder == "Descending",
+                    activeLibraryCollapseBoxSet, activeLibraryFilters, activeLibraryTypeOverride,
+                )
+            }
+        }
+    }
 
     private fun buildCacheKey(
         serverId: String,
@@ -57,7 +73,7 @@ internal class LibraryBrowseCoordinator(
         sortOrder: String,
         collapseBoxSet: Boolean,
         filters: String?,
-    ): String = "$serverId:$cacheId:$sortBy:$sortOrder:$collapseBoxSet:${filters.orEmpty()}"
+    ): String = "$serverId:$activeRevision:$cacheId:$sortBy:$sortOrder:$collapseBoxSet:${filters.orEmpty()}"
 
     private fun freshCachedEntry(key: String): CachedLibraryPage? {
         val hit = viewMemoryCache[key] ?: return null
@@ -87,6 +103,7 @@ internal class LibraryBrowseCoordinator(
     fun loadFavorites(forceRefresh: Boolean = false) {
         val server = readState().activeServer ?: return
         val epoch = currentEpoch()
+        val version = revision(server.id)
         favoritesJob?.cancel()
         favoritesJob = scope.launch {
             val fav = try {
@@ -97,7 +114,7 @@ internal class LibraryBrowseCoordinator(
                 null
             } ?: return@launch
             ensureActive()
-            if (epoch == currentEpoch() && readState().activeServer?.id == server.id) {
+            if (epoch == currentEpoch() && readState().activeServer?.id == server.id && revision(server.id) == version) {
                 updateState { it.copy(favorites = fav) }
             }
         }
@@ -146,6 +163,8 @@ internal class LibraryBrowseCoordinator(
         val sortOrderApi = if (defaultDesc) "Descending" else "Ascending"
         val isDefaultAddedDesc = sortByApi == "DateCreated" && sortOrderApi == "Descending"
         val cacheId = view?.id ?: "all_${types.joinToString("_") { it.name }}"
+        val version = revision(server.id)
+        activeRevision = version
         val cacheKey = buildCacheKey(server.id, cacheId, sortByApi, sortOrderApi, collapseBoxSet = false, filters = null)
         val epoch = currentEpoch()
         activeLibraryParentId = parentId
@@ -177,7 +196,9 @@ internal class LibraryBrowseCoordinator(
         }
         val staleMemHit = viewMemoryCache[cacheKey]?.page
         libraryReloadJob = scope.launch {
-            val initial = staleMemHit?.items ?: if (isDefaultAddedDesc) LibraryCache.readView(appContext, server.id, cacheId) else null
+            val initial = staleMemHit?.items ?: if (isDefaultAddedDesc && version == 0L) {
+                LibraryCache.readView(appContext, server.id, cacheId)
+            } else null
             ensureActive()
             if (epoch != currentEpoch() ||
                 readState().activeServer?.id != server.id ||
@@ -246,6 +267,7 @@ internal class LibraryBrowseCoordinator(
             }
                 .onSuccess { (page, effectiveTypes) ->
                     ensureActive()
+                    if (revision(server.id) != version) return@onSuccess
                     if (epoch != currentEpoch() ||
                         readState().activeServer?.id != server.id ||
                         activeLibraryCacheViewId != cacheId ||
@@ -314,6 +336,8 @@ internal class LibraryBrowseCoordinator(
         val parentId = activeLibraryParentId
         val types = if (typeOverride != null) listOf(typeOverride) else activeLibraryTypes
         val sortOrder = if (descending) "Descending" else "Ascending"
+        val version = revision(server.id)
+        activeRevision = version
         activeLibraryTypeOverride = typeOverride
         activeLibrarySortBy = sortBy
         activeLibrarySortOrder = sortOrder
@@ -362,6 +386,7 @@ internal class LibraryBrowseCoordinator(
                 )
             }.onSuccess { page ->
                 ensureActive()
+                if (revision(server.id) != version) return@onSuccess
                 if (epoch != currentEpoch() ||
                     readState().activeServer?.id != server.id ||
                     activeLibraryCacheViewId != cacheId ||
@@ -416,6 +441,8 @@ internal class LibraryBrowseCoordinator(
         val server = st.activeServer ?: return
         if (st.loading || st.libraryLoadingMore || !st.libraryHasMore) return
         val current = st.libraryViewItems ?: return
+        val version = revision(server.id)
+        if (version != activeRevision) return
         val epoch = currentEpoch()
         val parentId = activeLibraryParentId
         val typeOverride = activeLibraryTypeOverride
@@ -442,6 +469,7 @@ internal class LibraryBrowseCoordinator(
                 )
             }.onSuccess { page ->
                 ensureActive()
+                if (revision(server.id) != version) return@onSuccess
                 if (epoch != currentEpoch() ||
                     readState().activeServer?.id != server.id ||
                     activeLibraryCacheViewId != cacheId ||

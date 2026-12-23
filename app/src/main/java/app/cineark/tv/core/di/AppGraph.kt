@@ -34,14 +34,15 @@ class AppGraph(private val ctx: Context) {
         okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES)
     }
 
-    /** API 专用 OkHttpClient：控制单主机并发上限（4），统一 User-Agent、豆瓣防盗链与连接复用。 */
+    /** 两个调度器共享连接池和限流冷却时间，每台主机最多 3 路 API 和 2 路图片。 */
     val httpClient: OkHttpClient by lazy {
         val dispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 32
-            maxRequestsPerHost = 4
+            maxRequestsPerHost = 3
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
+            .addInterceptor(app.cineark.tv.core.data.net.RequestBackoff())
             .connectionPool(sharedConnectionPool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -66,11 +67,11 @@ class AppGraph(private val ctx: Context) {
             .build()
     }
 
-    /** 图片专用 OkHttpClient：与 API 共享连接池但独立限流（单主机 4 并发），防止滚屏图片抢占或打爆接口。 */
+    /** 图片队列与 API 隔离，滚屏不占用 API 槽位。 */
     val imageHttpClient: OkHttpClient by lazy {
         val imageDispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 24
-            maxRequestsPerHost = 4
+            maxRequestsPerHost = 2
         }
         httpClient.newBuilder()
             .dispatcher(imageDispatcher)

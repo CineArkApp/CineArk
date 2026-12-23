@@ -28,19 +28,17 @@ class TheOtherDbProvider(private val http: OkHttpClient) {
         val t = if (kind == IntroKind.OP) "op" else "ed"
         val url = "$base/intro/$itemId?type=$t"
         val req = Request.Builder().url(url).header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}").build()
-        return runCatching {
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                val arr = root["segments"] as? JsonArray ?: return@execute emptyList()
-                arr.mapNotNull { elem ->
-                    val o = elem as? JsonObject ?: return@mapNotNull null
-                    val start = (o["start"] as? JsonPrimitive)?.longOrNull ?: 0L
-                    val end = (o["end"] as? JsonPrimitive)?.longOrNull ?: 0L
-                    val label = (o["label"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
-                    IntroSegment(kind, start, end, label, "theotherdb")
-                }
+        return http.execute(req) { resp ->
+            if (!resp.isSuccessful) return@execute emptyList()
+            val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            val arr = root["segments"] as? JsonArray ?: error("Invalid TheOtherDB response")
+            arr.mapNotNull { elem ->
+                val o = elem as? JsonObject ?: return@mapNotNull null
+                val start = (o["start"] as? JsonPrimitive)?.longOrNull ?: 0L
+                val end = (o["end"] as? JsonPrimitive)?.longOrNull ?: 0L
+                val label = (o["label"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+                IntroSegment(kind, start, end, label, "theotherdb")
             }
-        }.getOrNull() ?: emptyList()
+        }
     }
 }

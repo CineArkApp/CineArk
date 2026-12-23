@@ -114,9 +114,24 @@ internal fun shouldSendPeriodicProgressReport(
     positionMs: Long,
     hasPendingDebouncedReport: Boolean,
     heartbeatIntervalMs: Long = PROGRESS_HEARTBEAT_INTERVAL_MS,
-): Boolean = !hasPendingDebouncedReport &&
+    playing: Boolean = true,
+): Boolean = playing && !hasPendingDebouncedReport &&
     positionMs > 0L &&
     (nowMs - lastReportAtMs) >= heartbeatIntervalMs
+
+/** 合并暂停事件、窗口失焦与退后台补报。恢复播放或暂停时拖动仍可上报新位置。 */
+internal class PauseReportFilter {
+    private var pausedAt: Long? = null
+
+    fun reset() { pausedAt = null }
+
+    fun accept(positionMs: Long, paused: Boolean): Boolean {
+        val previous = pausedAt
+        if (paused && previous != null && kotlin.math.abs(positionMs - previous) < 500L) return false
+        pausedAt = if (paused) positionMs else null
+        return true
+    }
+}
 
 /** 播放器重建后待恢复轨道的决策结果。 */
 internal enum class TrackRestoreDecision {
@@ -426,6 +441,11 @@ class PlayerController(
     private var onPlaybackEnded: (() -> Unit)? = null
     private var endedNotified = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val pauseReports = PauseReportFilter()
+
+    private fun reportProgress(pos: Long, dur: Long, paused: Boolean) {
+        if (pauseReports.accept(pos, paused)) onProgressReport?.invoke(pos, dur, paused, false, false)
+    }
 
     private val bufferStallReportRunnable = Runnable {
         bufferStallReportPending = false
@@ -440,7 +460,7 @@ class PlayerController(
         lastReportedPlayWhenReady = p.playWhenReady
         lastReportAtMs = android.os.SystemClock.elapsedRealtime()
         saveProgress(overridePosMs = pos, overrideDurMs = dur)
-        onProgressReport?.invoke(pos, dur, true, false, false)
+        reportProgress(pos, dur, true)
     }
 
     private val seekReportRunnable = Runnable {
@@ -457,7 +477,7 @@ class PlayerController(
             !p.isPlaying
         }
         saveProgress(overridePosMs = pos, overrideDurMs = dur)
-        onProgressReport?.invoke(pos, dur, reportedPaused, false, false)
+        reportProgress(pos, dur, reportedPaused)
     }
 
     private fun cancelPendingProgressReports() {
@@ -476,7 +496,7 @@ class PlayerController(
         val dur = effectiveDurationMs()
         lastPosMs = pos
         saveProgress(overridePosMs = pos, overrideDurMs = dur)
-        onProgressReport?.invoke(pos, dur, !playing, false, false)
+        reportProgress(pos, dur, !playing)
     }
 
     private fun scheduleBufferStallReport() {
@@ -577,6 +597,7 @@ class PlayerController(
     ) {
         try {
         cancelPendingProgressReports()
+        pauseReports.reset()
         endedNotified = false
         isBuffering = true
         playerError = null
@@ -628,6 +649,7 @@ class PlayerController(
         )
         val primaryHost = runCatching { android.net.Uri.parse(source.streamUrl).host }.getOrNull()
         val streamingClient = createStreamingHttpClient(
+            activePlayback = true,
             baseClient = baseHttpClient ?: OkHttpClient(),
             primaryHost = primaryHost,
             primaryHostHeaders = source.requestHeaders,
@@ -1112,7 +1134,7 @@ class PlayerController(
         lastReportAtMs = android.os.SystemClock.elapsedRealtime()
         lastReportedPlaying = false
         lastReportedPlayWhenReady = player?.playWhenReady ?: false
-        onProgressReport?.invoke(pos, dur, true, false, false)
+        reportProgress(pos, dur, true)
     }
 
     private fun flushStoppedReport(completed: Boolean) {
@@ -1508,6 +1530,7 @@ class PlayerController(
                         lastReportAtMs = lastReportAtMs,
                         positionMs = pos,
                         hasPendingDebouncedReport = seekReportPending || bufferStallReportPending,
+                        playing = playing,
                     )
                 ) {
                     lastReportAtMs = now
@@ -1515,7 +1538,7 @@ class PlayerController(
                     lastReportedPlayWhenReady = p.playWhenReady
                     val dur = effectiveDurationMs()
                     saveProgress(overridePosMs = pos, overrideDurMs = dur)
-                    onProgressReport?.invoke(pos, dur, !playing, false, false)
+                    reportProgress(pos, dur, !playing)
                 } else if (playbackReadySeen && lastReportedPlaying == null && pos > 0L) {
                     lastReportedPlaying = playing
                     lastReportedPlayWhenReady = p.playWhenReady
