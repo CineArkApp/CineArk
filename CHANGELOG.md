@@ -4,7 +4,37 @@
 
 ## [Unreleased]
 
-- 持续完善实机 Android TV 遥控器体验、外部字幕兼容与社区文档。
+### 新增与增强
+
+- **首页 Hero 预告片播放升级**：
+  - `ExternalVideoProvider` 升级豆瓣 Rexxar v2 与 IMDb GraphQL 预告片查询，支持电影/剧集类型识别、正片预告优先排序、瞬态异常立即短路及 HTTP 200 HTML/错误体防护。
+  - `HomeAndAccountCoordinator` 支持本地/直链、豆瓣与 IMDb 并发解析（先到先播、播放报错自动切换下一候选源，瞬态异常不污染 15 分钟负缓存）。
+  - `DashboardHero` 引入 `hero_trailer_player_view.xml`（`TextureView` 版 `PlayerView`）并在上层 Backdrop 做平滑淡出，避免 Android TV 黑屏闪烁与 `alpha=0f` 绘制死锁。
+- **移动端 SAF 备份与双端界面文案精简**：新增移动端 Storage Access Framework 本地文档备份/恢复流程，并统一精简 TV 与移动端备份、设置及通用文案。
+
+### 架构与模块拆分
+
+- **第一轮五大核心文件拆分（Phase 1–3）**：
+  - `MainViewModel.kt`（3,592 → 503 行）收敛为门面与代次协调器，拆出 `MainUiState`、`MediaMatchingRules` 及 6 个专职 Coordinator（`LibraryBrowseCoordinator`、`AppMaintenanceCoordinator`、`CrossServerAndSearchCoordinator`、`HomeAndAccountCoordinator`、`DetailsNavigationCoordinator`、`PlaybackSessionCoordinator`）。
+  - 同步完成 `SettingsScreenV2`、`MediaDetailsScreen`、`DashboardScreen`、`PlayerScreen` 的无状态模型与子区块拆分。
+- **第二轮详情与首页深度拆分（A1–A3 / B1–B3）**：
+  - `DetailsNavigationCoordinator.kt`（1,101 → 660 行）拆出 `DetailsSnapshotStack`、`DetailsEpisodeLoader`、`DetailsActionHandler` 并补齐单测。
+  - `DashboardScreen.kt`（1,242 → 770 行）拆出 `DashboardSections`、`DashboardFavoritesList`、`DashboardHomeList` 及双端回归测试。
+
+### 性能优化与修复
+
+- **全局限流退避与低并发调度**：
+  - 新增共享拦截器 `RequestBackoff`，统一遵守 `Retry-After`（429 与 502/503/504，含秒数与 HTTP-date 解析及 15 分钟上限）、按凭据隔离 401/403 退避（提取 `X-Emby-Token`、`api_key`、`Authorization`/`X-Emby-Authorization` 中的 `Token` 与 `Bearer`，放行无 Token 登录请求），在播视频流自动移除退避拦截器避免中断播放。
+  - `AppGraph` 将单主机并发收紧为 API 3 路 + 图片 2 路（共享连接池与退避状态，合计峰值由 8 降至 5）；复用 Jellyfin HTTP 客户端并改善局域网多服务器发现。
+  - 统一海报 400/640 分档宽度，焦点取色严格禁止联网下载，并收敛 Jellyfin URL 不再拼接 `api_key`、Emby `api_key` 统一 URL 编码。
+- **请求合并、缓存一致性与负缓存防污染**：
+  - 引入 `CoalescingTtlCache` 实现详情、季/集、目录、收藏、相似推荐、本地预告片与媒体片段的短周期缓存及并发去重；缓存 `similarItemsWithFallback` 完整兜底链路；Jellyfin `MediaSegments` 缓存键纳入 `durationMs` 修复片尾时长缓存失效问题，并缓存服务端能力探测结果。
+  - 统一区分权威空结果与瞬态异常/HTTP 200 HTML/错误 JSON：`LibraryItemParser`、弹幕仓库（v2/v3 及评论接口）、四大外部片头源（TheIntroDB / AniSkip / Seekr / TheOtherDB）与外部预告片在 429/5xx/401/403/超载或错误页响应时立即短路且不污染负缓存，异常时保留已有首页、继续观看与磁盘缓存。
+  - 首页快照按 `accountScope` 校验并启用 3 分钟软 TTL（冷启动与切号返回仅刷新 `/Resume`）；账号资料同步 10 分钟冷却持久化落盘；收藏、已看与停播上报通过 `libraryRevisions` 联动失效并自动刷新媒体库筛选及首页栏目状态。
+  - 弹幕强制刷新或权威确认空结果时自动清理旧磁盘缓存，避免旧弹幕复活；BIF 404/405/410 跨会话负缓存 30 分钟。
+- **缩略图预览与播放进度上报节流**：
+  - 快进缩略图新增 150ms 预览防抖、同瓦片 350ms 取消宽限窗口及 404 15 分钟冷却，避免遥控器连续快进重复下载同一瓦片。
+  - 播放进度周期心跳调整为 20 秒且暂停态禁发；连续快进与弱网瞬时缓冲均加入 1.5 秒防抖；新增 `PauseReportFilter` 合并暂停、失焦与退后台 `onStop()` 重复上报；本地播放进度改为 `SerializedProgressPersister` 串行 FIFO 落盘。
 
 ## [0.1.4] - 2026-12-20
 

@@ -1,6 +1,6 @@
 # CineArk 第二轮拆分与 Agent 交接方案
 
-**状态**　待实施。接续 [第一轮重构及回归记录](refactoring-plan.md#65-独立设备交互回归与深链调整)。本轮只调整详情业务和首页列表的组织方式。Lint 另列后续任务。
+**状态**　已完成并合入 `main`（基线 `7fc0817`；Agent A 详情拆分 A1–A3 见 `7b33f24`；Agent B 首页拆分 B1–B3 见 `160c81d` / `788af67`；后续网络限流、缓存一致性与 Hero 预告片治理见 `2061db0`、`f176944`、`5f9d284`、`0f2aee3`）。Agent C（Lint 警告分批治理）仍为后续独立任务。接续 [第一轮重构及回归记录](refactoring-plan.md#65-独立设备交互回归与深链调整)。
 
 ## 1. 分工和执行顺序
 
@@ -189,3 +189,13 @@ foreach ($target in $targets) {
 **给 Agent C**
 
 > A、B 合并验收后，阅读 `docs/refactoring-phase2-handoff.md` 第 1、4、5 节。重新生成并对比双端 Lint 报告，先处理一批语义等价的 UseKtx 警告。单独提交，提供前后数量、涉及文件及验证结果。其他类别只列清单，不升级依赖、不删除资源、不批量抑制告警、不推送远端。
+
+## 7. 合并与后续治理验收记录
+
+| 里程碑 | 提交 | 主要产出与文件规模 | 验证结果 |
+| --- | --- | --- | --- |
+| 第二轮基线 | `7fc0817` | 固化 P1/P2 修复、设备交互回归与本交接方案 | 作为 A、B 并行拆分的共同起点 |
+| Agent A（详情业务拆分 A1–A3） | `7b33f24` | `DetailsNavigationCoordinator.kt` 1,101 → 660 行；拆出 `DetailsSnapshotStack.kt`（86 行）、`DetailsEpisodeLoader.kt`（271 行）、`DetailsActionHandler.kt`（201 行）及 3 个专属单元测试文件 | JVM 单元测试通过；保持快照、分集代次与跨服隔离约束 |
+| Agent B（首页列表拆分 B1–B3） | `160c81d` / `788af67` | `DashboardScreen.kt` 1,242 → 770 行；拆出 `DashboardSections.kt`（111 行）、`DashboardFavoritesList.kt`（184 行）、`DashboardHomeList.kt`（510 行）及单测/双端回归测试 | JVM 与双端回归测试通过；保持焦点恢复与 TV 任务启动约束 |
+| 网络、并发与缓存三轮治理 | `2061db0` / `f176944` / `5f9d284` | 新增 `RequestBackoff.kt`、`CoalescingTtlCache.kt`；单主机并发收敛至 3 API + 2 图片（峰值 5）；修复 429/5xx/401/200 错误页级联与负缓存污染、首页切号 3 分钟软缓存、资料 10 分钟持久冷却、媒体库修订联动、缩略图防抖宽限与暂停去重 | TV 与 Mobile JVM 单元测试各通过 377/377（含新增回归）；`lintTvDebug` 0 错误 |
+| Hero 预告片播放升级 | `0f2aee3` | `ExternalVideoProvider` 豆瓣 Rexxar v2 + IMDb GraphQL；`DashboardHero` + `hero_trailer_player_view.xml` TextureView 淡出与播放失败自动切源 | TV 与 Mobile JVM 单元测试各通过 377/377；`lintTvDebug` 0 错误；物理设备手工走查待后续补记 |
