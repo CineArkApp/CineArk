@@ -100,33 +100,33 @@ internal fun rememberMobileBackupActions(
     }
 
     fun preview(failureMessage: String, load: () -> BackupPreview) {
-        runTask("正在验证备份…", failureMessage) {
+        runTask("校验中…", failureMessage) {
             try {
                 BackupPrompt.Restore(withContext(Dispatchers.IO) { load() })
             } catch (_: IllegalArgumentException) {
-                BackupPrompt.Notice("备份无效", "请选择有效的 CineArk 备份文件（支持 JSON 或 GZ，文件不能超过 4 MiB，解压后不能超过 16 MiB）。")
+                BackupPrompt.Notice("备份无效", "请选择 ≤ 4 MiB 的 JSON / GZ 备份文件。")
             } catch (_: ZipException) {
-                BackupPrompt.Notice("备份无效", "所选压缩文件已损坏或不是有效的 CineArk 备份。")
+                BackupPrompt.Notice("备份无效", "压缩文件损坏或格式无效。")
             }
         }
     }
 
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            preview("无法读取所选备份文件，请确认文件可访问后重试。") { files.preview(uri) }
+            preview("无法读取所选文件。") { files.preview(uri) }
         }
     }
     val create = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val uri = result.data?.data
         if (result.resultCode == Activity.RESULT_OK && uri != null) {
-            runTask("正在保存备份…", "未能保存备份。请检查存储空间、文件权限和备份内容后重试。") {
+            runTask("保存中…", "保存失败，请检查存储空间与权限。") {
                 try {
                     val snapshot = if (exportingLegacy) null else checkNotNull(onSnapshot).invoke()
                     val saved = withContext(Dispatchers.IO) { files.save(uri, exportName, snapshot) }
                     recent = saved
                     BackupPrompt.Exported(saved)
                 } catch (e: IllegalArgumentException) {
-                    BackupPrompt.Notice("无法保存备份", e.message ?: "备份内容无效，请检查后重试。")
+                    BackupPrompt.Notice("保存失败", e.message ?: "备份内容无效。")
                 }
             }
         }
@@ -136,7 +136,7 @@ internal fun rememberMobileBackupActions(
         try {
             launch()
         } catch (_: Exception) {
-            prompt = BackupPrompt.Notice("无法打开文件选择器", "请检查系统文件应用是否已启用。")
+            prompt = BackupPrompt.Notice("无法打开文件管理器", "请检查系统文件应用。")
         }
     }
 
@@ -147,7 +147,7 @@ internal fun rememberMobileBackupActions(
     }
 
     fun share(entry: RecentBackup) {
-        runTask("正在读取备份…", "上次导出的文件已无法访问（可能已移动、删除或权限失效），请重新导出备份后再分享。") {
+        runTask("读取中…", "备份文件已失效，请重新导出。") {
             withContext(Dispatchers.IO) { files.preview(entry.uri) }
             val send = Intent(Intent.ACTION_SEND).apply {
                 type = "application/json"
@@ -172,9 +172,9 @@ internal fun rememberMobileBackupActions(
             onDismiss = { prompt = null },
             onConfirm = {
                 when (current) {
-                    is BackupPrompt.Restore -> runTask("正在恢复备份…", "恢复失败，请检查备份文件后重试。") {
+                    is BackupPrompt.Restore -> runTask("恢复中…", "恢复失败，请重试。") {
                         val result = checkNotNull(onRestore).invoke(current.preview.data).getOrThrow()
-                        BackupPrompt.Notice("恢复成功", "已恢复 ${result.accountCount} 个账号和 ${result.settingCount} 项设置。")
+                        BackupPrompt.Notice("恢复成功", "已恢复 ${result.accountCount} 账号 · ${result.settingCount} 设置。")
                     }
                     is BackupPrompt.Exported -> prompt = BackupPrompt.Share(current.entry)
                     is BackupPrompt.Share -> share(current.entry)
@@ -191,7 +191,7 @@ internal fun rememberMobileBackupActions(
         open = { launchPicker { open.launch(arrayOf("*/*")) } },
         restoreRecent = {
             recent?.let {
-                preview("上次导出的文件已无法访问（可能已移动、删除或权限失效），请点击「恢复备份」重新选择文件。") {
+                preview("文件已失效，请重新选择备份。") {
                     files.preview(it.uri)
                 }
             }
@@ -199,7 +199,7 @@ internal fun rememberMobileBackupActions(
         share = { recent?.let { prompt = BackupPrompt.Share(it) } },
         exportLegacy = { export(true) },
         restoreLegacy = {
-            preview("无法读取旧版备份文件，文件可能已损坏或已被清理。") {
+            preview("旧版备份不可用或已清理。") {
                 files.previewLegacy()
             }
         },

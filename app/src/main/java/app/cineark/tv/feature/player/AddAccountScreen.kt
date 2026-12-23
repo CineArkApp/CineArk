@@ -303,13 +303,13 @@ fun AddAccountScreen(
                         }
                     }
                     AddAccountGhostPill(
-                        text = if (mobileBackup != null) "从备份文件恢复" else "恢复备份",
+                        text = if (mobileBackup != null) "从备份恢复" else "恢复备份",
                         onClick = restoreAction,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     if (mobileBackup != null && localBackupExists) {
                         AddAccountGhostPill(
-                            text = "恢复旧版备份",
+                            text = "恢复旧备份",
                             onClick = mobileBackup.restoreLegacy,
                             modifier = Modifier.fillMaxWidth(),
                         )
@@ -438,13 +438,13 @@ fun AddAccountScreen(
                         .testTag("login_submit_button"),
                 )
                 AddAccountGhostPill(
-                    text = if (mobileBackup != null) "从备份文件恢复" else "恢复备份",
+                    text = if (mobileBackup != null) "从备份恢复" else "恢复备份",
                     onClick = restoreAction,
                 )
             }
             if (mobileBackup != null && localBackupExists) {
                 AddAccountGhostPill(
-                    text = "恢复旧版备份",
+                    text = "恢复旧备份",
                     onClick = mobileBackup.restoreLegacy,
                 )
             }

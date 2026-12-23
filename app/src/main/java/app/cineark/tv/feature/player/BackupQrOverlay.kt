@@ -124,13 +124,13 @@ fun BackupQrOverlay(
                             is BackupTransferServer.Event.DownloadGenerating -> {
                                 val cur = uiState
                                 if (cur is BackupQrUiState.ShowingQr) {
-                                    uiState = cur.copy(hint = "正在生成备份…")
+                                    uiState = cur.copy(hint = "生成中…")
                                 }
                             }
                             is BackupTransferServer.Event.DownloadStarted -> {
                                 val cur = uiState
                                 if (cur is BackupQrUiState.ShowingQr) {
-                                    uiState = cur.copy(hint = "下载已开始：${ev.fileName}（${(ev.sizeBytes / 1024).coerceAtLeast(1)} KiB）")
+                                    uiState = cur.copy(hint = "已开始下载（${(ev.sizeBytes / 1024).coerceAtLeast(1)} KiB）")
                                 }
                             }
                             is BackupTransferServer.Event.Expired -> {
@@ -150,7 +150,7 @@ fun BackupQrOverlay(
                             is BackupTransferServer.Event.ValidatingUpload -> {
                                 val cur = uiState
                                 if (cur is BackupQrUiState.ShowingQr) {
-                                    uiState = cur.copy(hint = "正在验证备份…")
+                                    uiState = cur.copy(hint = "校验中…")
                                 }
                             }
                             is BackupTransferServer.Event.Uploaded -> {
@@ -170,12 +170,12 @@ fun BackupQrOverlay(
             }
         }
         if (url.isBlank()) {
-            uiState = BackupQrUiState.Error("启动局域网传输失败，请重试。")
+            uiState = BackupQrUiState.Error("传输启动失败，请重试。")
         } else if (uiState is BackupQrUiState.Starting) {
             val defaultHint = if (mode == BackupQrMode.EXPORT) {
-                "在手机上点击“下载备份”后才会即时生成文件。"
+                "手机扫码后点击下载。"
             } else {
-                "上传后仍需在电视上确认，确认前不会修改数据。"
+                "上传后需在电视确认。"
             }
             uiState = BackupQrUiState.ShowingQr(url, defaultHint)
         }
@@ -236,7 +236,7 @@ fun BackupQrOverlay(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.5.dp,
                         )
-                        Text("正在准备局域网页面…", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                        Text("正在启动…", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                     }
                     BackupQrPill(
                         text = "取消",
@@ -247,7 +247,7 @@ fun BackupQrOverlay(
                 }
                 is BackupQrUiState.ShowingQr -> {
                     Text(
-                        text = if (mode == BackupQrMode.EXPORT) "用同一局域网中的手机扫码下载" else "用手机扫码上传备份",
+                        text = if (mode == BackupQrMode.EXPORT) "同一局域网手机扫码下载" else "手机扫码上传备份",
                         style = MaterialTheme.typography.bodyMedium,
                         color = CineArkTextBody,
                     )
@@ -290,7 +290,7 @@ fun BackupQrOverlay(
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (mode == BackupQrMode.RESTORE && localBackupExists && onLocalRestoreFallback != null) {
                             BackupQrPill(
-                                text = "从本机文件恢复",
+                                text = "从本机恢复",
                                 primary = true,
                                 focusRequester = primaryFocus,
                                 onClick = onLocalRestoreFallback,
@@ -318,9 +318,9 @@ fun BackupQrOverlay(
                         color = ArkAccentGold,
                     )
                     val metaText = buildString {
-                        if (st.data.createdAtUtc.isNotBlank()) append("创建时间：${st.data.createdAtUtc}\n")
-                        if (st.data.createdByAppVersion.isNotBlank()) append("应用版本：${st.data.createdByAppVersion}\n")
-                        append("包含 ${st.data.accounts.size} 个账号与 ${st.data.settings.size} 项设置")
+                        if (st.data.createdAtUtc.isNotBlank()) append("时间：${formatBackupTimestamp(st.data.createdAtUtc)}\n")
+                        if (st.data.createdByAppVersion.isNotBlank()) append("版本：${formatBackupAppVersion(st.data.createdByAppVersion)}\n")
+                        append("${st.data.accounts.size} 账号 · ${st.data.settings.size} 设置")
                     }
                     Text(
                         text = metaText,
@@ -329,13 +329,13 @@ fun BackupQrOverlay(
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "确认后将覆盖当前账号与设置。",
+                        text = "将覆盖当前账号与设置。",
                         style = MaterialTheme.typography.bodySmall,
                         color = CineArkWarning,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         BackupQrPill(
-                            text = "确认覆盖",
+                            text = "确认恢复",
                             primary = true,
                             focusRequester = primaryFocus,
                             onClick = {
@@ -367,7 +367,7 @@ fun BackupQrOverlay(
                             modifier = Modifier.size(24.dp),
                             strokeWidth = 2.5.dp,
                         )
-                        Text("正在恢复，请勿关闭 CineArk…", style = MaterialTheme.typography.bodyMedium, color = ArkTextPrimary)
+                        Text("恢复中，请勿退出…", style = MaterialTheme.typography.bodyMedium, color = ArkTextPrimary)
                     }
                 }
                 is BackupQrUiState.Error -> {

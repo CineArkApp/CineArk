@@ -96,7 +96,7 @@ internal fun MobileBackupDialog(
             is BackupPrompt.Share -> {
                 {
                     DialogTitleRow(
-                        title = "分享备份文件？",
+                        title = "分享备份？",
                         icon = Icons.Rounded.Warning,
                         iconTint = CineArkWarning,
                     )
@@ -150,7 +150,7 @@ internal fun MobileBackupDialog(
                 is BackupPrompt.Exported -> {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "已备份 ${prompt.entry.accounts} 个账号、${prompt.entry.settings} 项设置",
+                            text = "已保存 ${prompt.entry.accounts} 账号 · ${prompt.entry.settings} 设置",
                             style = MaterialTheme.typography.bodyMedium,
                             color = CineArkTextBody,
                         )
@@ -187,7 +187,7 @@ internal fun MobileBackupDialog(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Text(
-                                text = "备份文件包含明文登录凭证，接收者可能直接访问你的媒体服务器。请仅发送到本人设备或可信网盘。",
+                                text = "含明文登录凭证，请仅发往本人设备或可信网盘。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CineArkWarning,
                             )
@@ -209,14 +209,14 @@ internal fun MobileBackupDialog(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            BackupMetaRow("文件名称", prompt.preview.name)
-                            BackupMetaRow("备份时间", formatBackupTimestamp(data.createdAtUtc))
-                            BackupMetaRow("应用版本", formatBackupAppVersion(data.createdByAppVersion))
-                            BackupMetaRow("服务器账号", "${data.accounts.size} 个")
-                            BackupMetaRow("应用设置", "${data.settings.size} 项")
+                            BackupMetaRow("文件", prompt.preview.name)
+                            BackupMetaRow("时间", formatBackupTimestamp(data.createdAtUtc))
+                            BackupMetaRow("版本", formatBackupAppVersion(data.createdByAppVersion))
+                            BackupMetaRow("账号", "${data.accounts.size} 个")
+                            BackupMetaRow("设置", "${data.settings.size} 项")
                         }
                         Text(
-                            text = "将更新相同服务器的账号和已有设置，保留其他现有账号。请确认文件来源可信。",
+                            text = "将更新同服账号与设置，保留其他账号。",
                             style = MaterialTheme.typography.bodySmall,
                             color = SettingsDeckPalette.TextSecondary,
                         )
@@ -227,10 +227,10 @@ internal fun MobileBackupDialog(
         confirmButton = {
             val confirmLabel = when (prompt) {
                 is BackupPrompt.Busy -> null
-                is BackupPrompt.Notice -> "知道了"
-                is BackupPrompt.Exported -> "分享备份"
-                is BackupPrompt.Share -> "继续分享"
-                is BackupPrompt.Restore -> "确认恢复"
+                is BackupPrompt.Notice -> "确定"
+                is BackupPrompt.Exported -> "分享"
+                is BackupPrompt.Share -> "分享"
+                is BackupPrompt.Restore -> "恢复"
             }
             if (confirmLabel != null) {
                 TextButton(onClick = onConfirm) {

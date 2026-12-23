@@ -162,7 +162,7 @@ class BackupTransferServer(
         onEvent: (Event) -> Unit,
     ) {
         if (isExpired()) {
-            respondText(out, 410, "Gone", "text/plain; charset=UTF-8", "二维码已过期，请在电视上重试。")
+            respondText(out, 410, "Gone", "text/plain; charset=UTF-8", "二维码已过期，请重试。")
             scope.launch(callbackDispatcher) { onEvent(Event.Expired("二维码已过期，请重试。")) }
             return
         }
@@ -208,7 +208,7 @@ class BackupTransferServer(
         onEvent: (Event) -> Unit,
     ) {
         if (isExpired()) {
-            respondText(out, 410, "Gone", "text/plain; charset=UTF-8", "二维码已过期，请在电视上重试。")
+            respondText(out, 410, "Gone", "text/plain; charset=UTF-8", "二维码已过期，请重试。")
             scope.launch(callbackDispatcher) { onEvent(Event.Expired("二维码已过期，请重试。")) }
             return
         }
@@ -237,10 +237,10 @@ class BackupTransferServer(
                     return
                 }
                 if (parsed.accounts.isEmpty() && parsed.settings.isEmpty()) {
-                    respondText(out, 400, "Bad Request", "text/plain; charset=UTF-8", "备份文件不包含任何账号或设置。")
+                    respondText(out, 400, "Bad Request", "text/plain; charset=UTF-8", "备份为空。")
                     return
                 }
-                respondText(out, 200, "OK", "text/plain; charset=UTF-8", "备份已上传，请在电视上确认。")
+                respondText(out, 200, "OK", "text/plain; charset=UTF-8", "已上传，请在电视确认。")
                 scope.launch(callbackDispatcher) { onEvent(Event.Uploaded(parsed, rawBytes.size)) }
             }
             method !in setOf("GET", "POST") -> respondText(out, 405, "Method Not Allowed", "text/plain; charset=UTF-8", "Method Not Allowed")
@@ -304,18 +304,18 @@ class BackupTransferServer(
           p{color:#9AA3B2;line-height:1.6}.warn{color:#FFD166;font-size:14px}#status{min-height:24px;margin-bottom:0}
         </style></head><body><main>
           <h1>下载 CineArk 备份</h1>
-          <p class="warn">备份包含媒体服务器访问令牌，请妥善保管，切勿公开分享。</p>
-          <button id="download">下载备份文件</button><p id="status"></p>
+          <p class="warn">含登录凭证，请妥善保管。</p>
+          <button id="download">下载备份</button><p id="status"></p>
           <script>
             const button=document.getElementById('download'),status=document.getElementById('status');
-            button.onclick=async()=>{button.disabled=true;status.textContent='正在生成备份…';try{
+            button.onclick=async()=>{button.disabled=true;status.textContent='生成中…';try{
               const response=await fetch('/download/$token',{cache:'no-store'});
               if(!response.ok)throw new Error(await response.text());
               const blob=await response.blob();
               const disposition=response.headers.get('Content-Disposition')||'';
               const name=/filename="([^"]+)"/.exec(disposition)?.[1]||'${BackupManager.DEFAULT_FILE_NAME}';
               const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=name;link.click();
-              setTimeout(()=>URL.revokeObjectURL(link.href),1000);status.textContent='下载已开始，可以关闭此页面。';
+              setTimeout(()=>URL.revokeObjectURL(link.href),1000);status.textContent='已开始下载，可关闭页面。';
             }catch(error){status.textContent=error.message||'生成失败，请重试。';}finally{button.disabled=false;}};
           </script>
         </main></body></html>
@@ -336,14 +336,14 @@ class BackupTransferServer(
           p{color:#9AA3B2;line-height:1.6}.warn{color:#FFD166;font-size:14px}#status{min-height:24px;margin-bottom:0}
         </style></head><body><main>
           <h1>恢复 CineArk 备份</h1>
-          <p class="warn">上传后需在电视上确认；确认前不会修改任何本地数据。</p>
-          <p>请选择导出的备份文件（.json 或 .gz）。</p>
+          <p class="warn">上传后需在电视确认才会生效。</p>
+          <p>支持 .json / .gz 文件</p>
           <input id="file" type="file" accept=".json,.gz,application/json,application/gzip">
-          <button id="upload">上传并校验</button><p id="status"></p>
+          <button id="upload">上传备份</button><p id="status"></p>
           <script>
             const button=document.getElementById('upload'),file=document.getElementById('file'),status=document.getElementById('status');
-            button.onclick=async()=>{if(!file.files[0]){status.textContent='请先选择备份文件。';return;}
-              button.disabled=true;status.textContent='正在上传并校验…';try{
+            button.onclick=async()=>{if(!file.files[0]){status.textContent='请先选择文件。';return;}
+              button.disabled=true;status.textContent='上传校验中…';try{
                 const response=await fetch('/upload/$token',{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file.files[0]});
                 const message=await response.text();if(!response.ok)throw new Error(message);status.textContent=message;
               }catch(error){status.textContent=error.message||'上传失败，请重试。';}finally{button.disabled=false;}};

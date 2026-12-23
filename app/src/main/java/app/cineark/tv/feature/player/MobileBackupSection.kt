@@ -47,48 +47,48 @@ internal fun SettingsSectionScope.MobileBackupRows(
 ) {
     action(
         label = "导出备份",
-        subtitle = "将账号和设置保存到指定位置",
+        subtitle = "保存账号与设置",
         icon = Icons.Rounded.Save,
-        description = "调用系统文件保存窗口，将服务器账号与应用设置导出到手机或网盘。",
-        hint = "选择保存位置",
+        description = "选择手机或网盘位置保存备份。",
+        hint = "选择位置",
         onClick = actions.export,
     )
     action(
         label = "恢复备份",
-        subtitle = "从手机或网盘选择备份文件（支持 JSON / GZ）",
+        subtitle = "选择 JSON / GZ 备份文件",
         icon = Icons.Rounded.FolderOpen,
-        description = "直接打开系统文件选择器，预览并校验备份内容后恢复。",
-        hint = "选择备份文件",
+        description = "选择文件校验后恢复。",
+        hint = "选择文件",
         onClick = actions.open,
     )
     actions.recent?.let { entry ->
         MobileBackupInfoCard(
-            header = "最近一次备份",
+            header = "最近备份",
             accent = accent,
             fileName = entry.name,
             details = buildList {
                 add(formatBackupLocalTime(Instant.ofEpochMilli(entry.savedAt)))
-                add("${entry.accounts} 个服务器账号 · ${entry.settings} 项设置")
-                if (entry.location.isNotBlank()) add("保存位置：${entry.location}")
+                add("${entry.accounts} 账号 · ${entry.settings} 设置")
+                if (entry.location.isNotBlank()) add(entry.location)
             },
-            secondaryLabel = "分享备份",
+            secondaryLabel = "分享",
             secondaryIcon = Icons.Rounded.Share,
             onSecondary = actions.share,
-            primaryLabel = "恢复此备份",
+            primaryLabel = "恢复",
             primaryIcon = Icons.Rounded.Refresh,
             onPrimary = actions.restoreRecent,
         )
     }
     if (hasLegacy) {
         MobileBackupInfoCard(
-            header = "发现旧版备份",
+            header = "旧版备份",
             accent = CineArkWarning,
             fileName = "cineark-backup.json",
-            details = listOf("检测到旧版应用目录中的备份文件，可导出到系统文件夹或直接恢复。"),
-            secondaryLabel = "导出旧备份",
+            details = listOf("旧版目录备份，可导出或直接恢复"),
+            secondaryLabel = "导出",
             secondaryIcon = Icons.Rounded.Save,
             onSecondary = actions.exportLegacy,
-            primaryLabel = "恢复旧备份",
+            primaryLabel = "恢复",
             primaryIcon = Icons.Rounded.FolderOpen,
             onPrimary = actions.restoreLegacy,
         )
@@ -107,7 +107,7 @@ internal fun SettingsSectionScope.MobileBackupRows(
             modifier = Modifier.size(14.dp),
         )
         Text(
-            text = "备份包含账号登录凭证，请妥善保管，仅恢复可信文件。",
+            text = "含登录凭证，请妥善保管。",
             style = MaterialTheme.typography.bodySmall,
             color = SettingsDeckPalette.TextMuted,
         )

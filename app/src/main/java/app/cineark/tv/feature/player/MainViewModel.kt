@@ -379,7 +379,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         updateUiState {
             it.copy(
                 servers = servers,
-                backupStatus = "已恢复 ${res.accountCount} 个账号与 ${res.settingCount} 项设置",
+                backupStatus = "已恢复 ${res.accountCount} 账号 · ${res.settingCount} 设置",
             )
         }
         loadServerHome(servers.firstOrNull())

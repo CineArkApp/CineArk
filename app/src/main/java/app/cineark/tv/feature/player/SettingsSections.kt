@@ -604,39 +604,39 @@ internal fun DataAboutContent(
         }
         if (showQrBackup) {
             action(
-                label = "手机扫码下载备份",
-                subtitle = "生成局域网二维码，手机扫码保存 JSON",
+                label = "扫码导出备份",
+                subtitle = "局域网扫码保存到手机",
                 icon = Icons.Rounded.QrCode2,
-                description = "在同一局域网下用手机扫码下载包含服务器账号与应用设置的备份文件。",
-                hint = "确定展示二维码",
+                description = "同一局域网下扫码导出账号与设置。",
+                hint = "展开二维码",
                 onClick = onQrDownloadBackup,
             )
             action(
-                label = "手机扫码上传恢复",
-                subtitle = "手机上传备份并在电视端二次确认",
+                label = "扫码恢复备份",
+                subtitle = "扫码上传，电视确认后恢复",
                 icon = Icons.Rounded.UploadFile,
-                description = "校验备份文件后须经电视端确认才会覆盖现有账号与设置。",
-                hint = "确定展示二维码",
+                description = "校验后需在电视端确认覆盖。",
+                hint = "展开二维码",
                 onClick = onQrRestoreBackup,
             )
         }
         action(
-            label = "导出到本机文件",
+            label = "导出到本机",
             subtitle = "写入 cineark-backup.json",
             icon = Icons.Rounded.Save,
-            description = "直接将账号与设置导出到应用本机存储目录（不含播放进度）。",
-            hint = "确定立即导出",
+            description = "保存账号与设置到本机目录。",
+            hint = "立即导出",
             onClick = onExportBackup,
         )
         action(
-            label = "从本机文件恢复",
-            subtitle = "读取 cineark-backup.json 恢复数据",
+            label = "从本机恢复",
+            subtitle = "读取 cineark-backup.json",
             icon = Icons.Rounded.FolderOpen,
             statusTag = if (localBackupExists) "已有备份" else "无文件",
             statusHighlight = localBackupExists,
-            description = "备份包含服务器 Token，请妥善保管；恢复不会影响播放缓存。",
-            valueBadge = if (localBackupExists) "已找到本机文件" else "未检测到文件",
-            hint = "确定发起恢复",
+            description = "含登录凭证，请妥善保管。",
+            valueBadge = if (localBackupExists) "已有本机文件" else "无本机文件",
+            hint = "立即恢复",
             onClick = onRestoreBackup,
         )
         if (!backupStatus.isNullOrBlank()) {

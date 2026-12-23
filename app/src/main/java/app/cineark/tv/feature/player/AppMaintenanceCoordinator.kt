@@ -136,12 +136,12 @@ internal class AppMaintenanceCoordinator(
     /** 导出账号与设置到本地备份文件。 */
     fun exportBackup() {
         scope.launch {
-            updateState { it.copy(backupStatus = "正在导出备份…") }
+            updateState { it.copy(backupStatus = "导出中…") }
             runCatching { BackupManager.exportToDisk(appContext, serverAccountDao()) }
                 .onSuccess { res ->
                     updateState {
                         it.copy(
-                            backupStatus = "已备份 ${res.accountCount} 个账号与 ${res.settingCount} 项设置 → ${res.filePath}",
+                            backupStatus = "已导出 ${res.accountCount} 账号 · ${res.settingCount} 设置",
                         )
                     }
                 }
@@ -159,7 +159,7 @@ internal class AppMaintenanceCoordinator(
         )
         updateState {
             it.copy(
-                backupStatus = "已生成 ${res.accountCount} 个账号与 ${res.settingCount} 项设置快照",
+                backupStatus = "已生成快照（${res.accountCount} 账号 · ${res.settingCount} 设置）",
             )
         }
         return payload
@@ -198,7 +198,7 @@ internal class AppMaintenanceCoordinator(
         onSuccess: () -> Unit = {},
     ) {
         scope.launch {
-            updateState { it.copy(backupStatus = "正在恢复备份…", error = null) }
+            updateState { it.copy(backupStatus = "恢复中…", error = null) }
             runCatching { BackupManager.restoreFromDisk(appContext, serverAccountDao()) }
                 .onSuccess { res ->
                     onRestored(res)
