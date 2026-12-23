@@ -63,12 +63,29 @@ object LibraryCache {
         }.getOrNull()
     }
 
+    private fun writeTextAtomic(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp.${System.nanoTime()}")
+        try {
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    target.writeText(content)
+                    tmp.delete()
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
+    }
+
     suspend fun write(ctx: Context, serverId: String, home: CachedHome) = withContext(Dispatchers.IO) {
         runCatching {
             val f = file(ctx, serverId)
-            f.parentFile?.mkdirs()
             val stamped = if (home.cachedAtMs > 0L) home else home.copy(cachedAtMs = System.currentTimeMillis())
-            f.writeText(json.encodeToString(CachedHome.serializer(), stamped))
+            writeTextAtomic(f, json.encodeToString(CachedHome.serializer(), stamped))
         }
         Unit
     }
@@ -89,9 +106,8 @@ object LibraryCache {
     suspend fun writeView(ctx: Context, serverId: String, viewId: String, items: List<LibraryItem>) = withContext(Dispatchers.IO) {
         runCatching {
             val f = viewFile(ctx, serverId, viewId)
-            f.parentFile?.mkdirs()
             val payload = CachedHome(items = items, cachedAtMs = System.currentTimeMillis())
-            f.writeText(json.encodeToString(CachedHome.serializer(), payload))
+            writeTextAtomic(f, json.encodeToString(CachedHome.serializer(), payload))
         }
         Unit
     }

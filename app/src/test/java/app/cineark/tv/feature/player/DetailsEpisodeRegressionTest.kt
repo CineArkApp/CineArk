@@ -422,6 +422,7 @@ class DetailsEpisodeRegressionTest {
         val http = mockHttp { req ->
             val url = req.url.toString()
             when {
+                "/Sessions/Playing/Stopped" in url -> 204 to ""
                 "/Shows/ser-1/Episodes" in url && "SeasonId=season-1" in url -> {
                     if (staleMode.get() == 1) {
                         staleRefreshStarted.countDown()
@@ -477,6 +478,8 @@ class DetailsEpisodeRegressionTest {
             staleMode.set(1)
             val refreshDone = CompletableDeferred<Unit>()
             runBlocking {
+                // 与播放器保持一致，先完成停播上报，使上一次刷新写入的分集缓存失效。
+                assertTrue(repo.reportPlaybackStopped(serverA, ep1.id, positionTicks = 50_000_000L))
                 val refreshJob = async(Dispatchers.IO) {
                     loader.refreshSeriesEpisodesAfterPlayback(serverA, ep1)
                     refreshDone.complete(Unit)

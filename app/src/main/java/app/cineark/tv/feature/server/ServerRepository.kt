@@ -8,22 +8,111 @@ import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.cache.BoundedLruMap
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.core.data.cache.CoalescingTtlCache
+import app.cineark.tv.core.data.cache.TimedValue
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.intro.IntroSegment
 import app.cineark.tv.feature.server.emby.EmbyClient
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
+import app.cineark.tv.feature.server.jellyfin.MediaSegmentsEndpointMode
+import app.cineark.tv.feature.server.jellyfin.MediaSegmentsProbeResult
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 
 /**
- * 服务器仓库：账号持久化与 Jellyfin / Emby 客户端分发。
+ * 服务器仓库：账号持久化、Jellyfin / Emby 客户端分发与只读接口短周期缓存/并发请求合并。
  */
 class ServerRepository(
     private val dao: ServerAccountDao,
     private val http: OkHttpClient = OkHttpClient(),
     private val filesDir: File? = null,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    private data class NullableItem(val item: LibraryItem?)
+
+    private val itemDetailCache = CoalescingTtlCache<NullableItem>(
+        maxEntries = 128,
+        ttlMs = CachePolicy.SERVER_ITEM_DETAIL_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val seasonsCache = CoalescingTtlCache<List<LibraryItem>>(
+        maxEntries = 64,
+        ttlMs = CachePolicy.SERVER_SEASONS_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val episodesCache = CoalescingTtlCache<List<LibraryItem>>(
+        maxEntries = 64,
+        ttlMs = CachePolicy.SERVER_EPISODES_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val userViewsCache = CoalescingTtlCache<List<MediaLibraryView>>(
+        maxEntries = 32,
+        ttlMs = CachePolicy.SERVER_VIEWS_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val favoritesCache = CoalescingTtlCache<List<LibraryItem>>(
+        maxEntries = 16,
+        ttlMs = CachePolicy.SERVER_FAVORITES_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val similarCache = CoalescingTtlCache<List<LibraryItem>>(
+        maxEntries = 64,
+        ttlMs = CachePolicy.SERVER_SIMILAR_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val localTrailersCache = CoalescingTtlCache<List<LibraryItem>>(
+        maxEntries = 64,
+        ttlMs = CachePolicy.SERVER_LOCAL_TRAILERS_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val mediaSegmentsCache = CoalescingTtlCache<MediaSegmentsProbeResult>(
+        maxEntries = 128,
+        ttlMs = CachePolicy.SERVER_MEDIA_SEGMENTS_TTL_MS,
+        clockMs = clockMs,
+    )
+    private val jellyfinSegmentsModeCache = BoundedLruMap<String, TimedValue<MediaSegmentsEndpointMode>>(32)
+
+    private fun serverScopeKey(server: MediaServer): String =
+        "${server.id}|${server.userId.orEmpty()}|${normalizeBaseUrl(server.baseUrl)}|${server.accessToken.orEmpty().hashCode()}"
+
+    /** 清理指定服务器的全部内存缓存（线路变更、账号重登/删除时调用）。 */
+    fun invalidateServerCache(serverId: String) {
+        val prefix = "$serverId|"
+        itemDetailCache.invalidateIf { it.startsWith(prefix) }
+        seasonsCache.invalidateIf { it.startsWith(prefix) }
+        episodesCache.invalidateIf { it.startsWith(prefix) }
+        userViewsCache.invalidateIf { it.startsWith(prefix) }
+        favoritesCache.invalidateIf { it.startsWith(prefix) }
+        similarCache.invalidateIf { it.startsWith(prefix) }
+        localTrailersCache.invalidateIf { it.startsWith(prefix) }
+        mediaSegmentsCache.invalidateIf { it.startsWith(prefix) }
+        jellyfinSegmentsModeCache.removeIf { it.startsWith(prefix) }
+    }
+
+    /** 清空所有只读内存缓存（响应「清除本地缓存」）。 */
+    fun clearMemoryCache() {
+        itemDetailCache.clear()
+        seasonsCache.clear()
+        episodesCache.clear()
+        userViewsCache.clear()
+        favoritesCache.clear()
+        similarCache.clear()
+        localTrailersCache.clear()
+        mediaSegmentsCache.clear()
+        jellyfinSegmentsModeCache.clear()
+    }
+
+    private fun invalidatePlaybackAndItemState(server: MediaServer, itemId: String, includeFavorites: Boolean = false) {
+        val scope = serverScopeKey(server)
+        itemDetailCache.invalidate("$scope|$itemId")
+        episodesCache.invalidateIf { it.startsWith("$scope|") }
+        if (includeFavorites) {
+            favoritesCache.invalidateIf { it.startsWith("$scope|") }
+        }
+    }
 
     suspend fun servers(): List<MediaServer> = dao.all().map { it.toServer() }
 
@@ -39,9 +128,16 @@ class ServerRepository(
         )
     }
 
-    suspend fun remove(id: Long) = dao.delete(id)
+    suspend fun remove(id: Long) {
+        val serverId = dao.all().firstOrNull { it.id == id }?.serverId
+        dao.delete(id)
+        if (serverId != null) invalidateServerCache(serverId)
+    }
 
-    suspend fun removeByServerId(serverId: String) = dao.deleteByServerId(serverId)
+    suspend fun removeByServerId(serverId: String) {
+        dao.deleteByServerId(serverId)
+        invalidateServerCache(serverId)
+    }
 
     /** 更新服务器显示名称、用户昵称与可选头像覆盖（谁在看长按菜单「编辑显示资料」）。 */
     suspend fun updateProfile(
@@ -76,6 +172,7 @@ class ServerRepository(
             defaultBaseUrl = if (existing.selectedUrl == null) cleaned else existing.effectiveDefaultBaseUrl(),
         )
         dao.upsert(updated)
+        invalidateServerCache(serverId)
         return updated.toServer()
     }
 
@@ -111,6 +208,7 @@ class ServerRepository(
             selectedUrl = if (select) cleanedUrl else existing.selectedUrl,
         )
         dao.upsert(updated)
+        if (select) invalidateServerCache(serverId)
         return updated.toServer()
     }
 
@@ -133,6 +231,7 @@ class ServerRepository(
             )
         }
         dao.upsert(updated)
+        invalidateServerCache(serverId)
         return updated.toServer()
     }
 
@@ -162,6 +261,7 @@ class ServerRepository(
             selectedUrl = if (wasActive) cleanedUrl else existing.selectedUrl,
         )
         dao.upsert(updated)
+        if (wasActive) invalidateServerCache(serverId)
         return updated.toServer()
     }
 
@@ -181,6 +281,7 @@ class ServerRepository(
             selectedUrl = if (wasActive) null else existing.selectedUrl,
         )
         dao.upsert(updated)
+        if (wasActive) invalidateServerCache(serverId)
         return updated.toServer()
     }
 
@@ -195,21 +296,39 @@ class ServerRepository(
         ServerType.EMBY -> EmbyClient(server, http)
     }
 
-    /** 收藏列表（按服务器类型分发）。 */
-    suspend fun favorites(server: MediaServer, limit: Int = 100): List<LibraryItem> =
-        client(server).favorites(limit)
+    /** 收藏列表（短周期缓存 + 并发合并，收藏变更后自动失效）。 */
+    suspend fun favorites(server: MediaServer, limit: Int = 100, forceRefresh: Boolean = false): List<LibraryItem> =
+        favoritesCache.getOrLoad(
+            key = "${serverScopeKey(server)}|$limit",
+            forceRefresh = forceRefresh,
+            shouldCache = { true },
+        ) {
+            client(server).favorites(limit)
+        }
 
     /** 标记/取消收藏。 */
     suspend fun setFavorite(server: MediaServer, itemId: String, favorite: Boolean): Boolean =
-        client(server).setFavorite(itemId, favorite)
+        client(server).setFavorite(itemId, favorite).also { ok ->
+            if (ok) invalidatePlaybackAndItemState(server, itemId, includeFavorites = true)
+        }
 
-    /** 剧集的季列表。 */
+    /** 剧集的季列表（短周期缓存 + 并发合并）。 */
     suspend fun seasons(server: MediaServer, seriesId: String): List<LibraryItem> =
-        client(server).seasons(seriesId)
+        seasonsCache.getOrLoad(
+            key = "${serverScopeKey(server)}|$seriesId",
+            shouldCache = { it.isNotEmpty() },
+        ) {
+            client(server).seasons(seriesId)
+        }
 
-    /** 某季的集列表（支持传 seriesId 走官方 /Shows/{seriesId}/Episodes）。 */
+    /** 某季的集列表（支持传 seriesId 走官方 /Shows/{seriesId}/Episodes；短周期缓存 + 并发合并）。 */
     suspend fun episodes(server: MediaServer, seasonId: String, seriesId: String? = null): List<LibraryItem> =
-        client(server).episodes(seasonId, seriesId)
+        episodesCache.getOrLoad(
+            key = "${serverScopeKey(server)}|${seriesId.orEmpty()}|$seasonId",
+            shouldCache = { it.isNotEmpty() },
+        ) {
+            client(server).episodes(seasonId, seriesId)
+        }
 
     /** 登录：按类型分发到 Jellyfin / Emby 客户端。 */
     suspend fun login(server: MediaServer, username: String, password: String): MediaServer {
@@ -243,6 +362,7 @@ class ServerRepository(
             lastUsed = System.currentTimeMillis(),
         )
         dao.upsert(updated)
+        invalidateServerCache(updated.serverId)
         return updated.toServer()
     }
 
@@ -262,9 +382,14 @@ class ServerRepository(
             includeHeroFields = includeHeroFields,
         )
 
-    /** 查询服务器本地预告片列表。 */
+    /** 查询服务器本地预告片列表（含空结果短周期负缓存 + 并发合并）。 */
     suspend fun localTrailers(server: MediaServer, itemId: String): List<LibraryItem> =
-        client(server).localTrailers(itemId)
+        localTrailersCache.getOrLoad(
+            key = "${serverScopeKey(server)}|$itemId",
+            shouldCache = { true },
+        ) {
+            client(server).localTrailers(itemId)
+        }
 
     /** 分页拉取媒体库条目 + TotalRecordCount（支持全库服务端排序、状态过滤与归组合集）。 */
     suspend fun browsePage(
@@ -289,13 +414,51 @@ class ServerRepository(
             filters = filters,
         )
 
-    /** 按需拉取单条完整详情（含 Overview/OfficialRating/Studios/People/MediaSources/Chapters）。 */
+    /** 按需拉取单条完整详情（含 Overview/OfficialRating/Studios/People/MediaSources/Chapters；短周期缓存 + 并发合并）。 */
     suspend fun itemDetail(server: MediaServer, itemId: String): LibraryItem? =
-        client(server).itemDetail(itemId)
+        itemDetailCache.getOrLoad(
+            key = "${serverScopeKey(server)}|$itemId",
+            shouldCache = { it.item != null },
+        ) {
+            NullableItem(client(server).itemDetail(itemId))
+        }.item
 
-    /** 拉取服务端原生片头片尾片段（Jellyfin 10.10+ MediaSegments 或插件兜底；Emby 通过 Chapters MarkerType 解析）。 */
+    private fun currentJellyfinSegmentsMode(scope: String): MediaSegmentsEndpointMode {
+        val hit = jellyfinSegmentsModeCache[scope] ?: return MediaSegmentsEndpointMode.UNKNOWN
+        val age = clockMs() - hit.storedAtMs
+        return if (age in 0L until CachePolicy.SERVER_CAPABILITY_NEGATIVE_TTL_MS) {
+            hit.value
+        } else {
+            jellyfinSegmentsModeCache.remove(scope)
+            MediaSegmentsEndpointMode.UNKNOWN
+        }
+    }
+
+    /** 拉取服务端原生片头片尾片段（Jellyfin 10.10+ MediaSegments 或插件兜底；按服能力负缓存避免每集重复 404）。 */
     suspend fun mediaSegments(server: MediaServer, itemId: String, durationMs: Long = 0L): List<IntroSegment> = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http).mediaSegments(itemId, durationMs)
+        ServerType.JELLYFIN -> {
+            val scope = serverScopeKey(server)
+            val cachedMode = currentJellyfinSegmentsMode(scope)
+            if (cachedMode == MediaSegmentsEndpointMode.UNSUPPORTED) {
+                emptyList()
+            } else {
+                mediaSegmentsCache.getOrLoad(
+                    key = "$scope|$itemId",
+                    shouldCache = { it.authoritative },
+                ) {
+                    val mode = currentJellyfinSegmentsMode(scope)
+                    if (mode == MediaSegmentsEndpointMode.UNSUPPORTED) {
+                        MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNSUPPORTED, authoritative = false)
+                    } else {
+                        val probe = JellyfinClient(server, http).mediaSegmentsWithProbe(itemId, durationMs, mode)
+                        if (probe.authoritative && probe.mode != MediaSegmentsEndpointMode.UNKNOWN) {
+                            jellyfinSegmentsModeCache[scope] = TimedValue(probe.mode, clockMs())
+                        }
+                        probe
+                    }
+                }.segments
+            }
+        }
         ServerType.EMBY -> emptyList()
     }
 
@@ -321,9 +484,15 @@ class ServerRepository(
     suspend fun resumeItems(server: MediaServer, limit: Int = 20): List<LibraryItem> =
         client(server).resumeItems(limit)
 
-    /** 用户媒体库分类视图（/Users/{uid}/Views）。 */
-    suspend fun userViews(server: MediaServer): List<MediaLibraryView> =
-        client(server).userViews()
+    /** 用户媒体库分类视图（/Users/{uid}/Views；短周期缓存 + 并发合并）。 */
+    suspend fun userViews(server: MediaServer, forceRefresh: Boolean = false): List<MediaLibraryView> =
+        userViewsCache.getOrLoad(
+            key = serverScopeKey(server),
+            forceRefresh = forceRefresh,
+            shouldCache = { it.isNotEmpty() },
+        ) {
+            client(server).userViews()
+        }
 
     /** 媒体库最新入库条目（优先 /Items/Latest，空结果回退按 ParentId 拉库）。 */
     suspend fun latestItems(
@@ -337,9 +506,14 @@ class ServerRepository(
         return runCatching { browse(server, parentId = parentId, limit = limit, types = fallbackTypes) }.getOrDefault(emptyList())
     }
 
-    /** 相似影视推荐（/Items/{id}/Similar）。 */
+    /** 相似影视推荐（/Items/{id}/Similar；短周期缓存 + 并发合并）。 */
     suspend fun similarItems(server: MediaServer, itemId: String, limit: Int = 12): List<LibraryItem> =
-        client(server).similarItems(itemId, limit)
+        similarCache.getOrLoad(
+            key = "${serverScopeKey(server)}|$itemId|$limit",
+            shouldCache = { it.isNotEmpty() },
+        ) {
+            client(server).similarItems(itemId, limit)
+        }
 
     /** 按类型或高分/最近入库查询推荐候选（兜底相似推荐）。 */
     suspend fun itemsByGenres(
@@ -469,7 +643,9 @@ class ServerRepository(
 
     /** 标记/取消已看（POST/DELETE /Users/{uid}/PlayedItems/{id}）。 */
     suspend fun setPlayed(server: MediaServer, itemId: String, played: Boolean): Boolean =
-        client(server).setPlayed(itemId, played)
+        client(server).setPlayed(itemId, played).also { ok ->
+            if (ok) invalidatePlaybackAndItemState(server, itemId)
+        }
 
     /** 上报开始播放。 */
     suspend fun reportPlaybackStart(
@@ -497,7 +673,9 @@ class ServerRepository(
         mediaSourceId: String? = null,
         positionTicks: Long,
         playSessionId: String? = null,
-    ): Boolean = client(server).reportPlaybackStopped(itemId, mediaSourceId, positionTicks, playSessionId)
+    ): Boolean = client(server).reportPlaybackStopped(itemId, mediaSourceId, positionTicks, playSessionId).also {
+        invalidatePlaybackAndItemState(server, itemId)
+    }
 
     private fun ServerAccount.effectiveDefaultBaseUrl(): String =
         normalizeBaseUrl(defaultBaseUrl).ifBlank { normalizeBaseUrl(baseUrl) }

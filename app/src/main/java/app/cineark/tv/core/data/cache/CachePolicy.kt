@@ -53,7 +53,22 @@ object CachePolicy {
     const val CHART_TOP_HARD_TTL_MS: Long = 7L * DAY_MS
     const val LIBRARY_CACHE_MAX_AGE_MS: Long = 7L * DAY_MS
     const val TRAILER_MEMORY_TTL_MS: Long = 30L * MINUTE_MS
+    const val TRAILER_MISS_MEMORY_TTL_MS: Long = 15L * MINUTE_MS
     const val AUTO_UPDATE_CHECK_INTERVAL_MS: Long = 12L * HOUR_MS
+
+    // —— 服务端只读接口短周期缓存与节流（减少同服重复与高并发请求） ——
+    const val SERVER_HOME_SOFT_TTL_MS: Long = 3L * MINUTE_MS
+    const val SERVER_ACCOUNT_SYNC_COOLDOWN_MS: Long = 10L * MINUTE_MS
+    const val SERVER_ITEM_DETAIL_TTL_MS: Long = 2L * MINUTE_MS
+    const val SERVER_SEASONS_TTL_MS: Long = 3L * MINUTE_MS
+    const val SERVER_EPISODES_TTL_MS: Long = 90_000L
+    const val SERVER_VIEWS_TTL_MS: Long = 5L * MINUTE_MS
+    const val SERVER_FAVORITES_TTL_MS: Long = 60_000L
+    const val SERVER_SIMILAR_TTL_MS: Long = 5L * MINUTE_MS
+    const val SERVER_LOCAL_TRAILERS_TTL_MS: Long = 15L * MINUTE_MS
+    const val SERVER_MEDIA_SEGMENTS_TTL_MS: Long = 10L * MINUTE_MS
+    const val SERVER_CAPABILITY_NEGATIVE_TTL_MS: Long = 30L * MINUTE_MS
+    const val LIBRARY_VIEW_MEMORY_TTL_MS: Long = 2L * MINUTE_MS
 
     // —— 磁盘缓存容量上限 ——
     const val COIL_DISK_CACHE_MAX_BYTES: Long = 256L * 1024L * 1024L
@@ -103,6 +118,15 @@ class BoundedLruMap<K : Any, V : Any>(
     fun put(key: K, value: V): V? = synchronized(lock) { map.put(key, value) }
 
     fun remove(key: K): V? = synchronized(lock) { map.remove(key) }
+
+    fun removeIf(predicate: (K) -> Boolean) {
+        synchronized(lock) {
+            val it = map.keys.iterator()
+            while (it.hasNext()) {
+                if (predicate(it.next())) it.remove()
+            }
+        }
+    }
 
     fun clear() = synchronized(lock) { map.clear() }
 

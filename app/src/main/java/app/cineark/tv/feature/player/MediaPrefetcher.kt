@@ -1,9 +1,9 @@
 package app.cineark.tv.feature.player
 
+import app.cineark.tv.core.data.cache.BoundedLruMap
+import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.MediaBrowserApiClient
 import app.cineark.tv.feature.server.PlaySource
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,7 +21,7 @@ class MediaPrefetcher(
     private data class CachedSource(val source: PlaySource, val storedAtMs: Long)
 
     private val sourceCache = ConcurrentHashMap<String, CachedSource>()
-    private val warmedUrls = ConcurrentHashMap<String, Long>()
+    private val warmedUrls = BoundedLruMap<String, Long>(MAX_WARMED_URLS)
 
     fun cacheKey(serverId: String, itemId: String, mediaSourceId: String?): String =
         "$serverId|$itemId|${mediaSourceId.orEmpty()}"
@@ -51,15 +51,15 @@ class MediaPrefetcher(
         sourceCache[cacheKey(serverId, itemId, mediaSourceId)] = CachedSource(source, nowMs())
     }
 
-    suspend fun warmStreamHead(source: PlaySource): Boolean = withContext(Dispatchers.IO) {
+    suspend fun warmStreamHead(source: PlaySource): Boolean {
         val url = source.streamUrl.trim()
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
-            return@withContext false
+            return false
         }
         val ts = nowMs()
         val lastWarm = warmedUrls[url]
         if (lastWarm != null && ts - lastWarm < WARM_DEDUP_MS) {
-            return@withContext false
+            return false
         }
         warmedUrls[url] = ts
 
@@ -91,10 +91,10 @@ class MediaPrefetcher(
             requiredHttpHeaders = requiredHeaders,
         )
 
-        runCatching {
-            prefetchClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) return@use false
-                val body = resp.body ?: return@use false
+        return runCatching {
+            prefetchClient.execute(req) { resp ->
+                if (!resp.isSuccessful && resp.code != 206) return@execute false
+                val body = resp.body ?: return@execute false
                 val stream = body.byteStream()
                 val buf = ByteArray(8192)
                 var remaining = MAX_HEAD_BYTES
@@ -118,5 +118,6 @@ class MediaPrefetcher(
         const val WARM_DEDUP_MS = 2L * 60L * 1000L
         const val MAX_HEAD_BYTES = 256 * 1024
         private const val MAX_CACHED_SOURCES = 24
+        private const val MAX_WARMED_URLS = 64
     }
 }

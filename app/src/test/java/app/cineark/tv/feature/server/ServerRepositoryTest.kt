@@ -4,6 +4,13 @@ import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.cache.CachePolicy
+import app.cineark.tv.feature.server.jellyfin.JellyfinClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -13,9 +20,15 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * ServerRepository 单元测试：内存 fake DAO + mock HTTP，验证登录分发 / 服务器列表映射。
@@ -339,5 +352,323 @@ class ServerRepositoryTest {
             types = listOf(ItemType.MOVIE),
         )
         assertEquals(listOf("b-1"), broadHits.map { it.id })
+    }
+
+    @Test
+    fun readThroughCacheDeduplicatesItemDetailAndInvalidatesOnMutations() = runBlocking {
+        var nowMs = 10_000L
+        val detailHits = AtomicInteger(0)
+        val favHits = AtomicInteger(0)
+        val server = MediaServer(
+            id = "s-cache",
+            name = "JF",
+            baseUrl = "https://jf.cache.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-1",
+            userId = "u-1",
+        )
+        val repo = ServerRepository(
+            dao = FakeServerDao(),
+            http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("/Users/u-1/Items/m-42") -> {
+                        val n = detailHits.incrementAndGet()
+                        200 to """{"Id":"m-42","Name":"Movie-$n","Type":"Movie","UserData":{"IsFavorite":${n > 1}}}"""
+                    }
+                    url.contains("Filters=IsFavorite") -> {
+                        favHits.incrementAndGet()
+                        200 to """{"Items":[{"Id":"m-42","Name":"Fav","Type":"Movie"}]}"""
+                    }
+                    url.contains("/FavoriteItems/m-42") || url.contains("/PlayedItems/m-42") -> 200 to "{}"
+                    url.contains("/Sessions/Playing/Stopped") -> 204 to ""
+                    else -> 200 to """{"Items":[]}"""
+                }
+            },
+            clockMs = { nowMs },
+        )
+
+        // 并发查同一详情应合并为 1 次 HTTP，短周期再查命中缓存
+        val concurrent = List(3) { async { repo.itemDetail(server, "m-42") } }.awaitAll()
+        assertEquals(1, detailHits.get())
+        assertTrue(concurrent.all { it?.name == "Movie-1" })
+        assertEquals("Movie-1", repo.itemDetail(server, "m-42")?.name)
+        assertEquals(1, detailHits.get())
+
+        // 收藏列表命中缓存
+        assertEquals(1, repo.favorites(server).size)
+        assertEquals(1, repo.favorites(server).size)
+        assertEquals(1, favHits.get())
+
+        // 写操作（收藏）精准失效对应详情与收藏列表缓存
+        assertTrue(repo.setFavorite(server, "m-42", true))
+        assertEquals("Movie-2", repo.itemDetail(server, "m-42")?.name)
+        assertEquals(2, detailHits.get())
+        repo.favorites(server)
+        assertEquals(2, favHits.get())
+
+        // 停播上报失效详情缓存
+        repo.reportPlaybackStopped(server, "m-42", "src-1", 50_000_000L, "ps-1")
+        assertEquals("Movie-3", repo.itemDetail(server, "m-42")?.name)
+        assertEquals(3, detailHits.get())
+    }
+
+    @Test
+    fun jellyfinMediaSegmentsCachesUnsupportedServerAndStopsOnNative200Empty() = runBlocking {
+        var nowMs = 10_000L
+        val unsupportedCalls = AtomicInteger(0)
+        val unsupportedSrv = MediaServer(
+            id = "jf-old",
+            name = "OldJF",
+            baseUrl = "https://old.jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val oldRepo = ServerRepository(
+            dao = FakeServerDao(),
+            http = mockHttp {
+                unsupportedCalls.incrementAndGet()
+                404 to "{}"
+            },
+            clockMs = { nowMs },
+        )
+        // 首集探测 3 个端点均 404 后记录不支持；后续分集直接 0 请求返回
+        assertTrue(oldRepo.mediaSegments(unsupportedSrv, "ep-1", 1_200_000L).isEmpty())
+        assertEquals(3, unsupportedCalls.get())
+        assertTrue(oldRepo.mediaSegments(unsupportedSrv, "ep-2", 1_200_000L).isEmpty())
+        assertEquals("不支持的 Jellyfin 服务端不应再对每集发 404 探测", 3, unsupportedCalls.get())
+
+        // Jellyfin 10.10+ 原生返回 200 空列表时不应继续回落打 2 次旧版插件 404
+        val nativePaths = mutableListOf<String>()
+        val nativeSrv = unsupportedSrv.copy(id = "jf-new", baseUrl = "https://new.jf.test")
+        val nativeRepo = ServerRepository(
+            dao = FakeServerDao(),
+            http = mockHttp { req ->
+                nativePaths += req.url.encodedPath
+                if (req.url.encodedPath.startsWith("/MediaSegments/")) {
+                    200 to """{"Items":[]}"""
+                } else {
+                    404 to "{}"
+                }
+            },
+            clockMs = { nowMs },
+        )
+        assertTrue(nativeRepo.mediaSegments(nativeSrv, "ep-1", 1_200_000L).isEmpty())
+        assertTrue(nativeRepo.mediaSegments(nativeSrv, "ep-2", 1_200_000L).isEmpty())
+        assertEquals(listOf("/MediaSegments/ep-1", "/MediaSegments/ep-2"), nativePaths)
+    }
+
+    @Test
+    fun jellyfinMediaSegmentsNative404FallsBackToLegacyWithoutDuplicateNativeRequest() = runBlocking {
+        val nowMs = 10_000L
+        val paths = mutableListOf<String>()
+        var nativeAvailable = true
+        val srv = MediaServer(
+            id = "jf-fallback",
+            name = "JF",
+            baseUrl = "https://fallback.jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val repo = ServerRepository(
+            dao = FakeServerDao(),
+            http = mockHttp { req ->
+                val path = req.url.encodedPath
+                paths += path
+                when {
+                    path.startsWith("/MediaSegments/") && nativeAvailable ->
+                        200 to """{"Items":[{"Type":"Intro","StartTicks":100000000,"EndTicks":900000000}]}"""
+                    path.startsWith("/MediaSegments/") ->
+                        404 to "{}"
+                    path.endsWith("/IntroTimestamps") ->
+                        200 to """{"IntroStart":5.0,"IntroEnd":85.0}"""
+                    else -> 404 to "{}"
+                }
+            },
+            clockMs = { nowMs },
+        )
+
+        // 先探测命中 NATIVE 并写入能力缓存
+        val first = repo.mediaSegments(srv, "ep-1", 1_200_000L)
+        assertEquals(1, first.size)
+        assertEquals(listOf("/MediaSegments/ep-1"), paths)
+
+        // knownMode == NATIVE 返回 404 时应直接回退探测旧版插件，不得重复请求第二次 /MediaSegments/ep-2
+        paths.clear()
+        nativeAvailable = false
+        val second = repo.mediaSegments(srv, "ep-2", 1_200_000L)
+        assertEquals(1, second.size)
+        assertEquals(5_000L, second[0].startMs)
+        assertEquals(85_000L, second[0].endMs)
+        assertEquals(listOf("/MediaSegments/ep-2", "/Episode/ep-2/IntroTimestamps"), paths)
+
+        // 能力缓存已权威切换为 LEGACY_TIMESTAMPS，后续分集直接请求旧版端点
+        paths.clear()
+        val third = repo.mediaSegments(srv, "ep-3", 1_200_000L)
+        assertEquals(1, third.size)
+        assertEquals(listOf("/Episode/ep-3/IntroTimestamps"), paths)
+    }
+
+    @Test
+    fun jellyfinMediaSegmentsTransientErrorsAndLegacy404DoNotWriteOrExtendCapabilityCache() = runBlocking {
+        var nowMs = 10_000L
+        val paths = mutableListOf<String>()
+        var nativeMode = "500" // "200" | "500" | "io" | "404"
+        var legacyTimestampsStatus = 404
+        val srv = MediaServer(
+            id = "jf-transient",
+            name = "JF",
+            baseUrl = "https://transient.jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val repo = ServerRepository(
+            dao = FakeServerDao(),
+            http = mockHttp { req ->
+                val path = req.url.encodedPath
+                paths += path
+                when {
+                    path.startsWith("/MediaSegments/") -> when (nativeMode) {
+                        "200" -> 200 to """{"Items":[{"Type":"Intro","StartTicks":100000000,"EndTicks":900000000}]}"""
+                        "500" -> 500 to "{}"
+                        "io" -> throw IOException("simulated timeout")
+                        else -> 404 to "{}"
+                    }
+                    path.endsWith("/IntroTimestamps") ->
+                        if (legacyTimestampsStatus == 200) 200 to """{"IntroStart":12.0,"IntroEnd":72.0}"""
+                        else legacyTimestampsStatus to "{}"
+                    else -> 404 to "{}"
+                }
+            },
+            clockMs = { nowMs },
+        )
+
+        // 1. 首次遇到瞬态 500 + 旧版 404 不得写入 UNSUPPORTED 能力缓存，也不得缓存空片段
+        assertTrue(repo.mediaSegments(srv, "ep-0", 1_200_000L).isEmpty())
+        paths.clear()
+        nativeMode = "200"
+        val recovered = repo.mediaSegments(srv, "ep-0", 1_200_000L)
+        assertEquals(1, recovered.size)
+        assertEquals(listOf("/MediaSegments/ep-0"), paths)
+
+        // 2. 已缓存 NATIVE（storedAt = 10_000L）后，20m 处 500 与 25m 处网络异常均不得续期 30m TTL
+        nowMs = 10_000L + 20L * CachePolicy.MINUTE_MS
+        paths.clear()
+        nativeMode = "500"
+        assertTrue(repo.mediaSegments(srv, "ep-500", 1_200_000L).isEmpty())
+        assertEquals(listOf("/MediaSegments/ep-500"), paths)
+
+        nowMs = 10_000L + 25L * CachePolicy.MINUTE_MS
+        paths.clear()
+        nativeMode = "io"
+        assertTrue(repo.mediaSegments(srv, "ep-io", 1_200_000L).isEmpty())
+        assertEquals(listOf("/MediaSegments/ep-io"), paths)
+
+        // 到达原 30m 过期点（距上次异常仅 5m）：NATIVE 缓存应已过期并重新走完整探测（命中旧版）
+        nowMs = 10_000L + CachePolicy.SERVER_CAPABILITY_NEGATIVE_TTL_MS
+        paths.clear()
+        nativeMode = "500"
+        legacyTimestampsStatus = 200
+        val afterExpiry = repo.mediaSegments(srv, "ep-expired", 1_200_000L)
+        assertEquals(1, afterExpiry.size)
+        assertEquals(listOf("/MediaSegments/ep-expired", "/Episode/ep-expired/IntroTimestamps"), paths)
+
+        // 3. 已缓存 LEGACY_TIMESTAMPS 后，服务端升级到原生（旧版返回 404）：404 不得续期 TTL，满 30m 后自然重探命中 NATIVE
+        val legacyStoredAt = nowMs
+        nativeMode = "200"
+        legacyTimestampsStatus = 404
+        nowMs = legacyStoredAt + 20L * CachePolicy.MINUTE_MS
+        paths.clear()
+        assertTrue(repo.mediaSegments(srv, "ep-leg-404-a", 1_200_000L).isEmpty())
+        assertEquals(listOf("/Episode/ep-leg-404-a/IntroTimestamps"), paths)
+
+        nowMs = legacyStoredAt + 29L * CachePolicy.MINUTE_MS
+        paths.clear()
+        assertTrue(repo.mediaSegments(srv, "ep-leg-404-b", 1_200_000L).isEmpty())
+        assertEquals(listOf("/Episode/ep-leg-404-b/IntroTimestamps"), paths)
+
+        nowMs = legacyStoredAt + CachePolicy.SERVER_CAPABILITY_NEGATIVE_TTL_MS
+        paths.clear()
+        val upgraded = repo.mediaSegments(srv, "ep-upgraded", 1_200_000L)
+        assertEquals(1, upgraded.size)
+        assertEquals(listOf("/MediaSegments/ep-upgraded"), paths)
+    }
+
+    @Test
+    fun jellyfinMediaSegmentsPropagatesCancellationInsteadOfSwallowing() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val requestCount = AtomicInteger(0)
+        val returnedNormally = AtomicBoolean(false)
+        val http = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                requestCount.incrementAndGet()
+                started.countDown()
+                release.await(5, TimeUnit.SECONDS)
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("""{"Items":[]}""".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val srv = MediaServer(
+            id = "jf-cancel",
+            name = "JF",
+            baseUrl = "https://cancel.jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val client = JellyfinClient(srv, http)
+        try {
+            val job = launch(Dispatchers.IO) {
+                client.mediaSegmentsWithProbe("ep-cancel", 1_200_000L)
+                returnedNormally.set(true)
+            }
+            assertTrue("请求应进入网络拦截器", started.await(5, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+        } finally {
+            release.countDown()
+        }
+        assertFalse("取消协程时不得吞掉 CancellationException 并正常返回", returnedNormally.get())
+        assertEquals("取消后不应继续探测后续旧版端点", 1, requestCount.get())
+    }
+
+    @Test
+    fun removeByRowIdInvalidatesServerCache() = runBlocking {
+        val dao = FakeServerDao()
+        val detailHits = AtomicInteger(0)
+        val repo = ServerRepository(
+            dao = dao,
+            http = mockHttp {
+                val n = detailHits.incrementAndGet()
+                200 to """{"Id":"m-1","Name":"Movie-$n","Type":"Movie"}"""
+            },
+        )
+        val rowId = repo.addServer(
+            ServerAccount(
+                serverId = "s-rm",
+                userId = "u-1",
+                name = "JF",
+                baseUrl = "https://rm.jf.test",
+                accessToken = "tok-1",
+                type = ServerType.JELLYFIN,
+            ),
+        )
+        val srv = repo.servers().first()
+        assertEquals("Movie-1", repo.itemDetail(srv, "m-1")?.name)
+        assertEquals("Movie-1", repo.itemDetail(srv, "m-1")?.name)
+        assertEquals(1, detailHits.get())
+
+        repo.remove(rowId)
+        assertTrue(dao.rows.isEmpty())
+        assertEquals("Movie-2", repo.itemDetail(srv, "m-1")?.name)
+        assertEquals(2, detailHits.get())
     }
 }

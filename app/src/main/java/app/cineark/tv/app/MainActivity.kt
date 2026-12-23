@@ -27,11 +27,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
@@ -215,29 +217,71 @@ class MainActivity : ComponentActivity() {
         navigateTo(Route.AddAccount, hasServers)
     }
 
-    /** 启动扫码登录本地服务（幂等：已启动直接返回 URL）；手机提交后自动登录并跳首页。 */
-    /** 异步启动扫码服务（避免在组合期主线程做 Socket/网卡枚举 I/O）；就绪后刷新 qrUrl 触发二维码渲染。 */
+    private val qrLoginStartSeq = java.util.concurrent.atomic.AtomicLong(0L)
+    private val qrLoginExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "qr-login-start").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var qrLoginStarting = false
+
+    /** 停止扫码登录本地服务并清空当前二维码地址（离开添加账号页时立即释放局域网端口）。 */
+    private fun stopQrLogin() {
+        qrLoginStartSeq.incrementAndGet()
+        qrLoginStarting = false
+        qrUrl = null
+        qrLoginServer.stop()
+    }
+
+    /** 异步启动扫码服务（避免在组合期主线程做 Socket/网卡枚举 I/O）；就绪后切回主线程刷新 qrUrl。 */
     private fun startQrLoginAsync() {
-        if (qrUrl != null) return
-        android.util.Log.i("QrLogin", "startQrLoginAsync: launching on background thread")
-        Thread {
-            val url = qrLoginServer.start { result ->
-                // 手机已填好：直接按 Jellyfin 登录（与手动表单同链路），成功进首页。
-                val type = app.cineark.tv.core.auth.store.db.ServerType.JELLYFIN
-                val srv = app.cineark.tv.feature.server.MediaServer(
-                    id = "srv-${System.currentTimeMillis()}",
-                    name = result.serverName.ifBlank { result.serverUrl },
-                    baseUrl = result.serverUrl.trimEnd('/'),
-                    type = type,
-                )
-                vm.loginServer(srv, result.username, result.password) {
-                    vm.openServer(it)
-                    resetTo(postLoginRoute())
+        if (qrUrl != null || qrLoginStarting) return
+        qrLoginStarting = true
+        val seq = qrLoginStartSeq.incrementAndGet()
+        android.util.Log.i("QrLogin", "startQrLoginAsync: launching seq=$seq")
+        runCatching {
+            qrLoginExecutor.execute {
+                if (qrLoginStartSeq.get() != seq) return@execute
+                val url = qrLoginServer.start { result ->
+                    if (qrLoginStartSeq.get() != seq) return@start
+                    // 手机已填好：直接按 Jellyfin 登录（与手动表单同链路），成功进首页。
+                    val type = app.cineark.tv.core.auth.store.db.ServerType.JELLYFIN
+                    val srv = app.cineark.tv.feature.server.MediaServer(
+                        id = "srv-${System.currentTimeMillis()}",
+                        name = result.serverName.ifBlank { result.serverUrl },
+                        baseUrl = result.serverUrl.trimEnd('/'),
+                        type = type,
+                    )
+                    vm.loginServer(srv, result.username, result.password) {
+                        stopQrLogin()
+                        vm.openServer(it)
+                        resetTo(postLoginRoute())
+                    }
+                }
+                if (qrLoginStartSeq.get() != seq) {
+                    qrLoginServer.stop()
+                    return@execute
+                }
+                runOnUiThread {
+                    if (qrLoginStartSeq.get() != seq) return@runOnUiThread
+                    qrLoginStarting = false
+                    val hasServers = vm.uiState.value.servers.isNotEmpty()
+                    val configuredStart = startupRoute(vm.settingsStore.state.value.startupPage)
+                    val stillOnAddAccount = !isDestroyed && !isFinishing &&
+                        navState.active(hasServers, configuredStart) == Route.AddAccount
+                    if (stillOnAddAccount) {
+                        qrUrl = url.takeIf { it.isNotBlank() }
+                        android.util.Log.i("QrLogin", "startQrLoginAsync: qrUrl set to $url")
+                    } else {
+                        stopQrLogin()
+                    }
                 }
             }
-            runCatching { qrUrl = url }
-            android.util.Log.i("QrLogin", "startQrLoginAsync: qrUrl set to $url")
-        }.apply { isDaemon = true; name = "qr-login-start" }.start()
+        }.onFailure {
+            if (qrLoginStartSeq.get() == seq) {
+                qrLoginStarting = false
+            }
+        }
     }
 
     private fun isCurrentlyOnPlayerRoute(): Boolean =
@@ -361,6 +405,14 @@ class MainActivity : ComponentActivity() {
                         heroItems = state.heroItems,
                         heroMetadataFlow = vm.heroMetadata,
                         heroTrailerUrlFlow = vm.heroTrailerUrl,
+                        heroTrailerAuthHost = remember(state.activeServer?.baseUrl) {
+                            state.activeServer?.baseUrl?.toHttpUrlOrNull()?.host
+                        },
+                        heroTrailerAuthHeaders = remember(state.activeServer?.accessToken) {
+                            state.activeServer?.accessToken?.takeIf { it.isNotBlank() }
+                                ?.let { tok -> mapOf("X-Emby-Token" to tok) }
+                                .orEmpty()
+                        },
                         onHeroFocusChanged = { item -> vm.onHeroItemFocused(item) },
                         hideHomeRecommendations = appSettings.hideHomeRecommendations,
                         homeCharts = if (dashboardTab != DashboardTab.HOME || !appSettings.homeRankings) {
@@ -531,10 +583,18 @@ class MainActivity : ComponentActivity() {
                             accounts = accounts,
                             onAccountChosen = { account ->
                                 val srv = state.servers.firstOrNull { it.id == account.id }
-                                if (srv != null) {
+                                val active = state.activeServer
+                                val sameActive = srv != null && active != null &&
+                                    srv.id == active.id &&
+                                    srv.userId == active.userId &&
+                                    srv.baseUrl == active.baseUrl &&
+                                    state.items.isNotEmpty()
+                                if (srv != null && !sameActive) {
                                     vm.openServer(srv)
+                                    resetTo(Route.Dashboard, resetScroll = true)
+                                } else {
+                                    resetTo(Route.Dashboard, resetScroll = false)
                                 }
-                                resetTo(Route.Dashboard, resetScroll = true)
                             },
                             onAddAccount = { addAccountRoute(hasServers) },
                             onAccountLongPress = { account -> menuAccount = account },
@@ -713,6 +773,9 @@ class MainActivity : ComponentActivity() {
                         unpinLeftFocus = appSettings.expUnpinLeftFocus,
                     )
                     Route.AddAccount -> {
+                        DisposableEffect(Unit) {
+                            onDispose { stopQrLogin() }
+                        }
                         val localBackupExists = remember(activeRoute) {
                             app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
                         }
@@ -868,6 +931,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        qrLoginStartSeq.incrementAndGet()
+        qrLoginExecutor.shutdownNow()
         qrLoginServer.shutdown()
     }
 

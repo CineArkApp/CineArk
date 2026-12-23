@@ -12,8 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -21,15 +21,17 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
 import java.util.Enumeration
+import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 添加账号局域网扫码登录 HTTP 服务。
  *
  * 工作流程：
- *  1. 电视起一个本地 HTTP 服务（随机端口），二维码内容 = http://<电视局域网IP>:<端口>/；
+ *  1. 电视起一个本地 HTTP 服务（随机端口 + 一次性会话 Token + 10 分钟有效期），二维码内容 = http://<电视局域网IP>:<端口>/login/<token>；
  *  2. 手机浏览器打开后显示填表页（服务器地址/用户名/密码）；
- *  3. 手机 POST /submit → 电视解析表单 → 自动保存+登录 → 电视跳首页，手机显示"已保存"。
+ *  3. 手机 POST /submit/<token> → 电视校验体积上限并解析表单 → 自动保存+登录 → 电视跳首页，手机显示"已保存"。
  *
  * 壳实现：同一机制，表单字段 name/url/user/pass；成功后回调主线程 [QrLoginResult]。
  * 无新增依赖（zxing:core 仅生成 Bitmap，不引 UI 库）。
@@ -37,115 +39,223 @@ import java.util.concurrent.Executors
 class QrLoginServer(
     @Suppress("unused") private val context: Context? = null,
     private val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
 
     data class QrLoginResult(val serverUrl: String, val username: String, val password: String, val serverName: String)
 
     /** 当前会话；stop() 后可重新 start()。 */
-    private var serverSocket: ServerSocket? = null
-    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "qr-login").apply { isDaemon = true } }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val lock = Any()
 
     @Volatile
-    private var running = false
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    private var isShutdown = false
+
+    private val pool = Executors.newCachedThreadPool { r -> Thread(r, "qr-login").apply { isDaemon = true } }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val generation = AtomicLong(0L)
+
+    @Volatile
+    private var startedAtMs: Long = 0L
 
     val port: Int get() = serverSocket?.localPort ?: -1
 
     /** 电视局域网 IP（优先 192.168./10./172. 私有段；失败回 127.0.0.1）。 */
     fun localIpAddress(): String = Companion.localIpAddress()
 
-    /** 启动本地服务；返回二维码内容 URL。重复调用先停旧再启新。 */
+    /** 启动本地服务；返回带一次性 Token 的二维码内容 URL。重复调用先停旧再启新。 */
     fun start(onResult: (QrLoginResult) -> Unit): String {
-        return try {
-            stop()
-            val socket = ServerSocket(0)
+        val ip = try {
+            localIpAddress()
+        } catch (e: Exception) {
+            android.util.Log.e("QrLogin", "server start failed", e)
+            return ""
+        }
+        val token: String
+        val gen: Long
+        val socket: ServerSocket
+        synchronized(lock) {
+            if (isShutdown) return ""
+            stopLocked()
+            socket = try {
+                ServerSocket(0)
+            } catch (e: Exception) {
+                android.util.Log.e("QrLogin", "server start failed", e)
+                return ""
+            }
+            token = UUID.randomUUID().toString().replace("-", "").take(16)
+            gen = generation.incrementAndGet()
+            startedAtMs = clockMs()
             serverSocket = socket
-            running = true
-            val url = "http://${localIpAddress()}:${socket.localPort}/"
-            android.util.Log.i("QrLogin", "server started at $url")
+        }
+        val url = "http://$ip:${socket.localPort}/login/$token"
+        android.util.Log.i("QrLogin", "server started at $url")
+        try {
             pool.execute {
                 try {
                     socket.use { ss ->
-                        while (!ss.isClosed) {
+                        while (!ss.isClosed && generation.get() == gen) {
                             val client = ss.accept() ?: continue
-                            pool.execute { handleClient(client, onResult) }
+                            try {
+                                pool.execute {
+                                    runCatching { handleClient(client, token, gen, onResult) }
+                                }
+                            } catch (_: Exception) {
+                                runCatching { client.close() }
+                            }
                         }
                     }
                 } catch (_: Exception) {
                 }
             }
-            url
         } catch (e: Exception) {
             android.util.Log.e("QrLogin", "server start failed", e)
-            ""
+            synchronized(lock) {
+                if (serverSocket === socket) {
+                    stopLocked()
+                } else {
+                    runCatching { socket.close() }
+                }
+            }
+            return ""
         }
+        return url
     }
 
     fun stop() {
-        running = false
+        synchronized(lock) {
+            stopLocked()
+        }
+    }
+
+    private fun stopLocked() {
+        generation.incrementAndGet()
         runCatching { serverSocket?.close() }
         serverSocket = null
     }
 
     fun shutdown() {
-        stop()
+        synchronized(lock) {
+            isShutdown = true
+            stopLocked()
+        }
         pool.shutdownNow()
         scope.cancel()
     }
 
-    private fun handleClient(socket: Socket, onResult: (QrLoginResult) -> Unit) {
+    private fun isExpired(): Boolean = clockMs() - startedAtMs > TTL_MS
+
+    private fun handleClient(socket: Socket, token: String, gen: Long, onResult: (QrLoginResult) -> Unit) {
         socket.use { s ->
-            val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-            val requestLine = reader.readLine() ?: return
+            if (generation.get() != gen) return
+            runCatching { s.soTimeout = SOCKET_TIMEOUT_MS }
+            val input = s.getInputStream()
+            val out = s.getOutputStream()
+            val headBytes = readHeaderBlock(input) ?: return
+            if (generation.get() != gen) return
+            val lines = headBytes.toString(Charsets.UTF_8).split("\r\n")
+            val requestLine = lines.firstOrNull() ?: return
             val parts = requestLine.split(" ")
             if (parts.size < 2) return
-            val method = parts[0]
-            val path = parts[1]
+            val method = parts[0].uppercase()
+            val path = parts[1].substringBefore('?')
             // 读头部直到空行（POST 需读 body）。
             val headers = mutableMapOf<String, String>()
-            while (true) {
-                val line = reader.readLine() ?: break
+            for (i in 1 until lines.size) {
+                val line = lines[i]
                 if (line.isEmpty()) break
                 val idx = line.indexOf(':')
-                if (idx > 0) headers[line.substring(0, idx).lowercase()] = line.substring(idx + 1).trim()
+                if (idx > 0) headers[line.substring(0, idx).trim().lowercase()] = line.substring(idx + 1).trim()
             }
-            val out = s.getOutputStream()
+            if (isExpired()) {
+                respondHtml(out, 410, "Gone", "<h1>二维码已过期，请在电视刷新重试</h1>")
+                return
+            }
             when {
-                method == "GET" && (path == "/" || path.startsWith("/?")) -> {
-                    respondHtml(out, 200, formPage(null))
+                method == "GET" && path == "/login/$token" -> {
+                    respondHtml(out, 200, "OK", formPage(token, null))
                 }
-                method == "POST" && path == "/submit" -> {
-                    val len = headers["content-length"]?.toIntOrNull() ?: 0
-                    val body = if (len > 0) CharArray(len).also { buf ->
-                        var read = 0
-                        while (read < len) {
-                            val r = reader.read(buf, read, len - read)
-                            if (r < 0) break
-                            read += r
+                method == "POST" && path == "/submit/$token" -> {
+                    val rawLenHeader = headers["content-length"]
+                    val len = if (rawLenHeader != null) {
+                        val parsed = rawLenHeader.toLongOrNull()
+                        if (parsed == null || parsed < 0L) {
+                            respondHtml(out, 400, "Bad Request", "<h1>Bad Request</h1>")
+                            runCatching { s.shutdownOutput() }
+                            return
                         }
-                    }.concatToString() else ""
+                        if (parsed > MAX_BODY_BYTES.toLong()) {
+                            respondHtml(out, 413, "Payload Too Large", "<h1>Payload Too Large</h1>")
+                            runCatching { s.shutdownOutput() }
+                            return
+                        }
+                        parsed.toInt()
+                    } else {
+                        0
+                    }
+                    if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+                        out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                    }
+                    val body = if (len > 0) readFixedBytes(input, len).toString(Charsets.UTF_8) else ""
+                    if (generation.get() != gen || isExpired()) return
                     val form = parseForm(body)
                     val url = form["url"].orBlank()
                     val user = form["user"].orBlank()
                     val pass = form["pass"].orBlank()
                     val name = form["name"].orBlank().ifBlank { url }
                     when {
-                        url.isEmpty() -> respondHtml(out, 200, formPage("请填写服务器地址"))
-                        user.isEmpty() -> respondHtml(out, 200, formPage("请填写用户名", url, name))
+                        url.isEmpty() -> respondHtml(out, 200, "OK", formPage(token, "请填写服务器地址"))
+                        user.isEmpty() -> respondHtml(out, 200, "OK", formPage(token, "请填写用户名", url, name))
                         else -> {
-                            respondHtml(out, 200, savedPage(name, url))
+                            if (generation.get() != gen) return
+                            respondHtml(out, 200, "OK", savedPage(name, url))
                             scope.launch(callbackDispatcher) {
-                                onResult(QrLoginResult(url, user, pass, name))
+                                if (generation.get() == gen) {
+                                    onResult(QrLoginResult(url, user, pass, name))
+                                }
                             }
                         }
                     }
                 }
-                else -> respondHtml(out, 404, "<h1>404</h1>")
+                else -> respondHtml(out, 404, "Not Found", "<h1>404</h1>")
             }
         }
     }
 
+    private fun readHeaderBlock(input: InputStream): ByteArray? {
+        val buf = ByteArrayOutputStream(512)
+        var state = 0
+        while (buf.size() < MAX_HEADER_BYTES) {
+            val b = input.read()
+            if (b < 0) return if (buf.size() == 0) null else buf.toByteArray()
+            buf.write(b)
+            state = when {
+                b == '\r'.code && state == 2 -> 3
+                b == '\r'.code -> 1
+                b == '\n'.code && (state == 1 || state == 3) -> state + 1
+                else -> 0
+            }
+            if (state == 4) return buf.toByteArray()
+        }
+        return null
+    }
+
+    private fun readFixedBytes(input: InputStream, len: Int): ByteArray {
+        val data = ByteArray(len)
+        var offset = 0
+        while (offset < len) {
+            val r = input.read(data, offset, len - offset)
+            if (r <= 0) break
+            offset += r
+        }
+        return if (offset == len) data else data.copyOf(offset)
+    }
+
     private fun parseForm(body: String): Map<String, String> {
+        if (body.isBlank()) return emptyMap()
         return body.split("&").mapNotNull { pair ->
             val idx = pair.indexOf('=')
             if (idx <= 0) null else {
@@ -156,16 +266,23 @@ class QrLoginServer(
         }.toMap()
     }
 
-    private fun respondHtml(out: OutputStream, code: Int, html: String) {
+    private fun respondHtml(out: OutputStream, code: Int, reason: String, html: String) {
         val bytes = html.toByteArray(Charsets.UTF_8)
-        val head = "HTTP/1.1 $code OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n"
-        out.write(head.toByteArray(Charsets.UTF_8))
+        val head = buildString {
+            append("HTTP/1.1 $code $reason\r\n")
+            append("Content-Type: text/html; charset=utf-8\r\n")
+            append("Content-Length: ${bytes.size}\r\n")
+            append("Cache-Control: no-store\r\n")
+            append("X-Content-Type-Options: nosniff\r\n")
+            append("Connection: close\r\n\r\n")
+        }
+        out.write(head.toByteArray(Charsets.US_ASCII))
         out.write(bytes)
         out.flush()
     }
 
     /** 手机填表页（深色卡片表单）。 */
-    private fun formPage(error: String?, url: String = "", name: String = ""): String {
+    private fun formPage(token: String, error: String?, url: String = "", name: String = ""): String {
         val errHtml = if (error != null) "<p class=\"err\">${esc(error)}</p>" else ""
         return """
             <!DOCTYPE html>
@@ -194,7 +311,7 @@ class QrLoginServer(
               <div class="card">
                 <h1>添加账号</h1>
                 <p class="sub">填写服务器信息，电视将自动登录。</p>
-                <form method="post" action="/submit">
+                <form method="post" action="/submit/$token">
                   <label>服务器地址</label>
                   <input name="url" type="text" inputmode="url" placeholder="192.168.1.100:8096" value="${esc(url)}" autocomplete="off" required>
                   <label>服务器名称（可选）</label>
@@ -251,6 +368,11 @@ class QrLoginServer(
     private fun String?.orBlank(): String = this?.trim() ?: ""
 
     companion object {
+        const val TTL_MS = 10 * 60 * 1000L
+        const val MAX_BODY_BYTES = 64 * 1024
+        private const val MAX_HEADER_BYTES = 32 * 1024
+        private const val SOCKET_TIMEOUT_MS = 10_000
+
         /** 电视局域网 IP（优先活跃网卡 192.168./10./172.16-31 私有段；失败回 127.0.0.1）。 */
         fun localIpAddress(): String {
             val fallback = runCatching { InetAddress.getByName(null).hostAddress }.getOrNull() ?: "127.0.0.1"

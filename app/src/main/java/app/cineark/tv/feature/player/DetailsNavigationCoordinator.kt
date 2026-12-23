@@ -188,13 +188,12 @@ internal class DetailsNavigationCoordinator(
                             .getOrDefault(emptyList())
                     } else emptyList()
                 }
-                val favOverrideDef = async {
-                    if (isRemoteServer) {
-                        runCatching { repo.favorites(server!!).any { it.id == item.id } }.getOrNull()
-                    } else null
-                }
                 // 先等待单条详情补齐 ProviderIds/评分/类型（绝不让 null 覆盖原有的 communityRating 等字段）。
                 val fullItem = detailDef.await()
+                // 直接复用单条详情里的 UserData.IsFavorite，避免额外拉取 100 条收藏列表。
+                val favOverride = if (isRemoteServer) {
+                    fullItem?.userDataFavorite ?: item.userDataFavorite
+                } else null
                 val mergedSelf = if (fullItem != null) mergeLibraryItemPreservingExisting(item, fullItem) else item
                 val seriesDetail = if (server != null && mergedSelf.type == ItemType.EPISODE && !mergedSelf.seriesId.isNullOrBlank()) {
                     runCatching { repo.itemDetail(server, mergedSelf.seriesId) }.getOrNull()
@@ -303,7 +302,6 @@ internal class DetailsNavigationCoordinator(
                     }
                     md
                 }
-                val favOverride = favOverrideDef.await()
                 val rawMd = mdDef.await()
                 ensureActive()
                 if (epoch != currentEpoch()) return@coroutineScope
@@ -619,9 +617,7 @@ internal class DetailsNavigationCoordinator(
                 if (matchedPair != null) {
                     val (matchedSrv, fullItem) = matchedPair
                     currentDetailServer = matchedSrv
-                    val favOverride = if (matchedSrv.id != active?.id) {
-                        runCatching { repo.favorites(matchedSrv).any { it.id == fullItem.id } }.getOrNull()
-                    } else null
+                    val favOverride = if (matchedSrv.id != active?.id) fullItem.userDataFavorite else null
                     val similar = repo.similarItemsWithFallback(
                         server = matchedSrv,
                         itemId = resolveSimilarTargetId(fullItem),

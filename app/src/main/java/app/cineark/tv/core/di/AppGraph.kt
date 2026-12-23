@@ -30,15 +30,19 @@ import java.util.concurrent.TimeUnit
  */
 class AppGraph(private val ctx: Context) {
 
-    /** 共享 OkHttpClient：统一 User-Agent、豆瓣图片 Referer 防盗链与连接复用，供 API 与 Coil 图片加载共用。 */
+    private val sharedConnectionPool: okhttp3.ConnectionPool by lazy {
+        okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES)
+    }
+
+    /** API 专用 OkHttpClient：控制单主机并发上限（4），统一 User-Agent、豆瓣防盗链与连接复用。 */
     val httpClient: OkHttpClient by lazy {
         val dispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 16
+            maxRequests = 32
+            maxRequestsPerHost = 4
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .connectionPool(okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES))
+            .connectionPool(sharedConnectionPool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(25, TimeUnit.SECONDS)
@@ -59,6 +63,17 @@ class AppGraph(private val ctx: Context) {
                 }
                 chain.proceed(next)
             }
+            .build()
+    }
+
+    /** 图片专用 OkHttpClient：与 API 共享连接池但独立限流（单主机 4 并发），防止滚屏图片抢占或打爆接口。 */
+    val imageHttpClient: OkHttpClient by lazy {
+        val imageDispatcher = okhttp3.Dispatcher().apply {
+            maxRequests = 24
+            maxRequestsPerHost = 4
+        }
+        httpClient.newBuilder()
+            .dispatcher(imageDispatcher)
             .build()
     }
 

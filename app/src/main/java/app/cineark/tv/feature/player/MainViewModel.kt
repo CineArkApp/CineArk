@@ -7,6 +7,7 @@ import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.backup.BackupManager
+import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.startup.ServerDiscoveryInitializer
@@ -167,6 +168,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             if (startupEpoch != homeEpoch) return@launch
             val active = servers.firstOrNull()
+            if (active != null && cached != null && cached.cachedAtMs > 0L) {
+                homeAndAccountCoordinator.recordHomeCacheTimestamp(active.id, cached.cachedAtMs)
+            }
             if (active != null && cached != null && cached.items.isNotEmpty()) {
                 val cachedHero = homeAndAccountCoordinator.buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
                 updateUiState {
@@ -205,15 +209,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 }
             }
-            // 后台静默同步所有账号的真实用户名、服务器名与头像（不阻塞首页渲染）。
-            launch { homeAndAccountCoordinator.syncAllAccountProfiles(servers) }
+            // 后台静默同步所有账号的真实用户名、服务器名与头像（经 refreshAccountProfiles 去重，避免启动页为「谁在看」时重复并发同步）。
+            homeAndAccountCoordinator.refreshAccountProfiles()
             // 首页公共榜单（TMDB / 豆瓣）：不依赖服务器列表，按设置项开关并行拉取。
             if (st.homeRankings) {
                 loadHomeCharts()
             }
-            // 冷启动后台静默刷新首页最新数据（已提前加载过缓存则跳过重复读盘）。
+            // 冷启动后台刷新：首页快照仍在 3 分钟软周期内且栏目完整时，仅轻量同步继续观看，避免冷启动重打整套库接口。
             if (active != null) {
-                loadServerHome(active, skipCacheRead = true)
+                val homeCacheFresh = cached != null &&
+                    cached.items.isNotEmpty() &&
+                    cached.cachedAtMs > 0L &&
+                    (System.currentTimeMillis() - cached.cachedAtMs) in 0L until CachePolicy.SERVER_HOME_SOFT_TTL_MS &&
+                    (cached.libraryViews.isEmpty() || cached.librarySections.isNotEmpty())
+                if (homeCacheFresh) {
+                    launch { homeAndAccountCoordinator.refreshResumeFromServer(active) }
+                } else {
+                    loadServerHome(active, skipCacheRead = true)
+                }
             }
             appMaintenanceCoordinator.scheduleStartupMaintenance(autoCheckUpdate = st.autoCheckUpdate)
         }
@@ -332,7 +345,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // —— 媒体库分页浏览与收藏 ——
 
     /** 载入收藏列表（首页「收藏」标签 / 收藏页）。 */
-    fun loadFavorites() = libraryBrowseCoordinator.loadFavorites()
+    fun loadFavorites(forceRefresh: Boolean = false) = libraryBrowseCoordinator.loadFavorites(forceRefresh)
 
     /** 进入「媒体库」标签时若目录尚未拉取则按需补拉服务器全部媒体库视图。 */
     fun refreshLibraryViewsIfNeeded() = libraryBrowseCoordinator.refreshLibraryViewsIfNeeded()
@@ -369,6 +382,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         playbackSessionCoordinator.clearPrefetchCache()
         homeAndAccountCoordinator.clearMemoryCaches()
         libraryBrowseCoordinator.clearMemoryCache()
+        graph.serverRepository.clearMemoryCache()
         appMaintenanceCoordinator.clearDiskCache()
     }
 
