@@ -25,9 +25,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * 详情页与演职员页导航、季集加载、收藏/已看/续播清理及轻提示协调器。
- * 独占维护 `detailJob`、`personJob`、`episodesJob` 与 `currentDetailServer`；
- * 导航快照栈由 `DetailsSnapshotStack` 独占持有。
+ * 详情页与演职员页导航、收藏/已看/续播清理及轻提示协调器。
+ * 独占维护 `detailJob`、`personJob` 与 `currentDetailServer`；
+ * 导航快照栈由 `DetailsSnapshotStack` 独占持有，季集任务与代次由 `DetailsEpisodeLoader` 独占持有。
  * 跨领域任务取消顺序（搜索/跨服/预取）继续由 `MainViewModel` 门面编排。
  */
 internal class DetailsNavigationCoordinator(
@@ -47,23 +47,25 @@ internal class DetailsNavigationCoordinator(
 ) {
     private var detailJob: Job? = null
     private var personJob: Job? = null
-    private var episodesJob: Job? = null
-    // 选季、详情和播放回调都可能补充分集。离开详情或重新选季时，旧请求一并失效。
-    private var episodeGeneration = 0L
     private var detailsNoticeTick = 0
     private var currentDetailServer: MediaServer? = null
     private val snapshotStack = DetailsSnapshotStack()
+    private val episodeLoader = DetailsEpisodeLoader(
+        serverRepository = serverRepository,
+        playbackPositionDao = playbackPositionDao,
+        scope = scope,
+        readState = readState,
+        updateState = updateState,
+        currentEpoch = currentEpoch,
+        detailServer = ::detailServer,
+        currentSessionItemSeriesId = currentSessionItemSeriesId,
+    )
 
     fun detailServer(): MediaServer? = currentDetailServer ?: readState().activeServer
 
     fun setDetailServer(server: MediaServer?) {
-        if (detailServer() != server) cancelEpisodes()
+        if (detailServer() != server) episodeLoader.cancelEpisodes()
         currentDetailServer = server
-    }
-
-    private fun cancelEpisodes() {
-        episodeGeneration++
-        episodesJob?.cancel()
     }
 
     fun onAccountSwitched() {
@@ -108,7 +110,7 @@ internal class DetailsNavigationCoordinator(
     /** 取消进行中的详情加载任务（从详情返回上一页时防旧请求回写覆盖）。 */
     fun cancelPendingDetailLoad() {
         detailJob?.cancel()
-        cancelEpisodes()
+        episodeLoader.cancelEpisodes()
     }
 
     private fun emitDetailsNotice(message: String) {
@@ -177,123 +179,10 @@ internal class DetailsNavigationCoordinator(
     }
 
     /** 详情页：载入剧集的季列表（series 类型条目）并默认选第一季。 */
-    fun loadSeasons(seriesId: String) {
-        val cur = readState()
-        if (cur.currentItem?.id == seriesId && cur.seasons.isNotEmpty() && cur.episodes.isNotEmpty()) {
-            return
-        }
-        val server = detailServer() ?: return
-        val generation = episodeGeneration
-        scope.launch {
-            val epoch = currentEpoch()
-            val list = runCatching { serverRepository().seasons(server, seriesId) }.getOrDefault(emptyList())
-            if (generation != episodeGeneration || epoch != currentEpoch() ||
-                detailServer()?.id != server.id || readState().currentItem?.id != seriesId
-            ) return@launch
-            val first = list.firstOrNull()
-            updateState { it.copy(seasons = list, selectedSeasonId = first?.id) }
-            if (first != null) loadEpisodes(first.id, seriesId)
-        }
-    }
+    fun loadSeasons(seriesId: String) = episodeLoader.loadSeasons(seriesId)
 
     /** 详情页/播放页抽屉：切换季并载入该季集列表。 */
-    fun selectSeason(seasonId: String) {
-        updateState { it.copy(selectedSeasonId = seasonId) }
-        val cur = readState().currentItem
-        val seriesId = cur?.seriesId
-            ?: currentSessionItemSeriesId()
-            ?: cur?.id?.takeIf { cur.type == ItemType.SERIES }
-        loadEpisodes(seasonId, seriesId)
-    }
-
-    /** 将服务端分集列表与本地 Room 续播进度及内存非零进度合并，避免短时观看被服务端 MinResumeDuration 清零。 */
-    private suspend fun mergeEpisodesWithLocalPositions(
-        serverId: String,
-        serverEpisodes: List<LibraryItem>,
-    ): Pair<List<LibraryItem>, String?> {
-        if (serverEpisodes.isEmpty()) return emptyList<LibraryItem>() to null
-        val dao = playbackPositionDao()
-        val posMap = buildMap<String, PlaybackPosition> {
-            serverEpisodes.map { it.id }.distinct().chunked(500).forEach { batch ->
-                runCatching { dao.getByIds(serverId, batch) }
-                    .getOrDefault(emptyList())
-                    .forEach { put(it.itemId, it) }
-            }
-        }
-        val memMap = readState().episodes.associateBy { it.id }
-        val merged = serverEpisodes.map { srvEp ->
-            val withDb = mergeLocalPlaybackProgress(srvEp, posMap[srvEp.id])
-            val memEp = memMap[srvEp.id]
-            if (!withDb.userDataPlayed &&
-                (withDb.playbackPositionTicks ?: 0L) <= 0L &&
-                memEp != null &&
-                !memEp.userDataPlayed &&
-                (memEp.playbackPositionTicks ?: 0L) > 0L
-            ) {
-                withDb.copy(
-                    playbackPositionTicks = memEp.playbackPositionTicks,
-                    runTicks = withDb.runTicks ?: memEp.runTicks,
-                )
-            } else {
-                withDb
-            }
-        }
-        return merged to inferLatestLocalEpisodeId(merged, posMap)
-    }
-
-    /** 详情页：载入某季集列表，并为整部剧详情页自动解析待播集的片源与音轨信息。 */
-    private fun loadEpisodes(seasonId: String, seriesId: String? = null) {
-        val server = detailServer() ?: return
-        val epoch = currentEpoch()
-        cancelEpisodes()
-        val generation = episodeGeneration
-        fun stillSelected(): Boolean {
-            val state = readState()
-            val item = state.currentItem
-            val currentSeries = item?.seriesId ?: item?.id?.takeIf { item.type == ItemType.SERIES }
-            return generation == episodeGeneration && epoch == currentEpoch() &&
-                detailServer()?.id == server.id && state.selectedSeasonId == seasonId &&
-                (currentSeries == null || currentSeries == seriesId)
-        }
-        episodesJob = scope.launch {
-            val repo = serverRepository()
-            val list = runCatching { repo.episodes(server, seasonId, seriesId) }.getOrDefault(emptyList())
-            ensureActive()
-            if (!stillSelected()) return@launch
-            val (mergedList, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, list)
-            ensureActive()
-            if (!stillSelected()) return@launch
-            val effectiveLastPlayedId = readState().lastPlayedEpisodeId ?: inferredLastPlayedId
-            updateState {
-                it.copy(
-                    episodes = mergedList,
-                    lastPlayedEpisodeId = effectiveLastPlayedId,
-                )
-            }
-            val cur = readState().currentItem
-            if (cur?.type == ItemType.SERIES && mergedList.isNotEmpty()) {
-                val candidate = resolveCurrentWatchingEpisode(mergedList, cur, effectiveLastPlayedId)
-                if (candidate != null) {
-                    val detailed = if (candidate.mediaVersions.isEmpty() || candidate.mediaVersions.all { it.audioTracks.isEmpty() }) {
-                        val fetched = runCatching { repo.itemDetail(server, candidate.id) }.getOrNull()
-                        if (fetched != null &&
-                            !fetched.userDataPlayed &&
-                            (fetched.playbackPositionTicks ?: 0L) <= 0L &&
-                            (candidate.playbackPositionTicks ?: 0L) > 0L
-                        ) {
-                            fetched.copy(playbackPositionTicks = candidate.playbackPositionTicks)
-                        } else {
-                            fetched ?: candidate
-                        }
-                    } else candidate
-                    ensureActive()
-                    if (stillSelected() && readState().currentItem?.id == cur.id) {
-                        updateState { it.copy(detailsPreviewEpisode = detailed) }
-                    }
-                }
-            }
-        }
-    }
+    fun selectSeason(seasonId: String) = episodeLoader.selectSeason(seasonId)
 
     /** 详情页和深链共用目标切换，避免将上一个条目的季集或版本带入新播放。 */
     fun prepareItem(server: MediaServer?, item: LibraryItem) {
@@ -554,7 +443,7 @@ internal class DetailsNavigationCoordinator(
                     )
                 }
                 if (isSeries) {
-                    readState().selectedSeasonId?.let { sid -> loadEpisodes(sid, item.id) }
+                    episodeLoader.reloadSelectedSeason(item.id)
                 }
                 if (server.id == readState().activeServer?.id) {
                     onRefreshResumeFromServer(server)
@@ -670,124 +559,12 @@ internal class DetailsNavigationCoordinator(
     }
 
     /** 单集直达播放或打开详情时自动补拉同季选集列表，确保选集抽屉与自动连播可用。 */
-    suspend fun ensureEpisodesLoadedForEpisode(server: MediaServer, ep: LibraryItem) {
-        if (ep.type != ItemType.EPISODE) return
-        if (readState().episodes.any { it.id == ep.id }) return
-        val repo = serverRepository()
-        val epoch = currentEpoch()
-        val generation = episodeGeneration
-        val initialItemId = readState().currentItem?.id
-        val initialSeasonId = readState().selectedSeasonId
-        fun stillCurrent(): Boolean = generation == episodeGeneration && epoch == currentEpoch() &&
-            detailServer()?.id == server.id && readState().currentItem?.id == initialItemId &&
-            readState().selectedSeasonId == initialSeasonId
-        val seasonId = ep.seasonId?.takeIf { it.isNotBlank() }
-        val seriesId = ep.seriesId?.takeIf { it.isNotBlank() }
-        var loadedSeasons: List<LibraryItem> = emptyList()
-        var resolvedSeasonId: String? = seasonId
-        var eps: List<LibraryItem> = if (seasonId != null) {
-            runCatching { repo.episodes(server, seasonId, seriesId) }.getOrDefault(emptyList())
-        } else emptyList()
-        if (seriesId != null && (eps.isEmpty() || readState().seasons.isEmpty())) {
-            loadedSeasons = runCatching { repo.seasons(server, seriesId) }.getOrDefault(emptyList())
-            if (eps.isEmpty() && loadedSeasons.isNotEmpty()) {
-                val targetSeason = ep.parentIndexNumber?.let { sn ->
-                    loadedSeasons.firstOrNull { it.indexNumber == sn || it.parentIndexNumber == sn }
-                } ?: loadedSeasons.firstOrNull()
-                if (targetSeason != null) {
-                    resolvedSeasonId = targetSeason.id
-                    eps = runCatching { repo.episodes(server, targetSeason.id, seriesId) }.getOrDefault(emptyList())
-                }
-            }
-        }
-        if (eps.isNotEmpty() && stillCurrent()) {
-            val (mergedEps, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, eps)
-            if (!stillCurrent()) return
-            updateState { cur ->
-                cur.copy(
-                    seasons = loadedSeasons.ifEmpty { cur.seasons },
-                    selectedSeasonId = resolvedSeasonId ?: cur.selectedSeasonId,
-                    episodes = mergedEps,
-                    lastPlayedEpisodeId = cur.lastPlayedEpisodeId ?: inferredLastPlayedId,
-                )
-            }
-        }
-    }
+    suspend fun ensureEpisodesLoadedForEpisode(server: MediaServer, ep: LibraryItem) =
+        episodeLoader.ensureEpisodesLoadedForEpisode(server, ep)
 
     /** 播放上报落定后刷新当前详情页选集列表，确保分集已看/续播进度与服务器一致。 */
-    suspend fun refreshSeriesEpisodesAfterPlayback(server: MediaServer, item: LibraryItem) {
-        if (item.type != ItemType.EPISODE) return
-        val epoch = currentEpoch()
-        val generation = episodeGeneration
-        if (detailServer()?.id != server.id) return
-        val cur = readState()
-        val targetSeasonId = cur.selectedSeasonId ?: item.seasonId ?: return
-        val matchesCurrentSeries = cur.currentItem?.id == item.seriesId ||
-            cur.currentItem?.seriesId == item.seriesId ||
-            cur.episodes.any { it.id == item.id }
-        if (!matchesCurrentSeries) return
-        val repo = serverRepository()
-        val refreshed = runCatching {
-            repo.episodes(server, targetSeasonId, item.seriesId)
-        }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
-        val latestState = readState()
-        if (generation != episodeGeneration || latestState.selectedSeasonId != targetSeasonId) return
-        val (mergedWithDb, _) = mergeEpisodesWithLocalPositions(server.id, refreshed)
-        val localPlayedEp = latestState.episodes.firstOrNull { it.id == item.id }
-        val mergedEpisodes = if (localPlayedEp != null &&
-            !localPlayedEp.userDataPlayed &&
-            (localPlayedEp.playbackPositionTicks ?: 0L) > 0L
-        ) {
-            mergedWithDb.map { srvEp ->
-                if (srvEp.id == item.id && !srvEp.userDataPlayed && (srvEp.playbackPositionTicks ?: 0L) <= 0L) {
-                    srvEp.copy(playbackPositionTicks = localPlayedEp.playbackPositionTicks)
-                } else {
-                    srvEp
-                }
-            }
-        } else {
-            mergedWithDb
-        }
-        val nextLastPlayedId = latestState.lastPlayedEpisodeId ?: item.id
-        val activeEp = resolveCurrentWatchingEpisode(mergedEpisodes, latestState.currentItem, nextLastPlayedId)
-        val nextCurrentItem = if (latestState.currentItem?.type == ItemType.EPISODE && activeEp != null) {
-            syncCurrentEpisodeMetadata(latestState.currentItem, activeEp)
-        } else latestState.currentItem
-        val updatedPreview = if (latestState.currentItem?.type == ItemType.SERIES && activeEp != null) {
-            val prev = latestState.detailsPreviewEpisode
-            if (prev != null && prev.id == activeEp.id && activeEp.mediaVersions.isEmpty()) {
-                activeEp.copy(mediaVersions = prev.mediaVersions)
-            } else if (activeEp.mediaVersions.isEmpty() || activeEp.mediaVersions.all { it.audioTracks.isEmpty() }) {
-                val fetchedDetail = runCatching { repo.itemDetail(server, activeEp.id) }.getOrNull()
-                if (fetchedDetail != null &&
-                    !fetchedDetail.userDataPlayed &&
-                    (fetchedDetail.playbackPositionTicks ?: 0L) <= 0L &&
-                    (activeEp.playbackPositionTicks ?: 0L) > 0L
-                ) {
-                    fetchedDetail.copy(playbackPositionTicks = activeEp.playbackPositionTicks)
-                } else {
-                    fetchedDetail ?: activeEp
-                }
-            } else activeEp
-        } else {
-            latestState.detailsPreviewEpisode?.let { prev ->
-                mergedEpisodes.firstOrNull { it.id == prev.id } ?: prev
-            }
-        }
-        val afterRefresh = readState()
-        if (generation != episodeGeneration || epoch != currentEpoch() ||
-            detailServer()?.id != server.id || afterRefresh.selectedSeasonId != targetSeasonId ||
-            afterRefresh.currentItem?.id != latestState.currentItem?.id
-        ) return
-        updateState {
-            it.copy(
-                currentItem = nextCurrentItem,
-                episodes = mergedEpisodes,
-                lastPlayedEpisodeId = nextLastPlayedId,
-                detailsPreviewEpisode = updatedPreview,
-            )
-        }
-    }
+    suspend fun refreshSeriesEpisodesAfterPlayback(server: MediaServer, item: LibraryItem) =
+        episodeLoader.refreshSeriesEpisodesAfterPlayback(server, item)
 
     /** 从搜索命中加载聚合元数据（调用前由门面取消搜索/详情/预取任务）。 */
     fun loadSearchHit(hit: TmdbProvider.SearchHit) {
