@@ -1,0 +1,469 @@
+package app.cineark.tv.feature.player
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeTimeoutException
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeUp
+import app.cineark.tv.BuildConfig
+import app.cineark.tv.app.MainActivity.NavState
+import app.cineark.tv.app.MainActivity.Route
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
+import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
+import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
+import app.cineark.tv.core.ui.theme.CineArkTheme
+import app.cineark.tv.feature.server.HomeLibrarySection
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaLibraryView
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+/** 首页列表分支双端回归：覆盖隐藏推荐首行、TV 初始落焦/顶栏往返/多行上下跳转与回顶、手机滚动与底栏切换及返原卡。 */
+@OptIn(ExperimentalTestApi::class)
+class DashboardHomeRegressionTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+    private val tv = BuildConfig.IS_TV_FLAVOR
+    private val host = object : ArkBackHandlerHost {
+        @Composable override fun Register(enabled: Boolean, onBack: () -> Unit) {
+            BackHandler(enabled, onBack)
+        }
+    }
+
+    private fun screen(content: @Composable () -> Unit) {
+        compose.setContent {
+            val config = LocalConfiguration.current
+            val profile = resolveArkUiProfile(tv, windowWidthDp = config.screenWidthDp, windowHeightDp = config.screenHeightDp)
+            CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
+                CineArkTheme(profile = profile) {
+                    check(LocalArkUiProfile.current.isTv == tv)
+                    content()
+                }
+            }
+        }
+    }
+
+    private fun back() {
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+    }
+
+    private fun key(k: Key) = compose.onRoot().performKeyInput { pressKey(k) }
+
+    private fun exists(matcher: SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
+
+    private fun waitFor(matcher: SemanticsMatcher) {
+        try {
+            compose.waitUntil(5000) { exists(matcher) }
+        } catch (timeout: ComposeTimeoutException) {
+            throw AssertionError(
+                "找不到 ${matcher.description}\n" + compose.onRoot().printToString().takeLast(3500),
+                timeout,
+            )
+        }
+    }
+
+    private fun cardMatcher(prefix: String): SemanticsMatcher = hasText(prefix) and hasClickAction()
+
+    private fun scrollMobileUntil(matcher: SemanticsMatcher, maxSwipes: Int = 10) {
+        repeat(maxSwipes) {
+            if (exists(matcher)) return
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+        }
+        waitFor(matcher)
+    }
+
+    private fun movie(id: String, name: String) = LibraryItem(id = id, name = name, type = ItemType.MOVIE)
+
+    private fun series(id: String, name: String) = LibraryItem(id = id, name = name, type = ItemType.SERIES)
+
+    @Test
+    fun hiddenRecommendationsFocusesFirstBodyRowAndReturnsToOriginalCard() {
+        val m1 = movie("m1", "甲电影一")
+        val m2 = movie("m2", "乙电影二")
+        val s1 = series("s1", "丙剧集一")
+        val s2 = series("s2", "丁剧集二")
+        val sections = listOf(
+            HomeLibrarySection(MediaLibraryView("v1", "电影库"), listOf(m1, m2)),
+            HomeLibrarySection(MediaLibraryView("v2", "剧集库"), listOf(s1, s2)),
+        )
+        var nav by mutableStateOf(NavState())
+        var currentDetail by mutableStateOf<LibraryItem?>(null)
+        var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
+        val listState = LazyListState()
+        val rowListStates = mutableMapOf<String, LazyListState>()
+        val pop = { nav = nav.pop(hasServers = true, hasCurrentItem = true) }
+
+        screen {
+            BackHandler(enabled = nav.canHandleBack(true), onBack = pop)
+            when (nav.active(true)) {
+                Route.Dashboard -> DashboardScreen(
+                    items = emptyList(),
+                    heroItems = listOf(m1),
+                    hideHomeRecommendations = true,
+                    librarySections = sections,
+                    selectedTab = DashboardTab.HOME,
+                    onTabSelected = {},
+                    listState = listState,
+                    rowListStates = rowListStates,
+                    returnFocus = returnFocus,
+                    onSaveReturnFocus = { returnFocus = it },
+                    onReturnFocusConsumed = { returnFocus = null },
+                    onItemClick = { item ->
+                        currentDetail = item
+                        nav = nav.push(Route.Details, true)
+                    },
+                )
+                Route.Details -> MediaDetailsScreen(
+                    state = MainUiState(currentItem = currentDetail ?: s2),
+                    onPlay = { _, _ -> },
+                    onBack = pop,
+                )
+                else -> error("意外路由")
+            }
+        }
+
+        waitFor(hasText("电影库"))
+        compose.runOnIdle {
+            assertEquals("sec_v1", listState.layoutInfo.visibleItemsInfo.first().key)
+        }
+
+        if (tv) {
+            val homeTab = hasText("推荐") and hasClickAction()
+            waitFor(homeTab)
+            compose.onAllNodes(homeTab).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            compose.onAllNodes(homeTab).onFirst().assertIsFocused()
+
+            // 隐藏推荐时，顶栏下移直接落焦到首个正文分区的第 1 张卡，上移回到顶栏。
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("甲") and isFocused())
+            key(Key.DirectionUp)
+            waitFor(hasText("推荐") and isFocused())
+
+            // 从首行跨行进入第 2 分区第 2 张卡并打开详情。
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("甲") and isFocused())
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("丙") and isFocused())
+            key(Key.DirectionRight)
+            waitFor(cardMatcher("丁") and isFocused())
+            key(Key.Enter)
+        } else {
+            val targetCard = cardMatcher("丁")
+            scrollMobileUntil(targetCard)
+            compose.onAllNodes(targetCard).onFirst().performTouchInput { click() }
+        }
+
+        waitFor(hasText("丁剧集二"))
+        compose.runOnIdle {
+            assertEquals(Route.Details, nav.current)
+            assertEquals(DashboardReturnFocus("sec_v2", "s2", 1), returnFocus)
+        }
+
+        back()
+        compose.waitUntil(5000) { nav.active(true) == Route.Dashboard && returnFocus == null }
+        compose.waitUntil(5000) {
+            listState.layoutInfo.visibleItemsInfo.any { it.key == "sec_v2" }
+        }
+        compose.runOnIdle {
+            val secRow = rowListStates["sec_v2"]
+            assertNotNull(secRow)
+            assertTrue(secRow!!.layoutInfo.visibleItemsInfo.any { it.index == 1 })
+        }
+
+        if (tv) {
+            waitFor(cardMatcher("丁") and isFocused())
+        } else {
+            val restoredCard = cardMatcher("丁")
+            waitFor(restoredCard)
+            compose.onAllNodes(restoredCard).onFirst().performTouchInput { click() }
+            waitFor(hasText("丁剧集二"))
+            compose.runOnIdle { assertEquals("s2", currentDetail?.id) }
+        }
+    }
+
+    @Test
+    fun homeHeroInitialFocusTopBarRoundTripMultiRowNavAndBackToHero() {
+        val h1 = movie("h1", "推荐首片")
+        val h2 = movie("h2", "推荐次片")
+        val r1 = movie("r1", "续播影片")
+        val v1 = MediaLibraryView("lv1", "影视库")
+        val m1 = movie("m1", "甲电影一")
+        val s1 = series("s1", "丙剧集一")
+        val sections = listOf(
+            HomeLibrarySection(MediaLibraryView("v1", "电影库"), listOf(m1)),
+            HomeLibrarySection(MediaLibraryView("v2", "剧集库"), listOf(s1)),
+        )
+        val listState = LazyListState()
+        var heroIndex by mutableIntStateOf(0)
+        var initialLanded by mutableStateOf(false)
+        var savedFocus: DashboardReturnFocus? = null
+        val clicked = mutableListOf<String>()
+
+        screen {
+            DashboardScreen(
+                items = listOf(h1, h2),
+                heroItems = listOf(h1, h2),
+                resumeItems = listOf(r1),
+                libraryViews = listOf(v1),
+                librarySections = sections,
+                selectedTab = DashboardTab.HOME,
+                onTabSelected = {},
+                listState = listState,
+                externalHeroIndex = heroIndex,
+                onHeroIndexChange = { heroIndex = it },
+                initialHeroLandedExternal = initialLanded,
+                onInitialHeroLanded = { initialLanded = true },
+                onSaveReturnFocus = { savedFocus = it },
+                onItemClick = { clicked += it.id },
+            )
+        }
+
+        compose.waitUntil(5000) {
+            listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key == DASHBOARD_RETURN_HERO_SECTION
+        }
+
+        val resumeCard = SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)
+        if (tv) {
+            compose.waitUntil(5000) { initialLanded }
+            waitFor(isFocused())
+
+            // Hero ↔ 顶栏往返。
+            key(Key.DirectionUp)
+            waitFor(hasText("推荐") and isFocused())
+            key(Key.DirectionDown)
+            waitFor(isFocused())
+            compose.runOnIdle { assertEquals(0, listState.firstVisibleItemIndex) }
+
+            // 连续向下贯穿全部正文行：Hero → 续播 → 媒体库入口 → 电影库 → 剧集库。
+            key(Key.DirectionDown)
+            waitFor(resumeCard and isFocused())
+            key(Key.DirectionDown)
+            waitFor(hasText("影视库") and hasClickAction() and isFocused())
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("甲") and isFocused())
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("丙") and isFocused())
+
+            // 连续向上回到 Hero（验证 navigateUpToHero 任务启动与回顶焦点）。
+            key(Key.DirectionUp)
+            waitFor(cardMatcher("甲") and isFocused())
+            key(Key.DirectionUp)
+            waitFor(hasText("影视库") and hasClickAction() and isFocused())
+            key(Key.DirectionUp)
+            waitFor(resumeCard and isFocused())
+            key(Key.DirectionUp)
+            compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 }
+            waitFor(isFocused())
+
+            // 再次下移到正文后按返回键，二段式回顶至 Hero。
+            key(Key.DirectionDown)
+            waitFor(resumeCard and isFocused())
+            back()
+            compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+            waitFor(isFocused())
+        } else {
+            val lowerCard = cardMatcher("丙")
+            scrollMobileUntil(lowerCard)
+            compose.waitUntil(5000) { listState.firstVisibleItemIndex > 0 }
+            compose.onAllNodes(lowerCard).onFirst().performTouchInput { click() }
+            compose.runOnIdle {
+                assertEquals(listOf("s1"), clicked)
+                assertEquals(DashboardReturnFocus("sec_v2", "s1", 0), savedFocus)
+            }
+            back()
+            compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+        }
+    }
+
+    @Test
+    fun homeAndFavoritesTabSwitchWorksAcrossTopBarAndMobileBottomBar() {
+        val homeMovie = movie("hm1", "首推荐片")
+        val secMovie = movie("sm1", "乙首页片")
+        val favMovie = movie("fm1", "甲收藏片")
+        val homeSections = listOf(HomeLibrarySection(MediaLibraryView("v1", "电影库"), listOf(secMovie)))
+        var selectedTab by mutableStateOf(DashboardTab.HOME)
+        val homeListState = LazyListState()
+        val favListState = LazyListState()
+        var initialLanded by mutableStateOf(false)
+
+        screen {
+            DashboardScreen(
+                items = if (selectedTab == DashboardTab.FAVORITES) listOf(favMovie) else listOf(homeMovie),
+                heroItems = listOf(homeMovie),
+                librarySections = homeSections,
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it },
+                onItemClick = {},
+                listState = homeListState,
+                favoritesListState = favListState,
+                initialHeroLandedExternal = initialLanded,
+                onInitialHeroLanded = { initialLanded = true },
+            )
+        }
+
+        if (tv) {
+            compose.waitUntil(5000) { initialLanded }
+            key(Key.DirectionUp)
+            waitFor(hasText("推荐") and isFocused())
+            key(Key.DirectionRight)
+            waitFor(hasText("媒体库") and isFocused())
+            key(Key.DirectionRight)
+            waitFor(hasText("收藏") and isFocused())
+            key(Key.Enter)
+            compose.waitUntil(5000) { selectedTab == DashboardTab.FAVORITES }
+            waitFor(cardMatcher("甲"))
+
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("甲") and isFocused())
+            key(Key.DirectionUp)
+            waitFor(hasText("收藏") and isFocused())
+            key(Key.DirectionLeft)
+            waitFor(hasText("媒体库") and isFocused())
+            key(Key.DirectionLeft)
+            waitFor(hasText("推荐") and isFocused())
+            key(Key.Enter)
+            compose.waitUntil(5000) { selectedTab == DashboardTab.HOME }
+            compose.waitUntil(5000) {
+                homeListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key == DASHBOARD_RETURN_HERO_SECTION
+            }
+        } else {
+            val favTab = hasText("收藏") and hasClickAction()
+            waitFor(favTab)
+            compose.onAllNodes(favTab).onFirst().performTouchInput { click() }
+            compose.waitUntil(5000) { selectedTab == DashboardTab.FAVORITES }
+            waitFor(cardMatcher("甲"))
+
+            val homeTab = hasText("推荐") and hasClickAction()
+            waitFor(homeTab)
+            compose.onAllNodes(homeTab).onFirst().performTouchInput { click() }
+            compose.waitUntil(5000) { selectedTab == DashboardTab.HOME }
+            scrollMobileUntil(cardMatcher("乙"))
+        }
+    }
+
+    @Test
+    fun homeReturnToNonHeroSectionAfterDetailPreservesScrollPositionAndCardFocus() {
+        val h1 = movie("h1", "推荐首片")
+        val r1 = movie("r1", "续播影片")
+        val m1 = movie("m1", "甲电影一")
+        val m2 = movie("m2", "乙电影二")
+        val s1 = series("s1", "丙剧集一")
+        val s2 = series("s2", "丁剧集二")
+        val sections = listOf(
+            HomeLibrarySection(MediaLibraryView("v1", "电影库"), listOf(m1, m2)),
+            HomeLibrarySection(MediaLibraryView("v2", "剧集库"), listOf(s1, s2)),
+        )
+        var nav by mutableStateOf(NavState())
+        var currentDetail by mutableStateOf<LibraryItem?>(null)
+        var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
+        var initialLanded by mutableStateOf(false)
+        val listState = LazyListState()
+        val rowListStates = mutableMapOf<String, LazyListState>()
+        val pop = { nav = nav.pop(hasServers = true, hasCurrentItem = true) }
+
+        screen {
+            BackHandler(enabled = nav.canHandleBack(true), onBack = pop)
+            when (nav.active(true)) {
+                Route.Dashboard -> DashboardScreen(
+                    items = listOf(h1),
+                    heroItems = listOf(h1),
+                    resumeItems = listOf(r1),
+                    librarySections = sections,
+                    selectedTab = DashboardTab.HOME,
+                    onTabSelected = {},
+                    listState = listState,
+                    rowListStates = rowListStates,
+                    initialHeroLandedExternal = initialLanded,
+                    onInitialHeroLanded = { initialLanded = true },
+                    returnFocus = returnFocus,
+                    onSaveReturnFocus = { returnFocus = it },
+                    onReturnFocusConsumed = { returnFocus = null },
+                    onItemClick = { item ->
+                        currentDetail = item
+                        nav = nav.push(Route.Details, true)
+                    },
+                )
+                Route.Details -> MediaDetailsScreen(
+                    state = MainUiState(currentItem = currentDetail ?: s2),
+                    onPlay = { _, _ -> },
+                    onBack = pop,
+                )
+                else -> error("意外路由")
+            }
+        }
+
+        if (tv) {
+            compose.waitUntil(5000) { initialLanded }
+            key(Key.DirectionDown)
+            waitFor(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and isFocused())
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("甲") and isFocused())
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("丙") and isFocused())
+            key(Key.DirectionRight)
+            waitFor(cardMatcher("丁") and isFocused())
+            key(Key.Enter)
+        } else {
+            val targetCard = cardMatcher("丁")
+            scrollMobileUntil(targetCard)
+            compose.onAllNodes(targetCard).onFirst().performTouchInput { click() }
+        }
+
+        waitFor(hasText("丁剧集二"))
+        compose.runOnIdle {
+            assertEquals(DashboardReturnFocus("sec_v2", "s2", 1), returnFocus)
+        }
+
+        back()
+        compose.waitUntil(5000) { nav.active(true) == Route.Dashboard && returnFocus == null }
+        compose.waitUntil(5000) {
+            listState.layoutInfo.visibleItemsInfo.any { it.key == "sec_v2" }
+        }
+        compose.runOnIdle {
+            assertTrue(listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0)
+            val secRow = rowListStates["sec_v2"]
+            assertNotNull(secRow)
+            assertTrue(secRow!!.layoutInfo.visibleItemsInfo.any { it.index == 1 })
+        }
+
+        if (tv) {
+            waitFor(cardMatcher("丁") and isFocused())
+        } else {
+            val restoredCard = cardMatcher("丁")
+            waitFor(restoredCard)
+            compose.onAllNodes(restoredCard).onFirst().performTouchInput { click() }
+            waitFor(hasText("丁剧集二"))
+            compose.runOnIdle { assertEquals("s2", currentDetail?.id) }
+        }
+    }
+}

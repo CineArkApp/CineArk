@@ -6,28 +6,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -40,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -49,7 +38,6 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
-import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
@@ -69,8 +57,6 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -479,6 +465,14 @@ fun DashboardScreen(
     }
 }
 
+@Immutable
+internal data class DashboardCardAppearance(
+    val showWatchIndicators: Boolean,
+    val showRatings: Boolean,
+    val cardGlowEnabled: Boolean,
+    val cardBorderBreathingEnabled: Boolean,
+)
+
 /** 内容区：hero 大图 + 按 ItemType 分组的横版海报行 + 底部紫药丸；空列表显示占位。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -629,6 +623,12 @@ private fun DashboardContent(
         pivotOffsetDp = if (showHero) 86.dp else 140.dp,
         enabled = { !heroFocusedSync.value },
     )
+    val cardAppearance = DashboardCardAppearance(
+        showWatchIndicators = showCardWatchIndicators,
+        showRatings = showCardRatings,
+        cardGlowEnabled = cardGlowEnabled,
+        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+    )
     // 媒体库标签：直连 Emby/Jellyfin 服务器返回的全部媒体库目录（/Users/{uid}/Views）。
     if (tab == DashboardTab.LIBRARY) {
         DashboardLibraryDirectoriesGrid(
@@ -652,139 +652,27 @@ private fun DashboardContent(
     }
     // 收藏标签：无 Hero、无筛选胶囊，直接按类型分 2:3 竖版海报书架。
     if (tab == DashboardTab.FAVORITES) {
-        val favScope = rememberCoroutineScope()
-        var favNavJob by remember { mutableStateOf<Job?>(null) }
-        var pendingFavSectionIdx by remember { mutableStateOf<Int?>(null) }
-        if (items.isEmpty()) {
-            LaunchedEffect(returnFocus, loading) {
-                if (!loading && returnFocus != null) {
-                    onNavigateUpToTopBar()
-                    onReturnFocusConsumed?.invoke()
-                }
-            }
-            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "暂无收藏",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = ArkTextSecondary,
-                )
-            }
-            return
-        }
-        val favGroups = remember(items) { items.groupBy { it.type } }
-        val favTypes = remember(favGroups) {
-            FAVORITES_TYPE_ORDER.filter { favGroups.containsKey(it) } +
-                favGroups.keys.filterNot { it in FAVORITES_TYPE_ORDER }
-        }
-        val favSectionEntries = remember(favTypes, favGroups) {
-            favTypes.mapIndexed { colIdx, type ->
-                DashboardSectionEntry(
-                    sectionKey = "fav_${type.name}",
-                    columnIndex = colIdx,
-                    itemKeys = (favGroups[type] ?: emptyList()).map { it.id },
-                )
-            }
-        }
-        val navigateToFavSection: (Int) -> Unit = { targetIdx ->
-            favSectionEntries.getOrNull(targetIdx)?.let { target ->
-                favNavJob?.cancel()
-                val hState = rowListState(target.sectionKey)
-                val req = if (targetIdx == 0) contentFocusRequester else sectionEntryRequester(target.sectionKey)
-                val rowVisNow = favoritesListState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
-                if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
-                    pendingFavSectionIdx = null
-                    return@let
-                }
-                pendingFavSectionIdx = targetIdx
-                val job = favScope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        focusDashboardLazySection(
-                            verticalListState = favoritesListState,
-                            horizontalListState = hState,
-                            targetColumnIndex = target.columnIndex,
-                            targetRequester = req,
-                        )
-                    } finally {
-                        if (favNavJob === coroutineContext[Job]) pendingFavSectionIdx = null
-                    }
-                }
-                favNavJob = job
-                job.start()
-            }
-        }
-        val resolvedFavReturn = remember(activeReturnFocus, favSectionEntries) {
-            activeReturnFocus?.let { resolveDashboardReturnTarget(it, favSectionEntries) }
-        }
-        LaunchedEffect(returnFocus, tab, loading, favSectionEntries.size) {
-            val pending = returnFocus ?: return@LaunchedEffect
-            if (tab != DashboardTab.FAVORITES) return@LaunchedEffect
-            val target = resolveDashboardReturnTarget(pending, favSectionEntries)
-            if (target == null) {
-                if (!loading) {
-                    activeReturnFocus = null
-                    onReturnFocusConsumed?.invoke()
-                }
-                return@LaunchedEffect
-            }
-            val focusedOk = restoreDashboardSectionReturnFocus(
-                verticalListState = favoritesListState,
-                horizontalListState = rowListState(target.sectionKey),
-                target = target,
-                returnCardFocusRequester = returnCardFocusRequester,
-            )
-            if (!focusedOk) {
-                runCatching { contentFocusRequester.requestFocus() }
-            }
-            activeReturnFocus = null
-            onReturnFocusConsumed?.invoke()
-        }
-        val favPivotSpec = rememberArkPivotBringIntoViewSpec(110.dp)
-        val favCompactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-        val favNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        CompositionLocalProvider(LocalBringIntoViewSpec provides favPivotSpec) {
-            LazyColumn(
-                state = favoritesListState,
-                modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = if (isCompactChrome) favCompactTopSafe + 56.dp else 104.dp,
-                    bottom = if (isCompactChrome) 104.dp + favNavBarBottom else 56.dp,
-                ),
-            ) {
-                itemsIndexed(favTypes, key = { _, it -> it.name }) { entryPos, type ->
-                    val isFirst = entryPos == 0
-                    val sectionKey = "fav_${type.name}"
-                    val favRowMod = Modifier.dashboardSectionVerticalNav(
-                        entryPos = entryPos,
-                        totalCount = favSectionEntries.size,
-                        effectivePosition = {
-                            if (favNavJob?.isActive == true) pendingFavSectionIdx ?: entryPos else entryPos
-                        },
-                        onNavigateToSection = navigateToFavSection,
-                        onNavigateUpToTopBar = onNavigateUpToTopBar,
-                    )
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        FavoritesPosterRow(
-                            modifier = favRowMod,
-                            listState = rowListState(sectionKey),
-                            firstCardFocusRequester = if (isFirst) contentFocusRequester else sectionEntryRequester(sectionKey),
-                            returnFocusTargetIndex = resolvedFavReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            title = if (type == ItemType.EPISODE) "收藏的剧" else typeGroupLabel(type),
-                            items = favGroups[type] ?: emptyList(),
-                            showCardWatchIndicators = showCardWatchIndicators,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onItemClick = { idx, item ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus(sectionKey, item.id, idx))
-                                onItemClick(item)
-                            },
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            }
-        }
+        DashboardFavoritesList(
+            items = items,
+            loading = loading,
+            isCompactChrome = isCompactChrome,
+            horizontalPivotSpec = horizontalPivotSpec,
+            favoritesListState = favoritesListState,
+            rowListState = ::rowListState,
+            contentFocusRequester = contentFocusRequester,
+            sectionEntryRequester = ::sectionEntryRequester,
+            returnCardFocusRequester = returnCardFocusRequester,
+            returnFocus = returnFocus,
+            activeReturnFocus = activeReturnFocus,
+            cardAppearance = cardAppearance,
+            onClearActiveReturnFocus = { activeReturnFocus = null },
+            onReturnFocusConsumed = onReturnFocusConsumed,
+            onSaveReturnFocus = onSaveReturnFocus,
+            onItemClick = onItemClick,
+            onBodyCardFocused = onBodyCardFocused,
+            onNavigateUpToTopBar = onNavigateUpToTopBar,
+            modifier = modifier,
+        )
         return
     }
     val waitingForHero = tab == DashboardTab.HOME && !hideHomeRecommendations && heroItems.isEmpty() && loading
@@ -812,433 +700,63 @@ private fun DashboardContent(
         }
         return
     }
-    // 首页第一屏全屏仅展示每日推荐 Hero；向下按方向键再平滑切入第二屏首行内容。
-    val groups = remember(items, librarySections.isEmpty()) {
-        if (librarySections.isEmpty()) items.groupBy { it.type } else emptyMap()
-    }
-    val orderedTypes = remember(groups) {
-        DASHBOARD_TYPE_ORDER.filter { groups.containsKey(it) } +
-            groups.keys.filterNot { it in DASHBOARD_TYPE_ORDER }
-    }
-    val firstSectionKey = when {
-        resumeItems.isNotEmpty() -> "resume"
-        libraryViews.isNotEmpty() -> "views"
-        homeCharts.isNotEmpty() -> "chart_${homeCharts.first().key}"
-        librarySections.isNotEmpty() -> "sec_${librarySections.first().view.id}"
-        orderedTypes.isNotEmpty() -> "type_${orderedTypes.first().name}"
-        else -> null
-    }
-    val hasBodyRows = firstSectionKey != null
-    val coroutineScope = rememberCoroutineScope()
-    var verticalNavJob by remember { mutableStateOf<Job?>(null) }
-    var pendingHomeSectionIdx by remember { mutableStateOf<Int?>(null) }
-    val navigateUpToHero: () -> Unit = {
-        verticalNavJob?.cancel()
-        pendingHomeSectionIdx = 0
-        val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
-            try {
-                val heroVis = listState.firstVisibleItemIndex == 0
-                val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
-                if (!heroVis) {
-                    if (listState.firstVisibleItemIndex == 1) {
-                        listState.scroll { scrollBy(-4f) }
-                    } else {
-                        listState.scrollToItem(index = 0, scrollOffset = 0)
-                    }
-                }
-                if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                    heroStripListState.scrollToItem(targetIdx)
-                }
-                yield()
-                if (runCatching { contentFocusRequester.requestFocus() }.isFailure) {
-                    for (attempt in 0 until 5) {
-                        delay(20)
-                        if (runCatching { contentFocusRequester.requestFocus() }.isSuccess) break
-                    }
-                }
-                if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                    listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
-                }
-            } finally {
-                if (verticalNavJob === coroutineContext[Job]) pendingHomeSectionIdx = null
-            }
-        }
-        verticalNavJob = job
-        job.start()
-    }
-    val homeSectionEntries = remember(
-        showHero, heroItems, resumeItems, libraryViews, homeCharts, librarySections, orderedTypes, groups,
-    ) {
-        buildList {
-            var colIdx = 0
-            if (showHero) {
-                add(DashboardSectionEntry(DASHBOARD_RETURN_HERO_SECTION, colIdx++, heroItems.map { it.id }))
-            }
-            if (resumeItems.isNotEmpty()) {
-                add(DashboardSectionEntry("resume", colIdx++, resumeItems.map { it.id }))
-            }
-            if (libraryViews.isNotEmpty()) {
-                add(DashboardSectionEntry("views", colIdx++, libraryViews.map { it.id }))
-            }
-            homeCharts.forEach { chart ->
-                add(DashboardSectionEntry("chart_${chart.key}", colIdx++, chart.works.map { it.id }))
-            }
-            if (librarySections.isNotEmpty()) {
-                librarySections.forEach { sec ->
-                    add(
-                        DashboardSectionEntry(
-                            sectionKey = "sec_${sec.view.id}",
-                            columnIndex = colIdx++,
-                            itemKeys = sec.items.map { it.id },
-                            hasViewAllTail = true,
-                        ),
-                    )
-                }
-            } else if (orderedTypes.isNotEmpty()) {
-                orderedTypes.forEach { type ->
-                    add(
-                        DashboardSectionEntry(
-                            sectionKey = "type_${type.name}",
-                            columnIndex = colIdx++,
-                            itemKeys = (groups[type] ?: emptyList()).map { it.id },
-                            hasViewAllTail = true,
-                        ),
-                    )
-                }
-            }
-        }
-    }
-    val homeSectionIndexMap = remember(homeSectionEntries) {
-        buildMap(homeSectionEntries.size) {
-            homeSectionEntries.forEachIndexed { idx, entry -> put(entry.sectionKey, idx) }
-        }
-    }
-    val navigateToHomeSection: (Int) -> Unit = { targetIdx ->
-        val target = homeSectionEntries.getOrNull(targetIdx)
-        if (target != null) {
-            if (target.sectionKey == DASHBOARD_RETURN_HERO_SECTION) {
-                navigateUpToHero()
-            } else {
-                verticalNavJob?.cancel()
-                heroFocusedSync.value = false
-                heroFocused = false
-                val hState = rowListState(target.sectionKey)
-                val req = if (!showHero && targetIdx == 0) {
-                    contentFocusRequester
-                } else {
-                    sectionEntryRequester(target.sectionKey)
-                }
-                val rowVisNow = listState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
-                if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
-                    pendingHomeSectionIdx = null
-                    // 目标行已在视口内：0ms 同步交接焦点，交由 verticalPivotSpec 单次弹簧到位。
-                } else {
-                    pendingHomeSectionIdx = targetIdx
-                    // 目标已可见时请求焦点可能同步完成，必须先登记任务再执行 finally。
-                    val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
-                        try {
-                            focusDashboardLazySection(
-                                verticalListState = listState,
-                                horizontalListState = hState,
-                                targetColumnIndex = target.columnIndex,
-                                targetRequester = req,
-                            )
-                        } finally {
-                            if (verticalNavJob === coroutineContext[Job]) pendingHomeSectionIdx = null
-                        }
-                    }
-                    verticalNavJob = job
-                    job.start()
-                }
-            }
-        }
-    }
-    val navigateDownFromHero: () -> Unit = {
-        if (homeSectionEntries.size > 1) {
-            navigateToHomeSection(1)
-        }
-    }
-    fun bodyRowFocusRequester(sectionKey: String): FocusRequester {
-        val entryPos = homeSectionIndexMap[sectionKey] ?: -1
-        return if (!showHero && entryPos == 0) {
-            sectionEntryRequesters[sectionKey] = contentFocusRequester
-            contentFocusRequester
-        } else {
-            sectionEntryRequester(sectionKey)
-        }
-    }
-    fun bodyRowNavModifier(sectionKey: String, topPadding: Boolean = false): Modifier {
-        val entryPos = homeSectionIndexMap[sectionKey] ?: -1
-        val base = if (topPadding && showHero && sectionKey == firstSectionKey) {
-            Modifier.padding(top = 26.dp)
-        } else Modifier
-        if (entryPos < 0) return base
-        return base.dashboardSectionVerticalNav(
-            entryPos = entryPos,
-            totalCount = homeSectionEntries.size,
-            effectivePosition = {
-                if (verticalNavJob?.isActive == true) pendingHomeSectionIdx ?: entryPos else entryPos
-            },
-            onNavigateToSection = navigateToHomeSection,
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
-        )
-    }
-    val firstRowRequester: FocusRequester = firstSectionKey?.let(::bodyRowFocusRequester) ?: contentFocusRequester
-    val resolvedHomeReturn = remember(activeReturnFocus, homeSectionEntries) {
-        activeReturnFocus?.let { resolveDashboardReturnTarget(it, homeSectionEntries) }
-    }
-    LaunchedEffect(returnFocus, tab, loading, homeSectionEntries.size) {
-        val pending = returnFocus ?: return@LaunchedEffect
-        if (tab != DashboardTab.HOME) return@LaunchedEffect
-        if (homeSectionEntries.isEmpty()) {
-            if (!loading) {
-                activeReturnFocus = null
-                onReturnFocusConsumed?.invoke()
-            }
-            return@LaunchedEffect
-        }
-        val target = resolveDashboardReturnTarget(pending, homeSectionEntries)
-        if (target == null) {
-            activeReturnFocus = null
-            onReturnFocusConsumed?.invoke()
-            return@LaunchedEffect
-        }
-        if (target.isHero) {
-            if (heroIndex != target.itemIndex) {
-                setHeroIndex(target.itemIndex)
-            }
-            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
-                listState.scrollToItem(0, 0)
-            }
-        }
-        val focusedOk = restoreDashboardSectionReturnFocus(
-            verticalListState = listState,
-            horizontalListState = rowListState(target.sectionKey),
-            target = target,
-            returnCardFocusRequester = returnCardFocusRequester,
-        )
-        if (focusedOk && target.isHero) {
+    DashboardHomeList(
+        data = DashboardHomeData(
+            items = items,
+            heroItems = heroItems,
+            heroMetadata = heroMetadata,
+            heroTrailerUrl = heroTrailerUrl,
+            heroMetadataFlow = heroMetadataFlow,
+            heroTrailerUrlFlow = heroTrailerUrlFlow,
+            showHero = showHero,
+            heroIndex = heroIndex,
+            heroVisible = heroVisible,
+            resumeItems = resumeItems,
+            libraryViews = libraryViews,
+            homeCharts = homeCharts,
+            librarySections = librarySections,
+            loading = loading,
+        ),
+        display = DashboardHomeDisplayConfig(
+            cardAppearance = cardAppearance,
+            landscapePoster = landscapePoster,
+            homeChartLayouts = homeChartLayouts,
+            ratingSources = ratingSources,
+            unpinLeftFocus = unpinLeftFocus,
+            isCompactChrome = isCompactChrome,
+            isLandscape = uiProfile.isLandscape,
+        ),
+        verticalPivotSpec = verticalPivotSpec,
+        horizontalPivotSpec = horizontalPivotSpec,
+        listState = listState,
+        heroStripListState = heroStripListState,
+        rowListState = ::rowListState,
+        contentFocusRequester = contentFocusRequester,
+        sectionEntryRequester = ::sectionEntryRequester,
+        bindSectionEntryRequester = { key, req -> sectionEntryRequesters[key] = req },
+        returnCardFocusRequester = returnCardFocusRequester,
+        returnFocus = returnFocus,
+        activeReturnFocus = activeReturnFocus,
+        onHeroIndexChange = setHeroIndex,
+        onHeroFocusChanged = onHeroFocusChanged,
+        onHeroFocusStateUpdate = { focused ->
+            heroFocusedSync.value = focused
+            heroFocused = focused
+        },
+        onMarkInitialHeroLanded = {
             localInitialHeroLanded = true
             onInitialHeroLanded?.invoke()
-        } else if (!focusedOk) {
-            val fallbackReq = if (!target.isHero && hasBodyRows) firstRowRequester else contentFocusRequester
-            runCatching { fallbackReq.requestFocus() }
-        }
-        activeReturnFocus = null
-        onReturnFocusConsumed?.invoke()
-    }
-    val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    CompositionLocalProvider(LocalBringIntoViewSpec provides verticalPivotSpec) {
-        LazyColumn(
-            state = listState,
-            modifier = modifier,
-            // 底部留白改为末尾 Spacer 项，避免 contentPadding(bottom) 缩小 fillParentMaxHeight 导致第一屏露底。
-            contentPadding = PaddingValues(
-                top = if (showHero) 0.dp else if (isCompactChrome) compactTopSafe + 56.dp else 92.dp,
-                bottom = 0.dp,
-            ),
-        ) {
-            if (showHero) {
-                item(key = "hero") {
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .then(
-                                if (isCompactChrome && !uiProfile.isLandscape) Modifier.height(448.dp) else Modifier.fillParentMaxHeight(),
-                            )
-                            .onFocusChanged {
-                                val has = it.hasFocus
-                                heroFocusedSync.value = has
-                                heroFocused = has
-                            },
-                    ) {
-                        DashboardHero(
-                            items = heroItems,
-                            heroMetadata = heroMetadata,
-                            heroTrailerUrl = heroTrailerUrl,
-                            heroMetadataFlow = heroMetadataFlow,
-                            heroTrailerUrlFlow = heroTrailerUrlFlow,
-                            heroVisible = heroVisible,
-                            modifier = Modifier.fillMaxSize(),
-                            heroIndex = heroIndex,
-                            stripListState = heroStripListState,
-                            onHeroSelected = { idx ->
-                                if (heroIndex != idx) {
-                                    setHeroIndex(idx)
-                                    heroItems.getOrNull(idx)?.let(onHeroFocusChanged)
-                                }
-                            },
-                            onHeroItemClick = { idx, item ->
-                                setHeroIndex(idx)
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_RETURN_HERO_SECTION, item.id, idx))
-                                onItemClick(item)
-                            },
-                            firstCardFocusRequester = contentFocusRequester,
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.isHero }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            onNavigateUpToTopBar = onNavigateUpToTopBar,
-                            hasBodyRows = hasBodyRows,
-                            onNavigateDownFromHero = navigateDownFromHero,
-                            showCardRatings = showCardRatings,
-                            ratingSources = ratingSources,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            unpinLeftFocus = unpinLeftFocus,
-                        )
-                    }
-                }
-            }
-            // 第 1 栏目「继续观看」：16:9 卡 + 底缘进度条（由 /Items/Resume 拉取，有续播才显示）。
-            if (resumeItems.isNotEmpty()) {
-                item(key = "resume") {
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        DashboardResumeRow(
-                            modifier = bodyRowNavModifier("resume", topPadding = true),
-                            listState = rowListState("resume"),
-                            firstCardFocusRequester = bodyRowFocusRequester("resume"),
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == "resume" }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            items = resumeItems,
-                            showCardWatchIndicators = showCardWatchIndicators,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onItemClick = { idx, item ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus("resume", item.id, idx))
-                                onItemClick(item)
-                            },
-                            onItemLongPress = onResumeLongPress,
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            }
-            // 第 2 栏目「媒体库」：2:1 宽卡 392×196px（由 /Users/{uid}/Views 拉取，聚焦行展开库名）。
-            if (libraryViews.isNotEmpty()) {
-                item(key = "views") {
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        DashboardLibrariesRow(
-                            modifier = bodyRowNavModifier("views", topPadding = true),
-                            listState = rowListState("views"),
-                            firstCardFocusRequester = bodyRowFocusRequester("views"),
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == "views" }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            views = libraryViews,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onViewClick = { idx, view ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus("views", view.id, idx))
-                                onLibraryViewClick(view)
-                            },
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            }
-            // 公共外部榜单聚合行（TMDB / 豆瓣热门与高分榜单）。
-            if (homeCharts.isNotEmpty()) {
-                items(homeCharts, key = { "chart_${it.key}" }) { chart ->
-                    val sectionKey = "chart_${chart.key}"
-                    val effectiveIsLandscape = HomeChartLayoutPolicy.resolveIsLandscape(
-                        chartKey = chart.key,
-                        sourceIsLandscape = chart.isLandscape,
-                        raw = homeChartLayouts,
-                    )
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        DashboardChartRow(
-                            modifier = bodyRowNavModifier(sectionKey, topPadding = true),
-                            listState = rowListState(sectionKey),
-                            firstCardFocusRequester = bodyRowFocusRequester(sectionKey),
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            chart = chart,
-                            effectiveIsLandscape = effectiveIsLandscape,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onWorkClick = { idx, work ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus(sectionKey, work.id, idx))
-                                onChartWorkClick(work)
-                            },
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            }
-            if (librarySections.isNotEmpty()) {
-                itemsIndexed(librarySections, key = { _, sec -> "sec_${sec.view.id}" }) { _, sec ->
-                    val sectionKey = "sec_${sec.view.id}"
-                    val rowMod = bodyRowNavModifier(sectionKey, topPadding = true)
-                    val cardReq = bodyRowFocusRequester(sectionKey)
-                    val targetIdx = resolvedHomeReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex
-                    val onSecItemClick: (Int, LibraryItem) -> Unit = { idx, item ->
-                        onSaveReturnFocus?.invoke(DashboardReturnFocus(sectionKey, item.id, idx))
-                        onItemClick(item)
-                    }
-                    val onSecViewAll: () -> Unit = {
-                        onSaveReturnFocus?.invoke(
-                            DashboardReturnFocus(sectionKey, DASHBOARD_RETURN_VIEW_ALL_KEY, sec.items.size),
-                        )
-                        onLibraryViewClick(sec.view)
-                    }
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        DashboardLibraryBookshelfRow(
-                            modifier = rowMod,
-                            listState = rowListState(sectionKey),
-                            firstCardFocusRequester = cardReq,
-                            returnFocusTargetIndex = targetIdx,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            title = sec.view.name,
-                            items = sec.items,
-                            isPortrait = !landscapePoster,
-                            showCardWatchIndicators = showCardWatchIndicators,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onItemClick = onSecItemClick,
-                            onViewAll = onSecViewAll,
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            } else if (orderedTypes.isNotEmpty()) {
-                items(orderedTypes, key = { "type_${it.name}" }) { type ->
-                    val label = typeGroupLabel(type)
-                    val sectionKey = "type_${type.name}"
-                    val groupItems = groups[type] ?: emptyList()
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        DashboardLibraryBookshelfRow(
-                            modifier = bodyRowNavModifier(sectionKey, topPadding = true),
-                            listState = rowListState(sectionKey),
-                            firstCardFocusRequester = bodyRowFocusRequester(sectionKey),
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            title = label,
-                            items = groupItems,
-                            isPortrait = false,
-                            showCardWatchIndicators = showCardWatchIndicators,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onItemClick = { idx, item ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus(sectionKey, item.id, idx))
-                                onItemClick(item)
-                            },
-                            onViewAll = {
-                                onSaveReturnFocus?.invoke(
-                                    DashboardReturnFocus(sectionKey, DASHBOARD_RETURN_VIEW_ALL_KEY, groupItems.size),
-                                )
-                                onOpenLibrary(type, label)
-                            },
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            }
-            item(key = "bottom_spacer") {
-                Spacer(Modifier.height(if (isCompactChrome) 104.dp + navBarBottom else 72.dp))
-            }
-        }
-    }
+        },
+        onClearActiveReturnFocus = { activeReturnFocus = null },
+        onReturnFocusConsumed = onReturnFocusConsumed,
+        onSaveReturnFocus = onSaveReturnFocus,
+        onItemClick = onItemClick,
+        onChartWorkClick = onChartWorkClick,
+        onOpenLibrary = onOpenLibrary,
+        onLibraryViewClick = onLibraryViewClick,
+        onResumeLongPress = onResumeLongPress,
+        onBodyCardFocused = onBodyCardFocused,
+        onNavigateUpToTopBar = onNavigateUpToTopBar,
+        modifier = modifier,
+    )
 }
