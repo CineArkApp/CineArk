@@ -53,7 +53,12 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
-        run: ./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleRelease -PsplitAbi=true -PrequireReleaseSigning=true --no-daemon --stacktrace
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testTvDebugUnitTest --max-workers=2 --no-daemon --stacktrace
+          ./gradlew :app:testMobileDebugUnitTest --max-workers=2 --no-daemon --stacktrace
+          ./gradlew :app:assembleTvRelease -PsplitAbi=true -PrequireReleaseSigning=true --max-workers=2 --no-daemon --stacktrace
+          ./gradlew :app:assembleMobileRelease -PsplitAbi=true -PrequireReleaseSigning=true --max-workers=2 --no-daemon --stacktrace
 
       - name: Stage release artifacts and SHA256SUMS
         run: |

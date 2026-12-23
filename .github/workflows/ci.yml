@@ -36,7 +36,10 @@ jobs:
         run: chmod +x gradlew
 
       - name: Run unit tests and assemble Debug APK
-        run: ./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug :app:lintTvDebug :app:lintMobileDebug --no-daemon --stacktrace
+        run: |
+          set -euo pipefail
+          ./gradlew :app:testTvDebugUnitTest :app:assembleTvDebug :app:lintTvDebug --max-workers=2 --no-daemon --stacktrace
+          ./gradlew :app:testMobileDebugUnitTest :app:assembleMobileDebug :app:lintMobileDebug --max-workers=2 --no-daemon --stacktrace
 
       - name: Upload unit test reports
         if: always()
@@ -77,7 +80,14 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: ./gradlew :app:connectedTvDebugAndroidTest :app:connectedMobileDebugAndroidTest --continue --stacktrace
+          script: |
+            set +e
+            ./gradlew :app:connectedTvDebugAndroidTest --max-workers=2 --no-daemon --stacktrace
+            TV_RC=$?
+            ./gradlew :app:connectedMobileDebugAndroidTest --max-workers=2 --no-daemon --stacktrace
+            MB_RC=$?
+            if [ "$TV_RC" -ne 0 ]; then exit "$TV_RC"; fi
+            exit "$MB_RC"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
