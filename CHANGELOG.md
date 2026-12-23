@@ -4,13 +4,17 @@
 
 ## [Unreleased]
 
+- 持续完善实机 Android TV / 移动端交互体验、外部字幕兼容与社区文档。
+
+## [0.1.5] - 2026-12-23
+
 ### 新增与增强
 
+- **Android 移动端双端适配与统一体验（`app.cineark.app`）**：新增 `mobile` 独立构建变体，提供触屏播放器手势与底栏、底部导航栏、自适应弹层及 Storage Access Framework（SAF）本地文档备份/恢复流程，并统一精简 TV 与移动端界面文案。
 - **首页 Hero 预告片播放升级**：
   - `ExternalVideoProvider` 升级豆瓣 Rexxar v2 与 IMDb GraphQL 预告片查询，支持电影/剧集类型识别、正片预告优先排序、瞬态异常立即短路及 HTTP 200 HTML/错误体防护。
   - `HomeAndAccountCoordinator` 支持本地/直链、豆瓣与 IMDb 并发解析（先到先播、播放报错自动切换下一候选源，瞬态异常不污染 15 分钟负缓存）。
   - `DashboardHero` 引入 `hero_trailer_player_view.xml`（`TextureView` 版 `PlayerView`）并在上层 Backdrop 做平滑淡出，避免 Android TV 黑屏闪烁与 `alpha=0f` 绘制死锁。
-- **移动端 SAF 备份与双端界面文案精简**：新增移动端 Storage Access Framework 本地文档备份/恢复流程，并统一精简 TV 与移动端备份、设置及通用文案。
 
 ### 架构与模块拆分
 
