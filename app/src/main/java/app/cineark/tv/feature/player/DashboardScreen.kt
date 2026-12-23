@@ -671,19 +671,10 @@ private fun DashboardContent(
             }
             return
         }
-        val favGroups = remember(items) { items.groupBy { it.type } }
-        val favTypes = remember(favGroups) {
-            FAVORITES_TYPE_ORDER.filter { favGroups.containsKey(it) } +
-                favGroups.keys.filterNot { it in FAVORITES_TYPE_ORDER }
-        }
+        val favGroups = remember(items) { groupFavoriteDashboardItems(items) }
+        val favTypes = remember(favGroups) { orderFavoriteDashboardTypes(favGroups) }
         val favSectionEntries = remember(favTypes, favGroups) {
-            favTypes.mapIndexed { colIdx, type ->
-                DashboardSectionEntry(
-                    sectionKey = "fav_${type.name}",
-                    columnIndex = colIdx,
-                    itemKeys = (favGroups[type] ?: emptyList()).map { it.id },
-                )
-            }
+            buildFavoriteDashboardSectionEntries(favTypes, favGroups)
         }
         val navigateToFavSection: (Int) -> Unit = { targetIdx ->
             favSectionEntries.getOrNull(targetIdx)?.let { target ->
@@ -750,9 +741,9 @@ private fun DashboardContent(
                     bottom = if (isCompactChrome) 104.dp + favNavBarBottom else 56.dp,
                 ),
             ) {
-                itemsIndexed(favTypes, key = { _, it -> it.name }) { entryPos, type ->
+                itemsIndexed(favTypes, key = { _, it -> dashboardFavoriteLayoutKey(it) }) { entryPos, type ->
                     val isFirst = entryPos == 0
-                    val sectionKey = "fav_${type.name}"
+                    val sectionKey = dashboardFavoriteSectionKey(type)
                     val favRowMod = Modifier.dashboardSectionVerticalNav(
                         entryPos = entryPos,
                         totalCount = favSectionEntries.size,
@@ -814,20 +805,16 @@ private fun DashboardContent(
     }
     // 首页第一屏全屏仅展示每日推荐 Hero；向下按方向键再平滑切入第二屏首行内容。
     val groups = remember(items, librarySections.isEmpty()) {
-        if (librarySections.isEmpty()) items.groupBy { it.type } else emptyMap()
+        groupHomeDashboardItems(items, useTypeGroups = librarySections.isEmpty())
     }
-    val orderedTypes = remember(groups) {
-        DASHBOARD_TYPE_ORDER.filter { groups.containsKey(it) } +
-            groups.keys.filterNot { it in DASHBOARD_TYPE_ORDER }
-    }
-    val firstSectionKey = when {
-        resumeItems.isNotEmpty() -> "resume"
-        libraryViews.isNotEmpty() -> "views"
-        homeCharts.isNotEmpty() -> "chart_${homeCharts.first().key}"
-        librarySections.isNotEmpty() -> "sec_${librarySections.first().view.id}"
-        orderedTypes.isNotEmpty() -> "type_${orderedTypes.first().name}"
-        else -> null
-    }
+    val orderedTypes = remember(groups) { orderHomeDashboardTypes(groups) }
+    val firstSectionKey = resolveFirstHomeBodySectionKey(
+        resumeItems = resumeItems,
+        libraryViews = libraryViews,
+        homeCharts = homeCharts,
+        librarySections = librarySections,
+        orderedTypes = orderedTypes,
+    )
     val hasBodyRows = firstSectionKey != null
     val coroutineScope = rememberCoroutineScope()
     var verticalNavJob by remember { mutableStateOf<Job?>(null) }
@@ -869,49 +856,19 @@ private fun DashboardContent(
     val homeSectionEntries = remember(
         showHero, heroItems, resumeItems, libraryViews, homeCharts, librarySections, orderedTypes, groups,
     ) {
-        buildList {
-            var colIdx = 0
-            if (showHero) {
-                add(DashboardSectionEntry(DASHBOARD_RETURN_HERO_SECTION, colIdx++, heroItems.map { it.id }))
-            }
-            if (resumeItems.isNotEmpty()) {
-                add(DashboardSectionEntry("resume", colIdx++, resumeItems.map { it.id }))
-            }
-            if (libraryViews.isNotEmpty()) {
-                add(DashboardSectionEntry("views", colIdx++, libraryViews.map { it.id }))
-            }
-            homeCharts.forEach { chart ->
-                add(DashboardSectionEntry("chart_${chart.key}", colIdx++, chart.works.map { it.id }))
-            }
-            if (librarySections.isNotEmpty()) {
-                librarySections.forEach { sec ->
-                    add(
-                        DashboardSectionEntry(
-                            sectionKey = "sec_${sec.view.id}",
-                            columnIndex = colIdx++,
-                            itemKeys = sec.items.map { it.id },
-                            hasViewAllTail = true,
-                        ),
-                    )
-                }
-            } else if (orderedTypes.isNotEmpty()) {
-                orderedTypes.forEach { type ->
-                    add(
-                        DashboardSectionEntry(
-                            sectionKey = "type_${type.name}",
-                            columnIndex = colIdx++,
-                            itemKeys = (groups[type] ?: emptyList()).map { it.id },
-                            hasViewAllTail = true,
-                        ),
-                    )
-                }
-            }
-        }
+        buildHomeDashboardSectionEntries(
+            showHero = showHero,
+            heroItems = heroItems,
+            resumeItems = resumeItems,
+            libraryViews = libraryViews,
+            homeCharts = homeCharts,
+            librarySections = librarySections,
+            orderedTypes = orderedTypes,
+            groups = groups,
+        )
     }
     val homeSectionIndexMap = remember(homeSectionEntries) {
-        buildMap(homeSectionEntries.size) {
-            homeSectionEntries.forEachIndexed { idx, entry -> put(entry.sectionKey, idx) }
-        }
+        indexDashboardSections(homeSectionEntries)
     }
     val navigateToHomeSection: (Int) -> Unit = { targetIdx ->
         val target = homeSectionEntries.getOrNull(targetIdx)
@@ -1040,7 +997,7 @@ private fun DashboardContent(
             ),
         ) {
             if (showHero) {
-                item(key = "hero") {
+                item(key = DASHBOARD_RETURN_HERO_SECTION) {
                     Box(
                         Modifier
                             .fillMaxWidth()
@@ -1091,13 +1048,13 @@ private fun DashboardContent(
             }
             // 第 1 栏目「继续观看」：16:9 卡 + 底缘进度条（由 /Items/Resume 拉取，有续播才显示）。
             if (resumeItems.isNotEmpty()) {
-                item(key = "resume") {
+                item(key = DASHBOARD_RESUME_SECTION_KEY) {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
                         DashboardResumeRow(
-                            modifier = bodyRowNavModifier("resume", topPadding = true),
-                            listState = rowListState("resume"),
-                            firstCardFocusRequester = bodyRowFocusRequester("resume"),
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == "resume" }?.itemIndex,
+                            modifier = bodyRowNavModifier(DASHBOARD_RESUME_SECTION_KEY, topPadding = true),
+                            listState = rowListState(DASHBOARD_RESUME_SECTION_KEY),
+                            firstCardFocusRequester = bodyRowFocusRequester(DASHBOARD_RESUME_SECTION_KEY),
+                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == DASHBOARD_RESUME_SECTION_KEY }?.itemIndex,
                             returnCardFocusRequester = returnCardFocusRequester,
                             items = resumeItems,
                             showCardWatchIndicators = showCardWatchIndicators,
@@ -1105,7 +1062,7 @@ private fun DashboardContent(
                             cardGlowEnabled = cardGlowEnabled,
                             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                             onItemClick = { idx, item ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus("resume", item.id, idx))
+                                onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_RESUME_SECTION_KEY, item.id, idx))
                                 onItemClick(item)
                             },
                             onItemLongPress = onResumeLongPress,
@@ -1116,19 +1073,19 @@ private fun DashboardContent(
             }
             // 第 2 栏目「媒体库」：2:1 宽卡 392×196px（由 /Users/{uid}/Views 拉取，聚焦行展开库名）。
             if (libraryViews.isNotEmpty()) {
-                item(key = "views") {
+                item(key = DASHBOARD_VIEWS_SECTION_KEY) {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
                         DashboardLibrariesRow(
-                            modifier = bodyRowNavModifier("views", topPadding = true),
-                            listState = rowListState("views"),
-                            firstCardFocusRequester = bodyRowFocusRequester("views"),
-                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == "views" }?.itemIndex,
+                            modifier = bodyRowNavModifier(DASHBOARD_VIEWS_SECTION_KEY, topPadding = true),
+                            listState = rowListState(DASHBOARD_VIEWS_SECTION_KEY),
+                            firstCardFocusRequester = bodyRowFocusRequester(DASHBOARD_VIEWS_SECTION_KEY),
+                            returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == DASHBOARD_VIEWS_SECTION_KEY }?.itemIndex,
                             returnCardFocusRequester = returnCardFocusRequester,
                             views = libraryViews,
                             cardGlowEnabled = cardGlowEnabled,
                             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                             onViewClick = { idx, view ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus("views", view.id, idx))
+                                onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_VIEWS_SECTION_KEY, view.id, idx))
                                 onLibraryViewClick(view)
                             },
                             onCardFocused = onBodyCardFocused,
@@ -1138,8 +1095,8 @@ private fun DashboardContent(
             }
             // 公共外部榜单聚合行（TMDB / 豆瓣热门与高分榜单）。
             if (homeCharts.isNotEmpty()) {
-                items(homeCharts, key = { "chart_${it.key}" }) { chart ->
-                    val sectionKey = "chart_${chart.key}"
+                items(homeCharts, key = { dashboardChartSectionKey(it.key) }) { chart ->
+                    val sectionKey = dashboardChartSectionKey(chart.key)
                     val effectiveIsLandscape = HomeChartLayoutPolicy.resolveIsLandscape(
                         chartKey = chart.key,
                         sourceIsLandscape = chart.isLandscape,
@@ -1167,8 +1124,8 @@ private fun DashboardContent(
                 }
             }
             if (librarySections.isNotEmpty()) {
-                itemsIndexed(librarySections, key = { _, sec -> "sec_${sec.view.id}" }) { _, sec ->
-                    val sectionKey = "sec_${sec.view.id}"
+                itemsIndexed(librarySections, key = { _, sec -> dashboardLibrarySectionKey(sec.view.id) }) { _, sec ->
+                    val sectionKey = dashboardLibrarySectionKey(sec.view.id)
                     val rowMod = bodyRowNavModifier(sectionKey, topPadding = true)
                     val cardReq = bodyRowFocusRequester(sectionKey)
                     val targetIdx = resolvedHomeReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex
@@ -1203,9 +1160,9 @@ private fun DashboardContent(
                     }
                 }
             } else if (orderedTypes.isNotEmpty()) {
-                items(orderedTypes, key = { "type_${it.name}" }) { type ->
+                items(orderedTypes, key = { dashboardTypeSectionKey(it) }) { type ->
                     val label = typeGroupLabel(type)
-                    val sectionKey = "type_${type.name}"
+                    val sectionKey = dashboardTypeSectionKey(type)
                     val groupItems = groups[type] ?: emptyList()
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
                         DashboardLibraryBookshelfRow(
@@ -1236,7 +1193,7 @@ private fun DashboardContent(
                     }
                 }
             }
-            item(key = "bottom_spacer") {
+            item(key = DASHBOARD_BOTTOM_SPACER_KEY) {
                 Spacer(Modifier.height(if (isCompactChrome) 104.dp + navBarBottom else 72.dp))
             }
         }
