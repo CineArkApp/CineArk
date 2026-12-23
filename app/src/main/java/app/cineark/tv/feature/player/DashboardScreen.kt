@@ -28,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -479,6 +480,14 @@ fun DashboardScreen(
     }
 }
 
+@Immutable
+internal data class DashboardCardAppearance(
+    val showWatchIndicators: Boolean,
+    val showRatings: Boolean,
+    val cardGlowEnabled: Boolean,
+    val cardBorderBreathingEnabled: Boolean,
+)
+
 /** 内容区：hero 大图 + 按 ItemType 分组的横版海报行 + 底部紫药丸；空列表显示占位。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -629,6 +638,12 @@ private fun DashboardContent(
         pivotOffsetDp = if (showHero) 86.dp else 140.dp,
         enabled = { !heroFocusedSync.value },
     )
+    val cardAppearance = DashboardCardAppearance(
+        showWatchIndicators = showCardWatchIndicators,
+        showRatings = showCardRatings,
+        cardGlowEnabled = cardGlowEnabled,
+        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+    )
     // 媒体库标签：直连 Emby/Jellyfin 服务器返回的全部媒体库目录（/Users/{uid}/Views）。
     if (tab == DashboardTab.LIBRARY) {
         DashboardLibraryDirectoriesGrid(
@@ -652,130 +667,27 @@ private fun DashboardContent(
     }
     // 收藏标签：无 Hero、无筛选胶囊，直接按类型分 2:3 竖版海报书架。
     if (tab == DashboardTab.FAVORITES) {
-        val favScope = rememberCoroutineScope()
-        var favNavJob by remember { mutableStateOf<Job?>(null) }
-        var pendingFavSectionIdx by remember { mutableStateOf<Int?>(null) }
-        if (items.isEmpty()) {
-            LaunchedEffect(returnFocus, loading) {
-                if (!loading && returnFocus != null) {
-                    onNavigateUpToTopBar()
-                    onReturnFocusConsumed?.invoke()
-                }
-            }
-            Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text(
-                    text = "暂无收藏",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = ArkTextSecondary,
-                )
-            }
-            return
-        }
-        val favGroups = remember(items) { groupFavoriteDashboardItems(items) }
-        val favTypes = remember(favGroups) { orderFavoriteDashboardTypes(favGroups) }
-        val favSectionEntries = remember(favTypes, favGroups) {
-            buildFavoriteDashboardSectionEntries(favTypes, favGroups)
-        }
-        val navigateToFavSection: (Int) -> Unit = { targetIdx ->
-            favSectionEntries.getOrNull(targetIdx)?.let { target ->
-                favNavJob?.cancel()
-                val hState = rowListState(target.sectionKey)
-                val req = if (targetIdx == 0) contentFocusRequester else sectionEntryRequester(target.sectionKey)
-                val rowVisNow = favoritesListState.layoutInfo.visibleItemsInfo.any { it.index == target.columnIndex }
-                if (rowVisNow && hState.layoutInfo.visibleItemsInfo.isNotEmpty() && runCatching { req.requestFocus() }.isSuccess) {
-                    pendingFavSectionIdx = null
-                    return@let
-                }
-                pendingFavSectionIdx = targetIdx
-                val job = favScope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        focusDashboardLazySection(
-                            verticalListState = favoritesListState,
-                            horizontalListState = hState,
-                            targetColumnIndex = target.columnIndex,
-                            targetRequester = req,
-                        )
-                    } finally {
-                        if (favNavJob === coroutineContext[Job]) pendingFavSectionIdx = null
-                    }
-                }
-                favNavJob = job
-                job.start()
-            }
-        }
-        val resolvedFavReturn = remember(activeReturnFocus, favSectionEntries) {
-            activeReturnFocus?.let { resolveDashboardReturnTarget(it, favSectionEntries) }
-        }
-        LaunchedEffect(returnFocus, tab, loading, favSectionEntries.size) {
-            val pending = returnFocus ?: return@LaunchedEffect
-            if (tab != DashboardTab.FAVORITES) return@LaunchedEffect
-            val target = resolveDashboardReturnTarget(pending, favSectionEntries)
-            if (target == null) {
-                if (!loading) {
-                    activeReturnFocus = null
-                    onReturnFocusConsumed?.invoke()
-                }
-                return@LaunchedEffect
-            }
-            val focusedOk = restoreDashboardSectionReturnFocus(
-                verticalListState = favoritesListState,
-                horizontalListState = rowListState(target.sectionKey),
-                target = target,
-                returnCardFocusRequester = returnCardFocusRequester,
-            )
-            if (!focusedOk) {
-                runCatching { contentFocusRequester.requestFocus() }
-            }
-            activeReturnFocus = null
-            onReturnFocusConsumed?.invoke()
-        }
-        val favPivotSpec = rememberArkPivotBringIntoViewSpec(110.dp)
-        val favCompactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-        val favNavBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        CompositionLocalProvider(LocalBringIntoViewSpec provides favPivotSpec) {
-            LazyColumn(
-                state = favoritesListState,
-                modifier = modifier.fillMaxSize(),
-                contentPadding = PaddingValues(
-                    top = if (isCompactChrome) favCompactTopSafe + 56.dp else 104.dp,
-                    bottom = if (isCompactChrome) 104.dp + favNavBarBottom else 56.dp,
-                ),
-            ) {
-                itemsIndexed(favTypes, key = { _, it -> dashboardFavoriteLayoutKey(it) }) { entryPos, type ->
-                    val isFirst = entryPos == 0
-                    val sectionKey = dashboardFavoriteSectionKey(type)
-                    val favRowMod = Modifier.dashboardSectionVerticalNav(
-                        entryPos = entryPos,
-                        totalCount = favSectionEntries.size,
-                        effectivePosition = {
-                            if (favNavJob?.isActive == true) pendingFavSectionIdx ?: entryPos else entryPos
-                        },
-                        onNavigateToSection = navigateToFavSection,
-                        onNavigateUpToTopBar = onNavigateUpToTopBar,
-                    )
-                    CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
-                        FavoritesPosterRow(
-                            modifier = favRowMod,
-                            listState = rowListState(sectionKey),
-                            firstCardFocusRequester = if (isFirst) contentFocusRequester else sectionEntryRequester(sectionKey),
-                            returnFocusTargetIndex = resolvedFavReturn?.takeIf { it.sectionKey == sectionKey }?.itemIndex,
-                            returnCardFocusRequester = returnCardFocusRequester,
-                            title = if (type == ItemType.EPISODE) "收藏的剧" else typeGroupLabel(type),
-                            items = favGroups[type] ?: emptyList(),
-                            showCardWatchIndicators = showCardWatchIndicators,
-                            showCardRatings = showCardRatings,
-                            cardGlowEnabled = cardGlowEnabled,
-                            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                            onItemClick = { idx, item ->
-                                onSaveReturnFocus?.invoke(DashboardReturnFocus(sectionKey, item.id, idx))
-                                onItemClick(item)
-                            },
-                            onCardFocused = onBodyCardFocused,
-                        )
-                    }
-                }
-            }
-        }
+        DashboardFavoritesList(
+            items = items,
+            loading = loading,
+            isCompactChrome = isCompactChrome,
+            horizontalPivotSpec = horizontalPivotSpec,
+            favoritesListState = favoritesListState,
+            rowListState = ::rowListState,
+            contentFocusRequester = contentFocusRequester,
+            sectionEntryRequester = ::sectionEntryRequester,
+            returnCardFocusRequester = returnCardFocusRequester,
+            returnFocus = returnFocus,
+            activeReturnFocus = activeReturnFocus,
+            cardAppearance = cardAppearance,
+            onClearActiveReturnFocus = { activeReturnFocus = null },
+            onReturnFocusConsumed = onReturnFocusConsumed,
+            onSaveReturnFocus = onSaveReturnFocus,
+            onItemClick = onItemClick,
+            onBodyCardFocused = onBodyCardFocused,
+            onNavigateUpToTopBar = onNavigateUpToTopBar,
+            modifier = modifier,
+        )
         return
     }
     val waitingForHero = tab == DashboardTab.HOME && !hideHomeRecommendations && heroItems.isEmpty() && loading
