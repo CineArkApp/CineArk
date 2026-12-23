@@ -25,8 +25,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * 详情页与演职员页导航栈、季集加载、收藏/已看/续播清理及轻提示协调器。
- * 独占维护 `detailJob`、`personJob`、`episodesJob`、`currentDetailServer`、`detailBackStack` 与 `personBackStack`。
+ * 详情页与演职员页导航、季集加载、收藏/已看/续播清理及轻提示协调器。
+ * 独占维护 `detailJob`、`personJob`、`episodesJob` 与 `currentDetailServer`；
+ * 导航快照栈由 `DetailsSnapshotStack` 独占持有。
  * 跨领域任务取消顺序（搜索/跨服/预取）继续由 `MainViewModel` 门面编排。
  */
 internal class DetailsNavigationCoordinator(
@@ -44,20 +45,6 @@ internal class DetailsNavigationCoordinator(
     private val onRefreshResumeFromServer: suspend (MediaServer) -> Unit,
     private val onSchedulePrefetch: (MediaServer, LibraryItem) -> Unit,
 ) {
-    private data class DetailSnapshot(
-        val detailServer: MediaServer?,
-        val currentItem: LibraryItem?,
-        val currentItemFavoriteOverride: Boolean?,
-        val metadata: AggregatedMetadata?,
-        val similarItems: List<LibraryItem>,
-        val seasons: List<LibraryItem>,
-        val episodes: List<LibraryItem>,
-        val selectedSeasonId: String?,
-        val lastPlayedEpisodeId: String? = null,
-        val detailsPreviewEpisode: LibraryItem?,
-        val externalVideos: List<ExternalVideoProvider.ExternalVideo>,
-    )
-
     private var detailJob: Job? = null
     private var personJob: Job? = null
     private var episodesJob: Job? = null
@@ -65,8 +52,7 @@ internal class DetailsNavigationCoordinator(
     private var episodeGeneration = 0L
     private var detailsNoticeTick = 0
     private var currentDetailServer: MediaServer? = null
-    private val detailBackStack = ArrayDeque<DetailSnapshot>()
-    private val personBackStack = ArrayDeque<PersonDetailsState>()
+    private val snapshotStack = DetailsSnapshotStack()
 
     fun detailServer(): MediaServer? = currentDetailServer ?: readState().activeServer
 
@@ -87,63 +73,28 @@ internal class DetailsNavigationCoordinator(
 
     /** 压入当前详情页快照（从详情跳转相似影片/演员作品前调用）。 */
     fun pushDetailSnapshot() {
-        val st = readState()
-        if (st.currentItem == null && st.metadata == null) return
-        detailBackStack.addLast(
-            DetailSnapshot(
-                detailServer = currentDetailServer,
-                currentItem = st.currentItem,
-                currentItemFavoriteOverride = st.currentItemFavoriteOverride,
-                metadata = st.metadata,
-                similarItems = st.similarItems,
-                seasons = st.seasons,
-                episodes = st.episodes,
-                selectedSeasonId = st.selectedSeasonId,
-                lastPlayedEpisodeId = st.lastPlayedEpisodeId,
-                detailsPreviewEpisode = st.detailsPreviewEpisode,
-                externalVideos = st.externalVideos,
-            ),
-        )
+        snapshotStack.pushDetail(readState(), currentDetailServer)
     }
 
     /** 弹出并恢复上一级详情页快照；栈空返回 false。 */
     fun popDetailSnapshot(): Boolean {
         cancelPendingDetailLoad()
-        val snap = detailBackStack.removeLastOrNull() ?: return false
+        val snap = snapshotStack.popDetail() ?: return false
         currentDetailServer = snap.detailServer
-        updateState {
-            it.copy(
-                currentItem = snap.currentItem,
-                currentItemFavoriteOverride = snap.currentItemFavoriteOverride,
-                metadata = snap.metadata,
-                similarItems = snap.similarItems,
-                seasons = snap.seasons,
-                episodes = snap.episodes,
-                selectedSeasonId = snap.selectedSeasonId,
-                lastPlayedEpisodeId = snap.lastPlayedEpisodeId,
-                detailsPreviewEpisode = snap.detailsPreviewEpisode,
-                externalVideos = snap.externalVideos,
-                crossServerVersions = emptyList(),
-                crossServerSearching = false,
-                crossServerServerCount = 0,
-                loading = false,
-                error = null,
-            )
-        }
+        updateState { DetailsSnapshotStack.restoreDetailState(it, snap) }
         return true
     }
 
     /** 压入当前演职员页快照（避免二级人物跳转丢失上级状态）。 */
     fun pushPersonSnapshot() {
-        val cur = readState().personDetails ?: return
-        personBackStack.addLast(cur)
+        snapshotStack.pushPerson(readState())
     }
 
     /** 弹出并恢复上一级演职员页快照；栈空返回 false。 */
     fun popPersonSnapshot(): Boolean {
         personJob?.cancel()
-        val snap = personBackStack.removeLastOrNull() ?: return false
-        updateState { it.copy(personDetails = snap) }
+        val snap = snapshotStack.popPerson() ?: return false
+        updateState { DetailsSnapshotStack.restorePersonState(it, snap) }
         return true
     }
 
@@ -151,8 +102,7 @@ internal class DetailsNavigationCoordinator(
     fun clearNavigationSnapshots() {
         cancelPendingDetailLoad()
         personJob?.cancel()
-        detailBackStack.clear()
-        personBackStack.clear()
+        snapshotStack.clear()
     }
 
     /** 取消进行中的详情加载任务（从详情返回上一页时防旧请求回写覆盖）。 */
