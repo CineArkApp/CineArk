@@ -764,7 +764,7 @@ fun AccountEditProfileOverlay(
                                             modifier = Modifier.size(18.dp),
                                             strokeWidth = 2.dp,
                                         )
-                                        Text("正在加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+                                        Text("加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
                                     }
                                 } else if (iconCatalog.isEmpty()) {
                                     AppearanceActionButton(text = "重新加载", primary = false, onClick = onLoadIconCatalog)
@@ -773,7 +773,7 @@ fun AccountEditProfileOverlay(
                         }
                         if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
                             item(key = "mobile-lib-empty") {
-                                Text("没有匹配的图标", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                                Text("无匹配图标", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
                             }
                         } else {
                             val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
@@ -1125,7 +1125,7 @@ fun AccountEditProfileOverlay(
                                                     modifier = Modifier.size(20.dp),
                                                     strokeWidth = 2.dp,
                                                 )
-                                                Text("正在加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+                                                Text("加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
                                             }
                                         } else if (iconCatalog.isEmpty()) {
                                             AppearanceActionButton(
@@ -1139,7 +1139,7 @@ fun AccountEditProfileOverlay(
                                 if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
                                     item(key = "library-empty") {
                                         Text(
-                                            text = "没有匹配的图标",
+                                            text = "无匹配图标",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = ArkTextSecondary,
                                         )
@@ -1241,7 +1241,7 @@ private fun DefaultAvatarOptionRow(
                 color = ArkTextPrimary,
             )
             Text(
-                text = "使用服务器头像；没有头像时使用服务器图标。",
+                text = "默认使用服务器头像或图标。",
                 style = MaterialTheme.typography.bodySmall,
                 color = ArkTextSecondary,
             )
@@ -1622,7 +1622,7 @@ fun AccountServerRouteOverlay(
                     color = ArkTextPrimary,
                 )
                 Text(
-                    text = "点击切换当前生效线路；长按自定义线路可编辑或删除。",
+                    text = "点击切换线路，长按可编辑或删除。",
                     style = MaterialTheme.typography.bodySmall,
                     color = ArkTextSecondary,
                 )
@@ -1677,7 +1677,7 @@ fun AccountServerRouteOverlay(
                         color = ArkTextPrimary,
                     )
                     Text(
-                        text = "点击切换当前生效线路；长按自定义线路可编辑或删除。",
+                        text = "点击切换线路，长按可编辑或删除。",
                         style = MaterialTheme.typography.bodySmall,
                         color = ArkTextSecondary,
                     )
@@ -1712,7 +1712,7 @@ fun AccountServerRouteOverlay(
         }
         GlobalHintText(
             modifier = Modifier.align(Alignment.BottomEnd),
-            text = "长按确定编辑或删除线路",
+            text = "长按确定管理线路",
         )
 
         // 长按自定义线路子菜单（编辑 / 删除）
@@ -1909,7 +1909,7 @@ fun AccountAddRouteOverlay(
             RouteFormField(
                 value = urlInput,
                 onValueChange = { urlInput = it; errorMsg = null },
-                placeholder = "线路地址（例: https://example.com:8096）",
+                placeholder = "线路地址（如 https://example.com:8096）",
                 icon = Icons.Filled.Dns,
                 focusRequester = urlFocus,
                 tag = "add_route_url_field",
@@ -1934,8 +1934,8 @@ fun AccountAddRouteOverlay(
                         val u = urlInput.trim()
                         val n = nameInput.trim()
                         when {
-                            u.isEmpty() -> errorMsg = "请填写线路地址。"
-                            n.isEmpty() -> errorMsg = "请填写名称。"
+                            u.isEmpty() -> errorMsg = "请填写线路地址"
+                            n.isEmpty() -> errorMsg = "请填写名称"
                             else -> onSubmit(n, u)
                         }
                     },
@@ -1986,7 +1986,7 @@ fun AccountAddRouteOverlay(
                         color = ArkTextPrimary,
                     )
                     Text(
-                        text = "扫描二维码，在手机上填写线路信息，电视将自动保存。",
+                        text = "扫码在手机填写，电视自动保存。",
                         style = MaterialTheme.typography.bodySmall,
                         color = ArkTextSecondary,
                     )
@@ -2015,7 +2015,7 @@ fun AccountAddRouteOverlay(
                     RouteFormField(
                         value = urlInput,
                         onValueChange = { urlInput = it; errorMsg = null },
-                        placeholder = "线路地址（例: https://example.com:8096）",
+                        placeholder = "线路地址（如 https://example.com:8096）",
                         icon = Icons.Filled.Dns,
                         focusRequester = urlFocus,
                         tag = "add_route_url_field",

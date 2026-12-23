@@ -391,7 +391,7 @@ internal fun PlayerTouchGestureLayer(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "${formatSpeedLabel(sp)}× 倍速播放中",
+                    text = "${formatSpeedLabel(sp)}× 倍速",
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
                     color = Color.Black,
@@ -1197,7 +1197,7 @@ internal fun MobilePlayerSheetPanel(
                             },
                         )
                     }
-                    MobileSheetSectionLabel("字号大小")
+                    MobileSheetSectionLabel("字号")
                     MobileSheetSegmentedRow(
                         options = MobileSubSizeSteps,
                         selected = settings.subtitleSize,
@@ -1211,7 +1211,7 @@ internal fun MobilePlayerSheetPanel(
                 selectedTab == MobileSheetTab.AUDIO -> {
                     if (audioTracks.isEmpty()) {
                         MobileSheetOptionRow(
-                            title = "暂无可用音轨",
+                            title = "无可用音轨",
                             selected = false,
                             onClick = onClosePanel,
                         )
@@ -1228,7 +1228,7 @@ internal fun MobilePlayerSheetPanel(
                 }
 
                 selectedTab == MobileSheetTab.SPEED -> {
-                    MobileSheetSectionLabel("播放倍速")
+                    MobileSheetSectionLabel("倍速")
                     SPEED_OPTIONS.chunked(3).forEach { rowItems ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1269,7 +1269,7 @@ internal fun MobilePlayerSheetPanel(
                 }
 
                 subRoute == PlaybackSubPanel.VERSION -> {
-                    MobileSheetSectionLabel("选择视频版本")
+                    MobileSheetSectionLabel("视频版本")
                     session.item.mediaVersions.forEach { ver ->
                         val meta = listOfNotNull(
                             ver.resolution,
@@ -1316,25 +1316,25 @@ internal fun MobilePlayerSheetPanel(
                         )
                     }
                     MobileSheetActionRow(
-                        title = "设为片头起点",
+                        title = "片头起点",
                         trailingText = fmtMs(livePosMs),
                         onClick = { onMarkIntroStart(livePosMs, liveDurMs) },
                     )
                     MobileSheetActionRow(
-                        title = "设为片头结束",
+                        title = "片头结束",
                         trailingText = fmtMs(livePosMs),
                         accent = CineArkGoldLight,
                         onClick = { onMarkIntroEnd(livePosMs, liveDurMs) },
                     )
                     MobileSheetActionRow(
-                        title = "设为片尾开始",
+                        title = "片尾开始",
                         trailingText = fmtMs(livePosMs),
                         accent = CineArkWarning,
                         onClick = { onMarkOutroStart(livePosMs, liveDurMs) },
                     )
                     if (hasManual) {
                         MobileSheetActionRow(
-                            title = "清除${scopeTag}手动标记",
+                            title = "清除${scopeTag}标记",
                             trailingText = "恢复自动",
                             accent = CineArkErrorSoft,
                             onClick = { onClearIntroMark(liveDurMs) },
@@ -1348,7 +1348,7 @@ internal fun MobilePlayerSheetPanel(
                     MobileSheetSectionLabel("详情与播放")
                     MobileSheetActionRow(
                         icon = Icons.Rounded.Info,
-                        title = "播放技术信息",
+                        title = "播放信息",
                         trailingText = if (showInfoHud) "已开启" else "查看",
                         accent = if (showInfoHud) CineArkGoldLight else Color.White,
                         onClick = {
@@ -1359,7 +1359,7 @@ internal fun MobilePlayerSheetPanel(
                     if (onOpenItemDetails != null && session.item.id != "ext") {
                         MobileSheetActionRow(
                             icon = Icons.Rounded.Movie,
-                            title = "查看影片详情",
+                            title = "影片详情",
                             showChevron = true,
                             onClick = {
                                 onClosePanel()
@@ -1400,7 +1400,7 @@ internal fun MobilePlayerSheetPanel(
                     MobileSheetSectionLabel("弹幕控制")
                     MobileSheetActionRow(
                         icon = Icons.Rounded.ChatBubbleOutline,
-                        title = "弹幕显示",
+                        title = "弹幕",
                         trailingText = if (danmakuOn) "已开启" else "已关闭",
                         accent = if (danmakuOn) CineArkGoldLight else ArkTextSecondary,
                         onClick = {
@@ -1411,7 +1411,7 @@ internal fun MobilePlayerSheetPanel(
                     )
                     MobileSheetActionRow(
                         icon = Icons.Rounded.Refresh,
-                        title = if (dmState.loading) "弹幕搜索中…" else "重新搜索弹幕",
+                        title = if (dmState.loading) "搜索中…" else "重新搜索",
                         trailingText = dmSub,
                         accent = if (dmWarn) CineArkWarning else CineArkSuccessSoft,
                         onClick = {

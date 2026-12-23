@@ -228,7 +228,7 @@ internal fun DetailsVersionListContent(
     if (versions.isEmpty()) {
         VersionPanelRow(
             primary = "默认流",
-            secondary = "点击直接播放默认版本",
+            secondary = "播放默认版本",
             focusRequester = firstFocus,
             onClick = onPlayDefault,
         )
@@ -360,7 +360,7 @@ internal fun DetailsCrossServerListContent(
     onSelect: (CrossServerVersionCandidate) -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("一共搜索到 ${candidates.size} 个", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+        Text("共 ${candidates.size} 个", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
         if (isSearching) {
             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp, color = ArkTextSecondary)
         }
@@ -368,10 +368,10 @@ internal fun DetailsCrossServerListContent(
     Spacer(Modifier.height(4.dp))
     if (candidates.isEmpty()) {
         val emptyText = when {
-            isSearching -> "正在搜索其它版本…"
-            serverCount == 0 -> "暂无可搜索的媒体服务器"
-            serverCount == 1 -> "当前服务器中未找到其它版本"
-            else -> "没有搜索结果"
+            isSearching -> "搜索中…"
+            serverCount == 0 -> "无可搜索服务器"
+            serverCount == 1 -> "未找到其它版本"
+            else -> "无结果"
         }
         var focused by remember { mutableStateOf(false) }
         Box(
@@ -518,7 +518,7 @@ internal fun DetailsEpisodeMenuSidePanel(
         )
         EpisodeMenuRow(
             icon = Icons.Filled.CheckCircle,
-            label = if (isPlayed) "标记为未播放" else "标记为已播放",
+            label = if (isPlayed) "标为未看" else "标为已看",
             activeTint = isPlayed,
             onClick = onTogglePlayed,
         )

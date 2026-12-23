@@ -357,7 +357,7 @@ fun PlayerScreen(
             PlayerBackAction.BLOCKED_BY_LOCK -> {
                 lockOverlayVisible = true
                 lockOverlayTick += 1
-                statusToast = "屏幕已锁定，请先点击左侧解锁"
+                statusToast = "已锁屏，点击左侧解锁"
                 statusToastTick += 1
             }
             PlayerBackAction.POP_PANEL_SUB -> {
@@ -553,7 +553,7 @@ fun PlayerScreen(
     ) {
         if (session == null) {
             PlayerLoadingOverlay(
-                title = "正在准备播放",
+                title = "准备播放",
                 subtitle = "请稍候…",
                 backdropUrl = null,
                 fullCover = true,
@@ -746,7 +746,7 @@ fun PlayerScreen(
             val isInitialLoad = controller == null || controller.mediaStats.videoWidth == 0
             PlayerLoadingOverlay(
                 title = displayTitle,
-                subtitle = if (isInitialLoad) "正在加载视频流…" else "缓冲中…",
+                subtitle = if (isInitialLoad) "加载视频流…" else "缓冲中…",
                 backdropUrl = session.item.backdropUrl,
                 fullCover = isInitialLoad,
             )
@@ -824,7 +824,7 @@ fun PlayerScreen(
                     .padding(horizontal = 22.dp, vertical = 10.dp),
             ) {
                 Text(
-                    "再按一次返回键退出播放",
+                    "再按一次返回退出",
                     style = MaterialTheme.typography.labelLarge,
                     color = OsdTextPrimary,
                 )
@@ -873,7 +873,7 @@ fun PlayerScreen(
                 delayLabel = when {
                     isTouchScrubbing -> "松手立即跳转"
                     settings.seekDelaySec <= 0 -> "已跳转"
-                    profile.isTv -> "按确定立刻跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
+                    profile.isTv -> "确定立即跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
                     else -> ""
                 },
                 introSegments = if (settings.markIntroOnBar) controller.introSegments else emptyList(),
@@ -1174,27 +1174,27 @@ fun PlayerScreen(
                         onMarkIntroStart = { pos, dur ->
                             onMarkIntroStart(session.item, pos, dur)
                             statusToast = if (session.item.seriesId != null) {
-                                "已记为本季片头起点 ${fmtMs(pos)}"
-                            } else "已记为片头起点 ${fmtMs(pos)}"
+                                "本季片头起点 ${fmtMs(pos)}"
+                            } else "片头起点 ${fmtMs(pos)}"
                             statusToastTick += 1
                         },
                         onMarkIntroEnd = { pos, dur ->
                             onMarkIntroEnd(session.item, pos, dur)
                             statusToast = if (session.item.seriesId != null) {
-                                "已记为本季片头结束 ${fmtMs(pos)}（同季沿用）"
-                            } else "已记为片头结束 ${fmtMs(pos)}"
+                                "本季片头结束 ${fmtMs(pos)}"
+                            } else "片头结束 ${fmtMs(pos)}"
                             statusToastTick += 1
                         },
                         onMarkOutroStart = { pos, dur ->
                             onMarkOutroStart(session.item, pos, dur)
                             statusToast = if (session.item.seriesId != null) {
-                                "已记为本季片尾开始 ${fmtMs(pos)}（同季沿用）"
-                            } else "已记为片尾开始 ${fmtMs(pos)}"
+                                "本季片尾开始 ${fmtMs(pos)}"
+                            } else "片尾开始 ${fmtMs(pos)}"
                             statusToastTick += 1
                         },
                         onClearIntroMark = { dur ->
                             onClearIntroMark(session.item, dur)
-                            statusToast = "已清除手动片头片尾标记"
+                            statusToast = "已清除手动标记"
                             statusToastTick += 1
                         },
                         onClosePanel = closeSidePanelOneStep,
@@ -1246,27 +1246,27 @@ fun PlayerScreen(
                         onMarkIntroStart = { pos, dur ->
                             onMarkIntroStart(session.item, pos, dur)
                             statusToast = if (session.item.seriesId != null) {
-                                "已记为本季片头起点 ${fmtMs(pos)}"
-                            } else "已记为片头起点 ${fmtMs(pos)}"
+                                "本季片头起点 ${fmtMs(pos)}"
+                            } else "片头起点 ${fmtMs(pos)}"
                             statusToastTick += 1
                         },
                         onMarkIntroEnd = { pos, dur ->
                             onMarkIntroEnd(session.item, pos, dur)
                             statusToast = if (session.item.seriesId != null) {
-                                "已记为本季片头结束 ${fmtMs(pos)}（同季沿用）"
-                            } else "已记为片头结束 ${fmtMs(pos)}"
+                                "本季片头结束 ${fmtMs(pos)}"
+                            } else "片头结束 ${fmtMs(pos)}"
                             statusToastTick += 1
                         },
                         onMarkOutroStart = { pos, dur ->
                             onMarkOutroStart(session.item, pos, dur)
                             statusToast = if (session.item.seriesId != null) {
-                                "已记为本季片尾开始 ${fmtMs(pos)}（同季沿用）"
-                            } else "已记为片尾开始 ${fmtMs(pos)}"
+                                "本季片尾开始 ${fmtMs(pos)}"
+                            } else "片尾开始 ${fmtMs(pos)}"
                             statusToastTick += 1
                         },
                         onClearIntroMark = { dur ->
                             onClearIntroMark(session.item, dur)
-                            statusToast = "已清除手动片头片尾标记"
+                            statusToast = "已清除手动标记"
                             statusToastTick += 1
                         },
                         onClosePanel = closeSidePanelOneStep,

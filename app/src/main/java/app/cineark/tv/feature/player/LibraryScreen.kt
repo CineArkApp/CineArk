@@ -349,7 +349,7 @@ fun LibraryScreen(
                 }
                 displayed.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        if (sourceItems.isEmpty()) "库为空或加载失败" else "当前筛选条件下无匹配条目",
+                        if (sourceItems.isEmpty()) "暂无内容或加载失败" else "无匹配内容",
                         color = LibrarySubFg,
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -459,7 +459,7 @@ fun LibraryScreen(
         }
         GlobalHintText(
             modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 24.dp),
-            text = "长按确定打开媒体库选项",
+            text = "长按确定更多选项",
         )
 
         val panel = openPanel
@@ -804,7 +804,7 @@ private fun LibraryPanelContent(
             )
             LibraryPanelToggleRow(
                 label = "归组合集",
-                subtitle = "将同一合集的内容收拢显示",
+                subtitle = "折叠同合集影片",
                 checked = collapseCollections,
                 onToggle = onToggleCollapseCollections,
             )

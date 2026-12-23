@@ -215,7 +215,7 @@ internal class DetailsNavigationCoordinator(
                 }
             } else {
                 if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
-                    emitDetailsNotice("收藏操作失败，请稍后重试")
+                    emitDetailsNotice("收藏失败")
                 }
             }
             onResult(ok)
@@ -515,7 +515,7 @@ internal class DetailsNavigationCoordinator(
                             currentItemFavoriteOverride = favOverride,
                             metadata = md,
                             loading = false,
-                            error = if (md == null && fullItem == null) "未找到匹配元数据（检查 TMDB Key 或片名）" else null,
+                            error = if (md == null && fullItem == null) "未匹配到元数据" else null,
                         )
                     }
                     if (settingsState().mediaPrefetch && server != null) {
@@ -587,11 +587,11 @@ internal class DetailsNavigationCoordinator(
                     onRefreshResumeFromServer(server)
                 }
                 if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
-                    emitDetailsNotice(if (nextPlayed) "已标记为已观看" else "已标记为未观看")
+                    emitDetailsNotice(if (nextPlayed) "已标为已看" else "已标为未看")
                 }
             } else {
                 if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
-                    emitDetailsNotice("更新观看状态失败")
+                    emitDetailsNotice("状态更新失败")
                 }
             }
             onResult(ok)
@@ -861,7 +861,7 @@ internal class DetailsNavigationCoordinator(
                         it.copy(
                             metadata = md,
                             loading = false,
-                            error = if (md == null) "未找到匹配元数据（检查 TMDB Key 或片名）" else null,
+                            error = if (md == null) "未匹配到元数据" else null,
                         )
                     }
                     if (active != null) {

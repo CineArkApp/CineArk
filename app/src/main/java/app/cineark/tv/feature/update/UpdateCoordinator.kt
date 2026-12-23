@@ -38,7 +38,7 @@ object UpdateCoordinator {
         onProgress: ((Int) -> Unit)? = null,
     ): UpdateInstallOutcome {
         val expectedSha = release.sha256?.trim()?.takeIf { it.isNotEmpty() }
-            ?: error("缺少安装包校验信息，请稍后重试")
+            ?: error("缺少校验信息")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ctx.packageManager.canRequestPackageInstalls()) {
             val permIntent = Intent(
                 Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -103,14 +103,14 @@ object UpdateCoordinator {
                 }
             }
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
-            check(actualSha.equals(expectedSha, ignoreCase = true)) { "安装包完整性校验失败" }
+            check(actualSha.equals(expectedSha, ignoreCase = true)) { "安装包校验失败" }
             if (target.exists()) target.delete()
             check(tmp.renameTo(target)) { "保存安装包失败" }
             @Suppress("DEPRECATION")
             val archive = ctx.packageManager.getPackageArchiveInfo(target.absolutePath, 0)
             if (archive?.packageName != ctx.packageName) {
                 target.delete()
-                error("安装包与当前应用不匹配")
+                error("安装包不匹配")
             }
             return target
         } catch (t: Throwable) {

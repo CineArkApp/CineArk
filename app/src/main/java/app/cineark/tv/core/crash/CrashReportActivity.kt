@@ -37,7 +37,7 @@ class CrashReportActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val crashPath = intent.getStringExtra(CrashHandler.EXTRA_CRASH_FILE)
         val content = crashPath?.let { runCatching { File(it).readText() }.getOrNull() }
-            ?: "未找到崩溃文件（" + (crashPath ?: "无路径") + "）"
+            ?: "未找到崩溃日志"
         setContent {
             CineArkTheme {
                 CrashReportScreen(
@@ -73,7 +73,7 @@ private fun CrashReportScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("CineArk 发生崩溃", style = MaterialTheme.typography.headlineSmall)
-            Text("崩溃详情已写入本地，可一键复制反馈。", style = MaterialTheme.typography.bodyMedium)
+            Text("崩溃日志已保存，可复制用于排查。", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Button(onClick = onCopy) { Text("复制日志") }
                 OutlinedButton(onClick = onClose) { Text("关闭") }

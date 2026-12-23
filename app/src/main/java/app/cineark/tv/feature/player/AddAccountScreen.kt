@@ -230,7 +230,7 @@ fun AddAccountScreen(
                         color = ArkTextPrimary,
                     )
                     Text(
-                        "输入 Emby / Jellyfin 服务器地址与账号登录",
+                        "输入 Emby / Jellyfin 服务器信息",
                         style = MaterialTheme.typography.bodySmall,
                         color = ArkTextSecondary,
                     )
@@ -238,7 +238,7 @@ fun AddAccountScreen(
                 ArkInputField(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
-                    placeholder = "服务器地址（例: 192.168.1.100:8096）",
+                    placeholder = "服务器地址（如 192.168.1.100:8096）",
                     icon = "🖥",
                     ime = ImeAction.Next,
                     focusRequester = serverFocus,
@@ -381,7 +381,7 @@ fun AddAccountScreen(
             Text("用手机扫码登录", style = MaterialTheme.typography.titleMedium, color = ArkTextPrimary)
             Spacer(Modifier.height(8.dp))
             Text(
-                "扫描二维码，在手机上填写账号信息，电视将自动登录。",
+                "扫码在手机填写，电视自动登录。",
                 style = MaterialTheme.typography.bodySmall,
                 color = ArkTextSecondary,
             )
@@ -402,7 +402,7 @@ fun AddAccountScreen(
             ArkInputField(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
-                placeholder = "服务器地址（例: 192.168.1.100:8096）",
+                placeholder = "服务器地址（如 192.168.1.100:8096）",
                 icon = "🖥",
                 ime = ImeAction.Next,
                 focusRequester = serverFocus,
@@ -655,7 +655,7 @@ private fun ArkInputField(
             }
             if (containerFocused && LocalArkUiProfile.current.isTv) {
                 Text(
-                    text = "按确认键输入",
+                    text = "确定输入",
                     style = MaterialTheme.typography.labelSmall,
                     color = ArkHintGrey,
                 )

@@ -128,12 +128,12 @@ internal fun ResumeDeleteActionRow(
     ) {
         Icon(
             imageVector = Icons.Filled.DeleteOutline,
-            contentDescription = "删除该继续播放",
+            contentDescription = "移出继续观看",
             tint = if (focused) ArkFocusText else CineArkError,
             modifier = Modifier.size(22.dp),
         )
         Text(
-            text = "删除该继续播放",
+            text = "移出继续观看",
             style = MaterialTheme.typography.bodyLarge,
             color = if (focused) ArkFocusText else ArkTextPrimary,
         )
@@ -344,9 +344,9 @@ internal fun DashboardLibraryDirectoriesGrid(
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(
                 text = when {
-                    loading -> "正在载入媒体库目录…"
-                    error != null -> "载入失败：$error"
-                    else -> "未检测到可用的媒体库目录"
+                    loading -> "加载媒体库…"
+                    error != null -> "加载失败：$error"
+                    else -> "暂无媒体库"
                 },
                 style = MaterialTheme.typography.bodyLarge,
                 color = ArkTextSecondary,

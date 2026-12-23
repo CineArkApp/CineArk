@@ -49,14 +49,14 @@ internal fun DisplayVisualContent(
             label = "启动页面",
             options = STARTUP_PAGE_OPTIONS,
             current = s.startupPage,
-            description = "控制 CineArk 启动并加载账号后的默认首屏入口。",
+            description = "启动后的默认首屏。",
             onSelect = { store?.setStartupPage(it) },
         )
         toggle(
             label = "隐藏首页推荐",
-            subtitle = "关闭顶部每日推荐与猜你喜欢栏",
+            subtitle = "关闭每日推荐与猜你喜欢",
             checked = s.hideHomeRecommendations,
-            description = "开启后首页直接聚焦媒体库与继续观看，界面更克制紧凑。",
+            description = "首页仅保留继续观看与媒体库。",
             onBadge = "已隐藏",
             offBadge = "显示",
             onChange = { store?.setHideHomeRecommendations(it) },
@@ -65,8 +65,8 @@ internal fun DisplayVisualContent(
             label = "首页推荐过滤",
             summary = formatHomeRecSummary(s.homeRecFilter),
             badgeText = "筛选",
-            description = "按内容类型（电影/剧集）、指定媒体库或分级标签屏蔽不希望出现的推荐条目。",
-            hint = "确定进入多选筛选",
+            description = "按类型、媒体库或分级屏蔽推荐内容。",
+            hint = "进入筛选",
             modifier = Modifier.focusRequester(recFilterFocus),
             onClick = onOpenRecFilter,
         )
@@ -75,27 +75,27 @@ internal fun DisplayVisualContent(
     SettingsSectionCard("海报与焦点质感", accent, onInspect, railFocus) {
         toggle(
             label = "横版海报",
-            subtitle = "在支持的媒体行切换为 16:9 横图卡片",
+            subtitle = "媒体行使用 16:9 横图",
             checked = s.landscapePoster,
-            description = "在宽屏电视上展示更多剧照构图；关闭则采用经典 2:3 竖版海报。",
+            description = "关闭则显示 2:3 竖版海报。",
             onBadge = "16:9 横版",
             offBadge = "2:3 竖版",
             onChange = { store?.setLandscapePoster(it) },
         )
         toggle(
             label = "观看状态角标",
-            subtitle = "在右上角显示已看/未看集数角标",
+            subtitle = "右上角显示已看/未看集数",
             checked = s.showCardWatchIndicators,
-            description = "快速识别尚未看完的剧集集数与已完成标记。",
+            description = "在海报右上角显示观看进度角标。",
             onBadge = "显示",
             offBadge = "隐藏",
             onChange = { store?.setShowCardWatchIndicators(it) },
         )
         toggle(
             label = "卡片评分角标",
-            subtitle = "在右下角显示媒体库/榜单自带评分",
+            subtitle = "右下角显示自带评分",
             checked = s.showCardRatings,
-            description = "浏览海报墙时在右下角显示评分：媒体库卡片取服务器自带社区评分，公共榜单与搜索结果取原站评分，不受下方「评分来源」多选影响。",
+            description = "显示媒体库或榜单原站评分，不受下方评分来源影响。",
             onBadge = "显示",
             offBadge = "隐藏",
             onChange = { store?.setShowCardRatings(it) },
@@ -105,30 +105,30 @@ internal fun DisplayVisualContent(
             label = "评分来源",
             summary = formatRatingSourcesSummary(s.ratingSources),
             badgeText = "$enabledRatingCount/${AppSettingsStore.ALL_RATING_SOURCES.size}",
-            description = "默认启用 TMDB、Bangumi 与媒体库评分；豆瓣、IMDb、烂番茄为可选第三方源（未勾选不发起网络请求）。不影响卡片角标。",
+            description = "默认启用 TMDB、Bangumi、媒体库，其余按需开启。",
             modifier = Modifier.focusRequester(ratingSourcesFocus),
             onClick = onOpenRatingSources,
         )
         toggle(
             label = "卡片环境光晕",
-            subtitle = "聚焦卡片时按封面主色柔和晕染",
+            subtitle = "聚焦时透出海报主色光晕",
             checked = s.cardGlowEnabled,
-            description = "自动提取海报主色并在聚焦卡片四周投射影院氛围光。",
+            description = "提取封面主色在聚焦卡片周围投射光晕。",
             onChange = { store?.setCardGlowEnabled(it) },
         )
         toggle(
             label = "聚焦边框呼吸",
-            subtitle = "选中白框呈柔和明暗呼吸效果",
+            subtitle = "聚焦白框柔和呼吸动画",
             checked = s.cardBorderBreathingEnabled,
-            description = "开启时聚焦白框微微呼吸；关闭则保持恒定高对比度描边。",
+            description = "关闭则保持恒定描边。",
             offBadge = "恒亮",
             onChange = { store?.setCardBorderBreathingEnabled(it) },
         )
         toggle(
             label = "焦点自由移动",
-            subtitle = "列表滚动时不强制将焦点锁在左侧",
+            subtitle = "横向滚动不强制左对齐",
             checked = s.expUnpinLeftFocus,
-            description = "横向浏览首页或搜索结果时允许焦点停留在自然位置，不再强制左对齐。",
+            description = "允许焦点停留在列表自然位置。",
             onBadge = "自由",
             offBadge = "锁定左侧",
             onChange = { store?.setExpUnpinLeftFocus(it) },
@@ -141,7 +141,7 @@ internal fun DisplayVisualContent(
             options = METADATA_LANG_OPTIONS,
             current = s.preferredMetadataLang,
             valueLabel = ::formatMetadataLangLabel,
-            description = "优先请求的 TMDb 影片标题、简介和海报语言。",
+            description = "优先请求的 TMDb 标题、简介与海报语言。",
             onSelect = { store?.setPreferredMetadataLang(it) },
         )
     }
@@ -164,16 +164,16 @@ internal fun PlaybackDecodeContent(
             label = "默认视频版本",
             summary = formatVideoVersionRuleSummary(s),
             badgeText = "多维策略",
-            description = "仅在片源存在多版本时，按分辨率 / DV·HDR·SDR / 音频 / 声道 / 码率优先规则自动选流。",
-            hint = "确定配置预设与多维规则",
+            description = "多版本片源按清晰度、HDR、音频与码率自动优选。",
+            hint = "进入配置",
             modifier = Modifier.focusRequester(videoVersionFocus),
             onClick = onOpenVideoVersionPolicy,
         )
         toggle(
             label = "优先 FFmpeg 音频解码",
-            subtitle = "改善 DTS / TrueHD / FLAC 等音轨兼容性",
+            subtitle = "改善 DTS / TrueHD / FLAC 兼容",
             checked = s.ffmpegAudioDecode,
-            description = "启用内置 FFmpeg 音频解码器处理电视系统硬解不支持的音频格式。",
+            description = "使用内置 FFmpeg 软解电视不支持的音轨。",
             onBadge = "FFmpeg 优先",
             offBadge = "系统默认",
             onChange = { store?.setFfmpegAudioDecode(it) },
@@ -185,7 +185,7 @@ internal fun PlaybackDecodeContent(
             label = "缓冲策略",
             options = BUFFER_MODE_OPTIONS,
             current = s.playbackBufferMode,
-            description = "自动按码率与设备内存动态分配；选择「自定义」或手动调节下方参数即可精确控制缓冲时长与内存。",
+            description = "自动按码率与内存分配，或选自定义微调。",
             onSelect = { store?.applyPlaybackBufferPreset(it) },
         )
         stepper(
@@ -193,7 +193,7 @@ internal fun PlaybackDecodeContent(
             options = BUFFER_DURATION_OPTIONS,
             current = s.customBufferDurationSec,
             valueLabel = { "${it} 秒" },
-            description = "调整后自动切换为「自定义」，决定播放器前向最大缓冲目标与卡顿后恢复缓冲阈值（仅内存，绝不落盘）。",
+            description = "调节前向最大缓冲目标（纯内存，不落盘）。",
             onSelect = { store?.setCustomBufferDurationSec(it) },
         )
         stepper(
@@ -201,14 +201,14 @@ internal fun PlaybackDecodeContent(
             options = BUFFER_MEMORY_OPTIONS,
             current = s.customBufferMemoryMb,
             valueLabel = { "${it} MB" },
-            description = "调整后自动切换为「自定义」，在 ExoPlayer 堆内存与堆外预读环形缓冲之间安全拆分，并按电视物理内存封顶防 OOM。",
+            description = "分配播放器与预读缓冲内存，按物理内存封顶。",
             onSelect = { store?.setCustomBufferMemoryMb(it) },
         )
         toggle(
             label = "单连接堆外预读",
-            subtitle = "单 TCP 连接纯内存预读，绝不落盘，兼容禁下载 Emby 服",
+            subtitle = "单连接纯内存预读，不落盘",
             checked = s.readAheadEnabled,
-            description = "开启后使用唯一 HTTP 连接向堆外 DirectByteBuffer 顺序预读，填满即停不触发并发下载；若低内存设备偶发回收可关闭。",
+            description = "单连接顺序预读，兼容禁下载 Emby 服；低内存可关闭。",
             onBadge = "已开启",
             offBadge = "已关闭",
             onChange = { store?.setReadAheadEnabled(it) },
@@ -218,16 +218,16 @@ internal fun PlaybackDecodeContent(
     SettingsSectionCard("字幕偏好与样式", accent, onInspect, railFocus) {
         toggle(
             label = "默认开启字幕",
-            subtitle = "起播时自动挂载匹配的字幕轨道",
+            subtitle = "起播自动挂载匹配字幕",
             checked = s.subtitleEnabled,
-            description = "控制影片开始播放时是否默认显示字幕；右侧画框实时预览。",
+            description = "控制影片起播时是否默认显示字幕。",
             onChange = { store?.setSubtitleEnabled(it) },
         )
         drill(
             label = "首选字幕版本",
             summary = formatSubtitlePrefSummary(s.preferredSubtitleVersion),
             badgeText = "多选",
-            description = "设置起播时自动匹配的字幕语言优先级（简中/双语/繁中/英文）。",
+            description = "设置起播自动匹配的字幕语言顺序。",
             modifier = Modifier.focusRequester(preferredSubtitlesFocus),
             onClick = onOpenPreferredSubtitles,
         )
@@ -235,21 +235,21 @@ internal fun PlaybackDecodeContent(
             label = "字幕字号",
             options = SUBTITLE_SIZE_OPTIONS,
             current = s.subtitleSize,
-            description = "按观影距离调整播放器字幕大小，右侧画框同步变化。",
+            description = "调整播放字幕大小。",
             onSelect = { store?.setSubtitleSize(it) },
         )
         stepper(
             label = "字幕位置",
             options = SUBTITLE_POS_OPTIONS,
             current = s.subtitlePosition,
-            description = "调节字幕相对屏幕底部的抬升高度。",
+            description = "调整字幕距屏幕底部高度。",
             onSelect = { store?.setSubtitlePosition(it) },
         )
         stepper(
             label = "字幕颜色",
             options = SUBTITLE_COLOR_OPTIONS,
             current = s.subtitleColor,
-            description = "选择暗场或高亮画面下更舒适的字幕前景色。",
+            description = "选择字幕前景色。",
             onSelect = { store?.setSubtitleColor(it) },
         )
     }
@@ -271,7 +271,7 @@ internal fun ControlsSkipContent(
             options = SEEK_STEP_OPTIONS,
             current = s.seekStepMs,
             valueLabel = { "${it / 1000L} 秒" },
-            description = "播放时按遥控器左右键单次跳转的时长。",
+            description = "单次快进或快退的跳转时长。",
             onSelect = { store?.setSeekStepMs(it) },
         )
         stepper(
@@ -279,23 +279,23 @@ internal fun ControlsSkipContent(
             options = SEEK_DELAY_OPTIONS,
             current = s.seekDelaySec,
             valueLabel = ::formatSeekDelayLabel,
-            description = "连续点按快进/快退时的缓冲等待时间，避免频繁触发重新缓冲。",
+            description = "连按快进时的防抖等待时间。",
             onSelect = { store?.setSeekDelaySec(it) },
         )
         toggle(
             label = "进度条标记片头尾",
-            subtitle = "在播放器进度条上高亮 OP 与 ED 区间",
+            subtitle = "进度条高亮 OP / ED 区间",
             checked = s.markIntroOnBar,
-            description = "拖动进度条时显示绿色 OP 与琥珀色 ED 区间提示，见右侧预览。",
+            description = "在进度条标注片头（绿）与片尾（琥珀）区间。",
             onBadge = "显示",
             offBadge = "隐藏",
             onChange = { store?.setMarkIntroOnBar(it) },
         )
         toggle(
             label = "返回键二次确认退出",
-            subtitle = "播放时需 2 秒内连按两次返回键才退出播放器",
+            subtitle = "2 秒内连按两次返回退出播放",
             checked = s.doubleBackToExitPlayer,
-            description = "开启后在纯净播放画面按返回键会先弹出确认提示，防止追剧时误触退出。",
+            description = "防止追剧时误按返回键退出播放。",
             onChange = { store?.setDoubleBackToExitPlayer(it) },
         )
     }
@@ -305,7 +305,7 @@ internal fun ControlsSkipContent(
             label = "跳过行为",
             options = INTRO_BEHAVIOR_OPTIONS,
             current = s.introSkipBehavior,
-            description = "检测到片头或片尾区间时的默认响应策略，并与片头开关自动同步。",
+            description = "检测到片头片尾时的默认动作。",
             onSelect = { next ->
                 store?.setIntroSkipBehavior(next)
                 if (next == "关闭") store?.setSkipIntro(false)
@@ -314,16 +314,16 @@ internal fun ControlsSkipContent(
         )
         toggle(
             label = "自动跳过片头",
-            subtitle = "进入 OP 时间段后自动跳转至正片",
+            subtitle = "进入 OP 自动跳至正片",
             checked = s.skipIntro,
-            description = "追剧时自动略过已识别的片头片段。",
+            description = "自动跳过已识别的片头片段。",
             onChange = { store?.setSkipIntro(it) },
         )
         toggle(
             label = "自动跳过片尾",
-            subtitle = "进入 ED 时间段后准备切换下一集",
+            subtitle = "进入 ED 准备切下一集",
             checked = s.skipOutro,
-            description = "识别片尾演职员区间后自动跳过或进入连播。",
+            description = "识别片尾后自动跳过或连播。",
             onChange = { store?.setSkipOutro(it) },
         )
         val enabledIntroCount = AppSettingsStore.parseTokens(s.introDataSource).size
@@ -331,7 +331,7 @@ internal fun ControlsSkipContent(
             label = "片头片尾数据来源",
             summary = formatIntroSourceSummary(s.introDataSource),
             badgeText = "$enabledIntroCount/${AppSettingsStore.ALL_INTRO_SOURCES.size}",
-            description = "默认启用本地手动、服务器标记、内嵌章节、TheIntroDB 与 AniSkip；TheOtherDB 与 Seekr 为可选补充源，按需勾选开启。",
+            description = "默认启用前 5 项，其余按需开启。",
             modifier = Modifier.focusRequester(introSourcesFocus),
             onClick = onOpenIntroSources,
         )
@@ -351,25 +351,25 @@ internal fun DanmakuContent(
     SettingsSectionCard("弹幕控制与数据源", accent, onInspect, railFocus) {
         toggle(
             label = "启用弹幕",
-            subtitle = "弹幕功能总开关，右侧画布实时联动",
+            subtitle = "弹幕总开关",
             checked = s.danmakuEnabled,
-            description = "关闭后播放器不会加载或渲染任何弹幕层。",
+            description = "关闭后不加载或渲染任何弹幕。",
             onChange = { store?.setDanmakuEnabled(it) },
         )
         toggle(
             label = "自动启用弹幕",
-            subtitle = "影片起播且匹配到弹幕时自动打开",
+            subtitle = "匹配到弹幕时自动开启",
             checked = s.danmakuAutoEnable,
-            description = "匹配成功时无需手动开启，适合追番和重温经典。",
+            description = "起播匹配成功自动显示弹幕。",
             onBadge = "自动",
             offBadge = "手动",
             onChange = { store?.setDanmakuAutoEnable(it) },
         )
         toggle(
             label = "记住弹幕选择",
-            subtitle = "沿用上次手动开关弹幕的偏好",
+            subtitle = "沿用上次手动开关状态",
             checked = s.danmakuRememberChoice,
-            description = "在播放页手动开启或关闭弹幕后，下次播放沿用相同状态。",
+            description = "下次播放沿用上次的弹幕开关。",
             onChange = { store?.setDanmakuRememberChoice(it) },
         )
         val dmCount = AppSettingsStore.parseDanmakuSources(s.danmakuSource).size
@@ -377,8 +377,8 @@ internal fun DanmakuContent(
             label = "弹幕源与自定义地址",
             summary = formatDanmakuSourceSummary(s.danmakuSource, s.danmakuCustomUrl),
             badgeText = "$dmCount/${AppSettingsStore.ALL_DANMAKU_SOURCES.size}",
-            description = "多选弹弹play 开放 API、自建弹弹兼容服务或本地同目录 / 服务端外挂 XML 弹幕。",
-            hint = "确定进入配置",
+            description = "多选弹弹play、自建服务或本地 XML 弹幕。",
+            hint = "进入配置",
             modifier = Modifier.focusRequester(danmakuSourcesFocus),
             onClick = onOpenDanmakuSources,
         )
@@ -391,28 +391,28 @@ internal fun DanmakuContent(
             options = DANMAKU_OPACITY_OPTIONS,
             current = closestOpacity,
             valueLabel = { "${(it * 100).toInt()}%" },
-            description = "降低不透明度可减少对电影画面的遮挡，右侧画布实时展示效果。",
+            description = "降低不透明度可减少画面遮挡。",
             onSelect = { store?.setDanmakuOpacity(it) },
         )
         stepper(
             label = "弹幕字号",
             options = DANMAKU_FONT_OPTIONS,
             current = s.danmakuFontSize,
-            description = "调整电视大屏上的弹幕阅读舒适度。",
+            description = "调整弹幕文字大小。",
             onSelect = { store?.setDanmakuFontSize(it) },
         )
         stepper(
             label = "弹幕滚动速度",
             options = DANMAKU_SPEED_OPTIONS,
             current = s.danmakuSpeed,
-            description = "调节横向滚动弹幕穿过屏幕的速度倍率。",
+            description = "调整弹幕横向滚动倍率。",
             onSelect = { store?.setDanmakuSpeed(it) },
         )
         stepper(
             label = "弹幕显示区域",
             options = DANMAKU_AREA_OPTIONS,
             current = s.danmakuArea,
-            description = "限制弹幕仅在画面上方指定区域滚动，避免挡住底部字幕。",
+            description = "限制弹幕显示范围，避免遮挡字幕。",
             onSelect = { store?.setDanmakuArea(it) },
         )
     }
@@ -437,14 +437,14 @@ internal fun LibraryServicesContent(
             label = "默认排序方式",
             options = LIBRARY_SORT_OPTIONS,
             current = s.libraryDefaultSort,
-            description = "进入媒体库分类页时默认采用的影片排列顺序。",
+            description = "媒体库列表默认排列顺序。",
             onSelect = { store?.setLibraryDefaultSort(it) },
         )
         toggle(
             label = "跨服务器搜索",
-            subtitle = "同时检索所有已添加的 Emby / Jellyfin 账号",
+            subtitle = "同时搜索全部已添加账号",
             checked = s.crossServerSearch,
-            description = "开启后输入关键词会聚合多个媒体服务器的匹配结果。",
+            description = "聚合所有已添加服务器的搜索结果。",
             onBadge = "多服聚合",
             offBadge = "仅当前服",
             onChange = { store?.setCrossServerSearch(it) },
@@ -453,15 +453,15 @@ internal fun LibraryServicesContent(
             label = "搜索来源",
             summary = formatSearchSourceSummary(s.searchSource),
             badgeText = "多选",
-            description = "勾选是否同时在本地媒体库与 TMDb 外部资料中检索。",
+            description = "选择检索本地媒体库与 TMDb。",
             modifier = Modifier.focusRequester(searchSourceFocus),
             onClick = onOpenSearchSource,
         )
         toggle(
             label = "首页影视榜单",
-            subtitle = "默认关闭；开启后请求 TMDB / 豆瓣公开榜单接口",
+            subtitle = "开启后拉取 TMDB / 豆瓣榜单",
             checked = s.homeRankings,
-            description = "默认关闭以减少不必要的外部网络请求；手动开启后将在首页呈现来自 TMDB / 豆瓣公开接口的热门电影、剧集与高分榜单发现区。",
+            description = "默认关闭以减少外网请求，开启后在首页展示热门与高分榜单。",
             onBadge = "显示",
             offBadge = "隐藏",
             onChange = { store?.setHomeRankings(it) },
@@ -470,16 +470,16 @@ internal fun LibraryServicesContent(
             label = "榜单卡片版式",
             summary = formatHomeChartLayoutsSummary(s.homeChartLayouts),
             badgeText = formatHomeChartLayoutsBadge(s.homeChartLayouts, s.homeRankings),
-            description = "为首页 6 个公共影视榜单配置横版 16:9 / 竖版 2:3 卡片样式，支持快捷预设与单榜微调；开启「首页影视榜单」后即时生效。",
-            hint = "确定进入版式设置",
+            description = "配置各榜单的横版 16:9 / 竖版 2:3 样式。",
+            hint = "进入配置",
             modifier = Modifier.focusRequester(homeChartLayoutsFocus),
             onClick = onOpenHomeChartLayouts,
         )
         toggle(
             label = "媒体后台预取",
-            subtitle = "提前预拉取详情与海报加速打开速度",
+            subtitle = "闲时预拉取详情与海报",
             checked = s.mediaPrefetch,
-            description = "在闲置时预取常用影片信息，提升遥控器浏览流畅度。",
+            description = "提前预取影片资料，提升浏览流畅度。",
             onChange = { store?.setMediaPrefetch(it) },
         )
     }
@@ -495,7 +495,7 @@ internal fun LibraryServicesContent(
                 savedHint = null
             },
             label = "TMDb API Key / Bearer Token",
-            placeholder = "留空则使用内置 Key 或维基兜底",
+            placeholder = "留空使用内置 Key 或维基兜底",
             accent = accent,
             leftFocusTarget = railFocus,
             onDoneCommit = {
@@ -507,9 +507,9 @@ internal fun LibraryServicesContent(
                     SettingInspectorInfo(
                         section = "TMDb 元数据服务",
                         title = "TMDb API 密钥",
-                        description = "填写个人 TMDb API Key 或 Bearer Token 可获得更稳定的刮削与高清图。",
+                        description = "填写个人 Key 或 Token 提升刮削稳定性。",
                         valueBadge = if (s.tmdbApiKey.isNotBlank()) "已配置" else "未配置",
-                        hint = "确定呼出输入法 · ← 返回分类",
+                        hint = "确定输入",
                     ),
                 )
             },
@@ -534,7 +534,7 @@ internal fun LibraryServicesContent(
                 inspector = SettingInspectorInfo(
                     section = "TMDb 元数据服务",
                     title = "保存 API Key",
-                    description = "将当前输入的 Key 持久化到本机设置存储。",
+                    description = "保存到本机设置。",
                     valueBadge = savedHint ?: if (s.tmdbApiKey.isNotBlank()) "已配置" else "未配置",
                 ),
                 onInspect = onInspect,
@@ -552,9 +552,9 @@ internal fun LibraryServicesContent(
                 inspector = SettingInspectorInfo(
                     section = "TMDb 元数据服务",
                     title = "测试连接",
-                    description = "自动保存当前输入并立即探测 TMDb 接口连通性。",
+                    description = "保存并检测 TMDb 连通性。",
                     valueBadge = tmdbStatus ?: "待测试",
-                    hint = "确定发起测试 · ← 返回保存",
+                    hint = "发起测试",
                 ),
                 onInspect = onInspect,
                 onClick = {
@@ -647,12 +647,12 @@ internal fun DataAboutContent(
     SettingsSectionCard("媒体缓存", accent, onInspect, railFocus) {
         action(
             label = "清除本地缓存",
-            subtitle = "清理元数据、弹幕、海报图片与缩略图缓存，不影响账号、设置与观影记录",
+            subtitle = "清理元数据、弹幕、海报与缩略图缓存",
             icon = Icons.Rounded.CleaningServices,
             statusTag = cacheStatus ?: "清理",
-            description = "清空已缓存的外部元数据、在线弹幕、海报图片、首页快照与 BIF 缩略图，下次浏览时按需重建。",
+            description = "仅清缓存，不影响账号、设置与观影记录。",
             valueBadge = cacheStatus ?: "待清理",
-            hint = "确定立即清理",
+            hint = "立即清理",
             onClick = onClearCache,
         )
     }
@@ -660,31 +660,31 @@ internal fun DataAboutContent(
     SettingsSectionCard("应用更新与关于", accent, onInspect, railFocus) {
         toggle(
             label = "启动自动检查更新",
-            subtitle = "冷启动后静默检查 GitHub Releases 最新正式版",
+            subtitle = "启动时静默检查 GitHub Releases",
             checked = settings.autoCheckUpdate,
-            description = "开启后启动时在后台静默检查 CineArkApp/CineArk GitHub Releases 是否有新版本。",
+            description = "冷启动后静默检查新版本。",
             onBadge = "已开启",
             offBadge = "已关闭",
             onChange = { store?.setAutoCheckUpdate(it) },
         )
         action(
             label = "检查应用更新",
-            subtitle = updateStatus ?: "通过 GitHub Releases 检查 CineArkApp/CineArk 最新版本",
+            subtitle = updateStatus ?: "检查 GitHub Releases 新版本",
             icon = Icons.Rounded.SystemUpdate,
             statusTag = if (updateStatus.isNullOrBlank()) "检查" else null,
-            description = "连接 GitHub Releases (CineArkApp/CineArk) 自动匹配当前设备 ABI 并校验 SHA-256 后下载安装。",
+            description = "自动匹配设备 ABI 并校验 SHA-256 后安装。",
             valueBadge = updateStatus ?: "点击检查",
-            hint = "确定立即检查",
+            hint = "立即检查",
             onClick = onCheckUpdate,
         )
         action(
             label = "开源许可与声明",
-            subtitle = "GNU GPL v3.0 与第三方开源组件致谢",
+            subtitle = "GPL-3.0 与第三方组件致谢",
             icon = Icons.Rounded.Description,
             statusTag = "GPL-3.0",
-            description = "查看 CineArk 所采用的 GNU GPL v3.0 开源协议，以及 Media3、FFmpeg、libass、Compose 等第三方开源组件声明。",
+            description = "查看 GPL-3.0 协议与第三方开源组件声明。",
             valueBadge = "GPL-3.0",
-            hint = "确定查看完整声明",
+            hint = "查看声明",
             modifier = Modifier.focusRequester(licensesFocus),
             onClick = onOpenLicenses,
         )
@@ -694,13 +694,13 @@ internal fun DataAboutContent(
         }
         action(
             label = "最近崩溃日志",
-            subtitle = if (latestCrashFile != null) "检测到上次异常退出记录，点击查看并复制完整堆栈" else "暂无本地崩溃记录",
+            subtitle = if (latestCrashFile != null) "有异常退出记录，点击查看" else "暂无崩溃记录",
             icon = Icons.Rounded.Description,
             statusTag = if (latestCrashFile != null) "可查看" else "正常",
             statusHighlight = latestCrashFile != null,
-            description = "发生异常退出时自动保存在本机 crashes/latest.json，打开后可一键复制堆栈用于排查。",
+            description = "异常退出时保存在 crashes/latest.json，可一键复制。",
             valueBadge = if (latestCrashFile != null) "已记录" else "无记录",
-            hint = if (latestCrashFile != null) "点击查看日志" else "当前运行正常",
+            hint = if (latestCrashFile != null) "查看日志" else "运行正常",
             onClick = {
                 if (latestCrashFile != null) {
                     runCatching {

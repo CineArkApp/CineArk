@@ -214,7 +214,7 @@ class QrAddRouteServer(
             <body>
               <div class="card">
                 <h1>$titleText</h1>
-                <p class="sub">在手机上填写信息，提交后电视将自动保存。</p>
+                <p class="sub">填写后提交，电视将自动保存。</p>
                 <form method="post" action="/submit">
                   <label>线路地址</label>
                   <input name="url" type="text" inputmode="url" placeholder="https://example.com:8096"
@@ -256,7 +256,7 @@ class QrAddRouteServer(
             <div class="ok-icon">✓</div>
             <h1>已保存</h1>
             <p class="sub">线路「${esc(name)}」已保存：<br><span class="url">${esc(url)}</span></p>
-            <p class="sub" style="margin-bottom:0;">可以关闭此页面了。</p>
+            <p class="sub" style="margin-bottom:0;">可关闭本页。</p>
           </div>
         </body>
         </html>

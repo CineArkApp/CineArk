@@ -121,7 +121,7 @@ data class WatchAccount(
 @Composable
 fun GlobalHintText(
     modifier: Modifier = Modifier.padding(24.dp),
-    text: String = "长按确定打开更多选项",
+    text: String = "长按确定更多选项",
 ) {
     if (!resolveShouldShowTvHints(LocalArkUiProfile.current)) return
     Box(
@@ -306,7 +306,7 @@ fun WhoIsWatchingScreen(
         }
         GlobalHintText(
             modifier = Modifier.align(Alignment.BottomEnd),
-            text = "确定进入  ·  长按确定管理账号",
+            text = "确定进入 · 长按管理",
         )
     }
 }

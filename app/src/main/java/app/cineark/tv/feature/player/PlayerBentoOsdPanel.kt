@@ -707,7 +707,7 @@ internal fun PlayerBentoOsdPanel(
                             val isSel = selectedAud == idx
                             BentoListCard(
                                 title = label,
-                                subtitle = if (isSel) "当前播放音轨" else null,
+                                subtitle = if (isSel) "当前音轨" else null,
                                 badgeRight = if (isSel) "当前" else null,
                                 selected = isSel,
                                 useSapphireActive = isSel,
@@ -1006,7 +1006,7 @@ internal fun PlayerBentoOsdPanel(
                         ) {
                             Icon(Icons.Rounded.Bookmarks, null, tint = CineArkSuccessSoft, modifier = Modifier.size(18.dp))
                             Text(
-                                text = "片头片尾手动标记",
+                                text = "片头片尾标记",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White,
@@ -1026,12 +1026,12 @@ internal fun PlayerBentoOsdPanel(
 
         if (profile.isTv) {
             Spacer(Modifier.height(10.dp))
-            val backHint = if (returnToOsd) "返回回控制栏" else "返回收起"
+            val backHint = if (returnToOsd) "返回控制栏" else "返回收起"
             val hintText = when {
                 activeTab == OsdPanel.DANMAKU || activeTab == OsdPanel.SUBTITLE ->
-                    "↑ 切分类 · 滑条 ←→ 调档 · 确定切换 · $backHint"
+                    "↑ 切分类 · ←→ 调档 · 确定 · $backHint"
                 else ->
-                    "↑ 切分类 · 方向键切换 · 确定 · $backHint"
+                    "↑ 切分类 · 确定切换 · $backHint"
             }
             Text(
                 text = hintText,

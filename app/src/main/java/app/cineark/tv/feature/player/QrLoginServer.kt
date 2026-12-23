@@ -130,8 +130,8 @@ class QrLoginServer(
                     val pass = form["pass"].orBlank()
                     val name = form["name"].orBlank().ifBlank { url }
                     when {
-                        url.isEmpty() -> respondHtml(out, 200, formPage("请输入 API 地址。"))
-                        user.isEmpty() -> respondHtml(out, 200, formPage("请输入用户名。", url, name))
+                        url.isEmpty() -> respondHtml(out, 200, formPage("请填写服务器地址"))
+                        user.isEmpty() -> respondHtml(out, 200, formPage("请填写用户名", url, name))
                         else -> {
                             respondHtml(out, 200, savedPage(name, url))
                             scope.launch(callbackDispatcher) {
@@ -193,7 +193,7 @@ class QrLoginServer(
             <body>
               <div class="card">
                 <h1>添加账号</h1>
-                <p class="sub">在手机上填写服务器信息，电视将自动保存并登录。</p>
+                <p class="sub">填写服务器信息，电视将自动登录。</p>
                 <form method="post" action="/submit">
                   <label>服务器地址</label>
                   <input name="url" type="text" inputmode="url" placeholder="192.168.1.100:8096" value="${esc(url)}" autocomplete="off" required>
@@ -236,7 +236,7 @@ class QrLoginServer(
             <div class="ok-icon">✓</div>
             <h1>已保存</h1>
             <p class="sub">服务器「${esc(name)}」已保存：<br><span class="url">${esc(url)}</span></p>
-            <p class="sub">电视正在登录，可以关闭此页面了。</p>
+            <p class="sub">电视正在登录，可关闭本页。</p>
           </div>
         </body>
         </html>

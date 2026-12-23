@@ -115,7 +115,7 @@ internal data class SettingInspectorInfo(
     val title: String,
     val description: String,
     val valueBadge: String? = null,
-    val hint: String = "确定切换 · ← 返回分类",
+    val hint: String = "确定切换",
 )
 
 /** 列表循环选择工具（供所有枚举/多档位设置项与播放器快捷菜单复用）。 */
@@ -375,7 +375,7 @@ internal class SettingsSectionScope(
         description: String,
         onBadge: String = "开启",
         offBadge: String = "关闭",
-        hint: String = "确定切换 · ← 返回分类",
+        hint: String = "确定切换",
         modifier: Modifier = Modifier,
         onChange: (Boolean) -> Unit,
     ) = SettingToggleRow(
@@ -399,7 +399,7 @@ internal class SettingsSectionScope(
         valueLabel: (T) -> String = { it.toString() },
         subtitle: String? = null,
         inspectorTitle: String = label,
-        hint: String = "←→ 调档 · 确定循环",
+        hint: String = "←→ 调档",
         modifier: Modifier = Modifier,
         onSelect: (T) -> Unit,
     ) = SettingStepperRow(
@@ -422,7 +422,7 @@ internal class SettingsSectionScope(
         summary: String,
         description: String,
         badgeText: String? = null,
-        hint: String = "确定进入多选设置",
+        hint: String = "进入设置",
         modifier: Modifier = Modifier,
         onClick: () -> Unit,
     ) = SettingDrillRow(
@@ -447,7 +447,7 @@ internal class SettingsSectionScope(
         statusHighlight: Boolean = false,
         inspectorTitle: String = label,
         valueBadge: String? = null,
-        hint: String = "确定切换 · ← 返回分类",
+        hint: String = "确定执行",
         modifier: Modifier = Modifier,
         onClick: () -> Unit,
     ) = SettingActionRow(
@@ -472,7 +472,7 @@ internal class SettingsSectionScope(
         description: String = subtitle.orEmpty(),
         onBadge: String = "已启用",
         offBadge: String = "未启用",
-        hint: String = "确定勾选 · 返回保存",
+        hint: String = "确定勾选",
         modifier: Modifier = Modifier,
         onToggle: () -> Unit,
     ) = SettingCheckRow(
@@ -496,7 +496,7 @@ internal class SettingsSectionScope(
         selectedCheck: (String) -> Boolean,
         onBadge: String = "已启用",
         offBadge: String = "未启用",
-        hint: String = "确定勾选 · 返回保存",
+        hint: String = "确定勾选",
         firstItemFocusRequester: FocusRequester? = null,
         onCommit: (String) -> Unit,
     ) {

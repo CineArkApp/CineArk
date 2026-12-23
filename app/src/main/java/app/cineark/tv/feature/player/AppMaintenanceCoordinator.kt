@@ -86,7 +86,7 @@ internal class AppMaintenanceCoordinator(
                 ) {
                     updateState {
                         it.copy(
-                            updateStatus = "发现新版本 ${rel.tag}（点击下载安装）",
+                            updateStatus = "发现新版本 ${rel.tag}",
                             availableUpdateTag = rel.tag,
                         )
                     }
@@ -123,9 +123,9 @@ internal class AppMaintenanceCoordinator(
             }
                 .onSuccess { freed ->
                     val label = if (freed >= 1024L) {
-                        "已清理（释放 ${CacheStorageManager.formatBytes(freed)}）"
+                        "已清理 ${CacheStorageManager.formatBytes(freed)}"
                     } else {
-                        "已清除本地缓存"
+                        "已清理"
                     }
                     updateState { it.copy(cacheStatus = label) }
                 }
@@ -224,14 +224,14 @@ internal class AppMaintenanceCoordinator(
                 BuildConfig.TMDB_API_KEY,
             )
             if (key.isBlank()) {
-                updateState { it.copy(tmdbTestStatus = "未配置 API Key（当前走维基兜底）") }
+                updateState { it.copy(tmdbTestStatus = "未配置 Key（使用维基）") }
                 return@launch
             }
             runCatching { metadataRepository().search("Inception") }
                 .onSuccess { hits ->
                     updateState {
                         it.copy(
-                            tmdbTestStatus = if (hits.isNotEmpty()) "连接成功（返回 ${hits.size} 条结果）" else "请求已返回但无匹配（请核对 Key）",
+                            tmdbTestStatus = if (hits.isNotEmpty()) "连接成功（${hits.size} 条）" else "无匹配结果，请核对 Key",
                         )
                     }
                 }
@@ -247,21 +247,21 @@ internal class AppMaintenanceCoordinator(
         val ctx = appContext.applicationContext
         updateJob = scope.launch {
             if (!GithubReleaseUpdater.isConfigured()) {
-                updateState { it.copy(updateStatus = "暂未配置更新通道") }
+                updateState { it.copy(updateStatus = "未配置更新") }
                 return@launch
             }
-            updateState { it.copy(updateStatus = "正在检查 GitHub 更新…") }
+            updateState { it.copy(updateStatus = "检查更新中…") }
             cacheMetaPrefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
             val curVersion = BuildConfig.VERSION_NAME
             val rel = runCatching {
                 GithubReleaseUpdater.latestRelease(http = httpClient())
             }.getOrNull()
             when {
-                rel == null -> updateState { it.copy(updateStatus = "检查失败（请检查网络或 GitHub 连通性）") }
+                rel == null -> updateState { it.copy(updateStatus = "检查失败，请检查网络") }
                 GithubReleaseUpdater.isNewerVersion(rel.tag, curVersion) -> {
                     updateState {
                         it.copy(
-                            updateStatus = "发现新版本 ${rel.tag}，正在准备下载…",
+                            updateStatus = "发现 ${rel.tag}，准备下载…",
                             availableUpdateTag = rel.tag,
                         )
                     }
@@ -273,7 +273,7 @@ internal class AppMaintenanceCoordinator(
                             onProgress = { pct ->
                                 updateState {
                                     it.copy(
-                                        updateStatus = "正在下载 ${rel.tag}… $pct%",
+                                        updateStatus = "下载 ${rel.tag}… $pct%",
                                     )
                                 }
                             },
@@ -281,9 +281,9 @@ internal class AppMaintenanceCoordinator(
                     }.onSuccess { outcome ->
                         val msg = when (outcome) {
                             UpdateCoordinator.UpdateInstallOutcome.PERMISSION_REQUIRED ->
-                                "请先允许「安装未知应用」权限后重试下载 ${rel.tag}"
+                                "请允许安装未知应用后重试"
                             UpdateCoordinator.UpdateInstallOutcome.LAUNCHED_INSTALLER ->
-                                "已启动 ${rel.tag} 安装程序"
+                                "已拉起安装程序"
                         }
                         updateState { it.copy(updateStatus = msg) }
                     }.onFailure { e ->
@@ -292,7 +292,7 @@ internal class AppMaintenanceCoordinator(
                 }
                 else -> updateState {
                     it.copy(
-                        updateStatus = "已是最新版本（v$curVersion）",
+                        updateStatus = "已是最新 (v$curVersion)",
                         availableUpdateTag = null,
                     )
                 }

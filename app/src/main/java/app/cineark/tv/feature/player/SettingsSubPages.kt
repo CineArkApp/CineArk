@@ -76,19 +76,19 @@ internal fun SettingsMultiSelectSubPage(
     when (subPage) {
         SettingsSubPage.RATING_SOURCES -> {
             SettingsSectionCard(
-                title = "评分来源（默认启用 TMDB / Bangumi / 媒体库，其余按需开启）",
+                title = "评分来源",
                 accent = accent,
                 onInspect = onInspect,
                 inspectorSection = subPage.title,
             ) {
                 val all = remember(s.tmdbApiKey) {
                     listOf(
-                        "豆瓣" to "可选第三方源 · 公开免登录，覆盖华语剧集/电影/动画（默认关闭）",
-                        "IMDb" to "可选第三方源 · 公开免登录，覆盖全球影视与剧集（默认关闭）",
-                        "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认启用 · 已配置 API Key，可拉取 TMDb 评分" else "默认启用 · 需在「媒体库与服务」配置 TMDB Key",
-                        "烂番茄" to "可选第三方源 · 公开免登录，影评新鲜度百分比（默认关闭）",
-                        "Bangumi" to "默认启用 · 公开免登录，仅对动画/番剧匹配",
-                        "媒体库" to "默认启用 · Emby / Jellyfin 服务端自带社区评分与影评率",
+                        "豆瓣" to "可选 · 公开免登录，覆盖华语影视",
+                        "IMDb" to "可选 · 公开免登录，覆盖全球影视",
+                        "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认 · 已配置 API Key" else "默认 · 需配置 TMDB Key",
+                        "烂番茄" to "可选 · 公开免登录，影评新鲜度",
+                        "Bangumi" to "默认 · 公开免登录，匹配番剧动画",
+                        "媒体库" to "默认 · 服务器自带社区评分",
                     )
                 }
                 val selected = AppSettingsStore.parseRatingSources(s.ratingSources)
@@ -98,7 +98,7 @@ internal fun SettingsMultiSelectSubPage(
                     orderedPool = AppSettingsStore.ALL_RATING_SOURCES,
                     selectedCheck = { it in selected },
                     offBadge = "已隐藏",
-                    hint = "确定勾选 · 返回立即生效",
+                    hint = "确定勾选",
                     firstItemFocusRequester = firstFocus,
                     onCommit = { store?.setRatingSources(it) },
                 )
@@ -106,7 +106,7 @@ internal fun SettingsMultiSelectSubPage(
         }
         SettingsSubPage.VIDEO_VERSION_POLICY -> {
             val isTvProfile = LocalArkUiProfile.current.isTv
-            SettingsSectionCard("快捷预设（仅作用于多版本片源）", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard("快捷预设", accent, onInspect, inspectorSection = subPage.title) {
                 VIDEO_VERSION_PRESETS.forEachIndexed { idx, (name, desc) ->
                     val displayName = if (!isTvProfile && name == "电视兼容优先") "兼容优先" else name
                     check(
@@ -114,15 +114,15 @@ internal fun SettingsMultiSelectSubPage(
                         subtitle = desc,
                         checked = s.defaultVideoVersion == name,
                         onBadge = "当前预设",
-                        offBadge = "点击套用",
-                        hint = "确定套用预设 · 下方亦可精细微调",
+                        offBadge = "套用",
+                        hint = "套用预设",
                         modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
                         onToggle = { store?.applyVideoVersionPreset(name) },
                     )
                 }
             }
-            SettingsSectionCard("多维度规则（任一调整自动切换为自定义）", accent, onInspect, inspectorSection = subPage.title) {
-                stepper("分辨率偏好", VideoVersionRule.RES_OPTIONS, s.videoPrefResolution, "多版本片源时优先选择的清晰度上限或目标。") {
+            SettingsSectionCard("多维规则（修改后自动切换为自定义）", accent, onInspect, inspectorSection = subPage.title) {
+                stepper("分辨率偏好", VideoVersionRule.RES_OPTIONS, s.videoPrefResolution, "优先清晰度目标或上限。") {
                     store?.setVideoPrefResolution(it)
                 }
                 stepper(
@@ -130,24 +130,24 @@ internal fun SettingsMultiSelectSubPage(
                     options = VideoVersionRule.RANGE_OPTIONS,
                     current = s.videoPrefDynamicRange,
                     inspectorTitle = "动态范围",
-                    description = "选「避开 DV」可防止不支持杜比视界的电视偏色。",
+                    description = "避开 DV 可防不支持电视偏色。",
                 ) { store?.setVideoPrefDynamicRange(it) }
-                stepper("音频编码偏好", VideoVersionRule.AUDIO_CODEC_OPTIONS, s.videoPrefAudioCodec, "优先无损源码（TrueHD / DTS-HD）、杜比、DTS 或兼容音轨。") {
+                stepper("音频编码偏好", VideoVersionRule.AUDIO_CODEC_OPTIONS, s.videoPrefAudioCodec, "优先无损、杜比、DTS 或兼容音轨。") {
                     store?.setVideoPrefAudioCodec(it)
                 }
-                stepper("声道偏好", VideoVersionRule.AUDIO_CHANNEL_OPTIONS, s.videoPrefAudioChannels, "7.1/多声道优先（含 7.2/Atmos）、5.1 或 2.0 立体声。") {
+                stepper("声道偏好", VideoVersionRule.AUDIO_CHANNEL_OPTIONS, s.videoPrefAudioChannels, "优先 7.1、5.1 或 2.0 声道。") {
                     store?.setVideoPrefAudioChannels(it)
                 }
-                stepper("码率策略", VideoVersionRule.BITRATE_OPTIONS, s.videoPrefBitrate, "上限档位会优先选择不超限的最高码率；全超限时选最低者。") {
+                stepper("码率策略", VideoVersionRule.BITRATE_OPTIONS, s.videoPrefBitrate, "上限档优先选不超限的最高码率。") {
                     store?.setVideoPrefBitrate(it)
                 }
-                stepper("冲突时优先维度", VideoVersionRule.PRIORITY_OPTIONS, s.videoPrefPriority, "当两个版本各有优劣时，决定哪个维度权重最高。") {
+                stepper("冲突时优先维度", VideoVersionRule.PRIORITY_OPTIONS, s.videoPrefPriority, "多版本冲突时的最高权重维度。") {
                     store?.setVideoPrefPriority(it)
                 }
             }
         }
         SettingsSubPage.INTRO_SOURCES -> {
-            SettingsSectionCard("片头片尾时间轴源（默认启用前 5 项，其余按需开启）", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard("时间轴来源（默认启用前 5 项）", accent, onInspect, inspectorSection = subPage.title) {
                 val selected = AppSettingsStore.parseTokens(s.introDataSource)
                 tokenMultiSelect(
                     items = INTRO_SOURCE_OPTIONS,
@@ -159,7 +159,7 @@ internal fun SettingsMultiSelectSubPage(
             }
         }
         SettingsSubPage.DANMAKU_SOURCES -> {
-            SettingsSectionCard("弹幕源（至少保留一项）", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard("弹幕源（至少选一项）", accent, onInspect, inspectorSection = subPage.title) {
                 val selected = AppSettingsStore.parseTokens(s.danmakuSource)
                 tokenMultiSelect(
                     items = DANMAKU_SOURCE_OPTIONS,
@@ -170,7 +170,7 @@ internal fun SettingsMultiSelectSubPage(
                     onCommit = { store?.setDanmakuSource(it) },
                 )
             }
-            SettingsSectionCard("自定义弹幕服务地址", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard("自定义服务地址", accent, onInspect, inspectorSection = subPage.title) {
                 var customUrlInput by remember(s.danmakuCustomUrl) { mutableStateOf(s.danmakuCustomUrl) }
                 var savedMsg by remember { mutableStateOf<String?>(null) }
                 SettingsDeferredTextField(
@@ -179,7 +179,7 @@ internal fun SettingsMultiSelectSubPage(
                         customUrlInput = it
                         savedMsg = null
                     },
-                    label = "自定义弹幕源地址（开启「自定义」时生效）",
+                    label = "自定义弹幕地址",
                     placeholder = "https://your-danmaku-api.com",
                     accent = accent,
                     onDoneCommit = {
@@ -190,10 +190,10 @@ internal fun SettingsMultiSelectSubPage(
                         onInspect(
                             SettingInspectorInfo(
                                 section = subPage.title,
-                                title = "自定义弹幕源地址",
-                                description = "填写自建弹幕服务根地址，勾选上方「自定义」弹幕源后生效。",
+                                title = "自定义弹幕地址",
+                                description = "勾选上方「自定义」后生效。",
                                 valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
-                                hint = "确定呼出输入法 · 返回回到上级",
+                                hint = "确定输入",
                             ),
                         )
                     },
@@ -202,14 +202,14 @@ internal fun SettingsMultiSelectSubPage(
                         .padding(horizontal = 4.dp, vertical = 2.dp),
                 )
                 action(
-                    label = "保存自定义弹幕地址",
+                    label = "保存地址",
                     subtitle = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) s.danmakuCustomUrl else "未填写",
                     icon = Icons.Rounded.Save,
                     statusTag = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) "已存" else null,
                     statusHighlight = savedMsg == "已保存",
-                    description = "仅在上方勾选「自定义」弹幕源时参与并发拉取。",
+                    description = "勾选「自定义」弹幕源后参与拉取。",
                     valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
-                    hint = "确定保存 · 返回回到上级",
+                    hint = "保存",
                     onClick = {
                         store?.setDanmakuCustomUrl(customUrlInput)
                         savedMsg = if (customUrlInput.trim().isBlank()) "已清空" else "已保存"
@@ -226,15 +226,15 @@ internal fun SettingsMultiSelectSubPage(
                         subtitle = preset.description,
                         checked = activePreset == preset,
                         onBadge = "当前预设",
-                        offBadge = "点击套用",
-                        hint = "确定套用预设 · 下方亦可逐个微调",
+                        offBadge = "套用",
+                        hint = "套用预设",
                         modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
                         onToggle = { store?.applyHomeChartLayoutPreset(preset) },
                     )
                 }
             }
             SettingsSectionCard(
-                if (LocalArkUiProfile.current.isTv) "逐个榜单自定义（←→ 调档 · 确定循环）" else "逐个榜单自定义",
+                if (LocalArkUiProfile.current.isTv) "逐榜自定义（←→ 调档）" else "逐榜自定义",
                 accent,
                 onInspect,
                 inspectorSection = subPage.title,
@@ -243,9 +243,9 @@ internal fun SettingsMultiSelectSubPage(
                 HomeChart.entries.forEach { chart ->
                     val current = orientations[chart] ?: ChartCardOrientation.AUTO
                     val sourceNote = if (chart.source == ChartSource.TMDB) {
-                        "TMDB 优先（无 Key 时回退豆瓣）"
+                        "TMDB 优先（无 Key 回退豆瓣）"
                     } else {
-                        "豆瓣公开榜（横版缺剧照时自动模糊铺底）"
+                        "豆瓣公开榜"
                     }
                     stepper(
                         label = chart.title,
@@ -253,15 +253,15 @@ internal fun SettingsMultiSelectSubPage(
                         options = ChartCardOrientation.entries,
                         current = current,
                         valueLabel = { it.label },
-                        description = "自动：跟随数据源（TMDB 横版 / 豆瓣竖版）；横版 16:9：缺剧照时模糊海报铺底；竖版 2:3：经典海报。",
-                        hint = "←→ 调档 · 确定循环 · 返回保存",
+                        description = "自动跟随数据源；横版 16:9 缺剧照自动铺底；竖版 2:3 经典海报。",
+                        hint = "←→ 调档",
                         onSelect = { store?.setHomeChartOrientation(chart, it) },
                     )
                 }
             }
         }
         SettingsSubPage.SEARCH_SOURCE -> {
-            SettingsSectionCard("搜索范围（至少保留一项）", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard("搜索范围（至少选一项）", accent, onInspect, inspectorSection = subPage.title) {
                 val (useLib, useTmdb) = AppSettingsStore.parseSearchTargets(s.searchSource)
                 val normalizedRaw = buildList {
                     if (useLib) add("媒体库")
@@ -269,8 +269,8 @@ internal fun SettingsMultiSelectSubPage(
                 }.joinToString(",")
                 tokenMultiSelect(
                     items = listOf(
-                        "媒体库" to "搜索当前或跨服务器内的可播放影片",
-                        "TMDB" to "搜索 TMDb / 维基百科外部影视资料",
+                        "媒体库" to "搜索服务器内可播放影片",
+                        "TMDB" to "搜索 TMDb / 维基外部资料",
                     ),
                     rawValue = normalizedRaw,
                     orderedPool = SEARCH_SOURCE_POOL,
@@ -288,10 +288,10 @@ internal fun SettingsMultiSelectSubPage(
                 val isOff = curTokens.size == 1 && curTokens[0] == "关闭"
                 check(
                     label = "自动",
-                    subtitle = "默认优先简体中文与外挂字幕（与手动语言互斥）",
+                    subtitle = "优先简中与外挂字幕",
                     checked = isAuto,
-                    description = "按默认策略自动选择最合适的简体中文或外挂字幕轨。",
-                    hint = "确定切换 · 返回保存",
+                    description = "自动匹配简中或外挂字幕轨。",
+                    hint = "确定切换",
                     modifier = Modifier.focusRequester(firstFocus),
                     onToggle = { store?.setPreferredSubtitleVersion("自动") },
                 )
@@ -301,15 +301,15 @@ internal fun SettingsMultiSelectSubPage(
                     selectedCheck = { lang -> !isAuto && !isOff && curTokens.any { it == lang } },
                     onBadge = "已勾选",
                     offBadge = "未勾选",
-                    hint = "确定多选 · 返回保存",
+                    hint = "确定多选",
                     onCommit = { store?.setPreferredSubtitleVersion(it.ifBlank { "自动" }) },
                 )
                 check(
                     label = "关闭",
-                    subtitle = "不自动选中任何字幕轨",
+                    subtitle = "不自动选中字幕",
                     checked = isOff,
-                    description = "起播时不自动选择任何字幕轨，需播放时手动开启。",
-                    hint = "确定切换 · 返回保存",
+                    description = "起播时不自动挂载字幕。",
+                    hint = "确定切换",
                     onToggle = { store?.setPreferredSubtitleVersion(if (isOff) "自动" else "关闭") },
                 )
             }
@@ -331,21 +331,21 @@ internal fun SettingsMultiSelectSubPage(
                 store?.setHomeRecFilter(next)
             }
 
-            SettingsSectionCard("推荐内容类型（不选或全选均为不限）", accent, onInspect, inspectorSection = subPage.title) {
+            SettingsSectionCard("推荐类型（不选/全选均不限）", accent, onInspect, inspectorSection = subPage.title) {
                 action(
                     label = "重置为全部推荐",
-                    subtitle = "清除所有类型限制与屏蔽标签",
+                    subtitle = "清除类型与屏蔽项",
                     icon = Icons.Rounded.CleaningServices,
-                    description = "一键恢复默认首页推荐范围，不限制类型、媒体库或分级。",
+                    description = "恢复默认推荐范围。",
                     valueBadge = formatHomeRecSummary(s.homeRecFilter),
-                    hint = "确定立即重置",
+                    hint = "立即重置",
                     modifier = Modifier.focusRequester(firstFocus),
                     onClick = { store?.setHomeRecFilter("未设置") },
                 )
-                check("电影", "在每日推荐中展示电影条目", hasMovies, "仅勾电影时首页推荐只展示电影。", "已勾选", "未勾选", "确定切换 · ← 返回分类") {
+                check("电影", "推荐中展示电影", hasMovies, "仅勾电影时只推荐电影。", "已勾选", "未勾选", "确定切换") {
                     commitFilter(!hasMovies, hasSeries, excludeTokens)
                 }
-                check("剧集", "在每日推荐中展示剧集条目", hasSeries, "仅勾剧集时首页推荐只展示剧集。", "已勾选", "未勾选", "确定切换 · ← 返回分类") {
+                check("剧集", "推荐中展示剧集", hasSeries, "仅勾剧集时只推荐剧集。", "已勾选", "未勾选", "确定切换") {
                     commitFilter(hasMovies, !hasSeries, excludeTokens)
                 }
             }
@@ -359,12 +359,12 @@ internal fun SettingsMultiSelectSubPage(
                         val checked = excludeTokens.any { it.equals(vName, ignoreCase = true) }
                         check(
                             label = "屏蔽库：$vName",
-                            subtitle = "每日推荐中排除来自「$vName」的影片",
+                            subtitle = "排除「$vName」推荐",
                             checked = checked,
-                            description = "勾选中后该媒体库不会出现在首页推荐中，仍可从媒体库入口访问。",
+                            description = "首页推荐隐藏该库，媒体库入口仍可访问。",
                             onBadge = "已屏蔽",
                             offBadge = "正常推荐",
-                            hint = "确定切换 · ← 返回分类",
+                            hint = "确定切换",
                             onToggle = {
                                 val nextEx = if (checked) {
                                     excludeTokens.filterNot { it.equals(vName, ignoreCase = true) }
@@ -386,12 +386,12 @@ internal fun SettingsMultiSelectSubPage(
                     val checked = excludeTokens.any { it.equals(tok, ignoreCase = true) }
                     check(
                         label = "屏蔽：$tok",
-                        subtitle = "首页推荐中过滤包含「$tok」的条目",
+                        subtitle = "过滤含「$tok」的条目",
                         checked = checked,
-                        description = "自动隐藏含有该类型或分级标签的推荐影片。",
+                        description = "首页推荐隐藏含该标签的影片。",
                         onBadge = "已屏蔽",
                         offBadge = "正常推荐",
-                        hint = "确定切换 · ← 返回分类",
+                        hint = "确定切换",
                         onToggle = {
                             val nextEx = if (checked) {
                                 excludeTokens.filterNot { it.equals(tok, ignoreCase = true) }
@@ -412,15 +412,11 @@ internal fun SettingsMultiSelectSubPage(
         SettingsSectionCard("导航", accent, onInspect, inspectorSection = subPage.title) {
             action(
                 label = "返回上级分类",
-                subtitle = if (navProfile.isTv) {
-                    "按遥控器返回键亦可直接回到「${category.label}」"
-                } else {
-                    "点击或按 Esc 返回「${category.label}」"
-                },
+                subtitle = "回到「${category.label}」",
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 inspectorTitle = "返回上级",
-                description = "修改已实时保存。",
-                hint = if (navProfile.isTv) "确定返回 · 或按遥控器返回键" else "点击返回",
+                description = "修改已自动保存。",
+                hint = "返回上级",
                 onClick = onBackToParent,
             )
         }
@@ -440,7 +436,7 @@ internal fun OpenSourceLicensesSubPage(
     val readerFocus = remember { FocusRequester() }
     var readerFocused by remember { mutableStateOf(false) }
 
-    val noticeText by produceState(initialValue = "正在读取开源许可声明…", context) {
+    val noticeText by produceState(initialValue = "读取许可声明…", context) {
         value = withContext(Dispatchers.IO) {
             runCatching {
                 context.assets.open("licenses/THIRD_PARTY_NOTICES.txt")
@@ -502,9 +498,9 @@ internal fun OpenSourceLicensesSubPage(
                             SettingInspectorInfo(
                                 section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
                                 title = "第三方开源组件声明",
-                                description = "使用遥控器 ↑ / ↓ 滚动阅读完整 GPL-3.0 与第三方开源组件致谢，滚至底部后按 ↓ 可切换至返回按钮。",
+                                description = "按 ↑↓ 滚动阅读 GPL-3.0 与第三方开源组件致谢。",
                                 valueBadge = "GPL-3.0",
-                                hint = "↑↓ 滚动阅读 · 返回回到上级",
+                                hint = "↑↓ 滚动 · 返回",
                             ),
                         )
                     }
@@ -556,7 +552,7 @@ internal fun OpenSourceLicensesSubPage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = if (atBottom) "已滚动至底部 · 按 ↓ 返回上级" else "↑↓ 滚动正文 · 到底后按 ↓ 切换至返回按钮",
+                        text = if (atBottom) "已到底部 · 按 ↓ 返回" else "↑↓ 滚动正文",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (readerFocused) accent else SettingsDeckPalette.TextMuted,
                         maxLines = 1,
@@ -586,18 +582,14 @@ internal fun OpenSourceLicensesSubPage(
         SettingsSectionCard(title = "导航", accent = accent) {
             SettingActionRow(
                 label = "返回上级分类",
-                subtitle = if (licenseProfile.isTv) {
-                    "按遥控器返回键亦可直接回到「${category.label}」"
-                } else {
-                    "点击或按 Esc 返回「${category.label}」"
-                },
+                subtitle = "回到「${category.label}」",
                 icon = Icons.AutoMirrored.Rounded.ArrowBack,
                 accent = accent,
                 inspector = SettingInspectorInfo(
                     section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
                     title = "返回上级",
                     description = "返回「${category.label}」。",
-                    hint = if (licenseProfile.isTv) "确定返回 · 或按遥控器返回键" else "点击返回",
+                    hint = "返回上级",
                 ),
                 onInspect = onInspect,
                 onClick = onBackToParent,

@@ -307,7 +307,7 @@ fun SearchScreen(
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            "未找到相关结果",
+                            "无匹配结果",
                             style = MaterialTheme.typography.bodyLarge,
                             color = ArkHintGrey,
                         )
@@ -610,7 +610,7 @@ private fun ArkSearchField(
                 )
                 if (containerFocused && LocalArkUiProfile.current.isTv) {
                     Text(
-                        text = "按确认键输入",
+                        text = "确定输入",
                         style = MaterialTheme.typography.labelSmall,
                         color = ArkHintGrey,
                     )

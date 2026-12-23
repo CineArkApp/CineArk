@@ -134,9 +134,8 @@ fun ServerPickerScreen(
             }
         }
         if (state.servers.isEmpty() && discovered.isEmpty()) {
-            val isTv = LocalArkUiProfile.current.isTv
             Text(
-                if (isTv) "未发现服务器，请按确认键点击下方“添加服务器”" else "未发现服务器，请点击下方“添加服务器”",
+                "未发现服务器，请添加服务器",
                 style = MaterialTheme.typography.bodyMedium,
             )
         }

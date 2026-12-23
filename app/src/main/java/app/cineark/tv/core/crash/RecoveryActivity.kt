@@ -73,9 +73,9 @@ private fun RecoveryScreen(onRetry: () -> Unit) {
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text("CineArk 启动遇到问题", style = MaterialTheme.typography.headlineSmall)
+            Text("启动异常", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(12.dp))
-            Text("本地缓存可能已损坏，可清理后重试。", style = MaterialTheme.typography.bodyMedium)
+            Text("缓存可能已损坏，清理后重试。", style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(24.dp))
             Button(
                 onClick = onRetry,

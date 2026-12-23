@@ -67,10 +67,10 @@ enum class ChartCardOrientation(val code: String, val label: String) {
  * 首页公共榜单版式快捷预设。
  */
 enum class HomeChartLayoutPreset(val label: String, val description: String) {
-    AUTO("智能混排", "TMDB 榜单用 16:9 横版，豆瓣榜单用 2:3 竖版"),
-    ALTERNATING("横竖交替", "按榜单顺序横版与竖版交替排列，打破单调"),
-    ALL_LANDSCAPE("全部横版", "所有影视榜单统一使用 16:9 横版卡片"),
-    ALL_PORTRAIT("全部竖版", "所有影视榜单统一使用 2:3 竖版卡片"),
+    AUTO("智能混排", "TMDB 横版 16:9，豆瓣竖版 2:3"),
+    ALTERNATING("横竖交替", "按顺序横竖版交替排列"),
+    ALL_LANDSCAPE("全部横版", "全部使用 16:9 横版卡片"),
+    ALL_PORTRAIT("全部竖版", "全部使用 2:3 竖版卡片"),
 }
 
 /**

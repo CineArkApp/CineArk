@@ -134,7 +134,7 @@ internal fun MinimalPauseBar(
             )
             Spacer(Modifier.width(16.dp))
             Text(
-                text = "按确认继续播放 · 按 ↓ 打开控制栏",
+                text = "确定继续 · ↓ 控制栏",
                 style = MaterialTheme.typography.bodySmall,
                 color = OsdTextSecondary,
             )
@@ -264,7 +264,7 @@ internal fun OsdBottomBarV2(
         if (duration > 0L && position < duration) {
             val remainRealMs = ((duration - position).toDouble() / speed.coerceAtLeast(0.25f)).toLong()
             val endStr = fmt.format(Date(nowMs + remainRealMs))
-            "$nowStr · 预计 $endStr 结束"
+            "$nowStr · $endStr 结束"
         } else nowStr
     }
 
@@ -557,7 +557,7 @@ internal fun OsdBottomBarV2(
                 item(key = "pill_settings") {
                     OsdActionPill(
                         icon = Icons.Rounded.Tune,
-                        label = "更多设置",
+                        label = "设置",
                         focusRequester = pillFocusMap.getValue(OsdPillTarget.SETTINGS),
                         onFocused = {
                             lastFocusedPill = OsdPillTarget.SETTINGS

@@ -80,7 +80,7 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
                     val detail = abandonError.message ?: abandonError.javaClass.simpleName
                     InstallSessionRegistry.failFatal(
                         sessionId,
-                        CANNOT_OPEN_INSTALLER + "，且无法停止安装会话：" + detail,
+                        "$CANNOT_OPEN_INSTALLER：$detail",
                     )
                 }
             }
@@ -93,8 +93,8 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         private const val EXTRA_STATUS = "android.content.pm.extra.STATUS"
         private const val EXTRA_STATUS_MESSAGE = "android.content.pm.extra.STATUS_MESSAGE"
         private const val EXTRA_INSTALL_INTENT = "android.intent.extra.INTENT"
-        private const val DEFAULT_FAILURE = "系统安装器返回失败"
-        private const val CANNOT_OPEN_INSTALLER = "此设备无法打开系统安装页面"
+        private const val DEFAULT_FAILURE = "安装失败"
+        private const val CANNOT_OPEN_INSTALLER = "无法打开系统安装器"
     }
 }
 

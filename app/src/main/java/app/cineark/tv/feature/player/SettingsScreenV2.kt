@@ -170,11 +170,11 @@ fun SettingsScreenV2(
             title = page.title,
             description = page.subtitle,
             hint = when (page) {
-                SettingsSubPage.OPEN_SOURCE_LICENSES -> "↑↓ 滚动阅读 · 返回回到上级"
+                SettingsSubPage.OPEN_SOURCE_LICENSES -> "↑↓ 滚动 · 返回"
                 SettingsSubPage.HOME_CHART_LAYOUTS,
                 SettingsSubPage.VIDEO_VERSION_POLICY,
-                -> "确定套用或循环 · ←→ 调档 · 返回回到上级"
-                else -> "确定勾选 · 返回回到上级"
+                -> "←→ 调档 · 确定套用 · 返回"
+                else -> "确定勾选 · 返回"
             },
         )
     }

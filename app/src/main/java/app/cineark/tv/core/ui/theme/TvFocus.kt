@@ -1508,7 +1508,7 @@ fun TvDeferredTextField(
                 )
                 if (containerFocused) {
                     Text(
-                        text = "按确认键输入",
+                        text = "确定输入",
                         style = MaterialTheme.typography.labelSmall,
                         color = hintColor,
                     )

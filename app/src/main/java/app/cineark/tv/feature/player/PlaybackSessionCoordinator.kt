@@ -375,7 +375,7 @@ internal class PlaybackSessionCoordinator(
                         }
                         resolveCurrentWatchingEpisode(eps, rawItem, readState().lastPlayedEpisodeId)
                             ?: run {
-                                updateState { it.copy(loading = false, error = "未找到可播放的分集") }
+                                updateState { it.copy(loading = false, error = "无可播分集") }
                                 return
                             }
                     }
@@ -383,7 +383,7 @@ internal class PlaybackSessionCoordinator(
                 ItemType.SEASON -> {
                     val eps = runCatching { repo.episodes(server, rawItem.id, rawItem.seriesId) }.getOrDefault(emptyList())
                     eps.firstOrNull { !it.userDataPlayed } ?: eps.firstOrNull() ?: run {
-                        updateState { it.copy(loading = false, error = "该季暂无可播放分集") }
+                        updateState { it.copy(loading = false, error = "本季无可播分集") }
                         return
                     }
                 }

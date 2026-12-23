@@ -479,7 +479,7 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "字幕默认关闭",
+                        text = "字幕已关闭",
                         style = MaterialTheme.typography.labelSmall,
                         color = SettingsDeckPalette.TextMuted,
                     )
@@ -705,7 +705,7 @@ private fun DanmakuCanvasPreview(
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "弹幕总开关已关闭",
+                        text = "弹幕已关闭",
                         style = MaterialTheme.typography.labelSmall,
                         color = SettingsDeckPalette.TextSecondary,
                     )
@@ -734,7 +734,7 @@ private fun LibraryTelemetryPreview(
         PreviewStatusLine(
             dotColor = if (hasCustomKey) SettingsDeckPalette.StatusGreen else SettingsDeckPalette.TextMuted,
             title = "TMDb Key",
-            value = if (hasCustomKey) "已配置自定义" else "内置 / 维基兜底",
+            value = if (hasCustomKey) "已配置" else "内置 / 维基",
         )
         if (!tmdbStatus.isNullOrBlank()) {
             Box(
@@ -761,7 +761,7 @@ private fun LibraryTelemetryPreview(
         PreviewStatusLine(
             dotColor = if (settings.crossServerSearch) SettingsDeckPalette.StatusGreen else SettingsDeckPalette.TextMuted,
             title = "跨服搜索",
-            value = if (settings.crossServerSearch) "已开启" else "仅当前服务器",
+            value = if (settings.crossServerSearch) "已开启" else "仅当前服",
         )
         PreviewStatusLine(
             dotColor = if (settings.homeRankings) accent else SettingsDeckPalette.TextMuted,
@@ -816,7 +816,7 @@ private fun DataHealthPreview(
         PreviewStatusLine(
             dotColor = if (localBackupExists) SettingsDeckPalette.StatusGreen else SettingsDeckPalette.TextMuted,
             title = "本机备份",
-            value = if (localBackupExists) "已存在备份文件" else "暂无本机备份",
+            value = if (localBackupExists) "已有备份" else "无备份",
         )
         if (!backupStatus.isNullOrBlank()) {
             PreviewMiniChip(backupStatus, Modifier.fillMaxWidth())

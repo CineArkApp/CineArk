@@ -183,7 +183,7 @@ internal fun PlayerErrorOverlay(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("视频播放失败", style = MaterialTheme.typography.titleLarge, color = Color.White)
+        Text("播放失败", style = MaterialTheme.typography.titleLarge, color = Color.White)
         Text(
             errorMessage,
             style = MaterialTheme.typography.bodySmall,
@@ -197,7 +197,7 @@ internal fun PlayerErrorOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PlayerPillButton(label = "重试", icon = Icons.Rounded.Refresh, focusRequester = retryFocus, onClick = onRetry)
-            PlayerPillButton(label = "FFmpeg 软解重试", onClick = onRetryFfmpeg)
+            PlayerPillButton(label = "FFmpeg 重试", onClick = onRetryFfmpeg)
             PlayerPillButton(label = "返回", onClick = onBack)
         }
     }
@@ -359,7 +359,7 @@ internal fun NextEpisodeCountdownCard(
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text("${countdownSec}s 后自动播放下一集", style = MaterialTheme.typography.labelMedium, color = OsdAccentGold)
+        Text("${countdownSec}s 后播放下一集", style = MaterialTheme.typography.labelMedium, color = OsdAccentGold)
         val epPrefix = nextEpisode.indexNumber?.let { "第 $it 集" } ?: "下一集"
         Text(
             text = "$epPrefix · ${nextEpisode.name}",
@@ -389,7 +389,7 @@ internal fun PlayerInfoHud(
     val subStatus = when {
         controller.selectedSubtitleTrackIndex() == null -> "已关闭"
         assActive -> "libass (ass-media 0.5.1)"
-        else -> "ExoPlayer 内置渲染"
+        else -> "ExoPlayer 内置"
     }
     val resText = if (stats.videoWidth > 0 && stats.videoHeight > 0) "${stats.videoWidth}×${stats.videoHeight}" else "读取中…"
     val fpsText = if (stats.videoFps > 0f) " · %.2f fps".format(stats.videoFps) else ""
@@ -404,7 +404,7 @@ internal fun PlayerInfoHud(
         append(if (stats.directPlay) "DirectPlay 直连" else "HLS 转码串流")
         if (stats.streamContainer.isNotBlank()) append(" · ${stats.streamContainer.uppercase()}")
     }
-    val decoderLine = if (stats.usingFfmpegAudio) "FFmpeg 音频软解优先" else "硬件 MediaCodec"
+    val decoderLine = if (stats.usingFfmpegAudio) "FFmpeg 软解" else "MediaCodec 硬解"
     val danmakuLine = when {
         !controller.isDanmakuEnabled() -> "已关闭"
         dm.loading -> "搜索中…"

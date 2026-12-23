@@ -1210,7 +1210,7 @@ class PlayerController(
     ) {
         val q = animeName.trim()
         if (q.isBlank()) {
-            danmakuState = DanmakuLoadState(loading = false, count = 0, query = "", message = "缺少剧名，无法搜索弹幕")
+            danmakuState = DanmakuLoadState(loading = false, count = 0, query = "", message = "缺少剧名")
             return
         }
         val sidecarUrls = localDanmakuUrls.ifEmpty {
@@ -1222,7 +1222,7 @@ class PlayerController(
             loading = true,
             count = danmakuState.count,
             query = q,
-            message = "正在搜索「$q」弹幕…",
+            message = "搜索「$q」弹幕…",
         )
         danmakuJob = scope.launch {
             val timeline = withContext(Dispatchers.Default) {
@@ -1261,7 +1261,7 @@ class PlayerController(
                     loading = false,
                     count = 0,
                     query = q,
-                    message = "未命中「$q」第 $episode 集弹幕（可检查弹弹 API、自定义服务或本地 XML）",
+                    message = "未命中「$q」第 $episode 集弹幕",
                 )
             }
         }

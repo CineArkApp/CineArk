@@ -800,8 +800,8 @@ private fun DashboardContent(
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
                     text = when {
-                        loading -> "正在载入媒体库…"
-                        error != null -> "载入失败：$error"
+                        loading -> "加载媒体库…"
+                        error != null -> "加载失败：$error"
                         else -> "暂无内容"
                     },
                     style = MaterialTheme.typography.bodyLarge,
