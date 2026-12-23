@@ -105,6 +105,7 @@ fun SettingsScreenV2(
     var middlePaneFocused by remember { mutableStateOf(false) }
     var compactDetailOpen by remember { mutableStateOf(false) }
     var activeBackupQrMode by remember { mutableStateOf<BackupQrMode?>(null) }
+    val mobileBackup = rememberMobileBackupActions(onConfirmRestoreData, onProvideExportSnapshot)
     var inspector by remember { mutableStateOf(defaultInspectorFor(SettingsCategory.DisplayVisual)) }
 
     val railFocusRequesters = remember {
@@ -278,6 +279,7 @@ fun SettingsScreenV2(
                         onOpenHomeChartLayouts = { openSubPage(SettingsSubPage.HOME_CHART_LAYOUTS) },
                     )
                     SettingsCategory.DataAbout -> DataAboutContent(
+                        mobileBackup = mobileBackup,
                         settings = settings,
                         store = store,
                         accent = selected.accent,

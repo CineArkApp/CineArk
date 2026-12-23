@@ -136,6 +136,10 @@ fun AddAccountScreen(
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     var showBackupRestoreQr by remember { mutableStateOf(false) }
+    val mobileBackup = rememberMobileBackupActions(onConfirmRestoreData)
+    val restoreAction: () -> Unit = mobileBackup?.open ?: {
+        if (onConfirmRestoreData != null) showBackupRestoreQr = true else onRestoreBackup()
+    }
     var baseUrl by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(ServerType.JELLYFIN) }
     var user by remember { mutableStateOf("") }
@@ -257,30 +261,59 @@ fun AddAccountScreen(
                     focusRequester = passFocus,
                     nextFocusRequester = submitFocus,
                 )
-                Row(
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     AddAccountSubmitButton(
                         text = "连接并登录",
                         onClick = { onLogin("", normalizedUrl(baseUrl), type, user.trim(), pass) },
                         enabled = submitEnabled,
                         modifier = Modifier
-                            .weight(1f)
+                            .fillMaxWidth()
                             .focusRequester(submitFocus)
                             .testTag("login_submit_button"),
                     )
+                    if (mobileBackup != null) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(CineArkBorderStrong.copy(alpha = 0.55f)),
+                            )
+                            Text(
+                                text = "或",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ArkTextSecondary,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(1.dp)
+                                    .background(CineArkBorderStrong.copy(alpha = 0.55f)),
+                            )
+                        }
+                    }
                     AddAccountGhostPill(
-                        text = "恢复备份",
-                        onClick = {
-                            if (onConfirmRestoreData != null) {
-                                showBackupRestoreQr = true
-                            } else {
-                                onRestoreBackup()
-                            }
-                        },
+                        text = if (mobileBackup != null) "从备份文件恢复" else "恢复备份",
+                        onClick = restoreAction,
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                    if (mobileBackup != null && localBackupExists) {
+                        AddAccountGhostPill(
+                            text = "恢复旧版备份",
+                            onClick = mobileBackup.restoreLegacy,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
                 Box(
                     modifier = Modifier
@@ -405,14 +438,14 @@ fun AddAccountScreen(
                         .testTag("login_submit_button"),
                 )
                 AddAccountGhostPill(
-                    text = "恢复备份",
-                    onClick = {
-                        if (onConfirmRestoreData != null) {
-                            showBackupRestoreQr = true
-                        } else {
-                            onRestoreBackup()
-                        }
-                    },
+                    text = if (mobileBackup != null) "从备份文件恢复" else "恢复备份",
+                    onClick = restoreAction,
+                )
+            }
+            if (mobileBackup != null && localBackupExists) {
+                AddAccountGhostPill(
+                    text = "恢复旧版备份",
+                    onClick = mobileBackup.restoreLegacy,
                 )
             }
             Box(
@@ -739,7 +772,11 @@ private fun AddAccountSubmitButton(
 
 /** 「恢复备份」幽灵按钮：与「连接并登录」等高并排，聚焦反白。 */
 @Composable
-private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
+private fun AddAccountGhostPill(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     var focused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
         targetValue = if (focused) 1.05f else 1f,
@@ -747,7 +784,7 @@ private fun AddAccountGhostPill(text: String, onClick: () -> Unit) {
         label = "addAccountGhostScale",
     )
     Box(
-        Modifier
+        modifier
             .height(48.dp)
             .graphicsLayer {
                 val s = scaleState.value

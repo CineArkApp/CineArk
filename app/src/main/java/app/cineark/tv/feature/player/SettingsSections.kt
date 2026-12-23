@@ -577,6 +577,7 @@ internal fun LibraryServicesContent(
 
 @Composable
 internal fun DataAboutContent(
+    mobileBackup: MobileBackupActions? = null,
     settings: AppSettingsStore.Settings,
     store: AppSettingsStore?,
     accent: Color,
@@ -597,6 +598,10 @@ internal fun DataAboutContent(
 ) {
     val showQrBackup = resolveShouldShowQrLogin(LocalArkUiProfile.current)
     SettingsSectionCard("备份与恢复", accent, onInspect, railFocus) {
+        if (mobileBackup != null) {
+            MobileBackupRows(mobileBackup, localBackupExists, accent)
+            return@SettingsSectionCard
+        }
         if (showQrBackup) {
             action(
                 label = "手机扫码下载备份",

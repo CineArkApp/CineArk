@@ -385,13 +385,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         loadServerHome(servers.firstOrNull())
     }
 
-    /** 确认恢复手机扫码上传的备份数据（仅在用户按下「确认覆盖」后写入数据库与设置）。 */
+    /** 确认恢复导入的备份数据（仅在用户确认后写入数据库与设置）。 */
     suspend fun applyRestoredBackup(
         data: BackupManager.RestoreData,
+        sourceLabel: String = "手机扫码上传",
         onSuccess: () -> Unit = {},
     ): Result<BackupManager.BackupResult> = appMaintenanceCoordinator.applyRestoredBackup(
         data = data,
         onRestored = ::onBackupRestored,
+        sourceLabel = sourceLabel,
         onSuccess = onSuccess,
     )
 

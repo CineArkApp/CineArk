@@ -165,10 +165,11 @@ internal class AppMaintenanceCoordinator(
         return payload
     }
 
-    /** 确认恢复手机扫码上传的备份数据（写入数据库与设置后由门面按原顺序刷新账号与首页）。 */
+    /** 确认恢复导入的备份数据（写入数据库与设置后由门面按原顺序刷新账号与首页）。 */
     suspend fun applyRestoredBackup(
         data: BackupManager.RestoreData,
         onRestored: suspend (BackupManager.BackupResult) -> Unit,
+        sourceLabel: String = "手机扫码上传",
         onSuccess: () -> Unit = {},
     ): Result<BackupManager.BackupResult> {
         return runCatching {
@@ -176,7 +177,7 @@ internal class AppMaintenanceCoordinator(
                 ctx = appContext,
                 dao = serverAccountDao(),
                 data = data,
-                sourceLabel = "手机扫码上传",
+                sourceLabel = sourceLabel,
             )
             onRestored(res)
             onSuccess()

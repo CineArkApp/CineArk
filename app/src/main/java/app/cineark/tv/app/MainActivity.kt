@@ -66,6 +66,7 @@ import app.cineark.tv.feature.player.AccountMenuAction
 import app.cineark.tv.feature.player.AccountEditProfileOverlay
 import app.cineark.tv.feature.player.AccountServerRouteOverlay
 import app.cineark.tv.feature.player.LoginScreen
+import app.cineark.tv.feature.player.resolveBackupRestoreSourceLabel
 import app.cineark.tv.feature.server.ItemType
 
 /**
@@ -481,6 +482,7 @@ class MainActivity : ComponentActivity() {
                         val localBackupExists = remember(activeRoute) {
                             app.cineark.tv.core.data.backup.BackupManager.defaultBackupFile(this@MainActivity).exists()
                         }
+                        val settingsUiProfile = LocalArkUiProfile.current
                         LaunchedEffect(Unit) { vm.refreshCacheStatus() }
                         SettingsScreenV2(
                             onBack = { navigateBack(hasServers, state.currentItem != null) },
@@ -495,7 +497,12 @@ class MainActivity : ComponentActivity() {
                             onExportBackup = { vm.exportBackup() },
                             onRestoreBackup = { vm.restoreBackup() },
                             onProvideExportSnapshot = { vm.exportBackupSnapshotJson() },
-                            onConfirmRestoreData = { data -> vm.applyRestoredBackup(data) },
+                            onConfirmRestoreData = { data ->
+                                vm.applyRestoredBackup(
+                                    data = data,
+                                    sourceLabel = resolveBackupRestoreSourceLabel(settingsUiProfile),
+                                )
+                            },
                             localBackupExists = localBackupExists,
                             libraryViews = state.libraryViews,
                             activeAccountLabel = state.activeServer?.let { displayUserName(it) },
@@ -736,7 +743,10 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             onConfirmRestoreData = { data ->
-                                vm.applyRestoredBackup(data) {
+                                vm.applyRestoredBackup(
+                                    data = data,
+                                    sourceLabel = resolveBackupRestoreSourceLabel(uiProfile),
+                                ) {
                                     resetTo(Route.Dashboard)
                                 }
                             },
