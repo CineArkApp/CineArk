@@ -11,6 +11,10 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.jellyfin.parseJellyfinMediaSegments
 import app.cineark.tv.feature.server.jellyfin.parseLegacyIntroSkipper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -23,6 +27,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class IntroRepositoryTest {
 
@@ -256,13 +265,13 @@ class IntroRepositoryTest {
 
     @Test
     fun cloudIntroHitsAndMalIdPersistAndMissesAreNegativeCached() = runBlocking {
-        val store = LinkedHashMap<Pair<String, String>, MetadataCache>()
+        val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
         val dao = object : MetadataCacheDao {
             override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
             override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
-            override suspend fun prune(cutoff: Long) { store.entries.removeAll { it.value.cachedAt < cutoff } }
-            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeAll { it.value.expireAt < nowMs } }
-            override suspend fun clearProvider(p: String) { store.entries.removeAll { it.key.first == p } }
+            override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
             override suspend fun clearAllTables() { store.clear() }
         }
         var nowMs = 1_767_225_600_000L
@@ -308,5 +317,253 @@ class IntroRepositoryTest {
         nowMs += 25L * 3_600_000L
         repo2.build(missReq)
         assertTrue(networkCalls > callsAfterMiss)
+    }
+
+    @Test
+    fun transientNetworkAnd5xxErrorsDoNotPoisonIntroNegativeCache() = runBlocking {
+        val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        val dao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+            override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+            override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
+            override suspend fun clearAllTables() { store.clear() }
+        }
+        val anilistMode = AtomicInteger(0) // 0=IOException, 1=503, 2=200
+        val aniskipMode = AtomicInteger(0) // 0=503, 1=200
+        val introDbMode = AtomicInteger(0) // 0=IOException, 1=500, 2=200
+        val anilistCalls = AtomicInteger(0)
+        val aniskipCalls = AtomicInteger(0)
+
+        val http = mockHttp { req ->
+            when {
+                req.url.host.contains("anilist") -> {
+                    anilistCalls.incrementAndGet()
+                    when (anilistMode.get()) {
+                        0 -> throw IOException("anilist timeout")
+                        1 -> 503 to """{"error":"busy"}"""
+                        else -> 200 to """{"data":{"Media":{"idMal":9253}}}"""
+                    }
+                }
+                req.url.host.contains("aniskip") -> {
+                    aniskipCalls.incrementAndGet()
+                    when (aniskipMode.get()) {
+                        0 -> 503 to """{"error":"down"}"""
+                        else -> 200 to """{"found":true,"results":[{"interval":{"startTime":80.0,"endTime":170.0},"skipType":"op"}]}"""
+                    }
+                }
+                req.url.host.contains("introdb") -> {
+                    when (introDbMode.get()) {
+                        0 -> throw IOException("introdb network drop")
+                        1 -> 500 to """{"error":"boom"}"""
+                        else -> 200 to """{"intro":[{"start_ms":15000,"end_ms":95000}]}"""
+                    }
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val repo = IntroRepository(http = http, cache = dao)
+
+        val introReq = IntroLookupRequest(
+            itemId = "ep_intro",
+            tvdbId = "81189",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            durationMs = 2_400_000L,
+            preferredSource = "TheIntroDB",
+        )
+        // IntroDB IOException 与 500 均不得写入负缓存
+        assertTrue(repo.build(introReq).segments.isEmpty())
+        assertTrue(store.values.none { it.isNegative })
+        introDbMode.set(1)
+        assertTrue(repo.build(introReq).segments.isEmpty())
+        assertTrue(store.values.none { it.isNegative })
+        introDbMode.set(2)
+        val introOk = repo.build(introReq)
+        assertEquals(1, introOk.segments.size)
+        assertEquals(15_000L, introOk.segments[0].startMs)
+
+        // AniSkip：AniList IOException / 503 不得污染 malId 或 aniskip 负缓存
+        val aniReq = IntroLookupRequest(
+            itemId = "ep_ani",
+            title = "Steins;Gate",
+            episodeNumber = 3,
+            durationMs = 1_440_000L,
+            isAnimeHint = true,
+            preferredSource = "AniSkip",
+        )
+        assertTrue(repo.build(aniReq).segments.isEmpty())
+        assertTrue(store.values.none { it.isNegative })
+        anilistMode.set(1)
+        assertTrue(repo.build(aniReq).segments.isEmpty())
+        assertTrue(store.values.none { it.isNegative })
+
+        // AniList 恢复但 AniSkip 返回 503：malId 正向命中可落盘，但 aniskip 不写负缓存
+        anilistMode.set(2)
+        assertTrue(repo.build(aniReq).segments.isEmpty())
+        assertTrue(store.values.none { it.provider == IntroRepository.PROVIDER_ANISKIP && it.isNegative })
+        val anilistCallsBeforeRecovery = anilistCalls.get()
+
+        // AniSkip 恢复后重试直接复用 malId 缓存并拿到 OP
+        aniskipMode.set(1)
+        val aniOk = repo.build(aniReq)
+        assertEquals(1, aniOk.segments.size)
+        assertEquals(80_000L, aniOk.segments[0].startMs)
+        assertEquals(anilistCallsBeforeRecovery, anilistCalls.get())
+        assertEquals(2, aniskipCalls.get())
+    }
+
+    @Test
+    fun authoritative404AndEmptyMissesWriteNegativeCacheWithZeroRepeatCalls() = runBlocking {
+        val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        val dao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+            override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+            override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
+            override suspend fun clearAllTables() { store.clear() }
+        }
+        val calls = AtomicInteger(0)
+        val http = mockHttp { req ->
+            calls.incrementAndGet()
+            when {
+                req.url.host.contains("introdb") -> 404 to "{}"
+                req.url.host.contains("aniskip") -> 200 to """{"found":false,"results":[]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = IntroRepository(http = http, cache = dao)
+        val req = IntroLookupRequest(
+            itemId = "ep_miss",
+            tvdbId = "55555",
+            malId = "12345",
+            seasonNumber = 1,
+            episodeNumber = 9,
+            durationMs = 1_440_000L,
+            preferredSource = "TheIntroDB,AniSkip",
+        )
+        assertTrue(repo.build(req).segments.isEmpty())
+        assertEquals(2, calls.get())
+        assertTrue(store.values.any { it.provider == IntroRepository.PROVIDER_INTRODB && it.isNegative })
+        assertTrue(store.values.any { it.provider == IntroRepository.PROVIDER_ANISKIP && it.isNegative })
+
+        assertTrue(repo.build(req).segments.isEmpty())
+        assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun concurrentColdMissesCoalesceIntoSingleNetworkCallPerProvider() = runBlocking {
+        val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        val dao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+            override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+            override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
+            override suspend fun clearAllTables() { store.clear() }
+        }
+        val introDbStarted = CountDownLatch(1)
+        val aniSkipStarted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val introDbCalls = AtomicInteger(0)
+        val aniSkipCalls = AtomicInteger(0)
+
+        val http = mockHttp { req ->
+            when {
+                req.url.host.contains("introdb") -> {
+                    introDbCalls.incrementAndGet()
+                    introDbStarted.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    200 to """{"intro":[{"start_ms":10000,"end_ms":90000}]}"""
+                }
+                req.url.host.contains("aniskip") -> {
+                    aniSkipCalls.incrementAndGet()
+                    aniSkipStarted.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    200 to """{"found":true,"results":[{"interval":{"startTime":1320.0,"endTime":1410.0},"skipType":"ed"}]}"""
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val repo = IntroRepository(http = http, cache = dao)
+        val req = IntroLookupRequest(
+            itemId = "ep_concurrent",
+            tvdbId = "81189",
+            malId = "9253",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            durationMs = 1_440_000L,
+            preferredSource = "TheIntroDB,AniSkip",
+        )
+
+        try {
+            val d1 = async(Dispatchers.IO) { repo.build(req) }
+            assertTrue(introDbStarted.await(5, TimeUnit.SECONDS))
+            assertTrue(aniSkipStarted.await(5, TimeUnit.SECONDS))
+            val d2 = async(Dispatchers.IO) { repo.build(req) }
+            val d3 = async(Dispatchers.IO) { repo.build(req) }
+            delay(100)
+            d3.cancelAndJoin()
+            release.countDown()
+
+            val r1 = d1.await()
+            val r2 = d2.await()
+            assertEquals(2, r1.segments.size)
+            assertEquals(r1.segments, r2.segments)
+            assertEquals(1, introDbCalls.get())
+            assertEquals(1, aniSkipCalls.get())
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun cancellingOnlyWaiterDoesNotWriteIntroNegativeCache() = runBlocking {
+        val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        val dao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+            override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+            override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+            override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+            override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
+            override suspend fun clearAllTables() { store.clear() }
+        }
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+        val http = mockHttp { req ->
+            if (req.url.host.contains("introdb")) {
+                if (calls.incrementAndGet() == 1) {
+                    started.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+                200 to """{"intro":[{"start_ms":5000,"end_ms":85000}]}"""
+            } else {
+                404 to "{}"
+            }
+        }
+        val repo = IntroRepository(http = http, cache = dao)
+        val req = IntroLookupRequest(
+            itemId = "ep_cancel",
+            tvdbId = "77777",
+            seasonNumber = 1,
+            episodeNumber = 1,
+            preferredSource = "TheIntroDB",
+        )
+        try {
+            val job = async(Dispatchers.IO) { repo.build(req) }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+        } finally {
+            release.countDown()
+        }
+        delay(50)
+        assertTrue(store.values.none { it.isNegative })
+
+        val retry = repo.build(req)
+        assertEquals(1, retry.segments.size)
+        assertEquals(5_000L, retry.segments[0].startMs)
     }
 }

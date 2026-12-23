@@ -58,7 +58,7 @@ class QrAddRouteServer(
                     socket.use { ss ->
                         while (!ss.isClosed) {
                             val client = ss.accept() ?: continue
-                            pool.execute { handleClient(client, onResult) }
+                            pool.execute { runCatching { handleClient(client, onResult) } }
                         }
                     }
                 } catch (_: Exception) {
@@ -83,6 +83,7 @@ class QrAddRouteServer(
 
     private fun handleClient(socket: Socket, onResult: (QrRouteResult) -> Unit) {
         socket.use { s ->
+            runCatching { s.soTimeout = SOCKET_TIMEOUT_MS }
             val input = s.getInputStream()
             val out = s.getOutputStream()
             val headBytes = readHeaderBlock(input) ?: return
@@ -267,4 +268,8 @@ class QrAddRouteServer(
         .replace("<", "&lt;")
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
+
+    companion object {
+        private const val SOCKET_TIMEOUT_MS = 10_000
+    }
 }

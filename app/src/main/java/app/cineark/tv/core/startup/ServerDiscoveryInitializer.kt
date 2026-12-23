@@ -6,13 +6,14 @@ import app.cineark.tv.feature.server.discovery.LanServerDiscovery
 
 /**
  * androidx.startup 初始化器（清单 InitializationProvider meta-data 注册）。
- * 启动时发起局域网媒体服务器发现（Jellyfin/Emby 的 UDP 广播 / SSDP）。
+ * 启动时发起一次有界（3 秒窗口、每协议最多 16 包）的局域网媒体服务器发现，探测结束自动释放 socket；
+ * 返回单例供 `MainViewModel.discovered` 订阅，亦可按需调用 `start()` 重扫或 `stop()` 主动取消。
  */
 class ServerDiscoveryInitializer : Initializer<LanServerDiscovery> {
 
     override fun create(context: Context): LanServerDiscovery {
         val discovery = LanServerDiscovery()
-        discovery.start()
+        runCatching { discovery.start() }
         return discovery
     }
 

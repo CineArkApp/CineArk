@@ -1,5 +1,9 @@
 package app.cineark.tv.feature.danmaku
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -11,6 +15,10 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * DanmakuRepository 单元测试：mock HTTP 验证 #16 标题匹配链路
@@ -407,5 +415,174 @@ class DanmakuRepositoryTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun authoritativeEmptyOnlineResultIsNegativeCachedAndHonorsTtlForceRefreshAndClear() = runBlocking {
+        var nowMs = 1_767_225_600_000L
+        val calls = AtomicInteger(0)
+        val http = mockHttp { req ->
+            calls.incrementAndGet()
+            val url = req.url.toString()
+            when {
+                url.contains("/search/animetitle") -> 200 to """{"animas":[]}"""
+                url.contains("/danmuInfo") -> 200 to """{"danmakuInfo":[]}"""
+                url.contains("/api/v2/search/episodes") -> 200 to """{"animes":[]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = DanmakuRepository(http = http, clockMs = { nowMs })
+
+        // 1. 首次干净空结果：写入 15 分钟内存负缓存
+        val first = repo.fetchForTitle("无弹幕冷门片", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        assertTrue(first.items.isEmpty())
+        val callsAfterFirst = calls.get()
+        assertTrue(callsAfterFirst > 0)
+
+        // 2. 二次请求直接命中负缓存：零新增 HTTP
+        val second = repo.fetchForTitle("无弹幕冷门片", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        assertTrue(second.items.isEmpty())
+        assertEquals(callsAfterFirst, calls.get())
+
+        // 3. forceRefresh=true 绕过负缓存重新搜索
+        repo.fetchForTitle("无弹幕冷门片", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play", forceRefresh = true)
+        val callsAfterRefresh = calls.get()
+        assertTrue(callsAfterRefresh > callsAfterFirst)
+
+        // 4. clearMemoryCache() 清空负缓存，后续请求重新拉取
+        repo.clearMemoryCache()
+        repo.fetchForTitle("无弹幕冷门片", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        val callsAfterClear = calls.get()
+        assertTrue(callsAfterClear > callsAfterRefresh)
+
+        // 5. 推进 16 分钟后负缓存过期，允许重新查询
+        nowMs += 16L * 60_000L
+        repo.fetchForTitle("无弹幕冷门片", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        assertTrue(calls.get() > callsAfterClear)
+    }
+
+    @Test
+    fun transientNetworkAnd5xxErrorsDoNotWriteOnlineNegativeCache() = runBlocking {
+        val mode = AtomicInteger(0) // 0=IOException, 1=503, 2=200 OK
+        val calls = AtomicInteger(0)
+        val http = mockHttp { req ->
+            calls.incrementAndGet()
+            val url = req.url.toString()
+            when (mode.get()) {
+                0 -> throw IOException("danmaku timeout")
+                1 -> 503 to """{"error":"service unavailable"}"""
+                else -> when {
+                    url.contains("/search/animetitle") -> 200 to """{"animas":[{"anid":"a1","animeName":"恢复测试番","episodeCount":12}]}"""
+                    url.contains("/danmuInfo") -> 200 to """{"danmakuInfo":[{"mid":"m1","text":"恢复后弹幕","time":2000}]}"""
+                    else -> 404 to "{}"
+                }
+            }
+        }
+        val repo = DanmakuRepository(http = http)
+
+        // 1. IOException 不写负缓存
+        assertTrue(repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play").items.isEmpty())
+        val callsAfterIo = calls.get()
+        assertTrue(callsAfterIo > 0)
+
+        // 2. HTTP 503 重试发起了真实请求且同样不写负缓存
+        mode.set(1)
+        assertTrue(repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play").items.isEmpty())
+        val callsAfter503 = calls.get()
+        assertTrue(callsAfter503 > callsAfterIo)
+
+        // 3. 服务恢复后重试立即拿到真实弹幕
+        mode.set(2)
+        val recovered = repo.fetchForTitle("恢复测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        assertEquals(listOf("恢复后弹幕"), recovered.items.map { it.text })
+    }
+
+    @Test
+    fun concurrentColdMissesCoalesceIntoSingleUpstreamSearch() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val searchCalls = AtomicInteger(0)
+        val epCalls = AtomicInteger(0)
+
+        val http = mockHttp { req ->
+            val url = req.url.toString()
+            when {
+                url.contains("/search/animetitle") -> {
+                    searchCalls.incrementAndGet()
+                    started.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                    200 to """{"animas":[{"anid":"a1","animeName":"并发合并番","episodeCount":12}]}"""
+                }
+                url.contains("/danmuInfo") -> {
+                    epCalls.incrementAndGet()
+                    200 to """{"danmakuInfo":[{"mid":"m1","text":"合并弹幕","time":1000}]}"""
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val repo = DanmakuRepository(http = http)
+
+        try {
+            val d1 = async(Dispatchers.IO) {
+                repo.fetchForTitle("并发合并番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            val d2 = async(Dispatchers.IO) {
+                repo.fetchForTitle("并发合并番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+            }
+            val d3 = async(Dispatchers.IO) {
+                repo.fetchForTitle("并发合并番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+            }
+            delay(100)
+            d3.cancelAndJoin()
+            release.countDown()
+
+            val r1 = d1.await()
+            val r2 = d2.await()
+            assertEquals(listOf("合并弹幕"), r1.items.map { it.text })
+            assertEquals(r1.items, r2.items)
+            assertEquals(1, searchCalls.get())
+            assertEquals(1, epCalls.get())
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun cancellingOnlyWaiterDoesNotWriteDanmakuNegativeCache() = runBlocking {
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val searchCalls = AtomicInteger(0)
+
+        val http = mockHttp { req ->
+            val url = req.url.toString()
+            when {
+                url.contains("/search/animetitle") -> {
+                    if (searchCalls.incrementAndGet() == 1) {
+                        started.countDown()
+                        release.await(5, TimeUnit.SECONDS)
+                    }
+                    200 to """{"animas":[{"anid":"a1","animeName":"取消测试番","episodeCount":12}]}"""
+                }
+                url.contains("/danmuInfo") ->
+                    200 to """{"danmakuInfo":[{"mid":"m1","text":"取消后重试成功","time":1500}]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = DanmakuRepository(http = http)
+
+        try {
+            val job = async(Dispatchers.IO) {
+                repo.fetchForTitle("取消测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+        } finally {
+            release.countDown()
+        }
+        delay(50)
+
+        val retry = repo.fetchForTitle("取消测试番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        assertEquals(listOf("取消后重试成功"), retry.items.map { it.text })
     }
 }

@@ -32,11 +32,12 @@ abstract class MediaBrowserApiClient(
 ) {
     protected val base: String = normalizeScheme(server.baseUrl)
     protected val apiRoot: String = if (emby) "$base/emby" else base
-    protected val token: String? = server.accessToken
+    protected val token: String? = server.accessToken?.takeIf { it.isNotBlank() }
     internal val parser: LibraryItemParser = LibraryItemParser(base, token, emby = emby)
+    internal val httpClientForTest: OkHttpClient get() = http
     protected val json: Json = Json
-    protected val apiKeyParam: String = if (emby) "&api_key=$token" else ""
-    protected val apiKeyQuery: String = if (emby) "?api_key=$token" else ""
+    protected val apiKeyParam: String = if (emby && !token.isNullOrBlank()) "&api_key=$token" else ""
+    protected val apiKeyQuery: String = if (emby && !token.isNullOrBlank()) "?api_key=$token" else ""
 
     protected open val detailExtraFields: String = ""
     protected abstract val browseErrorPrefix: String
@@ -133,8 +134,8 @@ abstract class MediaBrowserApiClient(
     /** 查询条目的服务器本地预告片（GET /Users/{uid}/Items/{id}/LocalTrailers）。 */
     suspend fun localTrailers(itemId: String): List<LibraryItem> {
         val uid = userIdOrNull() ?: return emptyList()
-        val url = "$apiRoot/Users/$uid/Items/$itemId/LocalTrailers?api_key=$token"
-        return parser.list(http, authed(url))
+        val url = "$apiRoot/Users/$uid/Items/$itemId/LocalTrailers$apiKeyQuery"
+        return parser.list(http, authed(url), 400)
     }
 
     /** 单条完整详情（按需拉取 Overview/OfficialRating/Studios/People/ProviderIds/MediaSources/Chapters）。 */
@@ -143,7 +144,7 @@ abstract class MediaBrowserApiClient(
         return runCatching {
             http.execute(authed(url)) { resp ->
                 if (!resp.isSuccessful) return@execute null
-                parser.mapItem(json.parseToJsonElement(resp.body!!.string()).jsonObject, imageMaxWidth = null)
+                parser.mapItem(json.parseToJsonElement(resp.body!!.string()).jsonObject, imageMaxWidth = 400)
             }
         }.getOrNull()
     }
@@ -165,7 +166,7 @@ abstract class MediaBrowserApiClient(
     suspend fun resumeItems(limit: Int = 20): List<LibraryItem> {
         val uid = userIdOrNull() ?: return emptyList()
         val url = "$apiRoot/Users/$uid/Items/Resume?Limit=$limit&Recursive=true&MediaTypes=Video&Fields=$RESUME_FIELDS$apiKeyParam"
-        return parser.list(http, authed(url), 480)
+        return parser.list(http, authed(url), 400)
     }
 
     /** 指定媒体库分类的最新入库条目（GET /Users/{uid}/Items/Latest?ParentId=...）。 */
@@ -193,7 +194,7 @@ abstract class MediaBrowserApiClient(
                         id = id,
                         name = name,
                         collectionType = o.str("CollectionType").takeIf { it.isNotBlank() },
-                        imageUrl = parser.primaryImageUrl(o, maxWidth = 480),
+                        imageUrl = parser.primaryImageUrl(o, maxWidth = 640),
                     )
                 }
             }
@@ -295,9 +296,13 @@ abstract class MediaBrowserApiClient(
 
     /** 剧集的季列表（GET /Shows/{seriesId}/Seasons）。 */
     suspend fun seasons(seriesId: String): List<LibraryItem> {
-        val uidPart = userIdOrNull()?.let { "&UserId=$it" }.orEmpty()
-        val url = "$apiRoot/Shows/$seriesId/Seasons?api_key=$token$uidPart"
-        return parser.list(http, authed(url))
+        val params = buildList {
+            userIdOrNull()?.let { add("UserId=$it") }
+            if (emby && !token.isNullOrBlank()) add("api_key=$token")
+        }
+        val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
+        val url = "$apiRoot/Shows/$seriesId/Seasons$query"
+        return parser.list(http, authed(url), 400)
     }
 
     /** 某季的集列表：优先官方 /Shows/{seriesId}/Episodes，回退通用 /Items?ParentId={seasonId}&IncludeItemTypes=Episode。 */
@@ -314,21 +319,21 @@ abstract class MediaBrowserApiClient(
 
     /** 收藏列表（GET /Users/{uid}/Items?Filters=IsFavorite&Recursive=true）。 */
     suspend fun favorites(limit: Int = 100): List<LibraryItem> {
-        val uid = server.userId ?: return emptyList()
+        val uid = userIdOrNull() ?: return emptyList()
         val url = "$apiRoot/Users/$uid/Items?Recursive=true&IncludeItemTypes=Movie,Episode,Series&Limit=$limit&SortBy=SortName&Filters=IsFavorite&Fields=$FAVORITES_FIELDS$apiKeyParam"
         return parser.list(http, authed(url), 400)
     }
 
     /** 标记/取消收藏（POST/DELETE /Users/{uid}/FavoriteItems/{id}）。 */
     suspend fun setFavorite(itemId: String, favorite: Boolean): Boolean {
-        val uid = server.userId ?: return false
-        return toggleUserItemFlag("$apiRoot/Users/$uid/FavoriteItems/$itemId?api_key=$token", favorite)
+        val uid = userIdOrNull() ?: return false
+        return toggleUserItemFlag("$apiRoot/Users/$uid/FavoriteItems/$itemId$apiKeyQuery", favorite)
     }
 
     /** 标记/取消已看（POST/DELETE /Users/{uid}/PlayedItems/{id}）。 */
     suspend fun setPlayed(itemId: String, played: Boolean): Boolean {
         val uid = userIdOrNull() ?: return false
-        return toggleUserItemFlag("$apiRoot/Users/$uid/PlayedItems/$itemId?api_key=$token", played)
+        return toggleUserItemFlag("$apiRoot/Users/$uid/PlayedItems/$itemId$apiKeyQuery", played)
     }
 
     /** 上报开始播放（POST /Sessions/Playing，失败时回退无状态 PlayingItems 接口）。 */
@@ -541,6 +546,18 @@ abstract class MediaBrowserApiClient(
             return sanitizeRequiredHttpHeaders(raw)
         }
 
+        internal fun buildStreamUrl(
+            endpoint: String,
+            token: String?,
+            extraParams: List<String> = emptyList(),
+        ): String {
+            val params = buildList {
+                token?.takeIf { it.isNotBlank() }?.let { add("api_key=$it") }
+                addAll(extraParams)
+            }
+            return if (params.isEmpty()) endpoint else "$endpoint?${params.joinToString("&")}"
+        }
+
         /** 拼接相对流地址，防止 `/emby` 或 `/jellyfin` 等子路径重复，并确保缺少 `api_key` 时自动补齐。 */
         internal fun resolveRelativeStreamUrl(baseUrl: String, relativePath: String, token: String?): String {
             val cleanBase = baseUrl.trimEnd('/')
@@ -638,8 +655,14 @@ abstract class MediaBrowserApiClient(
             val supportsDirectStream = src["SupportsDirectStream"]?.jsonPrimitive?.booleanOrNull
             val canDirect = supportsDirectPlay != false || supportsDirectStream != false
             val requiredHttpHeaders = parseRequiredHttpHeaders(src)
-            val srcPart = chosenId?.takeIf { it.isNotBlank() }?.let { "&MediaSourceId=$it" }.orEmpty()
-            val staticDirectUrl = "$apiRoot/Videos/$itemId/stream?api_key=${token ?: ""}&static=true$srcPart"
+            val staticDirectUrl = buildStreamUrl(
+                endpoint = "$apiRoot/Videos/$itemId/stream",
+                token = token,
+                extraParams = listOfNotNull(
+                    "static=true",
+                    chosenId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" },
+                ),
+            )
             val (streamUrl, isDirectPlay) = when {
                 (protocol.equals("Http", ignoreCase = true) || isRemote) && isHttpUrl(path) ->
                     path to true

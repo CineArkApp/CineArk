@@ -196,7 +196,9 @@ private fun DashboardLibraryViewCard(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
-    val optimizedUrl = remember(view.imageUrl) { optimizeCardImageUrl(view.imageUrl, 640) }
+    val optimizedUrl = remember(view.imageUrl) {
+        optimizeCardImageUrl(view.imageUrl, ArkCardMetrics.LandscapeImageMaxWidth)
+    }
     val clickableModifier = Modifier
         .optionalFocusRequesters(entryFocusRequester, returnFocusRequester)
         .onFocusChanged {
@@ -583,6 +585,11 @@ internal fun DashboardChartRow(
             imageUrl = imgUrl,
             aspectRatio = aspectRatio,
             cardWidth = cardWidth,
+            optimizeMaxWidth = if (effectiveIsLandscape) {
+                ArkCardMetrics.LandscapeImageMaxWidth
+            } else {
+                ArkCardMetrics.PortraitImageMaxWidth
+            },
             enablePortraitInLandscapeFallback = effectiveIsLandscape,
             initialPortraitInLandscape = effectiveIsLandscape && work.backdropUrl.isNullOrBlank(),
             rating = work.rating,
@@ -626,7 +633,11 @@ internal fun DashboardLibraryBookshelfRow(
     val cardWidth = if (isPortrait) dimens.portraitCardWidth else dimens.landscapeCardWidth
     val cardSpacing = if (isPortrait) dimens.portraitSpacing else dimens.landscapeSpacing
     val aspectRatio = if (isPortrait) 2f / 3f else 16f / 9f
-    val maxWidth = if (isPortrait) 400 else 640
+    val maxWidth = if (isPortrait) {
+        ArkCardMetrics.PortraitImageMaxWidth
+    } else {
+        ArkCardMetrics.LandscapeImageMaxWidth
+    }
     ArkMediaBookshelfRow(
         title = title,
         items = items,
@@ -817,7 +828,7 @@ internal fun FavoritesPosterRow(
             aspectRatio = 2f / 3f,
             cardWidth = dimens.portraitCardWidth,
             placeholderText = item.name.take(1),
-            optimizeMaxWidth = 400,
+            optimizeMaxWidth = ArkCardMetrics.PortraitImageMaxWidth,
             played = item.userDataPlayed,
             unplayedCount = item.unplayedItemCount,
             rating = item.communityRating,
@@ -865,7 +876,7 @@ private fun DashboardResumeCard(
         aspectRatio = 16f / 9f,
         cardWidth = LocalArkDimens.current.landscapeCardWidth,
         placeholderText = mainTitle.take(1),
-        optimizeMaxWidth = 640,
+        optimizeMaxWidth = ArkCardMetrics.LandscapeImageMaxWidth,
         played = item.userDataPlayed,
         unplayedCount = item.unplayedItemCount,
         rating = item.communityRating,

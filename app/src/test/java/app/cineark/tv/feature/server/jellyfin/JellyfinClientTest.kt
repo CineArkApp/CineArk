@@ -15,8 +15,10 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.TimeUnit
 
 class JellyfinClientTest {
 
@@ -39,6 +41,7 @@ class JellyfinClientTest {
     fun itemUsesUserIdPathNotAccessTokenAndParsesNestedImageTags() = runBlocking {
         var capturedUrl = ""
         var capturedToken = ""
+        var capturedAuth = ""
         val server = MediaServer(
             id = "srv-1",
             name = "Home JF",
@@ -50,6 +53,7 @@ class JellyfinClientTest {
         val http = mockHttp { req ->
             capturedUrl = req.url.toString()
             capturedToken = req.header("X-Emby-Token").orEmpty()
+            capturedAuth = req.header("Authorization").orEmpty()
             200 to """
                 {
                   "Id": "item-99",
@@ -68,14 +72,15 @@ class JellyfinClientTest {
         assertEquals("http://192.168.1.10:8096/Users/user-42/Items/item-99", capturedUrl)
         assertFalse(capturedUrl.contains("secret-token-xyz"))
         assertEquals("secret-token-xyz", capturedToken)
+        assertTrue(capturedAuth.contains("Token=\"secret-token-xyz\""))
         assertEquals("item-99", item.id)
         assertEquals("Interstellar", item.name)
         assertEquals(ItemType.MOVIE, item.type)
         assertEquals(2014, item.year)
         assertEquals(101400000000L, item.runTicks)
-        // imageTag 现在是海报直载 URL（/Items/{id}/Images/Primary?tag=...）。
+        // imageTag 统一复用 400px 海报桶（与首页/媒体库/详情共享 Coil 缓存）。
         assertEquals(
-            "http://192.168.1.10:8096/Items/item-99/Images/Primary?tag=img-tag-primary-1",
+            "http://192.168.1.10:8096/Items/item-99/Images/Primary?tag=img-tag-primary-1&maxWidth=400&quality=80",
             item.imageTag,
         )
     }
@@ -100,7 +105,7 @@ class JellyfinClientTest {
             }"""
         }
         val film = requireNotNull(JellyfinClient(server, http).itemDetail("film"))
-        assertEquals("https://jf.test/Items/film/Images/Primary?tag=art", film.imageTag)
+        assertEquals("https://jf.test/Items/film/Images/Primary?tag=art&maxWidth=400&quality=80", film.imageTag)
         assertEquals(listOf("v1", "film"), film.mediaVersions.map { it.id })
         assertEquals("1080p", film.mediaVersions.first().resolution)
         val subtitles = film.mediaVersions.flatMap { it.externalSubtitles }
@@ -416,5 +421,146 @@ class JellyfinClientTest {
         assertEquals("https://jf.test/videos/m-1/master.m3u8?api_key=tok-jf&MediaSourceId=src-1", hls.streamUrl)
         assertFalse(hls.directPlay)
         assertEquals("ts", hls.container)
+    }
+
+    @Test
+    fun constructorReusesPassedOkHttpClientWithoutRebuilding() {
+        val server = MediaServer("jf-reuse", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u-1")
+        val customHttp = OkHttpClient.Builder()
+            .connectTimeout(1_234, TimeUnit.MILLISECONDS)
+            .readTimeout(5_678, TimeUnit.MILLISECONDS)
+            .build()
+        val client = JellyfinClient(server, customHttp)
+        assertSame(customHttp, client.httpClientForTest)
+        assertEquals(1_234, client.httpClientForTest.connectTimeoutMillis)
+        assertEquals(5_678, client.httpClientForTest.readTimeoutMillis)
+    }
+
+    @Test
+    fun authenticateAndUserActionsSendHeadersWithoutApiKeyQuery() = runBlocking {
+        val capturedRequests = mutableListOf<Request>()
+        val server = MediaServer(
+            id = "jf-1",
+            name = "Home JF",
+            baseUrl = "https://jf.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-jf",
+            userId = "u-1",
+        )
+        val http = mockHttp { req ->
+            capturedRequests += req
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/Users/AuthenticateByName") ->
+                    200 to """{"User":{"Id":"u-1"},"AccessToken":"tok-new","ServerId":"jf-1"}"""
+                path.endsWith("/Views") ->
+                    200 to """{"Items":[{"Id":"v-1","Name":"电影","CollectionType":"movies","ImageTags":{"Primary":"vt-1"}}]}"""
+                path.endsWith("/Items/Resume") ->
+                    200 to """{"Items":[{"Id":"ep-1","Name":"第1集","Type":"Episode","ImageTags":{"Primary":"ep-tag"}}]}"""
+                path.endsWith("/Seasons") ->
+                    200 to """{"Items":[{"Id":"sea-1","Name":"第1季","Type":"Season","ImageTags":{"Primary":"sea-tag"}}]}"""
+                path.endsWith("/LocalTrailers") ->
+                    200 to """[{"Id":"tr-1","Name":"预告","Type":"Movie","ImageTags":{"Primary":"tr-tag"}}]"""
+                else -> 200 to "{}"
+            }
+        }
+        val client = JellyfinClient(server, http)
+
+        val auth = client.authenticate("alice", "pw")
+        assertEquals("tok-new", auth.accessToken)
+        val authReq = capturedRequests.first()
+        assertFalse(authReq.url.toString().contains("api_key="))
+        assertTrue(authReq.header("Authorization").orEmpty().contains("DeviceId=\"${BuildConfig.EMBY_DEVICE_ID}\""))
+        assertFalse(authReq.header("Authorization").orEmpty().contains("Token="))
+
+        capturedRequests.clear()
+        val seasons = client.seasons("ser-1")
+        val trailers = client.localTrailers("m-1")
+        assertTrue(client.setFavorite("m-1", true))
+        assertTrue(client.setPlayed("m-1", true))
+        val views = client.userViews()
+        val resume = client.resumeItems()
+
+        assertEquals(6, capturedRequests.size)
+        assertEquals("https://jf.test/Shows/ser-1/Seasons?UserId=u-1", capturedRequests[0].url.toString())
+        assertEquals("https://jf.test/Users/u-1/Items/m-1/LocalTrailers", capturedRequests[1].url.toString())
+        assertEquals("https://jf.test/Users/u-1/FavoriteItems/m-1", capturedRequests[2].url.toString())
+        assertEquals("https://jf.test/Users/u-1/PlayedItems/m-1", capturedRequests[3].url.toString())
+        for (req in capturedRequests) {
+            assertFalse("Jellyfin URL 不应泄漏 api_key: ${req.url}", req.url.toString().contains("api_key="))
+            assertEquals("tok-jf", req.header("X-Emby-Token"))
+            assertTrue(req.header("Authorization").orEmpty().contains("Token=\"tok-jf\""))
+        }
+        assertEquals("https://jf.test/Items/v-1/Images/Primary?tag=vt-1&maxWidth=640&quality=80", views.first().imageUrl)
+        assertEquals("https://jf.test/Items/ep-1/Images/Primary?tag=ep-tag&maxWidth=400&quality=80", resume.first().imageTag)
+        assertEquals("https://jf.test/Items/sea-1/Images/Primary?tag=sea-tag&maxWidth=400&quality=80", seasons.first().imageTag)
+        assertEquals("https://jf.test/Items/tr-1/Images/Primary?tag=tr-tag&maxWidth=400&quality=80", trailers.first().imageTag)
+    }
+
+    @Test
+    fun nullAndBlankAccessTokenNeverProduceApiKeyNull() = runBlocking {
+        for (rawToken in listOf(null, "", "   ")) {
+            val capturedRequests = mutableListOf<Request>()
+            val server = MediaServer(
+                id = "jf-notok",
+                name = "Public JF",
+                baseUrl = "https://jf.test",
+                type = ServerType.JELLYFIN,
+                accessToken = rawToken,
+                userId = "u-1",
+            )
+            val http = mockHttp { req ->
+                capturedRequests += req
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/Users/u-1/Items/film") -> 200 to """
+                        {
+                          "Id": "film",
+                          "Name": "NoTokenFilm",
+                          "Type": "Movie",
+                          "ImageTags": {"Primary": "p1", "Thumb": "th1", "Logo": "lg1"},
+                          "MediaSources": [{
+                            "Id": "src-1",
+                            "MediaStreams": [
+                              {"Type": "Subtitle", "Index": 2, "IsExternal": true, "Codec": "srt"}
+                            ]
+                          }]
+                        }
+                    """.trimIndent()
+                    path.endsWith("/PlaybackInfo") -> 404 to "{}"
+                    path.endsWith("/LocalTrailers") -> 200 to "[]"
+                    path.endsWith("/Seasons") -> 200 to """{"Items":[]}"""
+                    else -> 200 to "{}"
+                }
+            }
+            val client = JellyfinClient(server, http)
+            val detail = requireNotNull(client.itemDetail("film"))
+            client.seasons("ser-1")
+            client.localTrailers("film")
+            client.setFavorite("film", true)
+            client.setPlayed("film", true)
+            val fallback = client.playSource("film", mediaSourceId = "src-1")
+            val hls = client.playSource("film", deviceProfile = "hls", mediaSourceId = "src-1")
+
+            val allUrls = capturedRequests.map { it.url.toString() } + listOfNotNull(
+                detail.imageTag,
+                detail.backdropUrl,
+                detail.logoUrl,
+                detail.mediaVersions.first().externalSubtitles.first().url,
+                fallback.streamUrl,
+                hls.streamUrl,
+            )
+            for (u in allUrls) {
+                assertFalse("URL 不得包含 api_key=null 或空 api_key: $u", u.contains("api_key="))
+            }
+            assertEquals("https://jf.test/Items/film/Images/Thumb?tag=th1&maxWidth=640&quality=80", detail.backdropUrl)
+            assertEquals("https://jf.test/Videos/film/src-1/Subtitles/2/Stream.srt", detail.mediaVersions.first().externalSubtitles.first().url)
+            assertEquals("https://jf.test/Videos/film/stream?static=true&MediaSourceId=src-1", fallback.streamUrl)
+            assertEquals("https://jf.test/videos/film/master.m3u8?MediaSourceId=src-1", hls.streamUrl)
+            for (req in capturedRequests) {
+                assertNull(req.header("X-Emby-Token"))
+                assertFalse(req.header("Authorization").orEmpty().contains("Token="))
+            }
+        }
     }
 }

@@ -1,0 +1,387 @@
+package app.cineark.tv.feature.player
+
+import app.cineark.tv.core.player.db.PlaybackPosition
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
+
+class PlayerControllerLogicTest {
+
+    @Test
+    fun progressHeartbeatIntervalIs20SecondsAndSuppressesWhenDebouncedReportPending() {
+        assertEquals(20_000L, PROGRESS_HEARTBEAT_INTERVAL_MS)
+        assertEquals(1_500L, BUFFER_STALL_REPORT_DEBOUNCE_MS)
+        assertEquals(1_500L, SEEK_REPORT_DEBOUNCE_MS)
+
+        // 10s（旧阈值）和 19.999s 均不触发定期上报
+        assertFalse(
+            shouldSendPeriodicProgressReport(
+                nowMs = 11_000L,
+                lastReportAtMs = 1_000L,
+                positionMs = 10_000L,
+                hasPendingDebouncedReport = false,
+            ),
+        )
+        assertFalse(
+            shouldSendPeriodicProgressReport(
+                nowMs = 20_999L,
+                lastReportAtMs = 1_000L,
+                positionMs = 20_000L,
+                hasPendingDebouncedReport = false,
+            ),
+        )
+        // 达到 20s 且进度有效、无待结算防抖任务时触发上报
+        assertTrue(
+            shouldSendPeriodicProgressReport(
+                nowMs = 21_000L,
+                lastReportAtMs = 1_000L,
+                positionMs = 20_000L,
+                hasPendingDebouncedReport = false,
+            ),
+        )
+        // 进度为 0 不上报
+        assertFalse(
+            shouldSendPeriodicProgressReport(
+                nowMs = 30_000L,
+                lastReportAtMs = 1_000L,
+                positionMs = 0L,
+                hasPendingDebouncedReport = false,
+            ),
+        )
+        // 快进或缓冲防抖尚未结算期间，不抢发周期心跳
+        assertFalse(
+            shouldSendPeriodicProgressReport(
+                nowMs = 30_000L,
+                lastReportAtMs = 1_000L,
+                positionMs = 25_000L,
+                hasPendingDebouncedReport = true,
+            ),
+        )
+    }
+
+    @Test
+    fun classifyIsPlayingChangeDistinguishesRealPauseResumeFromTransientBuffering() {
+        // 首次开播就绪 → 立即上报播放中
+        assertEquals(
+            PlaybackStateReportAction.REPORT_IMMEDIATELY,
+            classifyIsPlayingChange(
+                playing = true,
+                playWhenReady = true,
+                lastReportedPlaying = null,
+                lastReportedPlayWhenReady = null,
+            ),
+        )
+
+        // 用户真实暂停（playWhenReady 变为 false）→ 立即上报暂停
+        assertEquals(
+            PlaybackStateReportAction.REPORT_IMMEDIATELY,
+            classifyIsPlayingChange(
+                playing = false,
+                playWhenReady = false,
+                lastReportedPlaying = true,
+                lastReportedPlayWhenReady = true,
+            ),
+        )
+
+        // 已上报暂停后重复收到 onIsPlayingChanged(false) → 忽略去重
+        assertEquals(
+            PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE,
+            classifyIsPlayingChange(
+                playing = false,
+                playWhenReady = false,
+                lastReportedPlaying = false,
+                lastReportedPlayWhenReady = false,
+            ),
+        )
+
+        // 用户从暂停态恢复播放 → 立即上报播放中
+        assertEquals(
+            PlaybackStateReportAction.REPORT_IMMEDIATELY,
+            classifyIsPlayingChange(
+                playing = true,
+                playWhenReady = true,
+                lastReportedPlaying = false,
+                lastReportedPlayWhenReady = false,
+            ),
+        )
+
+        // 播放中瞬时缓冲卡顿（playWhenReady 仍为 true，playing 翻为 false）→ 进入 1500ms 防抖
+        assertEquals(
+            PlaybackStateReportAction.DEBOUNCE_BUFFER_STALL,
+            classifyIsPlayingChange(
+                playing = false,
+                playWhenReady = true,
+                lastReportedPlaying = true,
+                lastReportedPlayWhenReady = true,
+            ),
+        )
+
+        // 瞬时缓冲在 1500ms 内恢复（上次仍上报为 playing=true）→ 取消防抖且不上报任何请求
+        assertEquals(
+            PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE,
+            classifyIsPlayingChange(
+                playing = true,
+                playWhenReady = true,
+                lastReportedPlaying = true,
+                lastReportedPlayWhenReady = true,
+            ),
+        )
+
+        // 长卡顿已上报为暂停（lastReportedPlaying=false）后恢复播放 → 立即上报恢复
+        assertEquals(
+            PlaybackStateReportAction.REPORT_IMMEDIATELY,
+            classifyIsPlayingChange(
+                playing = true,
+                playWhenReady = true,
+                lastReportedPlaying = false,
+                lastReportedPlayWhenReady = true,
+            ),
+        )
+
+        // 暂停态点击恢复但仍在缓冲（lastReportedPlaying 已经是 false）→ 不重复触发暂停防抖
+        assertEquals(
+            PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE,
+            classifyIsPlayingChange(
+                playing = false,
+                playWhenReady = true,
+                lastReportedPlaying = false,
+                lastReportedPlayWhenReady = false,
+            ),
+        )
+    }
+
+    @Test
+    fun resolvePendingTrackRestoreWaitsUntilTracksReadyAndDropsInvalidAfterReady() {
+        assertEquals(
+            TrackRestoreDecision.NONE,
+            resolvePendingTrackRestore(pendingIndex = null, trackCount = 2, playbackReadySeen = true),
+        )
+        assertEquals(
+            TrackRestoreDecision.WAIT_FOR_TRACKS,
+            resolvePendingTrackRestore(pendingIndex = 1, trackCount = 0, playbackReadySeen = false),
+        )
+        assertEquals(
+            TrackRestoreDecision.APPLY,
+            resolvePendingTrackRestore(pendingIndex = 1, trackCount = 3, playbackReadySeen = false),
+        )
+        assertEquals(
+            TrackRestoreDecision.WAIT_FOR_TRACKS,
+            resolvePendingTrackRestore(pendingIndex = 3, trackCount = 2, playbackReadySeen = false),
+        )
+        assertEquals(
+            TrackRestoreDecision.DROP_OUT_OF_RANGE,
+            resolvePendingTrackRestore(pendingIndex = 3, trackCount = 2, playbackReadySeen = true),
+        )
+    }
+
+    @Test
+    fun serializedProgressPersisterEnforcesFifoAcrossSessionsAndProtectsTerminalWatched() = runBlocking {
+        val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val controllerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val activeWriters = AtomicInteger(0)
+            val maxConcurrentWriters = AtomicInteger(0)
+            val written = Collections.synchronizedList(mutableListOf<PlaybackPosition>())
+            val firstWriteEntered = CompletableDeferred<Unit>()
+            val releaseFirstWrite = CompletableDeferred<Unit>()
+            val writeCount = AtomicInteger(0)
+
+            val persister = SerializedProgressPersister(persistScope) { entity ->
+                val cur = activeWriters.incrementAndGet()
+                maxConcurrentWriters.accumulateAndGet(cur, ::maxOf)
+                try {
+                    if (writeCount.incrementAndGet() == 1) {
+                        firstWriteEntered.complete(Unit)
+                        releaseFirstWrite.await()
+                    }
+                    written.add(entity)
+                } finally {
+                    activeWriters.decrementAndGet()
+                }
+            }
+
+            val gen0First = PlaybackPosition(
+                itemId = "ep1",
+                serverId = "s1",
+                positionMs = 120_000L,
+                durationMs = 1_200_000L,
+                watched = false,
+            )
+            val gen0Stale = PlaybackPosition(
+                itemId = "ep1",
+                serverId = "s1",
+                positionMs = 600_000L,
+                durationMs = 1_200_000L,
+                watched = false,
+            )
+            val gen0Terminal = PlaybackPosition(
+                itemId = "ep1",
+                serverId = "s1",
+                positionMs = 0L,
+                durationMs = 1_200_000L,
+                watched = true,
+            )
+            val gen1Replay = PlaybackPosition(
+                itemId = "ep1",
+                serverId = "s1",
+                positionMs = 45_000L,
+                durationMs = 1_200_000L,
+                watched = false,
+            )
+
+            // 1. gen=0 首条未完播写入正在执行时，后续未完播与终态完播先后入队
+            val j1 = persister.enqueue(gen0First, lockTerminalWatched = false)
+            assertNotNull(j1)
+            firstWriteEntered.await()
+
+            val j2 = persister.enqueue(gen0Stale, lockTerminalWatched = false)
+            val j3 = persister.enqueue(gen0Terminal, lockTerminalWatched = true)
+            assertNotNull(j2)
+            assertNotNull(j3)
+
+            // 2. 同会话终态锁定后，新的未完播写入必须立即被拒绝
+            assertNull(
+                "forceWatched=true 入队后不得再接受同会话非完播写入",
+                persister.enqueue(gen0First.copy(positionMs = 900_000L, watched = false), lockTerminalWatched = false),
+            )
+
+            // 3. 在 gen=0 队列尚未排空前调用 resetSession() 重播同一条目，新写入必须严格排在 gen=0 终态之后
+            persister.resetSession()
+            assertFalse(persister.terminalWatchedSaved)
+            val j4 = persister.enqueue(gen1Replay, lockTerminalWatched = false)
+            assertNotNull(j4)
+
+            // 4. 模拟播放器 release() 取消主作用域：独立持久化作用域仍须按严格 FIFO 完成全部写入
+            controllerScope.cancel()
+            releaseFirstWrite.complete(Unit)
+
+            j1!!.join()
+            j2!!.join()
+            j3!!.join()
+            j4!!.join()
+
+            assertEquals("单消费者队列必须保证任意时刻最多 1 个写入协程在执行", 1, maxConcurrentWriters.get())
+            // gen0Stale 属于 gen=0 且该会话已锁定终态，必须被跳过；gen0Terminal 必须在 gen1Replay 之前完成
+            assertEquals(listOf(gen0First, gen0Terminal, gen1Replay), written.toList())
+            assertFalse("新会话未完播，不应继承旧会话 terminalWatchedSaved", persister.terminalWatchedSaved)
+        } finally {
+            controllerScope.cancel()
+            persistScope.cancel()
+        }
+    }
+
+    @Test
+    fun midSessionScrubPast90PercentAndRewindStillPersistsRewoundPosition() = runBlocking {
+        val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val written = Collections.synchronizedList(mutableListOf<PlaybackPosition>())
+            val persister = SerializedProgressPersister(persistScope) { entity ->
+                written.add(entity)
+            }
+
+            // 中途误拖到 92%（saveProgress(forceWatched = false) → watched=true 但不锁终态）
+            val overshoot = PlaybackPosition(
+                itemId = "movie1",
+                serverId = "s1",
+                positionMs = 0L,
+                durationMs = 1_200_000L,
+                watched = true,
+            )
+            val rewound = PlaybackPosition(
+                itemId = "movie1",
+                serverId = "s1",
+                positionMs = 360_000L,
+                durationMs = 1_200_000L,
+                watched = false,
+            )
+
+            val j1 = persister.enqueue(overshoot, lockTerminalWatched = false)
+            assertNotNull(j1)
+            j1!!.join()
+            assertFalse("非 forceWatched 写入不得永久锁定终态", persister.terminalWatchedSaved)
+
+            // 立即回拖到 30% 并停播，必须正常落盘 30% 续播进度
+            val j2 = persister.enqueue(rewound, lockTerminalWatched = false)
+            assertNotNull("回拖到 30% 后的未完播写入不得被拒绝", j2)
+            j2!!.join()
+
+            assertEquals(listOf(overshoot, rewound), written.toList())
+            assertFalse(written.last().watched)
+            assertEquals(360_000L, written.last().positionMs)
+        } finally {
+            persistScope.cancel()
+        }
+    }
+
+    @Test
+    fun forceWatchedTerminalLatchRollsBackOnWriteFailureAndResetsOnReplay() = runBlocking {
+        val persistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val attempts = AtomicInteger(0)
+            val written = Collections.synchronizedList(mutableListOf<PlaybackPosition>())
+            val persister = SerializedProgressPersister(persistScope) { entity ->
+                if (attempts.incrementAndGet() == 1) {
+                    throw IllegalStateException("Simulated SQLite busy")
+                }
+                written.add(entity)
+            }
+
+            val terminalWatched = PlaybackPosition(
+                itemId = "movie2",
+                serverId = "s1",
+                positionMs = 0L,
+                durationMs = 1_200_000L,
+                watched = true,
+            )
+            val inProgress = PlaybackPosition(
+                itemId = "movie2",
+                serverId = "s1",
+                positionMs = 500_000L,
+                durationMs = 1_200_000L,
+                watched = false,
+            )
+
+            // 1. 首次终态落盘失败 → 回滚待定锁，不得永久卡死后续保存
+            val failedTerminal = persister.enqueue(terminalWatched, lockTerminalWatched = true)
+            assertNotNull(failedTerminal)
+            failedTerminal!!.join()
+            assertFalse("终态落盘失败后 terminalWatchedSaved 必须为 false", persister.terminalWatchedSaved)
+
+            // 2. 回滚后，普通写入和终态重试均可正常执行
+            val afterRollback = persister.enqueue(inProgress, lockTerminalWatched = false)
+            assertNotNull("终态落盘失败回滚后，后续写入不应被永久拦截", afterRollback)
+            afterRollback!!.join()
+            assertEquals(listOf(inProgress), written.toList())
+
+            val retryTerminal = persister.enqueue(terminalWatched, lockTerminalWatched = true)
+            assertNotNull(retryTerminal)
+            retryTerminal!!.join()
+            assertTrue("重试成功后 terminalWatchedSaved 必须为 true", persister.terminalWatchedSaved)
+
+            // 3. 终态真正落盘后，同会话未完播写入被拒绝
+            assertNull(persister.enqueue(inProgress, lockTerminalWatched = false))
+
+            // 4. resetSession()（对应 prepare() 重播同一条目）后重新允许落盘
+            persister.resetSession()
+            assertFalse(persister.terminalWatchedSaved)
+            val replayWrite = persister.enqueue(inProgress.copy(positionMs = 60_000L), lockTerminalWatched = false)
+            assertNotNull(replayWrite)
+            replayWrite!!.join()
+            assertEquals(60_000L, written.last().positionMs)
+            assertFalse(written.last().watched)
+        } finally {
+            persistScope.cancel()
+        }
+    }
+}

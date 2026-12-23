@@ -12,6 +12,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -176,6 +178,7 @@ class EmbyClientTest {
         assertEquals(1, views.size)
         assertEquals("动画电影", views[0].name)
         assertTrue(views[0].imageUrl!!.contains("/Items/v-1/Images/Primary"))
+        assertTrue(views[0].imageUrl!!.contains("maxWidth=640&quality=80"))
 
         val resume = client.resumeItems()
         assertEquals(1, resume.size)
@@ -534,6 +537,7 @@ class EmbyClientTest {
         assertEquals(2, items.size)
         assertEquals(5.0, items[0].communityRating ?: 0.0, 0.01)
         assertTrue(items[0].backdropUrl!!.contains("/Items/m-1/Images/Thumb"))
+        assertTrue(items[0].backdropUrl!!.contains("maxWidth=640&quality=80"))
         assertEquals(80, items[1].unplayedItemCount)
         assertEquals("Continuing", items[1].status)
         assertEquals(2026, items[1].endYear)
@@ -753,5 +757,108 @@ class EmbyClientTest {
             ),
             src.requiredHttpHeaders,
         )
+    }
+
+    @Test
+    fun itemDetailUsesStandardPosterWidthAndNullTokenNeverProducesApiKeyNull() = runBlocking {
+        val authedServer = MediaServer(
+            id = "emby-authed",
+            name = "Emby",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-abc",
+            userId = "u-77",
+        )
+        val authedDetail = EmbyClient(
+            authedServer,
+            mockHttp {
+                200 to """{"Id":"m-1","Name":"Movie","Type":"Movie","ImageTags":{"Primary":"p-1"}}"""
+            },
+        ).itemDetail("m-1")!!
+        assertEquals(
+            "https://example.emby.test/emby/Items/m-1/Images/Primary?api_key=tok-abc&tag=p-1&maxWidth=400&quality=80",
+            authedDetail.imageTag,
+        )
+
+        val capturedRequests = mutableListOf<Request>()
+        var playbackInfoReturnsDirect = false
+        val nullTokenServer = MediaServer(
+            id = "emby-notok",
+            name = "Public Emby",
+            baseUrl = "https://example.emby.test",
+            type = ServerType.EMBY,
+            accessToken = null,
+            userId = "u-77",
+        )
+        val http = mockHttp { req ->
+            capturedRequests += req
+            val path = req.url.encodedPath
+            when {
+                path.endsWith("/Users/u-77/Items/m-1") -> 200 to """
+                    {
+                      "Id": "m-1",
+                      "Name": "NoTokenEmby",
+                      "Type": "Movie",
+                      "ImageTags": {"Primary": "p-1", "Thumb": "th-1", "Logo": "lg-1"},
+                      "MediaSources": [{
+                        "Id": "src-1",
+                        "MediaStreams": [
+                          {"Type": "Subtitle", "Index": 1, "IsExternal": true, "Codec": "srt"}
+                        ]
+                      }]
+                    }
+                """.trimIndent()
+                path.endsWith("/Views") ->
+                    200 to """{"Items":[{"Id":"v-1","Name":"电影","ImageTags":{"Primary":"vt-1"}}]}"""
+                path.endsWith("/Seasons") -> 200 to """{"Items":[]}"""
+                path.endsWith("/LocalTrailers") -> 200 to "[]"
+                path.endsWith("/PlaybackInfo") && playbackInfoReturnsDirect -> 200 to """
+                    {
+                      "PlaySessionId": "sess-notok",
+                      "MediaSources": [
+                        {"Id": "src-1", "Container": "mkv", "SupportsDirectPlay": true}
+                      ]
+                    }
+                """.trimIndent()
+                path.endsWith("/PlaybackInfo") -> 404 to "{}"
+                else -> 200 to "{}"
+            }
+        }
+        val client = EmbyClient(nullTokenServer, http)
+        val detail = requireNotNull(client.itemDetail("m-1"))
+        val views = client.userViews()
+        client.seasons("ser-1")
+        client.localTrailers("m-1")
+        client.setFavorite("m-1", true)
+        client.setPlayed("m-1", true)
+        val fallbackPlay = client.playSource("m-1", "src-1")
+        playbackInfoReturnsDirect = true
+        val directPlay = client.playSource("m-1", "src-1")
+
+        val allUrls = capturedRequests.map { it.url.toString() } + listOfNotNull(
+            detail.imageTag,
+            detail.backdropUrl,
+            detail.logoUrl,
+            detail.mediaVersions.first().externalSubtitles.first().url,
+            views.first().imageUrl,
+            fallbackPlay.streamUrl,
+            directPlay.streamUrl,
+        )
+        for (u in allUrls) {
+            assertFalse("Emby URL 在空 token 下不得包含 api_key=null 或空 api_key: $u", u.contains("api_key="))
+        }
+        assertTrue(capturedRequests.any { it.url.toString() == "https://example.emby.test/emby/Shows/ser-1/Seasons?UserId=u-77" })
+        assertEquals("https://example.emby.test/emby/Items/m-1/Images/Primary?tag=p-1&maxWidth=400&quality=80", detail.imageTag)
+        assertEquals("https://example.emby.test/emby/Items/m-1/Images/Thumb?tag=th-1&maxWidth=640&quality=80", detail.backdropUrl)
+        assertEquals("https://example.emby.test/emby/Items/m-1/Images/Logo?tag=lg-1&maxWidth=600", detail.logoUrl)
+        assertEquals("https://example.emby.test/emby/Items/v-1/Images/Primary?tag=vt-1&maxWidth=640&quality=80", views.first().imageUrl)
+        assertEquals("https://example.emby.test/emby/Videos/m-1/src-1/Subtitles/1/Stream.srt", detail.mediaVersions.first().externalSubtitles.first().url)
+        assertEquals("https://example.emby.test/emby/Videos/m-1/stream?static=true&MediaSourceId=src-1", fallbackPlay.streamUrl)
+        assertEquals("https://example.emby.test/emby/Videos/m-1/stream?static=true&MediaSourceId=src-1", directPlay.streamUrl)
+        for (req in capturedRequests) {
+            assertNull(req.header("X-Emby-Token"))
+            assertFalse(req.header("Authorization").orEmpty().contains("Token="))
+            assertFalse(req.header("X-Emby-Authorization").orEmpty().contains("Token="))
+        }
     }
 }

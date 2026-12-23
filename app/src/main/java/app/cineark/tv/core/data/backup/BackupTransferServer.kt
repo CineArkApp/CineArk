@@ -127,6 +127,7 @@ class BackupTransferServer(
         handler: (method: String, path: String, headers: Map<String, String>, input: InputStream, out: OutputStream, token: String) -> Unit,
     ) {
         socket.use { s ->
+            runCatching { s.soTimeout = SOCKET_TIMEOUT_MS }
             val input = s.getInputStream()
             val out = s.getOutputStream()
             val headBytes = readHeaderBlock(input) ?: return
@@ -353,5 +354,6 @@ class BackupTransferServer(
 
     companion object {
         const val TTL_MS = 10 * 60 * 1000L
+        private const val SOCKET_TIMEOUT_MS = 10_000
     }
 }

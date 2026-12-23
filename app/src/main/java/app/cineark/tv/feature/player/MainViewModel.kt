@@ -383,6 +383,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         homeAndAccountCoordinator.clearMemoryCaches()
         libraryBrowseCoordinator.clearMemoryCache()
         graph.serverRepository.clearMemoryCache()
+        graph.danmakuRepository.clearMemoryCache()
+        SeekThumbnailSession.clearBifNegativeCache()
         appMaintenanceCoordinator.clearDiskCache()
     }
 

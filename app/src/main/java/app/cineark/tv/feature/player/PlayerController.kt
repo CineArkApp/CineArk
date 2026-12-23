@@ -49,13 +49,235 @@ import io.github.peerless2012.ass.media.AssHandler
 import io.github.peerless2012.ass.media.factory.AssRenderersFactory
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.PlaySource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 播放进度定期上报心跳间隔（ms）。 */
+internal const val PROGRESS_HEARTBEAT_INTERVAL_MS: Long = 20_000L
+
+/** 播放中瞬时缓冲卡顿上报防抖时间（ms），短于此值的卡顿不向服务端发送 Pause/Unpause 抖动请求。 */
+internal const val BUFFER_STALL_REPORT_DEBOUNCE_MS: Long = 1_500L
+
+/** 连续快进/拖动进度上报防抖时间（ms），稳定后再合并上报一次。 */
+internal const val SEEK_REPORT_DEBOUNCE_MS: Long = 1_500L
+
+/** 播放态变更上报决策。 */
+internal enum class PlaybackStateReportAction {
+    /** 忽略本次抖动上报，并取消待执行的缓冲卡顿防抖任务。 */
+    IGNORE_AND_CANCEL_BUFFER_DEBOUNCE,
+    /** 真实暂停/恢复或长卡顿后恢复播放，取消待执行防抖并立即上报。 */
+    REPORT_IMMEDIATELY,
+    /** playWhenReady 为 true 的瞬时缓冲停顿，进入防抖延迟确认窗口。 */
+    DEBOUNCE_BUFFER_STALL,
+}
+
+/** 纯函数：区分用户真实暂停/恢复与瞬时缓冲卡顿，避免弱网缓冲抖动刷爆服务端进度接口。 */
+internal fun classifyIsPlayingChange(
+    playing: Boolean,
+    playWhenReady: Boolean,
+    lastReportedPlaying: Boolean?,
+    lastReportedPlayWhenReady: Boolean?,
+): PlaybackStateReportAction {
+    if (playing) {
+        return if (lastReportedPlaying != true) {
+            PlaybackStateReportAction.REPORT_IMMEDIATELY
+        } else {
+            PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE
+        }
+    }
+    if (!playWhenReady) {
+        return if (lastReportedPlaying != false || lastReportedPlayWhenReady != false) {
+            PlaybackStateReportAction.REPORT_IMMEDIATELY
+        } else {
+            PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE
+        }
+    }
+    return if (lastReportedPlaying == false) {
+        PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE
+    } else {
+        PlaybackStateReportAction.DEBOUNCE_BUFFER_STALL
+    }
+}
+
+/** 纯函数：判断是否应触发周期性进度心跳上报（防抖窗口内不抢发心跳）。 */
+internal fun shouldSendPeriodicProgressReport(
+    nowMs: Long,
+    lastReportAtMs: Long,
+    positionMs: Long,
+    hasPendingDebouncedReport: Boolean,
+    heartbeatIntervalMs: Long = PROGRESS_HEARTBEAT_INTERVAL_MS,
+): Boolean = !hasPendingDebouncedReport &&
+    positionMs > 0L &&
+    (nowMs - lastReportAtMs) >= heartbeatIntervalMs
+
+/** 播放器重建后待恢复轨道的决策结果。 */
+internal enum class TrackRestoreDecision {
+    NONE,
+    WAIT_FOR_TRACKS,
+    APPLY,
+    DROP_OUT_OF_RANGE,
+}
+
+/** 纯函数：根据当前轨道数量与首帧就绪状态决定是否立即恢复重建前的选轨。 */
+internal fun resolvePendingTrackRestore(
+    pendingIndex: Int?,
+    trackCount: Int,
+    playbackReadySeen: Boolean,
+): TrackRestoreDecision = when {
+    pendingIndex == null -> TrackRestoreDecision.NONE
+    trackCount <= 0 -> TrackRestoreDecision.WAIT_FOR_TRACKS
+    pendingIndex in 0 until trackCount -> TrackRestoreDecision.APPLY
+    playbackReadySeen -> TrackRestoreDecision.DROP_OUT_OF_RANGE
+    else -> TrackRestoreDecision.WAIT_FOR_TRACKS
+}
+
+/**
+ * 串行化本地播放进度持久化器：
+ * - 通过无界 [Channel] + 单消费者按需排空协程在独立持久化作用域内严格按入队 FIFO 顺序落盘，
+ *   保证 `release()` 后最终写入不中断、跨会话不乱序覆盖且空闲时不残留常驻协程。
+ * - 按会话维护 [SessionState]：仅在终态完播锁定（`lockTerminalWatched = true`，如完播/停播确认已看）时锁定终态，
+ *   并在落盘失败时回滚待定锁，避免中途误拖过 90% 再回拖时丢失续播进度，同时保证旧未完播写入绝不覆盖终态 `watched = true`。
+ */
+internal class SerializedProgressPersister(
+    private val scope: CoroutineScope,
+    private val write: suspend (app.cineark.tv.core.player.db.PlaybackPosition) -> Unit,
+) {
+    private class SessionState {
+        var terminalWatchedPendingCount: Int = 0
+
+        @Volatile
+        var terminalWatchedSaved: Boolean = false
+    }
+
+    private data class PersistItem(
+        val entity: app.cineark.tv.core.player.db.PlaybackPosition,
+        val session: SessionState,
+        val isTerminalLock: Boolean,
+        val done: CompletableDeferred<Unit>,
+    )
+
+    private val stateLock = Any()
+    private val queue = Channel<PersistItem>(Channel.UNLIMITED)
+    private var currentSession = SessionState()
+    private var drainerActive = false
+
+    val terminalWatchedSaved: Boolean
+        get() = synchronized(stateLock) { currentSession.terminalWatchedSaved }
+
+    fun resetSession() {
+        synchronized(stateLock) {
+            currentSession = SessionState()
+        }
+    }
+
+    fun enqueue(
+        entity: app.cineark.tv.core.player.db.PlaybackPosition,
+        lockTerminalWatched: Boolean = false,
+    ): Job? {
+        val item: PersistItem
+        val shouldStartDrainer: Boolean
+        synchronized(stateLock) {
+            val session = currentSession
+            val terminal = lockTerminalWatched && entity.watched
+            if (!terminal && (session.terminalWatchedSaved || session.terminalWatchedPendingCount > 0)) {
+                return null
+            }
+            if (terminal) {
+                session.terminalWatchedPendingCount += 1
+            }
+            item = PersistItem(
+                entity = entity,
+                session = session,
+                isTerminalLock = terminal,
+                done = CompletableDeferred(),
+            )
+            queue.trySend(item)
+            shouldStartDrainer = !drainerActive
+            if (shouldStartDrainer) {
+                drainerActive = true
+            }
+        }
+        if (shouldStartDrainer) {
+            startDrainer()
+        }
+        return item.done
+    }
+
+    private fun startDrainer() {
+        val job = scope.launch {
+            while (true) {
+                val next = synchronized(stateLock) {
+                    val polled = queue.tryReceive().getOrNull()
+                    if (polled == null) {
+                        drainerActive = false
+                    }
+                    polled
+                } ?: break
+                processItem(next)
+            }
+        }
+        job.invokeOnCompletion { cause ->
+            if (cause != null) {
+                val ce = cause as? CancellationException ?: CancellationException("Persister stopped", cause)
+                synchronized(stateLock) {
+                    drainerActive = false
+                    while (true) {
+                        val pending = queue.tryReceive().getOrNull() ?: break
+                        if (pending.isTerminalLock) {
+                            pending.session.terminalWatchedPendingCount =
+                                (pending.session.terminalWatchedPendingCount - 1).coerceAtLeast(0)
+                        }
+                        pending.done.cancel(ce)
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun processItem(item: PersistItem) {
+        var cancelCause: CancellationException? = null
+        var succeeded = false
+        try {
+            val shouldWrite = synchronized(stateLock) {
+                item.isTerminalLock ||
+                    (!item.session.terminalWatchedSaved && item.session.terminalWatchedPendingCount == 0)
+            }
+            if (!shouldWrite) return
+            succeeded = try {
+                write(item.entity)
+                true
+            } catch (ce: CancellationException) {
+                cancelCause = ce
+                throw ce
+            } catch (_: Exception) {
+                false
+            }
+        } finally {
+            if (item.isTerminalLock) {
+                synchronized(stateLock) {
+                    item.session.terminalWatchedPendingCount =
+                        (item.session.terminalWatchedPendingCount - 1).coerceAtLeast(0)
+                    if (succeeded) {
+                        item.session.terminalWatchedSaved = true
+                    }
+                }
+            }
+            if (cancelCause != null) {
+                item.done.cancel(cancelCause)
+            } else {
+                item.done.complete(Unit)
+            }
+        }
+    }
+}
 
 /** 纯函数：根据播放状态、弹幕命中与待生效策略动态调整播放器主线程轮询间隔（空闲时降频 >90%）。 */
 internal fun computePlayerTickIntervalMs(
@@ -148,6 +370,11 @@ class PlayerController(
         android.util.Log.e("CineArkPlayer", "Uncaught player coroutine error", t)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + coroutineErrorHandler)
+    /** 独立于播放器生命周期的进度落盘作用域，保证 release() 后最终进度与已看状态严格按序写完。 */
+    private val progressPersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineErrorHandler)
+    private val progressPersister = SerializedProgressPersister(progressPersistScope) { entity ->
+        positionDao?.upsert(entity)
+    }
     private var danmakuJob: Job? = null
     private val danmakuContext = DanmakuContext(
         DanmakuConfig(fontSize = 42f, scrollSpeed = 226f, speedMultiplier = 1.0f),
@@ -178,6 +405,8 @@ class PlayerController(
     private var pendingSubtitlePolicy: Boolean? = null
     private var preferredSubtitleVersion: String = "自动"
     private var pendingPreferredAudio: PreferredAudioSpec? = null
+    private var pendingRestoreSubtitleTrackIndex: Int? = null
+    private var pendingRestoreAudioTrackIndex: Int? = null
     private var resumeItemId: String? = null
     private var resumeServerId: String? = null
     private var knownDurationMs = 0L
@@ -190,10 +419,77 @@ class PlayerController(
     private var danmakuPositionMs = 0L
     private var lastReportAtMs = 0L
     private var lastReportedPlaying: Boolean? = null
+    private var lastReportedPlayWhenReady: Boolean? = null
+    private var seekReportPending = false
+    private var bufferStallReportPending = false
     private var onProgressReport: ((positionMs: Long, durationMs: Long, isPaused: Boolean, stopped: Boolean, completed: Boolean) -> Unit)? = null
     private var onPlaybackEnded: (() -> Unit)? = null
     private var endedNotified = false
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private val bufferStallReportRunnable = Runnable {
+        bufferStallReportPending = false
+        val p = player ?: return@Runnable
+        if (!playbackReadySeen || stoppedReported) return@Runnable
+        if (p.isPlaying || p.playbackState == androidx.media3.common.Player.STATE_ENDED) return@Runnable
+        if (lastReportedPlaying == false) return@Runnable
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        val dur = effectiveDurationMs()
+        lastPosMs = pos
+        lastReportedPlaying = false
+        lastReportedPlayWhenReady = p.playWhenReady
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        saveProgress(overridePosMs = pos, overrideDurMs = dur)
+        onProgressReport?.invoke(pos, dur, true, false, false)
+    }
+
+    private val seekReportRunnable = Runnable {
+        seekReportPending = false
+        val p = player ?: return@Runnable
+        if (!playbackReadySeen || stoppedReported) return@Runnable
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        val dur = effectiveDurationMs()
+        lastPosMs = pos
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        val reportedPaused = if (bufferStallReportPending) {
+            !(lastReportedPlaying ?: false)
+        } else {
+            !p.isPlaying
+        }
+        saveProgress(overridePosMs = pos, overrideDurMs = dur)
+        onProgressReport?.invoke(pos, dur, reportedPaused, false, false)
+    }
+
+    private fun cancelPendingProgressReports() {
+        handler.removeCallbacks(bufferStallReportRunnable)
+        handler.removeCallbacks(seekReportRunnable)
+        bufferStallReportPending = false
+        seekReportPending = false
+    }
+
+    private fun reportPlaybackStateNow(p: androidx.media3.common.Player, playing: Boolean) {
+        cancelPendingProgressReports()
+        lastReportedPlaying = playing
+        lastReportedPlayWhenReady = p.playWhenReady
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        val pos = p.currentPosition.coerceAtLeast(0L)
+        val dur = effectiveDurationMs()
+        lastPosMs = pos
+        saveProgress(overridePosMs = pos, overrideDurMs = dur)
+        onProgressReport?.invoke(pos, dur, !playing, false, false)
+    }
+
+    private fun scheduleBufferStallReport() {
+        if (bufferStallReportPending) return
+        bufferStallReportPending = true
+        handler.postDelayed(bufferStallReportRunnable, BUFFER_STALL_REPORT_DEBOUNCE_MS)
+    }
+
+    private fun scheduleSeekReport() {
+        handler.removeCallbacks(seekReportRunnable)
+        seekReportPending = true
+        handler.postDelayed(seekReportRunnable, SEEK_REPORT_DEBOUNCE_MS)
+    }
 
     /** 注册服务端进度上报回调（由 MainViewModel 接线至 Sessions/Playing 接口）。 */
     fun setProgressReporter(
@@ -219,6 +515,9 @@ class PlayerController(
         forcePcmAudioForSpeed = false
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
+        pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreAudioTrackIndex = null
+        progressPersister.resetSession()
         prepareInternal(
             source = source,
             resumeFromMs = resumeFromMs,
@@ -239,6 +538,8 @@ class PlayerController(
         player?.release()
         player = null
         retriedWithFfmpegFallback = false
+        pendingRestoreSubtitleTrackIndex = prevSubTrack
+        pendingRestoreAudioTrackIndex = prevAudioTrack
         prepareInternal(
             source = curSrc,
             resumeFromMs = curPos,
@@ -247,12 +548,7 @@ class PlayerController(
             autoPlay = wasPlaying,
             targetPlaybackSpeed = playbackSpeedState,
         )
-        if (prevSubTrack != null) {
-            handler.postDelayed({ selectSubtitleTrack(prevSubTrack) }, 300)
-        }
-        if (prevAudioTrack != null) {
-            handler.postDelayed({ selectAudioTrack(prevAudioTrack) }, 300)
-        }
+        applyPendingTrackRestores()
     }
 
     /** 同步 ASS 字幕字号缩放（适配 4K 电视：小/标准/大/特大）。 */
@@ -280,6 +576,7 @@ class PlayerController(
         targetPlaybackSpeed: Float = 1f,
     ) {
         try {
+        cancelPendingProgressReports()
         endedNotified = false
         isBuffering = true
         playerError = null
@@ -295,6 +592,7 @@ class PlayerController(
         stoppedReported = false
         lastReportAtMs = android.os.SystemClock.elapsedRealtime()
         lastReportedPlaying = null
+        lastReportedPlayWhenReady = null
         val builder = MediaItem.Builder().setUri(source.streamUrl)
         if (source.container.equals("ts", ignoreCase = true) ||
             source.container.equals("m3u8", ignoreCase = true) ||
@@ -468,7 +766,8 @@ class PlayerController(
             .setWakeMode(C.WAKE_MODE_NETWORK)
             .setHandleAudioBecomingNoisy(true)
             .build().apply {
-                newAssHandler.init(this)
+                val exoPlayer = this
+                newAssHandler.init(exoPlayer)
                 addListener(object : androidx.media3.common.Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         android.util.Log.e("CineArkPlayer", "Playback error: ${error.errorCodeName} ${error.message}", error)
@@ -524,14 +823,27 @@ class PlayerController(
                     override fun onIsPlayingChanged(playing: Boolean) {
                         this@PlayerController.isPlaying = playing
                         if (playing) startTicker()
-                        if (playbackReadySeen && !stoppedReported && lastReportedPlaying != playing) {
-                            lastReportedPlaying = playing
-                            lastReportAtMs = android.os.SystemClock.elapsedRealtime()
-                            val pos = currentPosition.coerceAtLeast(0L)
-                            val dur = effectiveDurationMs()
-                            lastPosMs = pos
-                            saveProgress(overridePosMs = pos, overrideDurMs = dur)
-                            onProgressReport?.invoke(pos, dur, !playing, false, false)
+                        if (!playbackReadySeen || stoppedReported ||
+                            exoPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED
+                        ) {
+                            return
+                        }
+                        when (
+                            classifyIsPlayingChange(
+                                playing = playing,
+                                playWhenReady = exoPlayer.playWhenReady,
+                                lastReportedPlaying = lastReportedPlaying,
+                                lastReportedPlayWhenReady = lastReportedPlayWhenReady,
+                            )
+                        ) {
+                            PlaybackStateReportAction.REPORT_IMMEDIATELY ->
+                                reportPlaybackStateNow(exoPlayer, playing)
+                            PlaybackStateReportAction.DEBOUNCE_BUFFER_STALL ->
+                                scheduleBufferStallReport()
+                            PlaybackStateReportAction.IGNORE_AND_CANCEL_BUFFER_DEBOUNCE -> {
+                                handler.removeCallbacks(bufferStallReportRunnable)
+                                bufferStallReportPending = false
+                            }
                         }
                     }
                     override fun onPositionDiscontinuity(
@@ -542,16 +854,25 @@ class PlayerController(
                         if (reason == androidx.media3.common.Player.DISCONTINUITY_REASON_SEEK &&
                             playbackReadySeen && !stoppedReported
                         ) {
-                            val pos = newPosition.positionMs.coerceAtLeast(0L)
-                            val dur = effectiveDurationMs()
-                            lastPosMs = pos
-                            lastReportAtMs = android.os.SystemClock.elapsedRealtime()
-                            saveProgress(overridePosMs = pos, overrideDurMs = dur)
-                            onProgressReport?.invoke(pos, dur, !isPlaying, false, false)
+                            lastPosMs = newPosition.positionMs.coerceAtLeast(0L)
+                            scheduleSeekReport()
                         }
                     }
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                         this@PlayerController.playWhenReady = playWhenReady
+                        if (!playWhenReady && playbackReadySeen && !stoppedReported &&
+                            exoPlayer.playbackState != androidx.media3.common.Player.STATE_ENDED
+                        ) {
+                            if (classifyIsPlayingChange(
+                                    playing = false,
+                                    playWhenReady = false,
+                                    lastReportedPlaying = lastReportedPlaying,
+                                    lastReportedPlayWhenReady = lastReportedPlayWhenReady,
+                                ) == PlaybackStateReportAction.REPORT_IMMEDIATELY
+                            ) {
+                                reportPlaybackStateNow(exoPlayer, playing = false)
+                            }
+                        }
                     }
                     override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
                         this@PlayerController.playbackSpeedState = playbackParameters.speed
@@ -560,6 +881,7 @@ class PlayerController(
                         refreshMediaStats()
                     }
                     override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+                        applyPendingTrackRestores()
                         if (pendingSubtitlePolicy != null) applySubtitlePolicy()
                         if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
                         isAssActive = (newAssHandler.track != null) ||
@@ -747,6 +1069,9 @@ class PlayerController(
 
     /** 记录续播用的 item/server 标识与已知时长（保存进度与完播判定用）。 */
     fun setResumeIdentity(itemId: String, serverId: String, knownDurationMs: Long = 0L) {
+        if (resumeItemId != itemId || resumeServerId != serverId) {
+            progressPersister.resetSession()
+        }
         resumeItemId = itemId
         resumeServerId = serverId
         this.knownDurationMs = knownDurationMs.coerceAtLeast(0L)
@@ -758,7 +1083,7 @@ class PlayerController(
         overrideDurMs: Long? = null,
         forceWatched: Boolean = false,
     ) {
-        val dao = positionDao ?: return
+        if (positionDao == null) return
         val id = resumeItemId ?: return
         val p = player
         val pos = (overridePosMs ?: p?.currentPosition ?: lastPosMs).coerceAtLeast(0L)
@@ -772,12 +1097,13 @@ class PlayerController(
             durationMs = dur,
             watched = watched,
         )
-        // 最后一次保存必须能在播放器释放后完成。
-        CoroutineScope(Dispatchers.IO).launch { runCatching { dao.upsert(entity) } }
+        // 串行 FIFO 落盘且在播放器释放后继续完成；仅终态确认完播（forceWatched=true）时锁定终态，避免中途误拖后回拖丢失进度。
+        progressPersister.enqueue(entity, lockTerminalWatched = forceWatched)
     }
 
     /** 应用退后台或失焦暂停时立即落盘并向服务器补报暂停进度。 */
     fun flushPausedProgress() {
+        cancelPendingProgressReports()
         if (stoppedReported || !playbackReadySeen) return
         val pos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
         val dur = effectiveDurationMs()
@@ -785,10 +1111,12 @@ class PlayerController(
         saveProgress(overridePosMs = pos, overrideDurMs = dur)
         lastReportAtMs = android.os.SystemClock.elapsedRealtime()
         lastReportedPlaying = false
+        lastReportedPlayWhenReady = player?.playWhenReady ?: false
         onProgressReport?.invoke(pos, dur, true, false, false)
     }
 
     private fun flushStoppedReport(completed: Boolean) {
+        cancelPendingProgressReports()
         if (stoppedReported) return
         stoppedReported = true
         val dur = effectiveDurationMs()
@@ -931,12 +1259,14 @@ class PlayerController(
 
     /** 字幕开关（在 prepare 后调用；若轨道未就绪则延到轨道/帧回调再应用）。 */
     fun setSubtitleEnabled(enabled: Boolean) {
+        pendingRestoreSubtitleTrackIndex = null
         pendingSubtitlePolicy = enabled
         applySubtitlePolicy()
     }
 
     /** 字幕开关 + 首选字幕版本策略（在 prepare 后调用；支持外挂与内封字幕混合匹配）。 */
     fun setSubtitlePolicy(enabled: Boolean, preferredVersion: String) {
+        pendingRestoreSubtitleTrackIndex = null
         preferredSubtitleVersion = preferredVersion
         pendingSubtitlePolicy = enabled && preferredVersion.trim() != "关闭"
         applySubtitlePolicy()
@@ -985,6 +1315,7 @@ class PlayerController(
     fun selectSubtitleTrack(index: Int) {
         val p = player ?: return
         val target = flattenedTextTracks().getOrNull(index) ?: return
+        pendingRestoreSubtitleTrackIndex = null
         pendingSubtitlePolicy = null
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -997,6 +1328,7 @@ class PlayerController(
     /** 关闭字幕轨。 */
     fun disableSubtitles() {
         val p = player ?: return
+        pendingRestoreSubtitleTrackIndex = null
         pendingSubtitlePolicy = null
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -1025,6 +1357,7 @@ class PlayerController(
 
     /** 起播前预选音轨意图（在轨道就绪后自动锁定，用户手动切轨会清除该待选状态）。 */
     internal fun setPreferredAudio(spec: PreferredAudioSpec?) {
+        pendingRestoreAudioTrackIndex = null
         pendingPreferredAudio = spec
         if (spec != null) applyPreferredAudioPolicy()
     }
@@ -1033,6 +1366,7 @@ class PlayerController(
     fun selectAudioTrack(index: Int) {
         val p = player ?: return
         val target = flattenedAudioTracks().getOrNull(index) ?: return
+        pendingRestoreAudioTrackIndex = null
         pendingPreferredAudio = null
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -1040,6 +1374,25 @@ class PlayerController(
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .build()
         tracksRevision += 1
+    }
+
+    private fun applyPendingTrackRestores() {
+        pendingRestoreSubtitleTrackIndex?.let { idx ->
+            val tracks = flattenedTextTracks()
+            when (resolvePendingTrackRestore(idx, tracks.size, playbackReadySeen)) {
+                TrackRestoreDecision.APPLY -> selectSubtitleTrack(idx)
+                TrackRestoreDecision.DROP_OUT_OF_RANGE -> pendingRestoreSubtitleTrackIndex = null
+                TrackRestoreDecision.WAIT_FOR_TRACKS, TrackRestoreDecision.NONE -> Unit
+            }
+        }
+        pendingRestoreAudioTrackIndex?.let { idx ->
+            val tracks = flattenedAudioTracks()
+            when (resolvePendingTrackRestore(idx, tracks.size, playbackReadySeen)) {
+                TrackRestoreDecision.APPLY -> selectAudioTrack(idx)
+                TrackRestoreDecision.DROP_OUT_OF_RANGE -> pendingRestoreAudioTrackIndex = null
+                TrackRestoreDecision.WAIT_FOR_TRACKS, TrackRestoreDecision.NONE -> Unit
+            }
+        }
     }
 
     private fun applyPreferredAudioPolicy() {
@@ -1078,6 +1431,8 @@ class PlayerController(
             val prevAudioTrack = selectedAudioTrackIndex()
             player?.release()
             player = null
+            pendingRestoreSubtitleTrackIndex = prevSubTrack
+            pendingRestoreAudioTrackIndex = prevAudioTrack
             prepareInternal(
                 source = curSrc,
                 resumeFromMs = curPos,
@@ -1086,8 +1441,7 @@ class PlayerController(
                 autoPlay = wasPlaying,
                 targetPlaybackSpeed = clamped,
             )
-            if (prevSubTrack != null) handler.postDelayed({ selectSubtitleTrack(prevSubTrack) }, 300)
-            if (prevAudioTrack != null) handler.postDelayed({ selectAudioTrack(prevAudioTrack) }, 300)
+            applyPendingTrackRestores()
             return
         }
         player?.setPlaybackParameters(PlaybackParameters(clamped, 1f))
@@ -1132,7 +1486,6 @@ class PlayerController(
             val p = player
             val playing = p?.isPlaying == true
             val activeDanmaku = danmakuEnabled && danmakuContext.hasDanmaku
-            val hasPending = pendingSubtitlePolicy != null || pendingPreferredAudio != null
             if (p != null) {
                 val pos = p.currentPosition
                 val delta = (pos - lastPosMs).coerceAtLeast(0)
@@ -1140,6 +1493,7 @@ class PlayerController(
                 if (playing || activeDanmaku || introMap?.segments?.isNotEmpty() == true) {
                     onFrame(pos, delta, canvasWidth, canvasHeight)
                 }
+                applyPendingTrackRestores()
                 if (pendingSubtitlePolicy != null) applySubtitlePolicy()
                 if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
                 val now = android.os.SystemClock.elapsedRealtime()
@@ -1148,17 +1502,29 @@ class PlayerController(
                     bufferedAheadMs = (p.bufferedPosition - pos).coerceAtLeast(0L)
                     downloadBytesPerSec = activeBandwidthMeter?.currentBytesPerSec(now) ?: 0L
                 }
-                val stateChanged = playbackReadySeen && lastReportedPlaying != null && lastReportedPlaying != playing
-                if (playbackReadySeen && !stoppedReported && ((now - lastReportAtMs >= 10_000L && pos > 0L) || stateChanged)) {
+                if (playbackReadySeen && !stoppedReported &&
+                    shouldSendPeriodicProgressReport(
+                        nowMs = now,
+                        lastReportAtMs = lastReportAtMs,
+                        positionMs = pos,
+                        hasPendingDebouncedReport = seekReportPending || bufferStallReportPending,
+                    )
+                ) {
                     lastReportAtMs = now
                     lastReportedPlaying = playing
+                    lastReportedPlayWhenReady = p.playWhenReady
                     val dur = effectiveDurationMs()
                     saveProgress(overridePosMs = pos, overrideDurMs = dur)
                     onProgressReport?.invoke(pos, dur, !playing, false, false)
                 } else if (playbackReadySeen && lastReportedPlaying == null && pos > 0L) {
                     lastReportedPlaying = playing
+                    lastReportedPlayWhenReady = p.playWhenReady
                 }
             }
+            val hasPending = pendingSubtitlePolicy != null ||
+                pendingPreferredAudio != null ||
+                pendingRestoreSubtitleTrackIndex != null ||
+                pendingRestoreAudioTrackIndex != null
             val nextDelay = computePlayerTickIntervalMs(
                 isPlaying = playing,
                 hasActiveDanmaku = activeDanmaku,
@@ -1284,7 +1650,12 @@ class PlayerController(
         drawOps = emptyList()
         introSegments = emptyList()
         activeIntroSegment = null
-        handler.removeCallbacks(tickRunnable)
+        pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreAudioTrackIndex = null
+        pendingSubtitlePolicy = null
+        pendingPreferredAudio = null
+        cancelPendingProgressReports()
+        handler.removeCallbacksAndMessages(null)
         flushStoppedReport(completed = playbackEnded)
         onProgressReport = null
         onPlaybackEnded = null
@@ -1301,6 +1672,7 @@ class PlayerController(
         assHandler = null
         isAssActive = false
         danmakuContext.clear()
+        handler.removeCallbacksAndMessages(null)
     }
 }
 

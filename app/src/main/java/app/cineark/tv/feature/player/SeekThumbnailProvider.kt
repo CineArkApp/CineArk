@@ -5,13 +5,25 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.DiskLruFileCache
+import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.TrickplayInfo
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -171,7 +183,21 @@ class SeekThumbnailSession(
         }
     }
 
-    private val tileMutex = Mutex()
+    private class InFlightTile(
+        val deferred: CompletableDeferred<Bitmap?>,
+        val job: Job,
+        var waiters: Int = 1,
+    )
+
+    private sealed interface BifFetchResult {
+        data class Success(val bytes: ByteArray) : BifFetchResult
+        data object DefinitiveNotFound : BifFetchResult
+        data object TransientFailure : BifFetchResult
+    }
+
+    private val tileLock = Any()
+    private val tileFetchScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlightTiles = HashMap<String, InFlightTile>()
     private val tileCache = object : LinkedHashMap<Int, Bitmap>(6, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Int, Bitmap>?): Boolean =
             size > MAX_CACHED_TILES
@@ -207,16 +233,16 @@ class SeekThumbnailSession(
         positionMs: Long,
     ): ImageBitmap? {
         val coord = info.tileCoordFor(positionMs) ?: return null
-        val tileBitmap = tileMutex.withLock {
+        val cached = synchronized(tileLock) {
+            if (released) return null
             tileCache[coord.tileIndex]?.takeIf { !it.isRecycled }
-        } ?: run {
+        }
+        val tileBitmap = cached ?: run {
             val encSrc = URLEncoder.encode(srcId, "UTF-8")
             val encTok = URLEncoder.encode(token, "UTF-8")
             val prefix = if (isEmby) "$base/emby" else base
             val url = "$prefix/Videos/${item.id}/Trickplay/${info.width}/${coord.tileIndex}.jpg?mediaSourceId=$encSrc&api_key=$encTok"
-            val fetched = fetchBitmap(url) ?: return null
-            tileMutex.withLock { tileCache[coord.tileIndex] = fetched }
-            fetched
+            loadOrJoinTileBitmap(coord.tileIndex, url) ?: return null
         }
         return runCatching {
             val x = (coord.col * info.width).coerceIn(0, (tileBitmap.width - 1).coerceAtLeast(0))
@@ -228,18 +254,99 @@ class SeekThumbnailSession(
         }.getOrNull()
     }
 
+    private suspend fun loadOrJoinTileBitmap(tileIndex: Int, tileUrl: String): Bitmap? {
+        currentCoroutineContext().ensureActive()
+        var jobToStart: Job? = null
+        val entry: InFlightTile = synchronized(tileLock) {
+            if (released) return null
+            tileCache[tileIndex]?.takeIf { !it.isRecycled }?.let { return it }
+            val existing = inFlightTiles[tileUrl]
+            if (existing != null && existing.waiters > 0 && !existing.deferred.isCompleted) {
+                existing.waiters += 1
+                existing
+            } else {
+                val deferred = CompletableDeferred<Bitmap?>()
+                lateinit var created: InFlightTile
+                val job = tileFetchScope.launch(start = CoroutineStart.LAZY) {
+                    try {
+                        val fetched = fetchBitmap(tileUrl)
+                        synchronized(tileLock) {
+                            if (!released && fetched != null) {
+                                tileCache[tileIndex] = fetched
+                            }
+                            if (inFlightTiles[tileUrl] === created) {
+                                inFlightTiles.remove(tileUrl)
+                            }
+                        }
+                        deferred.complete(fetched)
+                    } catch (ce: CancellationException) {
+                        synchronized(tileLock) {
+                            if (inFlightTiles[tileUrl] === created) {
+                                inFlightTiles.remove(tileUrl)
+                            }
+                        }
+                        deferred.complete(null)
+                        throw ce
+                    } catch (t: Throwable) {
+                        synchronized(tileLock) {
+                            if (inFlightTiles[tileUrl] === created) {
+                                inFlightTiles.remove(tileUrl)
+                            }
+                        }
+                        deferred.complete(null)
+                        if (t is Error) throw t
+                    }
+                }
+                created = InFlightTile(deferred = deferred, job = job)
+                inFlightTiles[tileUrl] = created
+                jobToStart = job
+                created
+            }
+        }
+        return try {
+            jobToStart?.start()
+            entry.deferred.await()
+        } finally {
+            val jobToCancel = synchronized(tileLock) {
+                entry.waiters -= 1
+                if (entry.waiters <= 0) {
+                    if (inFlightTiles[tileUrl] === entry) {
+                        inFlightTiles.remove(tileUrl)
+                    }
+                    if (!entry.deferred.isCompleted) entry.job else null
+                } else {
+                    null
+                }
+            }
+            jobToCancel?.cancel()
+        }
+    }
+
     private suspend fun loadBifFrame(positionMs: Long): ImageBitmap? {
         if (!bifAttempted) {
             bifMutex.withLock {
                 if (!bifAttempted && !released) {
-                    bifAttempted = true
                     val cacheKey = "bif_v1|${server.id}|${item.id}|${mediaSourceId.orEmpty()}|w320"
+                    val negKey = "${server.id}|${item.id}|${mediaSourceId.orEmpty()}"
                     val cachedBytes = bifCache?.get(cacheKey)
                     if (cachedBytes != null) {
                         val cachedParsed = BifIndex.parse(cachedBytes)
                         if (cachedParsed != null) {
                             bifIndex = cachedParsed
+                            bifNegativeCache.remove(negKey)
+                            bifAttempted = true
                             return@withLock
+                        }
+                    }
+                    val nowMs = bifClockMs()
+                    val negativeStoredAt = bifNegativeCache[negKey]
+                    if (negativeStoredAt != null) {
+                        val age = nowMs - negativeStoredAt
+                        if (age in 0L until BIF_NEGATIVE_CACHE_TTL_MS) {
+                            bifAttempted = true
+                            return@withLock
+                        } else {
+                            bifNegativeCache.remove(negKey)
                         }
                     }
                     val encTok = URLEncoder.encode(token, "UTF-8")
@@ -256,13 +363,31 @@ class SeekThumbnailSession(
                             "$base/Videos/${item.id}/index.bif?Width=320$srcParam&api_key=$encTok",
                         )
                     }
+                    var allDefinitiveNotFound = candidateUrls.isNotEmpty()
                     for (url in candidateUrls) {
-                        val bytes = fetchBytesCapped(url, MAX_BIF_BYTES) ?: continue
-                        val parsed = BifIndex.parse(bytes) ?: continue
-                        bifIndex = parsed
-                        bifCache?.put(cacheKey, bytes, CachePolicy.BIF_TTL_MS)
-                        break
+                        when (val res = fetchBifBytesCapped(url, MAX_BIF_BYTES)) {
+                            is BifFetchResult.Success -> {
+                                val parsed = BifIndex.parse(res.bytes)
+                                if (parsed != null) {
+                                    bifIndex = parsed
+                                    bifCache?.put(cacheKey, res.bytes, CachePolicy.BIF_TTL_MS)
+                                    bifNegativeCache.remove(negKey)
+                                    allDefinitiveNotFound = false
+                                    break
+                                } else {
+                                    allDefinitiveNotFound = false
+                                }
+                            }
+                            BifFetchResult.DefinitiveNotFound -> Unit
+                            BifFetchResult.TransientFailure -> {
+                                allDefinitiveNotFound = false
+                            }
+                        }
                     }
+                    if (bifIndex == null && allDefinitiveNotFound) {
+                        bifNegativeCache[negKey] = bifClockMs()
+                    }
+                    bifAttempted = true
                 }
             }
         }
@@ -273,7 +398,7 @@ class SeekThumbnailSession(
         }.getOrNull()
     }
 
-    private fun loadChapterFrame(positionMs: Long): ImageBitmap? {
+    private suspend fun loadChapterFrame(positionMs: Long): ImageBitmap? {
         val (chIdx, tag) = findChapterImageIndex(item.chapters, positionMs) ?: return null
         chapterCache[chIdx]?.let { return it }
         if (chapterMisses.contains(chIdx)) return null
@@ -290,22 +415,32 @@ class SeekThumbnailSession(
         return bmp
     }
 
-    private fun fetchBitmap(url: String): Bitmap? = runCatching {
+    private suspend fun fetchBitmap(url: String): Bitmap? = try {
         val req = Request.Builder().url(url).build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
-            val bytes = resp.body?.bytes() ?: return@use null
+        http.execute(req) { resp ->
+            if (!resp.isSuccessful) return@execute null
+            val bytes = resp.body?.bytes() ?: return@execute null
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         }
-    }.getOrNull()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        null
+    }
 
-    private fun fetchBytesCapped(url: String, maxBytes: Int): ByteArray? = runCatching {
+    private suspend fun fetchBifBytesCapped(url: String, maxBytes: Int): BifFetchResult = try {
         val req = Request.Builder().url(url).build()
-        http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) return@use null
+        http.execute(req) { resp ->
+            val code = resp.code
+            if (code == 404 || code == 405 || code == 410) {
+                return@execute BifFetchResult.DefinitiveNotFound
+            }
+            if (!resp.isSuccessful) {
+                return@execute BifFetchResult.TransientFailure
+            }
             val cl = resp.body?.contentLength() ?: -1L
-            if (cl > maxBytes) return@use null
-            val stream = resp.body?.byteStream() ?: return@use null
+            if (cl > maxBytes) return@execute BifFetchResult.TransientFailure
+            val stream = resp.body?.byteStream() ?: return@execute BifFetchResult.TransientFailure
             val buf = ByteArray(16 * 1024)
             val out = java.io.ByteArrayOutputStream()
             var total = 0
@@ -313,17 +448,30 @@ class SeekThumbnailSession(
                 val n = stream.read(buf)
                 if (n <= 0) break
                 total += n
-                if (total > maxBytes) return@use null
+                if (total > maxBytes) return@execute BifFetchResult.TransientFailure
                 out.write(buf, 0, n)
             }
-            out.toByteArray()
+            BifFetchResult.Success(out.toByteArray())
         }
-    }.getOrNull()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        BifFetchResult.TransientFailure
+    }
+
+    internal fun inFlightTileWaiterCount(): Int = synchronized(tileLock) {
+        inFlightTiles.values.sumOf { it.waiters }
+    }
 
     fun release() {
         released = true
+        tileFetchScope.cancel()
+        synchronized(tileLock) {
+            tileCache.clear()
+            inFlightTiles.values.forEach { it.deferred.complete(null) }
+            inFlightTiles.clear()
+        }
         bifIndex = null
-        tileCache.clear()
         chapterCache.clear()
         chapterMisses.clear()
     }
@@ -331,5 +479,14 @@ class SeekThumbnailSession(
     companion object {
         private const val MAX_CACHED_TILES = 4
         private const val MAX_BIF_BYTES = 16 * 1024 * 1024
+        private const val BIF_NEGATIVE_CACHE_MAX_ENTRIES = 64
+        internal const val BIF_NEGATIVE_CACHE_TTL_MS = 30L * CachePolicy.MINUTE_MS
+
+        private val bifNegativeCache = BoundedLruMap<String, Long>(BIF_NEGATIVE_CACHE_MAX_ENTRIES)
+        internal var bifClockMs: () -> Long = { System.currentTimeMillis() }
+
+        internal fun clearBifNegativeCache() {
+            bifNegativeCache.clear()
+        }
     }
 }

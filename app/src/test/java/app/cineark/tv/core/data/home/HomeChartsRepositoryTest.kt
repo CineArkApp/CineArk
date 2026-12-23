@@ -231,4 +231,41 @@ class HomeChartsRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun atomicCacheWriteOverwritesCleanlyAndLeavesNoTmpFiles() = runBlocking {
+        val tempDir = Files.createTempDirectory("home_charts_atomic_test").toFile()
+        try {
+            var version = 1
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    "trending/movie/day" in url -> 200 to """{"results":[{"id":$version,"title":"电影V$version","poster_path":"/p.jpg"}]}"""
+                    "trending/tv/day" in url -> 200 to """{"results":[{"id":2,"name":"剧集V$version","poster_path":"/p.jpg"}]}"""
+                    "discover/movie" in url -> 200 to """{"results":[{"id":3,"title":"高分电影","poster_path":"/p.jpg"}]}"""
+                    "discover/tv" in url -> 200 to """{"results":[{"id":4,"name":"高分剧集","poster_path":"/p.jpg"}]}"""
+                    "tv_domestic" in url -> 200 to """{"subject_collection_items":[{"id":"11","type":"tv","title":"国产剧","pic":{"large":"https://img/a.jpg"}}]}"""
+                    "tv_animation" in url -> 200 to """{"subject_collection_items":[{"id":"12","type":"tv","title":"动画","pic":{"large":"https://img/b.jpg"}}]}"""
+                    else -> 404 to "{}"
+                }
+            }
+            val repo = HomeChartsRepository(http, { "k" }, { "zh-CN" }, cacheDir = tempDir)
+            assertEquals("电影V1", repo.loadCharts().first { it.key == HomeChart.TRENDING_MOVIES.name }.works.first().title)
+
+            val cacheDir = java.io.File(tempDir, "home_cache")
+            assertTrue(java.io.File(cacheDir, "home_charts.json").isFile)
+            assertTrue(cacheDir.listFiles().orEmpty().none { ".tmp" in it.name })
+
+            // 二次强刷覆盖已有文件后，读回新版本且无残留 .tmp 文件
+            version = 2
+            assertEquals("电影V2", repo.loadCharts(forceRefresh = true).first { it.key == HomeChart.TRENDING_MOVIES.name }.works.first().title)
+            assertTrue(cacheDir.listFiles().orEmpty().none { ".tmp" in it.name })
+
+            val readerRepo = HomeChartsRepository(http, { "k" }, { "zh-CN" }, cacheDir = tempDir)
+            val cached = requireNotNull(readerRepo.readCached())
+            assertEquals("电影V2", cached.first { it.key == HomeChart.TRENDING_MOVIES.name }.works.first().title)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

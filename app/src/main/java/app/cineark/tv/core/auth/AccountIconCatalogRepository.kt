@@ -89,7 +89,7 @@ class AccountIconCatalogRepository(
                         check(resp.isSuccessful) { "HTTP ${resp.code}" }
                         val bytes = resp.body?.bytes() ?: error("empty icon body")
                         check(bytes.isNotEmpty() && bytes.size <= 4 * 1024 * 1024) { "invalid icon size" }
-                        outFile.writeBytes(bytes)
+                        writeBytesAtomic(outFile, bytes)
                     }
                 }
                 avatar.copy(fileName = fileName)
@@ -140,11 +140,31 @@ class AccountIconCatalogRepository(
         return runCatching { parseCatalogJson(f.readText()) }.getOrNull()
     }
 
+    private fun writeBytesAtomic(target: File, content: ByteArray) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp.${System.nanoTime()}")
+        try {
+            tmp.writeBytes(content)
+            if (!tmp.renameTo(target)) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    target.writeBytes(content)
+                    tmp.delete()
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
+    }
+
+    private fun writeTextAtomic(target: File, content: String) =
+        writeBytesAtomic(target, content.toByteArray(Charsets.UTF_8))
+
     private fun writeCachedFile(icons: List<AccountLibraryIcon>, timestampMs: Long = clockMs()) {
         val f = cacheFile() ?: return
         runCatching {
-            f.parentFile?.mkdirs()
-            f.writeText(json.encodeToString(AccountIconCatalog.serializer(), AccountIconCatalog(icons)))
+            writeTextAtomic(f, json.encodeToString(AccountIconCatalog.serializer(), AccountIconCatalog(icons)))
             f.setLastModified(timestampMs)
         }
     }

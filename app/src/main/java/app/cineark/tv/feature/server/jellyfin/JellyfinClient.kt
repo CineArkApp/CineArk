@@ -20,7 +20,6 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import java.util.concurrent.TimeUnit
 
 /**
  * Jellyfin 客户端，对接 Jellyfin REST API（公共请求已抽离至 [MediaBrowserApiClient]）：
@@ -29,10 +28,7 @@ import java.util.concurrent.TimeUnit
  */
 class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClient(
     server = server,
-    http = http.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build(),
+    http = http,
     emby = false,
 ) {
     override val detailExtraFields: String = ",Trickplay"
@@ -46,16 +42,18 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
     }
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url)
-            .header("X-Emby-Token", token ?: "")
-            .header("X-Emby-Client", "CineArk")
-            .header("X-Emby-Device-Name", "CineArk")
+        Request.Builder().url(url).apply {
+            token?.takeIf { it.isNotBlank() }?.let { header("X-Emby-Token", it) }
+            header("Authorization", jellyfinAuthHeader())
+            header("X-Emby-Client", "CineArk")
+            header("X-Emby-Device-Name", "CineArk")
+        }
 
-    override fun mutationBuilder(url: String): Request.Builder =
-        authedBuilder(url).header("Authorization", jellyfinAuthHeader())
-
-    private fun jellyfinAuthHeader(): String =
-        "MediaBrowser Client=\"CineArk\", Device=\"${BuildConfig.EMBY_DEVICE_NAME}\", DeviceId=\"${BuildConfig.EMBY_DEVICE_ID}\", Version=\"${BuildConfig.VERSION_NAME}\", Token=\"${token.orEmpty()}\""
+    private fun jellyfinAuthHeader(includeToken: Boolean = true): String {
+        val baseAuth =
+            "MediaBrowser Client=\"CineArk\", Device=\"${BuildConfig.EMBY_DEVICE_NAME}\", DeviceId=\"${BuildConfig.EMBY_DEVICE_ID}\", Version=\"${BuildConfig.VERSION_NAME}\""
+        return if (includeToken && !token.isNullOrBlank()) "$baseAuth, Token=\"$token\"" else baseAuth
+    }
 
     suspend fun authenticate(username: String, password: String): AuthResult {
         val body = buildJsonObject {
@@ -65,6 +63,9 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         val req = Request.Builder()
             .url("$base/Users/AuthenticateByName")
             .header("Content-Type", "application/json")
+            .header("Authorization", jellyfinAuthHeader(includeToken = false))
+            .header("X-Emby-Client", "CineArk")
+            .header("X-Emby-Device-Name", "CineArk")
             .post(body.toJsonRequestBody())
             .build()
         return http.execute(req) { resp ->
@@ -83,7 +84,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         val req = authed(itemUrl(id))
         return http.execute(req) { resp ->
             if (!resp.isSuccessful) throw IllegalStateException("获取条目失败 ${resp.code}")
-            parser.mapItem(json.parseToJsonElement(resp.body!!.string()).jsonObject)
+            parser.mapItem(json.parseToJsonElement(resp.body!!.string()).jsonObject, imageMaxWidth = 400)
         }
     }
 
@@ -105,9 +106,17 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         mediaSourceId: String? = null,
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
     ): PlaySource {
-        val srcPart = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "&MediaSourceId=$it" }.orEmpty()
-        val stream = "$base/Videos/$id/stream?api_key=$token&static=true$srcPart"
-        val hls = "$base/videos/$id/master.m3u8?api_key=$token$srcPart"
+        val sourceParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" }
+        val stream = buildStreamUrl(
+            endpoint = "$base/Videos/$id/stream",
+            token = token,
+            extraParams = listOfNotNull("static=true", sourceParam),
+        )
+        val hls = buildStreamUrl(
+            endpoint = "$base/videos/$id/master.m3u8",
+            token = token,
+            extraParams = listOfNotNull(sourceParam),
+        )
         val streamAuthHeaders = buildMap {
             token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
             put("Authorization", jellyfinAuthHeader())

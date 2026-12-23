@@ -1,11 +1,22 @@
 package app.cineark.tv.feature.danmaku
 
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.core.data.net.execute
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -43,9 +54,125 @@ class DanmakuRepository(
     @Serializable
     private data class CachedDanmakuPayload(val items: List<Danmaku>)
 
+    private data class OnlineFetchResult(
+        val items: List<Danmaku>,
+        val hadTransientFailure: Boolean = false,
+    )
+
+    private class InFlightCoalescer {
+        private class Entry(
+            val deferred: CompletableDeferred<List<Danmaku>>,
+            val job: Job,
+            var waiters: Int = 1,
+            @Volatile var stale: Boolean = false,
+        )
+
+        private val lock = Any()
+        private val entries = HashMap<String, Entry>()
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        suspend fun coalesce(
+            key: String,
+            forceRefresh: Boolean = false,
+            loader: suspend (isStale: () -> Boolean) -> List<Danmaku>,
+        ): List<Danmaku> {
+            currentCoroutineContext().ensureActive()
+            var jobToStart: Job? = null
+            val entry = synchronized(lock) {
+                if (forceRefresh) {
+                    entries.remove(key)?.stale = true
+                    startLocked(key, loader).also { jobToStart = it.job }
+                } else {
+                    val existing = entries[key]
+                    if (existing != null && !existing.stale && existing.waiters > 0) {
+                        existing.waiters++
+                        existing
+                    } else {
+                        startLocked(key, loader).also { jobToStart = it.job }
+                    }
+                }
+            }
+            return try {
+                jobToStart?.start()
+                entry.deferred.await()
+            } finally {
+                val jobToCancel = synchronized(lock) {
+                    entry.waiters--
+                    if (entry.waiters == 0) {
+                        if (entries[key] === entry) {
+                            entries.remove(key)
+                        }
+                        entry.stale = true
+                        entry.job
+                    } else {
+                        null
+                    }
+                }
+                jobToCancel?.cancel()
+            }
+        }
+
+        private fun startLocked(
+            key: String,
+            loader: suspend (isStale: () -> Boolean) -> List<Danmaku>,
+        ): Entry {
+            val deferred = CompletableDeferred<List<Danmaku>>()
+            lateinit var created: Entry
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val result = loader { created.stale }
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                    deferred.complete(result)
+                } catch (ce: CancellationException) {
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                    deferred.cancel(ce)
+                } catch (t: Throwable) {
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                    deferred.completeExceptionally(t)
+                } finally {
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                }
+            }
+            created = Entry(deferred, job)
+            entries[key] = created
+            return created
+        }
+
+        fun clear() {
+            synchronized(lock) {
+                entries.values.forEach { it.stale = true }
+                entries.clear()
+            }
+        }
+    }
+
     private val dandanHost = "https://api.dandanplay.net"
     private val base = "$dandanHost/api/v3"
     private val json = Json { ignoreUnknownKeys = true }
+    private val onlineNegativeCache = BoundedLruMap<String, Long>(ONLINE_NEGATIVE_CACHE_MAX_ENTRIES)
+    private val onlineInFlight = InFlightCoalescer()
+
+    /** 清空在线弹幕短周期内存负缓存与在途合并表（如用户清除缓存或切换源配置时调用）。 */
+    fun clearMemoryCache() {
+        onlineNegativeCache.clear()
+        onlineInFlight.clear()
+    }
 
     data class AnimeMatch(val animeId: String, val animeName: String, val episodeCount: Int)
 
@@ -60,34 +187,59 @@ class DanmakuRepository(
         val episodes: List<DandanV2Episode>,
     )
 
-    suspend fun searchAnime(keyword: String): List<AnimeMatch> {
+    suspend fun searchAnime(keyword: String): List<AnimeMatch> =
+        searchAnimeInternal(keyword).first
+
+    private suspend fun searchAnimeInternal(keyword: String): Pair<List<AnimeMatch>, Boolean> {
         val url = "$base/search/animetitle?keyword=${URLEncoder.encode(keyword, "UTF-8")}"
-        return runCatching {
+        return try {
             http.execute(get(url)) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
+                if (!resp.isSuccessful) {
+                    return@execute emptyList<AnimeMatch>() to isTransientHttpStatus(resp.code)
+                }
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                val arr = root["animas"] as? JsonArray ?: return@execute emptyList()
-                arr.mapNotNull { elem ->
+                val arr = root["animas"] as? JsonArray ?: return@execute emptyList<AnimeMatch>() to false
+                val matches = arr.mapNotNull { elem ->
                     val o = elem as? JsonObject ?: return@mapNotNull null
                     AnimeMatch(o.str("anid"), o.str("animeName"), o.int("episodeCount") ?: 0)
                 }
+                matches to false
             }
-        }.getOrNull() ?: emptyList()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            emptyList<AnimeMatch>() to true
+        }
     }
 
     /** 拉取某集弹幕（旧版 v3 兼容入口）。[durationMs] 用于服务端裁剪。 */
-    suspend fun fetchEpisode(animeName: String, episode: Int, durationMs: Long): DanmakuEpisode {
+    suspend fun fetchEpisode(animeName: String, episode: Int, durationMs: Long): DanmakuEpisode =
+        fetchEpisodeInternal(animeName, episode, durationMs).first
+
+    private suspend fun fetchEpisodeInternal(
+        animeName: String,
+        episode: Int,
+        durationMs: Long,
+    ): Pair<DanmakuEpisode, Boolean> {
         val url = "$base/danmuInfo?aniname=${URLEncoder.encode(animeName, "UTF-8")}" +
             "&episodenums=$episode&duration=$durationMs"
-        return runCatching {
+        return try {
             http.execute(get(url)) { resp ->
-                if (!resp.isSuccessful) return@execute DanmakuEpisode("", episode, emptyList())
+                if (!resp.isSuccessful) {
+                    return@execute DanmakuEpisode("", episode, emptyList()) to isTransientHttpStatus(resp.code)
+                }
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                 val arr = root["danmakuInfo"] as? JsonArray ?: JsonArray(emptyList())
                 val items = arr.mapNotNull { mapDanmaku(it as? JsonObject ?: return@mapNotNull null) }
-                DanmakuEpisode("", episode, items)
+                DanmakuEpisode("", episode, items) to false
             }
-        }.getOrNull() ?: DanmakuEpisode("", episode, emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            DanmakuEpisode("", episode, emptyList()) to true
+        }
     }
 
     /**
@@ -122,10 +274,6 @@ class DanmakuRepository(
             "dm_v1|$ddTag|$customTag|${keyword.trim().lowercase()}|s${seasonNumber ?: 0}|e$episode"
         } else null
 
-        val cachedOnlineItems = if (!forceRefresh && onlineKey != null && diskCache != null) {
-            readOnlineCache(onlineKey)
-        } else null
-
         val (localItems, remoteItems) = coroutineScope {
             val localDef = if (useLocal) {
                 async {
@@ -141,34 +289,92 @@ class DanmakuRepository(
                     fileItems + remoteLocalItems
                 }
             } else null
-            val onlineDef = if (cachedOnlineItems != null) {
-                null
-            } else {
+            val onlineDef = if (onlineKey != null) {
+                async {
+                    fetchOnlineDanmaku(
+                        onlineKey = onlineKey,
+                        useDandan = useDandan,
+                        useCustom = useCustom,
+                        customBaseUrl = customBaseUrl,
+                        keyword = keyword,
+                        episode = episode,
+                        durationMs = durationMs,
+                        seasonNumber = seasonNumber,
+                        forceRefresh = forceRefresh,
+                        releaseYear = releaseYear,
+                    )
+                }
+            } else null
+            localDef?.await().orEmpty() to onlineDef?.await().orEmpty()
+        }
+
+        val combined = localItems + remoteItems
+        return DanmakuEpisode("", episode, combined.distinctBy { "${it.timeMs}:${it.text}" }.sortedBy { it.timeMs })
+    }
+
+    private suspend fun fetchOnlineDanmaku(
+        onlineKey: String,
+        useDandan: Boolean,
+        useCustom: Boolean,
+        customBaseUrl: String,
+        keyword: String,
+        episode: Int,
+        durationMs: Long,
+        seasonNumber: Int?,
+        forceRefresh: Boolean,
+        releaseYear: Int?,
+    ): List<Danmaku> {
+        if (forceRefresh) {
+            onlineNegativeCache.remove(onlineKey)
+        } else {
+            readOnlineCache(onlineKey)?.let { return it }
+            if (isNegativeCached(onlineKey)) return emptyList()
+        }
+        return onlineInFlight.coalesce(onlineKey, forceRefresh = forceRefresh) { isStale ->
+            if (!forceRefresh) {
+                readOnlineCache(onlineKey)?.let { return@coalesce it }
+                if (isNegativeCached(onlineKey)) return@coalesce emptyList()
+            }
+            val (dandanRes, customRes) = coroutineScope {
                 val dandanDef = if (useDandan) {
                     async { fetchFromDandanWithCompat(keyword, episode, durationMs, seasonNumber) }
                 } else null
                 val customDef = if (useCustom) {
                     async { fetchFromCustomBase(customBaseUrl, keyword, episode, durationMs, seasonNumber) }
                 } else null
-                dandanDef to customDef
+                dandanDef?.await() to customDef?.await()
             }
-            val onlineResult = cachedOnlineItems ?: run {
-                val fetched = onlineDef?.first?.await().orEmpty() + onlineDef?.second?.await().orEmpty()
-                if (fetched.isNotEmpty() && onlineKey != null && diskCache != null) {
-                    val ttlMs = if (CachePolicy.isRecentOrOngoing(releaseYear, nowMs = clockMs())) {
-                        CachePolicy.DANMAKU_RECENT_TTL_MS
-                    } else {
-                        CachePolicy.DANMAKU_OLD_TTL_MS
+            val fetched = dandanRes?.items.orEmpty() + customRes?.items.orEmpty()
+            val anyTransientFailure =
+                (dandanRes?.hadTransientFailure == true) || (customRes?.hadTransientFailure == true)
+            if (fetched.isNotEmpty()) {
+                if (!isStale()) {
+                    onlineNegativeCache.remove(onlineKey)
+                    if (diskCache != null) {
+                        val ttlMs = if (CachePolicy.isRecentOrOngoing(releaseYear, nowMs = clockMs())) {
+                            CachePolicy.DANMAKU_RECENT_TTL_MS
+                        } else {
+                            CachePolicy.DANMAKU_OLD_TTL_MS
+                        }
+                        writeOnlineCache(onlineKey, fetched, ttlMs)
                     }
-                    writeOnlineCache(onlineKey, fetched, ttlMs)
                 }
-                fetched
+            } else if (!anyTransientFailure && !isStale()) {
+                onlineNegativeCache[onlineKey] = clockMs()
             }
-            localDef?.await().orEmpty() to onlineResult
+            fetched
         }
+    }
 
-        val combined = localItems + remoteItems
-        return DanmakuEpisode("", episode, combined.distinctBy { "${it.timeMs}:${it.text}" }.sortedBy { it.timeMs })
+    private fun isNegativeCached(key: String): Boolean {
+        val storedAt = onlineNegativeCache[key] ?: return false
+        val age = clockMs() - storedAt
+        return if (age in 0L until ONLINE_NEGATIVE_CACHE_TTL_MS) {
+            true
+        } else {
+            onlineNegativeCache.remove(key)
+            false
+        }
     }
 
     private fun readOnlineCache(key: String): List<Danmaku>? {
@@ -196,25 +402,30 @@ class DanmakuRepository(
         episode: Int,
         durationMs: Long,
         seasonNumber: Int? = null,
-    ): List<Danmaku> {
+    ): OnlineFetchResult {
         val queries = buildSeasonQueryVariants(keyword, seasonNumber).ifEmpty { listOf(keyword) }
+        var hadTransientFailure = false
         if (dandanAppId.isNotBlank() && dandanAppSecret.isNotBlank()) {
             for (q in queries) {
-                val v2 = fetchFromDandanV2(dandanHost, q, episode, dandanAppId, dandanAppSecret)
-                if (v2.isNotEmpty()) return v2
+                val v2 = fetchFromDandanV2Internal(dandanHost, q, episode, dandanAppId, dandanAppSecret)
+                if (v2.items.isNotEmpty()) return OnlineFetchResult(v2.items, hadTransientFailure = false)
+                if (v2.hadTransientFailure) hadTransientFailure = true
             }
         }
-        val match = searchAnime(keyword).firstOrNull()
-        val name = match?.animeName?.ifBlank { null } ?: keyword
-        val v3 = fetchEpisode(name, episode, durationMs).items
-        if (v3.isNotEmpty()) return v3
+        val (matches, searchFailed) = searchAnimeInternal(keyword)
+        if (searchFailed) hadTransientFailure = true
+        val name = matches.firstOrNull()?.animeName?.ifBlank { null } ?: keyword
+        val (v3Ep, epFailed) = fetchEpisodeInternal(name, episode, durationMs)
+        if (v3Ep.items.isNotEmpty()) return OnlineFetchResult(v3Ep.items, hadTransientFailure = false)
+        if (epFailed) hadTransientFailure = true
         if (dandanAppId.isBlank() || dandanAppSecret.isBlank()) {
             for (q in queries) {
-                val v2 = fetchFromDandanV2(dandanHost, q, episode, "", "")
-                if (v2.isNotEmpty()) return v2
+                val v2 = fetchFromDandanV2Internal(dandanHost, q, episode, "", "")
+                if (v2.items.isNotEmpty()) return OnlineFetchResult(v2.items, hadTransientFailure = false)
+                if (v2.hadTransientFailure) hadTransientFailure = true
             }
         }
-        return emptyList()
+        return OnlineFetchResult(emptyList(), hadTransientFailure = hadTransientFailure)
     }
 
     /** 自定义弹幕服务：优先按弹弹play v2 调用（支持多季变体），404/空结果回退旧版 /api/v3。 */
@@ -224,18 +435,22 @@ class DanmakuRepository(
         episode: Int,
         durationMs: Long,
         seasonNumber: Int? = null,
-    ): List<Danmaku> {
+    ): OnlineFetchResult {
         val cleanRoot = customBaseUrl.trim().trimEnd('/')
             .removeSuffix("/api/v3")
             .removeSuffix("/api/v2")
             .trimEnd('/')
         val queries = buildSeasonQueryVariants(keyword, seasonNumber).ifEmpty { listOf(keyword) }
+        var hadTransientFailure = false
         for (q in queries) {
-            val v2 = fetchFromDandanV2(cleanRoot, q, episode, "", "")
-            if (v2.isNotEmpty()) return v2
+            val v2 = fetchFromDandanV2Internal(cleanRoot, q, episode, "", "")
+            if (v2.items.isNotEmpty()) return OnlineFetchResult(v2.items, hadTransientFailure = false)
+            if (v2.hadTransientFailure) hadTransientFailure = true
         }
         val v3Base = "$cleanRoot/api/v3"
-        return fetchEpisodeFromBase(v3Base, keyword, episode, durationMs).items
+        val v3 = fetchEpisodeFromBaseInternal(v3Base, keyword, episode, durationMs)
+        if (v3.items.isNotEmpty()) return OnlineFetchResult(v3.items, hadTransientFailure = false)
+        return OnlineFetchResult(emptyList(), hadTransientFailure = hadTransientFailure || v3.hadTransientFailure)
     }
 
     /** 标准弹弹play v2 拉取链路：/api/v2/search/episodes → /api/v2/comment/{episodeId}。 */
@@ -245,31 +460,59 @@ class DanmakuRepository(
         episode: Int,
         appId: String = dandanAppId,
         appSecret: String = dandanAppSecret,
-    ): List<Danmaku> {
+    ): List<Danmaku> = fetchFromDandanV2Internal(rootUrl, keyword, episode, appId, appSecret).items
+
+    private suspend fun fetchFromDandanV2Internal(
+        rootUrl: String,
+        keyword: String,
+        episode: Int,
+        appId: String,
+        appSecret: String,
+    ): OnlineFetchResult {
         val cleanRoot = rootUrl.trim().trimEnd('/')
         val searchPath = "/api/v2/search/episodes"
         val encoded = URLEncoder.encode(keyword, "UTF-8")
         val searchUrl = "$cleanRoot$searchPath?anime=$encoded"
-        val animes = runCatching {
+        val (animes, searchFailed) = try {
             val req = buildDandanV2Request(searchUrl, searchPath, appId, appSecret)
             http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                parseDandanV2Search(resp.body?.string().orEmpty())
+                if (!resp.isSuccessful) {
+                    return@execute emptyList<DandanV2Anime>() to isTransientHttpStatus(resp.code)
+                }
+                parseDandanV2Search(resp.body?.string().orEmpty()) to false
             }
-        }.getOrDefault(emptyList())
-        if (animes.isEmpty()) return emptyList()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            emptyList<DandanV2Anime>() to true
+        }
+        if (animes.isEmpty()) return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
 
-        val bestAnime = animes.maxByOrNull { scoreDanmakuTitle(keyword, it.animeTitle) } ?: return emptyList()
-        val pickedEp = pickDandanV2Episode(bestAnime.episodes, episode) ?: return emptyList()
+        val bestAnime = animes.maxByOrNull { scoreDanmakuTitle(keyword, it.animeTitle) }
+            ?: return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
+        val pickedEp = pickDandanV2Episode(bestAnime.episodes, episode)
+            ?: return OnlineFetchResult(emptyList(), hadTransientFailure = searchFailed)
         val commentPath = "/api/v2/comment/${pickedEp.episodeId}"
         val commentUrl = "$cleanRoot$commentPath?withRelated=true&chConvert=1"
-        return runCatching {
+        return try {
             val req = buildDandanV2Request(commentUrl, commentPath, appId, appSecret)
             http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                parseDandanV2Comments(resp.body?.string().orEmpty())
+                if (!resp.isSuccessful) {
+                    return@execute OnlineFetchResult(
+                        emptyList(),
+                        hadTransientFailure = searchFailed || isTransientHttpStatus(resp.code),
+                    )
+                }
+                val items = parseDandanV2Comments(resp.body?.string().orEmpty())
+                OnlineFetchResult(items, hadTransientFailure = searchFailed && items.isEmpty())
             }
-        }.getOrDefault(emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            OnlineFetchResult(emptyList(), hadTransientFailure = true)
+        }
     }
 
     private fun buildDandanV2Request(
@@ -290,7 +533,7 @@ class DanmakuRepository(
         return builder.build()
     }
 
-    private suspend fun fetchLocalUrl(url: String): List<Danmaku> = runCatching {
+    private suspend fun fetchLocalUrl(url: String): List<Danmaku> = try {
         http.execute(get(url)) { resp ->
             if (!resp.isSuccessful) return@execute emptyList()
             val bytes = resp.body?.bytes() ?: return@execute emptyList()
@@ -308,34 +551,57 @@ class DanmakuRepository(
                 parseDanmakuXml(body)
             }
         }
-    }.getOrDefault(emptyList())
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Exception) {
+        currentCoroutineContext().ensureActive()
+        emptyList()
+    }
 
-    private suspend fun fetchEpisodeFromBase(
+    private suspend fun fetchEpisodeFromBaseInternal(
         apiBase: String,
         keyword: String,
         episode: Int,
         durationMs: Long,
-    ): DanmakuEpisode {
+    ): OnlineFetchResult {
+        var hadTransientFailure = false
         val searchUrl = "$apiBase/search/animetitle?keyword=${URLEncoder.encode(keyword, "UTF-8")}"
-        val matched = runCatching {
+        val matched = try {
             http.execute(get(searchUrl)) { resp ->
-                if (!resp.isSuccessful) return@execute null
+                if (!resp.isSuccessful) {
+                    if (isTransientHttpStatus(resp.code)) hadTransientFailure = true
+                    return@execute null
+                }
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                 val arr = root["animas"] as? JsonArray ?: return@execute null
                 (arr.firstOrNull() as? JsonObject)?.str("animeName")?.takeIf { it.isNotBlank() }
             }
-        }.getOrNull() ?: keyword
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            hadTransientFailure = true
+            null
+        } ?: keyword
         val epUrl = "$apiBase/danmuInfo?aniname=${URLEncoder.encode(matched, "UTF-8")}" +
             "&episodenums=$episode&duration=$durationMs"
-        return runCatching {
+        return try {
             http.execute(get(epUrl)) { resp ->
-                if (!resp.isSuccessful) return@execute DanmakuEpisode("", episode, emptyList())
+                if (!resp.isSuccessful) {
+                    if (isTransientHttpStatus(resp.code)) hadTransientFailure = true
+                    return@execute OnlineFetchResult(emptyList(), hadTransientFailure = hadTransientFailure)
+                }
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                 val arr = root["danmakuInfo"] as? JsonArray ?: JsonArray(emptyList())
                 val items = arr.mapNotNull { mapDanmaku(it as? JsonObject ?: return@mapNotNull null) }
-                DanmakuEpisode("", episode, items)
+                OnlineFetchResult(items, hadTransientFailure = hadTransientFailure && items.isEmpty())
             }
-        }.getOrNull() ?: DanmakuEpisode("", episode, emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            OnlineFetchResult(emptyList(), hadTransientFailure = true)
+        }
     }
 
     private fun parseDandanV2Search(rawJson: String): List<DandanV2Anime> {
@@ -393,6 +659,10 @@ class DanmakuRepository(
         .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}").build()
 
     companion object {
+        private const val ONLINE_NEGATIVE_CACHE_MAX_ENTRIES = 64
+        private const val ONLINE_NEGATIVE_CACHE_TTL_MS = 15L * CachePolicy.MINUTE_MS
+        private fun isTransientHttpStatus(code: Int): Boolean =
+            code == 401 || code == 403 || code == 408 || code == 429 || code >= 500
         private val XML_D_REGEX = Regex(
             pattern = """<d\s+[^>]*p="([^"]+)"[^>]*>(.*?)</d>""",
             options = setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),

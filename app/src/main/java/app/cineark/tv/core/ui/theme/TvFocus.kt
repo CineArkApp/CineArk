@@ -252,6 +252,8 @@ object ArkCardMetrics {
     const val DefaultCardScale: Float = 1.11f
     const val WideCardScale: Float = 1.09f
     const val CircleCardScale: Float = 1.12f
+    const val PortraitImageMaxWidth: Int = 400
+    const val LandscapeImageMaxWidth: Int = 640
 }
 
 /**
@@ -275,19 +277,23 @@ fun Modifier.arkCardFocus(
     dimmed: Boolean = false,
 ): Modifier {
     val context = LocalContext.current
-    var extractedColor by remember(imageUrl) {
+    val paletteKey = remember(imageUrl) { ImagePaletteExtractor.cacheKey(imageUrl) }
+    val currentImageUrl by rememberUpdatedState(imageUrl)
+    var extractedColor by remember(paletteKey) {
         mutableStateOf(ImagePaletteExtractor.peekCachedColor(imageUrl))
     }
     if (enableGlow && glowColor == null) {
-        LaunchedEffect(focused, imageUrl) {
-            if (focused && !imageUrl.isNullOrBlank()) {
-                val cached = ImagePaletteExtractor.peekCachedColor(imageUrl)
-                if (cached != null) {
-                    extractedColor = cached
-                } else if (extractedColor == null) {
-                    delay(120)
-                    extractedColor = ImagePaletteExtractor.extractGlowColor(context, imageUrl)
-                }
+        LaunchedEffect(focused, paletteKey) {
+            if (!focused || paletteKey == null || extractedColor != null) return@LaunchedEffect
+            val url = currentImageUrl ?: return@LaunchedEffect
+            val cached = ImagePaletteExtractor.peekCachedColor(url)
+            if (cached != null) {
+                extractedColor = cached
+            } else {
+                delay(120)
+                val latestUrl = currentImageUrl ?: return@LaunchedEffect
+                extractedColor = ImagePaletteExtractor.peekCachedColor(latestUrl)
+                    ?: ImagePaletteExtractor.extractGlowColor(context, latestUrl)
             }
         }
     }
@@ -295,7 +301,7 @@ fun Modifier.arkCardFocus(
         !enableGlow -> null
         glowColor != null -> glowColor
         extractedColor != null -> extractedColor
-        !imageUrl.isNullOrBlank() -> Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB)
+        paletteKey != null -> Color(ImagePaletteExtractor.FALLBACK_GLOW_ARGB)
         else -> null
     }
     // 合并 5 路补间动画为单路弹簧进度：聚焦 0ms 瞬亮边框，缩放与光晕同源零重组驱动。

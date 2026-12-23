@@ -18,7 +18,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         it.groupValues[1].lowercase() + "://"
     }
     private val apiBase = if (emby) "$base/emby" else base
-    private val imageAuth = if (emby) "api_key=${token.orEmpty()}&" else ""
+    private val imageAuth = if (emby && !token.isNullOrBlank()) "api_key=$token&" else ""
 
     suspend fun list(http: OkHttpClient, request: Request, width: Int? = null): List<LibraryItem> =
         runCatching {
@@ -58,7 +58,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
 
     private fun buildImageUrl(itemId: String, imageType: String, tag: String, maxWidth: Int?): String = buildString {
         append("$apiBase/Items/$itemId/Images/$imageType?")
-        if (emby) append("api_key=${token.orEmpty()}&")
+        append(imageAuth)
         append("tag=").append(tag)
         if (maxWidth != null) append("&maxWidth=").append(maxWidth).append("&quality=80")
     }
@@ -234,12 +234,12 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         }
         val ownThumb = (o["ImageTags"] as? JsonObject)?.str("Thumb")?.takeIf { it.isNotBlank() }
         if (ownThumb != null) {
-            return buildImageUrl(id, "Thumb", ownThumb, maxWidth = 800)
+            return buildImageUrl(id, "Thumb", ownThumb, maxWidth = 640)
         }
         val parentThumbId = o.str("ParentThumbItemId").takeIf { it.isNotBlank() }
         val parentThumbTag = o.str("ParentThumbImageTag").takeIf { it.isNotBlank() }
         if (parentThumbId != null && parentThumbTag != null) {
-            return buildImageUrl(parentThumbId, "Thumb", parentThumbTag, maxWidth = 800)
+            return buildImageUrl(parentThumbId, "Thumb", parentThumbTag, maxWidth = 640)
         }
         return null
     }
@@ -322,7 +322,10 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                             val subUrl = when {
                                 delivery != null && delivery.startsWith("http", ignoreCase = true) -> delivery
                                 delivery != null -> "$base$delivery"
-                                else -> "$apiBase/Videos/$itemId/$srcId/Subtitles/$idx/Stream.$codec?api_key=${token ?: ""}"
+                                else -> buildString {
+                                    append("$apiBase/Videos/$itemId/$srcId/Subtitles/$idx/Stream.$codec")
+                                    token?.takeIf { it.isNotBlank() }?.let { append("?api_key=").append(it) }
+                                }
                             }
                             val lang = s.str("Language").takeIf { it.isNotBlank() && it != "und" }
                             val title = s.str("DisplayTitle").ifBlank {

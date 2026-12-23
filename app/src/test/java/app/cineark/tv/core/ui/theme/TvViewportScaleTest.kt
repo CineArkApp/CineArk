@@ -87,6 +87,39 @@ class TvViewportScaleTest {
     }
 
     @Test
+    fun `optimizeCardImageUrl appends standard bucket width and quality for unsized MediaBrowser urls`() {
+        assertEquals(400, ArkCardMetrics.PortraitImageMaxWidth)
+        assertEquals(640, ArkCardMetrics.LandscapeImageMaxWidth)
+
+        val unsizedPoster = "http://nas:8096/Items/1/Images/Primary?tag=t"
+        assertEquals(
+            "http://nas:8096/Items/1/Images/Primary?tag=t&maxWidth=400&quality=80",
+            app.cineark.tv.core.ui.theme.optimizeCardImageUrl(unsizedPoster, ArkCardMetrics.PortraitImageMaxWidth),
+        )
+
+        val unsizedEmbyBackdrop = "http://nas:8096/emby/Items/1/Images/Backdrop/0?api_key=k&tag=b"
+        assertEquals(
+            "http://nas:8096/emby/Items/1/Images/Backdrop/0?api_key=k&tag=b&maxWidth=640&quality=80",
+            app.cineark.tv.core.ui.theme.optimizeCardImageUrl(unsizedEmbyBackdrop, ArkCardMetrics.LandscapeImageMaxWidth),
+        )
+
+        val withExistingQuality = "http://nas:8096/Items/1/Images/Primary?tag=t&quality=90"
+        assertEquals(
+            "http://nas:8096/Items/1/Images/Primary?tag=t&quality=90&maxWidth=400",
+            app.cineark.tv.core.ui.theme.optimizeCardImageUrl(withExistingQuality, 400),
+        )
+
+        val noQueryAvatar = "http://nas:8096/Users/u1/Images/Primary"
+        assertEquals(
+            "http://nas:8096/Users/u1/Images/Primary?maxWidth=256&quality=80",
+            app.cineark.tv.core.ui.theme.optimizeCardImageUrl(noQueryAvatar, 256),
+        )
+
+        val emoji = "cineark-emoji://avatar?character=A&color=123"
+        assertEquals(emoji, app.cineark.tv.core.ui.theme.optimizeCardImageUrl(emoji, 400))
+    }
+
+    @Test
     fun `dpad repeat throttler lets taps pass and paces long press repeats`() {
         val throttler = DpadRepeatThrottler(repeatIntervalMs = 115L)
         val rightKey = 22

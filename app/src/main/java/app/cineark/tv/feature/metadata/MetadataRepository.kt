@@ -9,16 +9,30 @@ import app.cineark.tv.feature.metadata.providers.DoubanProvider
 import app.cineark.tv.feature.metadata.providers.ImdbProvider
 import app.cineark.tv.feature.metadata.providers.RottenTomatoesProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
+import okhttp3.Call
+import okhttp3.EventListener
+import okhttp3.Interceptor
 import okhttp3.OkHttpClient
+import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -53,12 +67,198 @@ class MetadataRepository(
         encodeDefaults = true
     }
 
-    private val tmdb = TmdbProvider(http, tmdbKeyProvider)
-    private val imdb = ImdbProvider(http)
-    private val douban = DoubanProvider(http)
-    private val rt = RottenTomatoesProvider(http)
-    private val bangumi = BangumiProvider(http)
+    private val currentTracker = ThreadLocal<HttpAttemptTracker?>()
+    private val callTrackers = ConcurrentHashMap<Call, HttpAttemptTracker>()
+    private val trackedHttp: OkHttpClient = buildTrackedHttp(http)
+
+    private val tmdb = TmdbProvider(trackedHttp, tmdbKeyProvider)
+    private val imdb = ImdbProvider(trackedHttp)
+    private val douban = DoubanProvider(trackedHttp)
+    private val rt = RottenTomatoesProvider(trackedHttp)
+    private val bangumi = BangumiProvider(trackedHttp)
     private val inFlightSwr = ConcurrentHashMap.newKeySet<String>()
+    private val inFlight = InFlightCoalescer()
+
+    private class HttpAttemptTracker {
+        @Volatile
+        var hadTransientFailure: Boolean = false
+            private set
+
+        fun recordTransientFailure() {
+            hadTransientFailure = true
+        }
+    }
+
+    private class TrackingEventListener(
+        private val delegate: EventListener,
+        private val tracker: HttpAttemptTracker,
+        private val callTrackers: ConcurrentHashMap<Call, HttpAttemptTracker>,
+    ) : EventListener() {
+        override fun callStart(call: Call) {
+            delegate.callStart(call)
+        }
+
+        override fun callEnd(call: Call) {
+            callTrackers.remove(call)
+            delegate.callEnd(call)
+        }
+
+        override fun callFailed(call: Call, ioe: IOException) {
+            callTrackers.remove(call)
+            tracker.recordTransientFailure()
+            delegate.callFailed(call, ioe)
+        }
+
+        override fun canceled(call: Call) {
+            callTrackers.remove(call)
+            delegate.canceled(call)
+        }
+    }
+
+    private class InFlightCoalescer {
+        private class Entry(
+            val deferred: CompletableDeferred<Any?>,
+            val job: Job,
+            var waiters: Int = 1,
+            var stale: Boolean = false,
+        )
+
+        private val lock = Any()
+        private val entries = HashMap<String, Entry>()
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+        @Suppress("UNCHECKED_CAST")
+        suspend fun <T> coalesce(key: String, loader: suspend () -> T): T {
+            currentCoroutineContext().ensureActive()
+            var jobToStart: Job? = null
+            val entry = synchronized(lock) {
+                val existing = entries[key]
+                if (existing != null && !existing.stale && existing.waiters > 0) {
+                    existing.waiters++
+                    existing
+                } else {
+                    startLocked(key, loader).also { jobToStart = it.job }
+                }
+            }
+            return try {
+                jobToStart?.start()
+                entry.deferred.await() as T
+            } finally {
+                val jobToCancel = synchronized(lock) {
+                    entry.waiters--
+                    if (entry.waiters == 0) {
+                        if (entries[key] === entry) {
+                            entries.remove(key)
+                        }
+                        entry.stale = true
+                        entry.job
+                    } else {
+                        null
+                    }
+                }
+                jobToCancel?.cancel()
+            }
+        }
+
+        private fun <T> startLocked(key: String, loader: suspend () -> T): Entry {
+            val deferred = CompletableDeferred<Any?>()
+            lateinit var created: Entry
+            val job = scope.launch(start = CoroutineStart.LAZY) {
+                try {
+                    val result = loader()
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                    deferred.complete(result)
+                } catch (ce: CancellationException) {
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                    deferred.cancel(ce)
+                } catch (t: Throwable) {
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                    deferred.completeExceptionally(t)
+                } finally {
+                    synchronized(lock) {
+                        if (entries[key] === created) {
+                            entries.remove(key)
+                        }
+                    }
+                }
+            }
+            created = Entry(deferred, job)
+            entries[key] = created
+            return created
+        }
+    }
+
+    private fun buildTrackedHttp(baseHttp: OkHttpClient): OkHttpClient {
+        val delegateFactory = baseHttp.eventListenerFactory
+        return baseHttp.newBuilder()
+            .eventListenerFactory(
+                object : EventListener.Factory {
+                    override fun create(call: Call): EventListener {
+                        val tracker = currentTracker.get()
+                        if (tracker != null) {
+                            callTrackers[call] = tracker
+                        }
+                        val delegate = delegateFactory.create(call)
+                        return if (tracker == null) {
+                            delegate
+                        } else {
+                            TrackingEventListener(delegate, tracker, callTrackers)
+                        }
+                    }
+                },
+            )
+            .apply {
+                interceptors().add(
+                    0,
+                    Interceptor { chain ->
+                        val tracker = callTrackers.remove(chain.call())
+                        try {
+                            val response = chain.proceed(chain.request())
+                            if (tracker != null && isTransientHttpStatus(response.code)) {
+                                tracker.recordTransientFailure()
+                            }
+                            response
+                        } catch (t: Throwable) {
+                            if (t !is CancellationException) {
+                                tracker?.recordTransientFailure()
+                            }
+                            throw t
+                        }
+                    },
+                )
+            }
+            .build()
+    }
+
+    private suspend fun <T> trackHttpAttempt(block: suspend () -> T): Pair<T?, Boolean> {
+        currentCoroutineContext().ensureActive()
+        val tracker = HttpAttemptTracker()
+        return withContext(currentTracker.asContextElement(tracker)) {
+            try {
+                val value = block()
+                currentCoroutineContext().ensureActive()
+                value to tracker.hadTransientFailure
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                currentCoroutineContext().ensureActive()
+                tracker.recordTransientFailure()
+                null to true
+            }
+        }
+    }
 
     private sealed interface CacheLookup<out T> {
         data class Fresh<T>(val value: T) : CacheLookup<T>
@@ -121,7 +321,11 @@ class MetadataRepository(
     internal fun currentTmdbKey(): String = tmdbKeyProvider().trim()
 
     /** 关键词搜索候选（TMDB，无 Key 走 Wikipedia）。供搜索页使用。 */
-    suspend fun search(query: String): List<TmdbProvider.SearchHit> = tmdb.searchMovies(query)
+    suspend fun search(query: String): List<TmdbProvider.SearchHit> {
+        val hits = tmdb.searchMovies(query)
+        currentCoroutineContext().ensureActive()
+        return hits
+    }
 
     /** 详情页与 Hero 主入口：基础资料与单源评分独立缓存，按用户勾选并发聚合。 */
     suspend fun fetchForItem(
@@ -148,16 +352,12 @@ class MetadataRepository(
         val wantTmdb = enabledRatingSources == null || "TMDB" in enabledRatingSources
         val baseKey = "$lang|$sourceMode|$kindTag|${tmdbId ?: ""}|${imdbId ?: ""}|${doubanId ?: ""}|$cleanTitle|${year ?: ""}"
 
-        val base = when (val hit = lookupCache(PROVIDER_BASE, baseKey, ::decode)) {
-            is CacheLookup.Fresh -> hit.value
-            is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_BASE|$baseKey") {
-                    fetchAndStoreBase(baseKey, cleanTitle, year, isTv, tmdbId, lang, hasTmdbKey)
-                }
-                hit.value
-            }
-            CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> fetchAndStoreBase(baseKey, cleanTitle, year, isTv, tmdbId, lang, hasTmdbKey)
+        val base = fetchCached(
+            provider = PROVIDER_BASE,
+            key = baseKey,
+            decodeFn = ::decode,
+        ) {
+            fetchAndStoreBase(baseKey, cleanTitle, year, isTv, tmdbId, lang, hasTmdbKey)
         }
 
         return enrichWithPublicRatings(
@@ -185,40 +385,66 @@ class MetadataRepository(
         lang: String,
         hasTmdbKey: Boolean,
     ): AggregatedMetadata? {
-        val tmdbBase = when {
-            tmdbId != null -> tmdb.detail(tmdbId, isTv = isTv == true, language = lang)
-            isTv == true -> {
-                val id = tmdb.search(cleanTitle, year, isTv = true, language = lang)
-                if (id != null) tmdb.detail(id, isTv = true, language = lang) else null
-            }
-            isTv == false -> {
-                val id = tmdb.search(cleanTitle, year, isTv = false, language = lang)
-                if (id != null) tmdb.detail(id, isTv = false, language = lang) else null
-            }
-            else -> {
-                val movieId = tmdb.search(cleanTitle, year, isTv = false, language = lang)
-                if (movieId != null) {
-                    tmdb.detail(movieId, isTv = false, language = lang)
-                } else {
-                    val tvId = tmdb.search(cleanTitle, year, isTv = true, language = lang)
-                    if (tvId != null) tmdb.detail(tvId, isTv = true, language = lang) else null
+        val (tmdbBase, tmdbTransientFailure) = if (hasTmdbKey) {
+            trackHttpAttempt {
+                when {
+                    tmdbId != null -> tmdb.detail(tmdbId, isTv = isTv == true, language = lang)
+                    isTv == true -> {
+                        val id = tmdb.search(cleanTitle, year, isTv = true, language = lang)
+                        currentCoroutineContext().ensureActive()
+                        if (id != null) tmdb.detail(id, isTv = true, language = lang) else null
+                    }
+                    isTv == false -> {
+                        val id = tmdb.search(cleanTitle, year, isTv = false, language = lang)
+                        currentCoroutineContext().ensureActive()
+                        if (id != null) tmdb.detail(id, isTv = false, language = lang) else null
+                    }
+                    else -> {
+                        val movieId = tmdb.search(cleanTitle, year, isTv = false, language = lang)
+                        currentCoroutineContext().ensureActive()
+                        if (movieId != null) {
+                            tmdb.detail(movieId, isTv = false, language = lang)
+                        } else {
+                            val tvId = tmdb.search(cleanTitle, year, isTv = true, language = lang)
+                            currentCoroutineContext().ensureActive()
+                            if (tvId != null) tmdb.detail(tvId, isTv = true, language = lang) else null
+                        }
+                    }
                 }
             }
-        }
-        val fetched = tmdbBase ?: tmdb.wikipediaSummary(cleanTitle)
-        if (fetched != null) {
-            val isWiki = tmdbBase == null || !hasTmdbKey
-            val (softTtl, hardTtl) = when {
-                isWiki -> CachePolicy.WIKI_BASE_SOFT_TTL_MS to CachePolicy.WIKI_BASE_HARD_TTL_MS
-                CachePolicy.isRecentOrOngoing(fetched.year ?: year, nowMs = clockMs()) ->
-                    CachePolicy.RECENT_MEDIA_BASE_SOFT_TTL_MS to CachePolicy.RECENT_MEDIA_BASE_HARD_TTL_MS
-                else -> CachePolicy.OLD_MEDIA_BASE_SOFT_TTL_MS to CachePolicy.OLD_MEDIA_BASE_HARD_TTL_MS
-            }
-            storeHit(PROVIDER_BASE, baseKey, encode(fetched), softTtl, hardTtl)
         } else {
+            null to false
+        }
+        if (tmdbBase != null) {
+            val (softTtl, hardTtl) = if (CachePolicy.isRecentOrOngoing(tmdbBase.year ?: year, nowMs = clockMs())) {
+                CachePolicy.RECENT_MEDIA_BASE_SOFT_TTL_MS to CachePolicy.RECENT_MEDIA_BASE_HARD_TTL_MS
+            } else {
+                CachePolicy.OLD_MEDIA_BASE_SOFT_TTL_MS to CachePolicy.OLD_MEDIA_BASE_HARD_TTL_MS
+            }
+            storeHit(PROVIDER_BASE, baseKey, encode(tmdbBase), softTtl, hardTtl)
+            return tmdbBase
+        }
+        // TMDB 瞬态异常（网络/超时/5xx/429/401/403）时不写负缓存，也不把降级结果写入 tmdb 缓存键。
+        if (tmdbTransientFailure) {
+            return null
+        }
+        val (wikiBase, wikiTransientFailure) = trackHttpAttempt {
+            tmdb.wikipediaSummary(cleanTitle)
+        }
+        if (wikiBase != null) {
+            storeHit(
+                PROVIDER_BASE,
+                baseKey,
+                encode(wikiBase),
+                CachePolicy.WIKI_BASE_SOFT_TTL_MS,
+                CachePolicy.WIKI_BASE_HARD_TTL_MS,
+            )
+            return wikiBase
+        }
+        if (!wikiTransientFailure) {
             storeNegative(PROVIDER_BASE, baseKey, CachePolicy.METADATA_MISS_TTL_MS)
         }
-        return fetched
+        return null
     }
 
     /** 按名称/年份聚合；命中缓存直接返回（评分来源默认遵循 `AppSettingsStore.DEFAULT_RATING_SOURCES`）。 */
@@ -357,35 +583,37 @@ class MetadataRepository(
         title: String,
         year: Int?,
         isTv: Boolean?,
-    ): ImdbProvider.ImdbTitle? {
-        suspend fun loadAndStore(): ImdbProvider.ImdbTitle? {
-            val fetched = runCatching {
-                val tt = knownImdbId?.takeIf { it.startsWith("tt") }
-                    ?: originalTitle?.takeIf { it.isNotBlank() }?.let { imdb.searchId(it, year, isTv) }
-                    ?: imdb.searchId(searchTitle, year, isTv)
-                    ?: if (searchTitle != title) imdb.searchId(title, year, isTv) else null
-                tt?.let { imdb.byId(it) }
-            }.getOrNull()
-            if (fetched != null) {
-                val (soft, hard) = ratingTtlPair(fetched.year ?: year)
-                val dto = CachedImdbEntry(fetched.tt, fetched.name, fetched.originalTitle, fetched.rating, fetched.year, fetched.posterUrl, fetched.genres)
-                storeHit(PROVIDER_RATING_IMDB, key, json.encodeToString(CachedImdbEntry.serializer(), dto), soft, hard)
-            } else {
-                storeNegative(PROVIDER_RATING_IMDB, key, CachePolicy.RATING_MISS_TTL_MS)
-            }
-            return fetched
-        }
-        return when (val hit = lookupCache(PROVIDER_RATING_IMDB, key) { raw ->
+    ): ImdbProvider.ImdbTitle? = fetchCached(
+        provider = PROVIDER_RATING_IMDB,
+        key = key,
+        decodeFn = { raw ->
             runCatching { json.decodeFromString(CachedImdbEntry.serializer(), raw).toImdbTitle() }.getOrNull()
-        }) {
-            is CacheLookup.Fresh -> hit.value
-            is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_RATING_IMDB|$key") { loadAndStore() }
-                hit.value
+        },
+    ) {
+        val (fetched, hadTransientFailure) = trackHttpAttempt {
+            var tt = knownImdbId?.takeIf { it.startsWith("tt") }
+            if (tt == null && !originalTitle.isNullOrBlank()) {
+                tt = imdb.searchId(originalTitle, year, isTv)
+                currentCoroutineContext().ensureActive()
             }
-            CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> loadAndStore()
+            if (tt == null) {
+                tt = imdb.searchId(searchTitle, year, isTv)
+                currentCoroutineContext().ensureActive()
+            }
+            if (tt == null && searchTitle != title) {
+                tt = imdb.searchId(title, year, isTv)
+                currentCoroutineContext().ensureActive()
+            }
+            tt?.let { imdb.byId(it) }
         }
+        if (fetched != null) {
+            val (soft, hard) = ratingTtlPair(fetched.year ?: year)
+            val dto = CachedImdbEntry(fetched.tt, fetched.name, fetched.originalTitle, fetched.rating, fetched.year, fetched.posterUrl, fetched.genres)
+            storeHit(PROVIDER_RATING_IMDB, key, json.encodeToString(CachedImdbEntry.serializer(), dto), soft, hard)
+        } else if (!hadTransientFailure) {
+            storeNegative(PROVIDER_RATING_IMDB, key, CachePolicy.RATING_MISS_TTL_MS)
+        }
+        fetched
     }
 
     private suspend fun fetchCachedDouban(
@@ -397,43 +625,51 @@ class MetadataRepository(
         originalTitle: String?,
         year: Int?,
         isTv: Boolean?,
-    ): DoubanProvider.DoubanMovie? {
-        suspend fun loadAndStore(): DoubanProvider.DoubanMovie? {
-            val fetched = runCatching {
-                when {
-                    !knownDoubanId.isNullOrBlank() ->
-                        douban.detail(knownDoubanId, isTv = isTv == true)
-                    !knownImdbId.isNullOrBlank() && knownImdbId.startsWith("tt", ignoreCase = true) ->
-                        douban.searchByImdbId(knownImdbId, year = year, isTv = isTv)
-                            ?: douban.search(title, year = year, isTv = isTv)
-                            ?: if (searchTitle != title) douban.search(searchTitle, year = year, isTv = isTv) else null
-                    else ->
-                        douban.search(title, year = year, isTv = isTv)
-                            ?: if (searchTitle != title) douban.search(searchTitle, year = year, isTv = isTv) else null
-                            ?: originalTitle?.takeIf { it.isNotBlank() && it != title && it != searchTitle }
-                                ?.let { douban.search(it, year = year, isTv = isTv) }
-                }
-            }.getOrNull()
-            if (fetched != null) {
-                val (soft, hard) = ratingTtlPair(fetched.year ?: year)
-                val dto = CachedDoubanEntry(fetched.id, fetched.title, fetched.rating, fetched.year, fetched.poster, fetched.genres)
-                storeHit(PROVIDER_RATING_DOUBAN, key, json.encodeToString(CachedDoubanEntry.serializer(), dto), soft, hard)
-            } else {
-                storeNegative(PROVIDER_RATING_DOUBAN, key, CachePolicy.RATING_MISS_TTL_MS)
-            }
-            return fetched
-        }
-        return when (val hit = lookupCache(PROVIDER_RATING_DOUBAN, key) { raw ->
+    ): DoubanProvider.DoubanMovie? = fetchCached(
+        provider = PROVIDER_RATING_DOUBAN,
+        key = key,
+        decodeFn = { raw ->
             runCatching { json.decodeFromString(CachedDoubanEntry.serializer(), raw).toDoubanMovie() }.getOrNull()
-        }) {
-            is CacheLookup.Fresh -> hit.value
-            is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_RATING_DOUBAN|$key") { loadAndStore() }
-                hit.value
+        },
+    ) {
+        val (fetched, hadTransientFailure) = trackHttpAttempt {
+            when {
+                !knownDoubanId.isNullOrBlank() ->
+                    douban.detail(knownDoubanId, isTv = isTv == true)
+                !knownImdbId.isNullOrBlank() && knownImdbId.startsWith("tt", ignoreCase = true) -> {
+                    var res = douban.searchByImdbId(knownImdbId, year = year, isTv = isTv)
+                    currentCoroutineContext().ensureActive()
+                    if (res == null) {
+                        res = douban.search(title, year = year, isTv = isTv)
+                        currentCoroutineContext().ensureActive()
+                    }
+                    if (res == null && searchTitle != title) {
+                        res = douban.search(searchTitle, year = year, isTv = isTv)
+                    }
+                    res
+                }
+                else -> {
+                    var res = douban.search(title, year = year, isTv = isTv)
+                    currentCoroutineContext().ensureActive()
+                    if (res == null && searchTitle != title) {
+                        res = douban.search(searchTitle, year = year, isTv = isTv)
+                        currentCoroutineContext().ensureActive()
+                    }
+                    if (res == null && !originalTitle.isNullOrBlank() && originalTitle != title && originalTitle != searchTitle) {
+                        res = douban.search(originalTitle, year = year, isTv = isTv)
+                    }
+                    res
+                }
             }
-            CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> loadAndStore()
         }
+        if (fetched != null) {
+            val (soft, hard) = ratingTtlPair(fetched.year ?: year)
+            val dto = CachedDoubanEntry(fetched.id, fetched.title, fetched.rating, fetched.year, fetched.poster, fetched.genres)
+            storeHit(PROVIDER_RATING_DOUBAN, key, json.encodeToString(CachedDoubanEntry.serializer(), dto), soft, hard)
+        } else if (!hadTransientFailure) {
+            storeNegative(PROVIDER_RATING_DOUBAN, key, CachePolicy.RATING_MISS_TTL_MS)
+        }
+        fetched
     }
 
     private suspend fun fetchCachedDoubanByTt(
@@ -441,58 +677,48 @@ class MetadataRepository(
         tt: String,
         year: Int?,
         isTv: Boolean?,
-    ): DoubanProvider.DoubanMovie? {
-        suspend fun loadAndStore(): DoubanProvider.DoubanMovie? {
-            val fetched = runCatching { douban.searchByImdbId(tt, year = year, isTv = isTv) }.getOrNull()
-            if (fetched != null) {
-                val (soft, hard) = ratingTtlPair(fetched.year ?: year)
-                val dto = CachedDoubanEntry(fetched.id, fetched.title, fetched.rating, fetched.year, fetched.poster, fetched.genres)
-                storeHit(PROVIDER_RATING_DOUBAN, key, json.encodeToString(CachedDoubanEntry.serializer(), dto), soft, hard)
-            } else {
-                storeNegative(PROVIDER_RATING_DOUBAN, key, CachePolicy.RATING_MISS_TTL_MS)
-            }
-            return fetched
-        }
-        return when (val hit = lookupCache(PROVIDER_RATING_DOUBAN, key) { raw ->
+    ): DoubanProvider.DoubanMovie? = fetchCached(
+        provider = PROVIDER_RATING_DOUBAN,
+        key = key,
+        decodeFn = { raw ->
             runCatching { json.decodeFromString(CachedDoubanEntry.serializer(), raw).toDoubanMovie() }.getOrNull()
-        }) {
-            is CacheLookup.Fresh -> hit.value
-            is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_RATING_DOUBAN|$key") { loadAndStore() }
-                hit.value
-            }
-            CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> loadAndStore()
+        },
+    ) {
+        val (fetched, hadTransientFailure) = trackHttpAttempt {
+            douban.searchByImdbId(tt, year = year, isTv = isTv)
         }
+        if (fetched != null) {
+            val (soft, hard) = ratingTtlPair(fetched.year ?: year)
+            val dto = CachedDoubanEntry(fetched.id, fetched.title, fetched.rating, fetched.year, fetched.poster, fetched.genres)
+            storeHit(PROVIDER_RATING_DOUBAN, key, json.encodeToString(CachedDoubanEntry.serializer(), dto), soft, hard)
+        } else if (!hadTransientFailure) {
+            storeNegative(PROVIDER_RATING_DOUBAN, key, CachePolicy.RATING_MISS_TTL_MS)
+        }
+        fetched
     }
 
     private suspend fun fetchCachedBangumi(
         key: String,
         searchTitle: String,
         year: Int?,
-    ): BangumiProvider.BangumiSubject? {
-        suspend fun loadAndStore(): BangumiProvider.BangumiSubject? {
-            val fetched = runCatching { bangumi.search(searchTitle, year) }.getOrNull()
-            if (fetched != null) {
-                val (soft, hard) = ratingTtlPair(fetched.year ?: year)
-                val dto = CachedBangumiEntry(fetched.id, fetched.title, fetched.rating, fetched.year)
-                storeHit(PROVIDER_RATING_BANGUMI, key, json.encodeToString(CachedBangumiEntry.serializer(), dto), soft, hard)
-            } else {
-                storeNegative(PROVIDER_RATING_BANGUMI, key, CachePolicy.RATING_MISS_TTL_MS)
-            }
-            return fetched
-        }
-        return when (val hit = lookupCache(PROVIDER_RATING_BANGUMI, key) { raw ->
+    ): BangumiProvider.BangumiSubject? = fetchCached(
+        provider = PROVIDER_RATING_BANGUMI,
+        key = key,
+        decodeFn = { raw ->
             runCatching { json.decodeFromString(CachedBangumiEntry.serializer(), raw).toBangumiSubject() }.getOrNull()
-        }) {
-            is CacheLookup.Fresh -> hit.value
-            is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_RATING_BANGUMI|$key") { loadAndStore() }
-                hit.value
-            }
-            CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> loadAndStore()
+        },
+    ) {
+        val (fetched, hadTransientFailure) = trackHttpAttempt {
+            bangumi.search(searchTitle, year)
         }
+        if (fetched != null) {
+            val (soft, hard) = ratingTtlPair(fetched.year ?: year)
+            val dto = CachedBangumiEntry(fetched.id, fetched.title, fetched.rating, fetched.year)
+            storeHit(PROVIDER_RATING_BANGUMI, key, json.encodeToString(CachedBangumiEntry.serializer(), dto), soft, hard)
+        } else if (!hadTransientFailure) {
+            storeNegative(PROVIDER_RATING_BANGUMI, key, CachePolicy.RATING_MISS_TTL_MS)
+        }
+        fetched
     }
 
     private suspend fun fetchCachedRt(
@@ -500,28 +726,23 @@ class MetadataRepository(
         englishTitle: String,
         year: Int?,
         isTv: Boolean,
-    ): Int? {
-        suspend fun loadAndStore(): Int? {
-            val score = runCatching { rt.fetchScore(englishTitle, year, isTv = isTv) }.getOrNull()
-            if (score != null) {
-                val (soft, hard) = ratingTtlPair(year)
-                storeHit(PROVIDER_RATING_RT, key, json.encodeToString(CachedRtEntry.serializer(), CachedRtEntry(score)), soft, hard)
-            } else {
-                storeNegative(PROVIDER_RATING_RT, key, CachePolicy.RATING_MISS_TTL_MS)
-            }
-            return score
-        }
-        return when (val hit = lookupCache(PROVIDER_RATING_RT, key) { raw ->
+    ): Int? = fetchCached(
+        provider = PROVIDER_RATING_RT,
+        key = key,
+        decodeFn = { raw ->
             runCatching { json.decodeFromString(CachedRtEntry.serializer(), raw).score }.getOrNull()
-        }) {
-            is CacheLookup.Fresh -> hit.value
-            is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_RATING_RT|$key") { loadAndStore() }
-                hit.value
-            }
-            CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> loadAndStore()
+        },
+    ) {
+        val (score, hadTransientFailure) = trackHttpAttempt {
+            rt.fetchScore(englishTitle, year, isTv = isTv)
         }
+        if (score != null) {
+            val (soft, hard) = ratingTtlPair(year)
+            storeHit(PROVIDER_RATING_RT, key, json.encodeToString(CachedRtEntry.serializer(), CachedRtEntry(score)), soft, hard)
+        } else if (!hadTransientFailure) {
+            storeNegative(PROVIDER_RATING_RT, key, CachePolicy.RATING_MISS_TTL_MS)
+        }
+        score
     }
 
     /** 搜索结果直开详情（搜索页命中 → 详情页）：优先精确 TMDB ID，miss 走标题/Wikipedia+公开评分兜底。 */
@@ -556,10 +777,19 @@ class MetadataRepository(
         val hasKey = currentTmdbKey().isNotBlank()
         val lang = languageProvider()
         val personKey = "$lang|${tmdbPersonId ?: ""}|${cleanName.lowercase()}"
-        suspend fun loadAndStore(): TmdbProvider.PersonTmdbDetail? {
-            if (!hasKey) return null
-            val id = tmdbPersonId ?: tmdb.searchPersonId(cleanName, lang)
-            val detail = id?.let { tmdb.personDetail(it, lang) }
+        return fetchCached(
+            provider = PROVIDER_PERSON,
+            key = personKey,
+            decodeFn = { raw ->
+                runCatching { json.decodeFromString(TmdbProvider.PersonTmdbDetail.serializer(), raw) }.getOrNull()
+            },
+        ) {
+            if (!hasKey) return@fetchCached null
+            val (detail, hadTransientFailure) = trackHttpAttempt {
+                val id = tmdbPersonId ?: tmdb.searchPersonId(cleanName, lang)
+                currentCoroutineContext().ensureActive()
+                id?.let { tmdb.personDetail(it, lang) }
+            }
             if (detail != null) {
                 storeHit(
                     PROVIDER_PERSON,
@@ -568,21 +798,37 @@ class MetadataRepository(
                     CachePolicy.PERSON_DETAIL_SOFT_TTL_MS,
                     CachePolicy.PERSON_DETAIL_HARD_TTL_MS,
                 )
-            } else {
+            } else if (!hadTransientFailure) {
                 storeNegative(PROVIDER_PERSON, personKey, CachePolicy.PERSON_MISS_TTL_MS)
             }
-            return detail
+            detail
         }
-        return when (val hit = lookupCache(PROVIDER_PERSON, personKey) { raw ->
-            runCatching { json.decodeFromString(TmdbProvider.PersonTmdbDetail.serializer(), raw) }.getOrNull()
-        }) {
+    }
+
+    private suspend fun <T> fetchCached(
+        provider: String,
+        key: String,
+        decodeFn: (String) -> T?,
+        loadAndStore: suspend () -> T?,
+    ): T? {
+        val flightKey = "$provider|$key"
+        return when (val hit = lookupCache(provider, key, decodeFn)) {
             is CacheLookup.Fresh -> hit.value
             is CacheLookup.Stale -> {
-                triggerSwr("$PROVIDER_PERSON|$personKey") { loadAndStore() }
+                triggerSwr(flightKey) {
+                    inFlight.coalesce(flightKey) { loadAndStore() }
+                }
                 hit.value
             }
             CacheLookup.NegativeHit -> null
-            CacheLookup.Miss -> loadAndStore()
+            CacheLookup.Miss -> inFlight.coalesce(flightKey) {
+                when (val recheck = lookupCache(provider, key, decodeFn)) {
+                    is CacheLookup.Fresh -> recheck.value
+                    is CacheLookup.Stale -> recheck.value
+                    CacheLookup.NegativeHit -> null
+                    CacheLookup.Miss -> loadAndStore()
+                }
+            }
         }
     }
 
@@ -649,7 +895,11 @@ class MetadataRepository(
         if (!inFlightSwr.add(swrKey)) return
         scope.launch {
             try {
-                runCatching { block() }
+                block()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // SWR 后台刷新失败不影响已返回给调用方的陈旧数据
             } finally {
                 inFlightSwr.remove(swrKey)
             }
@@ -686,5 +936,8 @@ class MetadataRepository(
         internal const val CACHE_PROVIDER_V2 = PROVIDER_BASE
         internal val DEFAULT_ENABLED_RATING_SOURCES: Set<String> =
             AppSettingsStore.parseRatingSources(AppSettingsStore.DEFAULT_RATING_SOURCES)
+
+        private fun isTransientHttpStatus(code: Int): Boolean =
+            code == 401 || code == 403 || code == 408 || code == 429 || code >= 500
     }
 }

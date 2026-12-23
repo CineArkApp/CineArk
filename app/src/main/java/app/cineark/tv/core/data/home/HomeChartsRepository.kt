@@ -102,6 +102,24 @@ class HomeChartsRepository(
         return if (swr.staleCharts.isEmpty()) swr.rows else null
     }
 
+    private fun writeTextAtomic(target: File, content: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp.${System.nanoTime()}")
+        try {
+            tmp.writeText(content)
+            if (!tmp.renameTo(target)) {
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    target.writeText(content)
+                    tmp.delete()
+                }
+            }
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            throw t
+        }
+    }
+
     private suspend fun writeCache(
         rows: List<HomeChartRow>,
         hasTmdbKey: Boolean,
@@ -110,7 +128,6 @@ class HomeChartsRepository(
     ) = withContext(Dispatchers.IO) {
         val file = cacheFile() ?: return@withContext
         runCatching {
-            file.parentFile?.mkdirs()
             val payload = CachedChartsSnapshot(
                 fetchedAtMs = clockMs(),
                 hasTmdbKey = hasTmdbKey,
@@ -118,7 +135,7 @@ class HomeChartsRepository(
                 rows = rows,
                 chartFetchedAtMs = chartTimestamps,
             )
-            file.writeText(json.encodeToString(CachedChartsSnapshot.serializer(), payload))
+            writeTextAtomic(file, json.encodeToString(CachedChartsSnapshot.serializer(), payload))
         }
     }
 

@@ -58,6 +58,65 @@ class CacheSystemTest {
     }
 
     @Test
+    fun mediaImagePaletteKeyCollapsesSizeQualityAuthAndHost() {
+        val poster400Lan =
+            "http://192.168.1.10:8096/emby/Items/abc/Images/Primary?api_key=tok1&tag=v1&maxWidth=400&quality=80"
+        val poster640Wan =
+            "https://emby.example.com/Items/abc/Images/Primary?quality=85&maxWidth=640&tag=v1&api_key=tok2"
+        val poster1920Token =
+            "https://emby.example.com/emby/Items/abc/Images/Primary?tag=v1&maxWidth=1920&quality=90&token=t3&X-Emby-Token=t4"
+        val posterOriginal =
+            "https://emby.example.com/Items/abc/Images/Primary?tag=v1"
+        val posterAllSizeParams =
+            "http://192.168.1.10:8096/emby/Items/abc/Images/Primary?tag=v1&width=400&height=600&maxHeight=600&fillWidth=400&fillHeight=600&quality=75"
+
+        val k400 = MediaImageCacheKey.paletteKey(poster400Lan)
+        val k640 = MediaImageCacheKey.paletteKey(poster640Wan)
+        val k1920 = MediaImageCacheKey.paletteKey(poster1920Token)
+        val kOrig = MediaImageCacheKey.paletteKey(posterOriginal)
+        val kAll = MediaImageCacheKey.paletteKey(posterAllSizeParams)
+
+        assertEquals("mbimg:/Items/abc/Images/Primary?tag=v1", k400)
+        assertEquals(k400, k640)
+        assertEquals(k400, k1920)
+        assertEquals(k400, kOrig)
+        assertEquals(k400, kAll)
+
+        // 不同 tag 必须区分
+        val kUpdatedTag = MediaImageCacheKey.paletteKey(
+            "https://emby.example.com/emby/Items/abc/Images/Primary?tag=v2&maxWidth=400&quality=80",
+        )
+        assertNotEquals(k400, kUpdatedTag)
+
+        // 同条目的 Backdrop 与 Primary 必须区分
+        val kBackdrop = MediaImageCacheKey.paletteKey(
+            "https://emby.example.com/emby/Items/abc/Images/Backdrop/0?tag=v1&maxWidth=1920&quality=85",
+        )
+        assertNotEquals(k400, kBackdrop)
+
+        // 无 tag 图片保留 host:port 防止跨服冲突，但同服不同尺寸/画质/token 仍归一为同一键
+        val noTagA400 = MediaImageCacheKey.paletteKey("http://srv-a:8096/Items/1/Images/Primary?api_key=t1&maxWidth=400&quality=80")
+        val noTagA640 = MediaImageCacheKey.paletteKey("http://srv-a:8096/Items/1/Images/Primary?api_key=t2&maxWidth=640&quality=90")
+        val noTagB400 = MediaImageCacheKey.paletteKey("http://srv-b:8096/Items/1/Images/Primary?api_key=t1&maxWidth=400&quality=80")
+        assertEquals("mbimg:srv-a:8096/Items/1/Images/Primary", noTagA400)
+        assertEquals(noTagA400, noTagA640)
+        assertNotEquals(noTagA400, noTagB400)
+
+        // 非 MediaBrowser URL（TMDB / 豆瓣 / Emoji）返回去空白原串；空串返回 null
+        assertEquals(
+            "https://image.tmdb.org/t/p/w500/abc.jpg",
+            MediaImageCacheKey.paletteKey("  https://image.tmdb.org/t/p/w500/abc.jpg  "),
+        )
+        assertEquals(
+            "https://img1.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg",
+            MediaImageCacheKey.paletteKey("https://img1.doubanio.com/view/photo/s_ratio_poster/public/p123.jpg"),
+        )
+        assertNull(MediaImageCacheKey.paletteKey(null))
+        assertNull(MediaImageCacheKey.paletteKey(""))
+        assertNull(MediaImageCacheKey.paletteKey("   "))
+    }
+
+    @Test
     fun diskLruFileCacheHandlesTtlLruEvictionAndPrune() {
         val dir = Files.createTempDirectory("disk_lru_test").toFile()
         try {

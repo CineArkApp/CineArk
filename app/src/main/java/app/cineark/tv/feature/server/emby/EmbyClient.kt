@@ -23,24 +23,25 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
 
     override val browseErrorPrefix: String = "Emby 拉库失败 HTTP "
 
-    private fun authHeader(): String {
+    private fun authHeader(includeToken: Boolean = true): String {
         val baseAuth = """MediaBrowser Client="CineArk", Device="${BuildConfig.EMBY_DEVICE_NAME}", DeviceId="${BuildConfig.EMBY_DEVICE_ID}", Version="${BuildConfig.VERSION_NAME}""""
-        return if (!token.isNullOrBlank()) """$baseAuth, Token="$token"""" else baseAuth
+        return if (includeToken && !token.isNullOrBlank()) """$baseAuth, Token="$token"""" else baseAuth
     }
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url)
-            .header("X-Emby-Token", token ?: "")
-            .header("X-Emby-Authorization", authHeader())
-            .header("Authorization", authHeader())
-            .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+        Request.Builder().url(url).apply {
+            token?.takeIf { it.isNotBlank() }?.let { header("X-Emby-Token", it) }
+            header("X-Emby-Authorization", authHeader())
+            header("Authorization", authHeader())
+            header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+        }
 
     private fun buildAuthRequest(url: String, body: String): Request =
         Request.Builder()
             .url(url)
             .header("Content-Type", "application/json")
-            .header("X-Emby-Authorization", authHeader())
-            .header("Authorization", authHeader())
+            .header("X-Emby-Authorization", authHeader(includeToken = false))
+            .header("Authorization", authHeader(includeToken = false))
             .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
             .post(body.toJsonRequestBody())
             .build()
@@ -74,22 +75,19 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
         externalSubtitles: List<ExternalSubtitle>,
     ): PlaySource {
         val uid = userIdOrNull()
-        val pbUrl = buildString {
-            append("$base/emby/Items/$id/PlaybackInfo?api_key=${token ?: ""}")
-            if (uid != null) append("&UserId=$uid")
-        }
+        val pbUrl = buildStreamUrl(
+            endpoint = "$base/emby/Items/$id/PlaybackInfo",
+            token = token,
+            extraParams = listOfNotNull(uid?.let { "UserId=$it" }),
+        )
         val streamAuthHeaders = buildMap {
             token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
             put("X-Emby-Authorization", authHeader())
             put("Authorization", authHeader())
         }
         val resolved = runCatching {
-            val req = Request.Builder()
-                .url(pbUrl)
+            val req = authedBuilder(pbUrl)
                 .header("Content-Type", "application/json")
-                .header("X-Emby-Token", token ?: "")
-                .header("X-Emby-Authorization", authHeader())
-                .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
                 .post(buildDirectPlayPlaybackInfoBody(mediaSourceId).toJsonRequestBody())
                 .build()
             http.execute(req) { resp ->
@@ -108,10 +106,17 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
             }
         }.getOrNull()
         if (resolved != null) return resolved
-        val srcPart = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "&MediaSourceId=$it" }.orEmpty()
+        val fallbackStreamUrl = buildStreamUrl(
+            endpoint = "$base/emby/Videos/$id/stream",
+            token = token,
+            extraParams = listOfNotNull(
+                "static=true",
+                mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" },
+            ),
+        )
         return PlaySource(
             itemId = id,
-            streamUrl = "$base/emby/Videos/$id/stream?api_key=$token&static=true$srcPart",
+            streamUrl = fallbackStreamUrl,
             container = "mp4",
             directPlay = true,
             mediaSourceId = mediaSourceId,

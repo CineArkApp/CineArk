@@ -148,4 +148,59 @@ class AccountIconCatalogRepositoryTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun atomicCacheWriteOverwritesCleanlyAndLeavesNoTmpFiles() = runBlocking {
+        val dir = Files.createTempDirectory("icon_cat_atomic_test").toFile()
+        try {
+            var version = 1
+            val http = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    val body = if (req.url.toString().endsWith(".png")) {
+                        byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47).toResponseBody("image/png".toMediaType())
+                    } else {
+                        """{"icons":[{"name":"IconV$version","url":"https://cdn.test/v$version.png"}]}"""
+                            .toResponseBody("application/json".toMediaType())
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body)
+                        .build()
+                })
+                .build()
+            val repo = AccountIconCatalogRepository(
+                http = http,
+                filesDir = dir,
+                catalogUrls = listOf("https://cdn.test/catalog.json"),
+            )
+            assertEquals("IconV1", repo.loadCatalog().first().name)
+            assertTrue(File(dir, "account-icon-catalog.json").isFile)
+            assertTrue(dir.listFiles().orEmpty().none { ".tmp" in it.name })
+
+            // 强刷覆盖旧缓存文件，无残留 .tmp 文件且新实例可读回最新版本
+            version = 2
+            assertEquals("IconV2", repo.loadCatalog(forceRefresh = true).first().name)
+            assertTrue(dir.listFiles().orEmpty().none { ".tmp" in it.name })
+
+            val reader = AccountIconCatalogRepository(
+                http = http,
+                filesDir = dir,
+                catalogUrls = emptyList(),
+            )
+            assertEquals("IconV2", reader.loadCatalog().first().name)
+
+            val saved = repo.cacheLibraryAvatar(
+                AccountAvatar.Library(imageUrl = "https://cdn.test/v2.png", name = "IconV2"),
+            )
+            val avatarDir = File(dir, "account-avatars")
+            assertTrue(File(avatarDir, saved.fileName).isFile)
+            assertTrue(avatarDir.listFiles().orEmpty().none { ".tmp" in it.name })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

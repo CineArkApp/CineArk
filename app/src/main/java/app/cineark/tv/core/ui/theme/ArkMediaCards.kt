@@ -50,6 +50,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import app.cineark.tv.core.data.cache.MediaImageCacheKey
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
@@ -74,15 +75,39 @@ private val ArkStrongVignetteBrush: Brush = Brush.verticalGradient(
     listOf(Color.Transparent, CineArkBg.copy(alpha = 0.84f)),
 )
 
-private val CARD_MAX_WIDTH_REGEX = Regex("""([?&]maxWidth=)(\d+)""")
+private val CARD_MAX_WIDTH_REGEX = Regex("""([?&]maxWidth=)(\d+)""", RegexOption.IGNORE_CASE)
+private val CARD_QUALITY_REGEX = Regex("""[?&]quality=""", RegexOption.IGNORE_CASE)
 
-/** 缩略图 / 卡片封面 URL 降采样，避免小卡解码 1920px 全尺寸大图；全屏 Hero Backdrop 保持原图。 */
-fun optimizeCardImageUrl(url: String?, maxWidth: Int = 640): String? {
-    if (url.isNullOrBlank()) return url
-    val match = CARD_MAX_WIDTH_REGEX.find(url) ?: return url
-    val current = match.groupValues[2].toIntOrNull() ?: return url
-    if (current <= maxWidth) return url
-    return url.replaceRange(match.range, "${match.groupValues[1]}$maxWidth")
+/**
+ * 缩略图 / 卡片封面 URL 降采样与宽度分桶归一：
+ * - 已含 `maxWidth=` 且超出目标宽度的 URL 降采样至 [maxWidth]；
+ * - 未含 `maxWidth=` 的 Emby / Jellyfin `/Images/` URL 自动补齐 `maxWidth` 与 `quality=80`，
+ *   避免小卡直接下载原图并确保与列表页共享 Coil 磁盘缓存；
+ * - 非 MediaBrowser URL（TMDB / 豆瓣 / Emoji）原样返回；全屏 Hero Backdrop 不经此函数保持原图。
+ */
+fun optimizeCardImageUrl(
+    url: String?,
+    maxWidth: Int = ArkCardMetrics.LandscapeImageMaxWidth,
+): String? {
+    if (url.isNullOrBlank() || maxWidth <= 0) return url
+    val match = CARD_MAX_WIDTH_REGEX.find(url)
+    if (match != null) {
+        val current = match.groupValues[2].toIntOrNull() ?: return url
+        if (current <= maxWidth) return url
+        return url.replaceRange(match.range, "${match.groupValues[1]}$maxWidth")
+    }
+    if (!MediaImageCacheKey.isMediaBrowserImageUrl(url)) return url
+    val trimmed = url.trim()
+    val hashIdx = trimmed.indexOf('#')
+    val base = if (hashIdx >= 0) trimmed.substring(0, hashIdx) else trimmed
+    val fragment = if (hashIdx >= 0) trimmed.substring(hashIdx) else ""
+    val sep = when {
+        '?' !in base -> "?"
+        base.endsWith('?') || base.endsWith('&') -> ""
+        else -> "&"
+    }
+    val qualitySuffix = if (CARD_QUALITY_REGEX.containsMatchIn(base)) "" else "&quality=80"
+    return "$base${sep}maxWidth=$maxWidth$qualitySuffix$fragment"
 }
 
 /** 安全附加最多两个互不重复的 [FocusRequester]，避免空判断样板重复。 */
@@ -127,7 +152,11 @@ fun ArkMediaCard(
     placeholderText: String = title.trim().take(1),
     placeholderBrush: Brush = CineArkCardBackdropBrush,
     placeholderColor: Color? = null,
-    optimizeMaxWidth: Int? = null,
+    optimizeMaxWidth: Int? = if (aspectRatio < 1f) {
+        ArkCardMetrics.PortraitImageMaxWidth
+    } else {
+        ArkCardMetrics.LandscapeImageMaxWidth
+    },
     enablePortraitInLandscapeFallback: Boolean = false,
     initialPortraitInLandscape: Boolean = false,
     played: Boolean = false,

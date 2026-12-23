@@ -3,6 +3,10 @@ package app.cineark.tv.feature.metadata
 import app.cineark.tv.core.data.cache.db.MetadataCache
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.settings.AppSettingsStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -12,20 +16,27 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class MetadataRepositoryTest {
 
     private class FakeMetadataCacheDao : MetadataCacheDao {
-        private val store = LinkedHashMap<Pair<String, String>, MetadataCache>()
+        private val store = ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        fun snapshot(): Map<Pair<String, String>, MetadataCache> = HashMap(store)
         override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
         override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
-        override suspend fun prune(cutoff: Long) { store.entries.removeAll { it.value.cachedAt < cutoff } }
-        override suspend fun pruneExpired(nowMs: Long) { store.entries.removeAll { it.value.expireAt < nowMs } }
-        override suspend fun clearProvider(p: String) { store.entries.removeAll { it.key.first == p } }
+        override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+        override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+        override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
         override suspend fun clearAllTables() { store.clear() }
     }
 
@@ -479,5 +490,267 @@ class MetadataRepositoryTest {
         assertEquals("Leonardo DiCaprio", p1?.name)
         assertEquals(p1, p2)
         assertEquals(1, urls.count { "/3/person/6193" in it })
+    }
+
+    @Test
+    fun transientErrorsDoNotPoisonNegativeCacheAcrossBaseRatingsAndPerson() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val mode = AtomicInteger(0) // 0 = IOException, 1 = HTTP 503, 2 = 200 OK
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            when (mode.get()) {
+                0 -> throw IOException("simulated timeout")
+                1 -> 503 to """{"error":"unavailable"}"""
+                else -> when {
+                    "/3/movie/777" in u -> 200 to """
+                        {"id":777,"title":"测试番剧电影","original_title":"Test Anime Film","release_date":"2024-05-01","vote_average":8.5,"genres":[{"name":"动画"}]}
+                    """.trimIndent()
+                    "v3.sg.media-imdb.com/suggestion" in u -> 200 to """
+                        {"d":[{"id":"tt9900777","l":"Test Anime Film","qid":"movie","y":2024,"rank":50}]}
+                    """.trimIndent()
+                    "api.graphql.imdb.com" in u -> 200 to """
+                        {"data":{"title":{"id":"tt9900777","titleText":{"text":"Test Anime Film"},"ratingsSummary":{"aggregateRating":8.2,"voteCount":1000},"releaseYear":{"year":2024}}}}
+                    """.trimIndent()
+                    "m.douban.com/rexxar/api/v2/search/weixin" in u -> 200 to """
+                        {"items":[{"layout":"subject","target_type":"movie","target":{"id":"9900777","title":"测试番剧电影","year":"2024","rating":{"value":8.9,"count":50000}}}]}
+                    """.trimIndent()
+                    "rottentomatoes.com/m/test_anime_film" in u -> 200 to """
+                        <html><script type="application/ld+json">{"aggregateRating":{"ratingValue":92}}</script></html>
+                    """.trimIndent()
+                    "api.bgm.tv/v0/search/subjects" in u -> 200 to """
+                        {"data":[{"id":777001,"name_cn":"测试番剧电影","name":"Test Anime Film","date":"2024-05-01","rating":{"score":7.9}}]}
+                    """.trimIndent()
+                    "/3/person/888" in u -> 200 to """
+                        {"id":888,"name":"Jane Doe","biography":"Director","combined_credits":{"cast":[]}}
+                    """.trimIndent()
+                    else -> 404 to "{}"
+                }
+            }
+        }
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "k" })
+
+        // 1. 网络 IOException：基础资料、多源评分与演员详情均不得写入负缓存
+        assertNull(
+            repo.fetchForItem(
+                title = "测试番剧电影",
+                year = 2024,
+                isTv = false,
+                tmdbId = 777L,
+                genres = listOf("动画"),
+                originalTitle = "Test Anime Film",
+                enabledRatingSources = AppSettingsStore.ALL_RATING_SOURCES.toSet(),
+            ),
+        )
+        assertNull(repo.fetchPersonDetail(888L, "Jane Doe"))
+        assertTrue(
+            "IOException 不得写入任何负缓存行：${dao.snapshot().values}",
+            dao.snapshot().values.none { it.isNegative },
+        )
+
+        // 2. HTTP 503 服务端瞬态故障：同样不得写入负缓存
+        mode.set(1)
+        assertNull(
+            repo.fetchForItem(
+                title = "测试番剧电影",
+                year = 2024,
+                isTv = false,
+                tmdbId = 777L,
+                genres = listOf("动画"),
+                originalTitle = "Test Anime Film",
+                enabledRatingSources = AppSettingsStore.ALL_RATING_SOURCES.toSet(),
+            ),
+        )
+        assertNull(repo.fetchPersonDetail(888L, "Jane Doe"))
+        assertTrue(
+            "HTTP 503 不得写入任何负缓存行：${dao.snapshot().values}",
+            dao.snapshot().values.none { it.isNegative },
+        )
+
+        // 3. 网络恢复后重试立即命中完整基础资料、全评分源与演员详情
+        mode.set(2)
+        val recovered = repo.fetchForItem(
+            title = "测试番剧电影",
+            year = 2024,
+            isTv = false,
+            tmdbId = 777L,
+            genres = listOf("动画"),
+            originalTitle = "Test Anime Film",
+            enabledRatingSources = AppSettingsStore.ALL_RATING_SOURCES.toSet(),
+        )
+        assertNotNull(recovered)
+        assertEquals("测试番剧电影", recovered!!.title)
+        assertEquals(8.5, recovered.ratings.tmdb!!, 1e-6)
+        assertEquals(8.2, recovered.ratings.imdb!!, 1e-6)
+        assertEquals(8.9, recovered.ratings.douban!!, 1e-6)
+        assertEquals(92, recovered.ratings.RT)
+        assertEquals(7.9, recovered.ratings.bangumi!!, 1e-6)
+
+        val person = repo.fetchPersonDetail(888L, "Jane Doe")
+        assertNotNull(person)
+        assertEquals("Jane Doe", person!!.name)
+    }
+
+    @Test
+    fun authoritativeCleanMissesWriteNegativeCacheAndSkipSubsequentNetwork() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val calls = AtomicInteger(0)
+        val http = mockHttp { req ->
+            calls.incrementAndGet()
+            val u = req.url.toString()
+            when {
+                "/3/search/" in u -> 200 to """{"results":[]}"""
+                "v3.sg.media-imdb.com" in u -> 200 to """{"d":[]}"""
+                "m.douban.com/rexxar/api/v2/search/weixin" in u -> 200 to """{"items":[]}"""
+                "movie.douban.com/j/subject_suggest" in u -> 200 to """[]"""
+                "api.bgm.tv/v0/search/subjects" in u -> 200 to """{"data":[]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "k" })
+
+        assertNull(
+            repo.fetchForItem(
+                title = "Authoritative Miss Anime",
+                year = 2024,
+                isTv = false,
+                genres = listOf("动画"),
+                originalTitle = "Authoritative Miss Anime",
+                enabledRatingSources = AppSettingsStore.ALL_RATING_SOURCES.toSet(),
+            ),
+        )
+        assertNull(repo.fetchPersonDetail(404404L, "Unknown Person"))
+
+        val callsAfterFirst = calls.get()
+        assertTrue(callsAfterFirst > 0)
+        assertTrue(dao.snapshot().values.any { it.provider == MetadataRepository.PROVIDER_BASE && it.isNegative })
+        assertTrue(dao.snapshot().values.any { it.provider == MetadataRepository.PROVIDER_RATING_IMDB && it.isNegative })
+        assertTrue(dao.snapshot().values.any { it.provider == MetadataRepository.PROVIDER_RATING_DOUBAN && it.isNegative })
+        assertTrue(dao.snapshot().values.any { it.provider == MetadataRepository.PROVIDER_RATING_RT && it.isNegative })
+        assertTrue(dao.snapshot().values.any { it.provider == MetadataRepository.PROVIDER_RATING_BANGUMI && it.isNegative })
+        assertTrue(dao.snapshot().values.any { it.provider == MetadataRepository.PROVIDER_PERSON && it.isNegative })
+
+        // 二次请求全部命中负缓存：零新增网络请求
+        assertNull(
+            repo.fetchForItem(
+                title = "Authoritative Miss Anime",
+                year = 2024,
+                isTv = false,
+                genres = listOf("动画"),
+                originalTitle = "Authoritative Miss Anime",
+                enabledRatingSources = AppSettingsStore.ALL_RATING_SOURCES.toSet(),
+            ),
+        )
+        assertNull(repo.fetchPersonDetail(404404L, "Unknown Person"))
+        assertEquals(callsAfterFirst, calls.get())
+    }
+
+    @Test
+    fun concurrentColdMissesCoalesceIntoSingleUpstreamFetchAndSurvivePartialCancel() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val tmdbStarted = CountDownLatch(1)
+        val tmdbRelease = CountDownLatch(1)
+        val doubanStarted = CountDownLatch(1)
+        val doubanRelease = CountDownLatch(1)
+        val tmdbCalls = AtomicInteger(0)
+        val doubanCalls = AtomicInteger(0)
+
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            when {
+                "/3/movie/157336" in u -> {
+                    tmdbCalls.incrementAndGet()
+                    tmdbStarted.countDown()
+                    tmdbRelease.await(5, TimeUnit.SECONDS)
+                    200 to """
+                        {"id":157336,"title":"星际穿越","original_title":"Interstellar","release_date":"2014-11-05","vote_average":8.4,"genres":[{"name":"Sci-Fi"}]}
+                    """.trimIndent()
+                }
+                "m.douban.com/rexxar/api/v2/search/weixin" in u -> {
+                    doubanCalls.incrementAndGet()
+                    doubanStarted.countDown()
+                    doubanRelease.await(5, TimeUnit.SECONDS)
+                    200 to """
+                        {"items":[{"layout":"subject","target_type":"movie","target":{"id":"1889243","title":"星际穿越","year":"2014","rating":{"value":9.4,"count":1500000}}}]}
+                    """.trimIndent()
+                }
+                else -> 404 to "{}"
+            }
+        }
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "k" })
+
+        try {
+            val d1 = async(Dispatchers.IO) {
+                repo.fetchByTmdbId(157336L, isTv = false, fallbackTitle = "星际穿越", year = 2014, enabledRatingSources = setOf("TMDB", "豆瓣"))
+            }
+            assertTrue(tmdbStarted.await(5, TimeUnit.SECONDS))
+            val d2 = async(Dispatchers.IO) {
+                repo.fetchByTmdbId(157336L, isTv = false, fallbackTitle = "星际穿越", year = 2014, enabledRatingSources = setOf("TMDB", "豆瓣"))
+            }
+            val d3 = async(Dispatchers.IO) {
+                repo.fetchByTmdbId(157336L, isTv = false, fallbackTitle = "星际穿越", year = 2014, enabledRatingSources = setOf("TMDB", "豆瓣"))
+            }
+            delay(100)
+            // 取消其中一个并发等待方（如 Hero 切入详情页取消 Hero 预取），其余等待方仍共享同一在途请求
+            d3.cancelAndJoin()
+            tmdbRelease.countDown()
+
+            assertTrue(doubanStarted.await(5, TimeUnit.SECONDS))
+            delay(100)
+            doubanRelease.countDown()
+
+            val r1 = d1.await()
+            val r2 = d2.await()
+            assertNotNull(r1)
+            assertEquals(r1, r2)
+            assertEquals(8.4, r1!!.ratings.tmdb!!, 1e-6)
+            assertEquals(9.4, r1.ratings.douban!!, 1e-6)
+            assertEquals(1, tmdbCalls.get())
+            assertEquals(1, doubanCalls.get())
+        } finally {
+            tmdbRelease.countDown()
+            doubanRelease.countDown()
+        }
+    }
+
+    @Test
+    fun cancellingOnlyWaiterDoesNotWriteNegativeCache() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger(0)
+
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            if ("/3/movie/27205" in u) {
+                val n = calls.incrementAndGet()
+                if (n == 1) {
+                    started.countDown()
+                    release.await(5, TimeUnit.SECONDS)
+                }
+                200 to """
+                    {"id":27205,"title":"盗梦空间","release_date":"2010-07-16","vote_average":8.4,"genres":[{"name":"Sci-Fi"}]}
+                """.trimIndent()
+            } else {
+                404 to "{}"
+            }
+        }
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "k" })
+
+        try {
+            val job = async(Dispatchers.IO) {
+                repo.fetchByTmdbId(27205L, isTv = false, fallbackTitle = "盗梦空间", year = 2010, enabledRatingSources = setOf("TMDB"))
+            }
+            assertTrue(started.await(5, TimeUnit.SECONDS))
+            job.cancelAndJoin()
+            assertFalse(job.isActive)
+        } finally {
+            release.countDown()
+        }
+        delay(50)
+        assertTrue("取消请求不得写入负缓存", dao.snapshot().values.none { it.isNegative })
+
+        val retry = repo.fetchByTmdbId(27205L, isTv = false, fallbackTitle = "盗梦空间", year = 2010, enabledRatingSources = setOf("TMDB"))
+        assertNotNull(retry)
+        assertEquals("盗梦空间", retry!!.title)
     }
 }
