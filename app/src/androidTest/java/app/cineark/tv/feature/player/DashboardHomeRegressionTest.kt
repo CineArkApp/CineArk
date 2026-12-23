@@ -18,6 +18,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -465,5 +466,63 @@ class DashboardHomeRegressionTest {
             waitFor(hasText("丁剧集二"))
             compose.runOnIdle { assertEquals("s2", currentDetail?.id) }
         }
+    }
+
+    @Test
+    fun continueWatchingRightEdgeDoesNotEscapeToTopBarSearchOrSettings() {
+        if (!tv) return
+        val h1 = movie("h1", "推荐首片")
+        val r1 = movie("r1", "甲续播一")
+        val r2 = movie("r2", "乙续播二")
+        val r3 = movie("r3", "丙续播三")
+        val v1 = MediaLibraryView("lv1", "动画电影")
+        var hideRecs by mutableStateOf(false)
+        var initialLanded by mutableStateOf(false)
+        val listState = LazyListState()
+
+        screen {
+            DashboardScreen(
+                items = listOf(h1),
+                heroItems = listOf(h1),
+                resumeItems = listOf(r1, r2, r3),
+                libraryViews = listOf(v1),
+                selectedTab = DashboardTab.HOME,
+                hideHomeRecommendations = hideRecs,
+                onTabSelected = {},
+                onItemClick = {},
+                listState = listState,
+                initialHeroLandedExternal = initialLanded,
+                onInitialHeroLanded = { initialLanded = true },
+            )
+        }
+
+        // 1. 开启 Hero 时下移到 3 卡「继续观看」，连续按右到达末卡后再按右不得跳入顶栏搜索或设置。
+        compose.waitUntil(5000) { initialLanded }
+        key(Key.DirectionDown)
+        waitFor(cardMatcher("甲") and isFocused())
+        key(Key.DirectionRight)
+        waitFor(cardMatcher("乙") and isFocused())
+        key(Key.DirectionRight)
+        waitFor(cardMatcher("丙") and isFocused())
+        key(Key.DirectionRight)
+        key(Key.DirectionRight)
+        compose.waitForIdle()
+        waitFor(cardMatcher("丙") and isFocused())
+        assertTrue(compose.onAllNodes(hasText("搜索") and isFocused()).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasContentDescription("设置") and isFocused()).fetchSemanticsNodes().isEmpty())
+
+        // 2. 隐藏每日推荐时顶栏处于可见态，末卡按右同样被横向行边界拦截，按上仍可正常回到顶栏。
+        hideRecs = true
+        compose.waitForIdle()
+        compose.onAllNodes(cardMatcher("丙")).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFor(cardMatcher("丙") and isFocused())
+        key(Key.DirectionRight)
+        key(Key.DirectionRight)
+        compose.waitForIdle()
+        waitFor(cardMatcher("丙") and isFocused())
+        assertTrue(compose.onAllNodes(hasText("搜索") and isFocused()).fetchSemanticsNodes().isEmpty())
+        assertTrue(compose.onAllNodes(hasContentDescription("设置") and isFocused()).fetchSemanticsNodes().isEmpty())
+        key(Key.DirectionUp)
+        waitFor(hasText("推荐") and isFocused())
     }
 }

@@ -95,6 +95,7 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.LibraryItem
@@ -403,6 +404,8 @@ internal fun DashboardLibraryDirectoriesGrid(
                 .onFocusChanged { gridFocused = it.hasFocus },
         ) {
             gridItemsIndexed(views, key = { _, v -> v.id }) { idx, view ->
+                val isFirstInRow = idx % dirCols == 0
+                val isLastInRow = idx % dirCols == dirCols - 1 || idx == views.lastIndex
                 DashboardLibraryViewCard(
                     view = view,
                     rowFocused = gridFocused,
@@ -417,7 +420,9 @@ internal fun DashboardLibraryDirectoriesGrid(
                     onNavigateUpToTopBar = if (idx < dirCols) onNavigateUpToTopBar else null,
                     onCardFocused = onCardFocused,
                     onClick = { onViewClick(idx, view) },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow),
                 )
             }
         }

@@ -43,6 +43,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -117,6 +122,38 @@ fun Modifier.optionalFocusRequesters(
 ): Modifier = this
     .then(if (first != null) Modifier.focusRequester(first) else Modifier)
     .then(if (second != null && second !== first) Modifier.focusRequester(second) else Modifier)
+
+/**
+ * 水平行边界按键拦截判断：首项拦截向左、末项拦截向右，防止 Compose 2D 焦点搜索
+ * 从短行（如仅 1~3 张卡的「继续观看」）末尾越界跳到悬浮顶栏的搜索/设置或账号按钮。
+ */
+internal fun shouldConsumeHorizontalRowBoundaryKey(
+    isKeyDown: Boolean,
+    isDirectionLeft: Boolean,
+    isDirectionRight: Boolean,
+    isFirst: Boolean,
+    isLast: Boolean,
+): Boolean {
+    if (!isKeyDown) return false
+    return (isDirectionLeft && isFirst) || (isDirectionRight && isLast)
+}
+
+/** 拦截水平行首尾越界左右方向键，避免短行焦点逸出到顶栏或跨区按钮。 */
+fun Modifier.arkHorizontalRowBoundaryTrap(
+    isFirst: Boolean,
+    isLast: Boolean,
+): Modifier {
+    if (!isFirst && !isLast) return this
+    return this.onPreviewKeyEvent { ev ->
+        shouldConsumeHorizontalRowBoundaryKey(
+            isKeyDown = ev.type == KeyEventType.KeyDown,
+            isDirectionLeft = ev.key == Key.DirectionLeft,
+            isDirectionRight = ev.key == Key.DirectionRight,
+            isFirst = isFirst,
+            isLast = isLast,
+        )
+    }
+}
 
 /** 卡片底部暗渐层压暗：复用提升后的常量画刷，保障角标、评分与进度条清晰锐利。 */
 @Composable
@@ -408,14 +445,32 @@ fun <T> ArkMediaBookshelfRow(
                     val returnRequester = if (returnCardFocusRequester != null && idx == returnFocusTargetIndex) {
                         returnCardFocusRequester
                     } else null
-                    itemContent(idx, item, rowFocused, entryRequester, returnRequester)
+                    val isFirst = idx == 0
+                    val isLast = trailingItem == null && idx == items.lastIndex
+                    var itemFocused by remember { mutableStateOf(false) }
+                    Box(
+                        modifier = Modifier
+                            .zIndex(if (itemFocused) 1f else 0f)
+                            .onFocusChanged { itemFocused = it.hasFocus }
+                            .arkHorizontalRowBoundaryTrap(isFirst = isFirst, isLast = isLast),
+                    ) {
+                        itemContent(idx, item, rowFocused, entryRequester, returnRequester)
+                    }
                 }
                 if (trailingItem != null) {
                     item(key = trailingItemKey ?: "trailing_$title") {
                         val returnRequester = if (returnCardFocusRequester != null && returnFocusTargetIndex == items.size) {
                             returnCardFocusRequester
                         } else null
-                        trailingItem(rowFocused, returnRequester)
+                        var itemFocused by remember { mutableStateOf(false) }
+                        Box(
+                            modifier = Modifier
+                                .zIndex(if (itemFocused) 1f else 0f)
+                                .onFocusChanged { itemFocused = it.hasFocus }
+                                .arkHorizontalRowBoundaryTrap(isFirst = items.isEmpty(), isLast = true),
+                        ) {
+                            trailingItem(rowFocused, returnRequester)
+                        }
                     }
                 }
             }

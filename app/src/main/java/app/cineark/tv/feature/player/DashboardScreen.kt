@@ -29,7 +29,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -150,6 +149,7 @@ fun DashboardScreen(
         DashboardTab.HOME -> contentItems.isNotEmpty() || homeCharts.isNotEmpty() || libraryViews.isNotEmpty() || resumeItems.isNotEmpty()
     }
     var topBarFocused by remember { mutableStateOf(false) }
+    var requestingTopBarFocus by remember { mutableStateOf(false) }
     var heroFocused by remember { mutableStateOf(false) }
     var returnToHeroSignal by remember { mutableIntStateOf(0) }
     val focusedBodyImageUrlFlow = remember { MutableStateFlow<String?>(null) }
@@ -172,14 +172,19 @@ fun DashboardScreen(
         ) {
             effectiveListState.scrollToItem(0, 0)
         }
-        for (attempt in 0 until 12) {
-            yield()
-            val ok = runCatching { topBarRequesters[idx].requestFocus() }.isSuccess
-            if (ok) {
-                lastTopBarIndex = idx
-                break
+        requestingTopBarFocus = true
+        try {
+            for (attempt in 0 until 12) {
+                yield()
+                val ok = runCatching { topBarRequesters[idx].requestFocus() }.isSuccess
+                if (ok) {
+                    lastTopBarIndex = idx
+                    break
+                }
+                delay(35)
             }
-            delay(35)
+        } finally {
+            requestingTopBarFocus = false
         }
         onReturnFocusConsumed?.invoke()
     }
@@ -211,14 +216,23 @@ fun DashboardScreen(
     }
     val showTopBar by remember(selectedTab, effectiveListState) {
         derivedStateOf {
-            selectedTab != DashboardTab.HOME ||
-                (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset < 120) ||
-                topBarFocused
+            shouldShowDashboardTopBar(
+                selectedTab = selectedTab,
+                firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
+                topBarFocused = topBarFocused,
+            )
         }
     }
     val topBarCanFocus by remember(selectedTab, effectiveListState) {
         derivedStateOf {
-            selectedTab != DashboardTab.HOME || effectiveListState.firstVisibleItemIndex == 0 || topBarFocused
+            canDashboardTopBarAcceptFocus(
+                selectedTab = selectedTab,
+                firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
+                topBarFocused = topBarFocused,
+                requestingTopBarFocus = requestingTopBarFocus,
+            )
         }
     }
     val topBarAlphaState = animateFloatAsState(
@@ -233,14 +247,24 @@ fun DashboardScreen(
     )
     val returnToTopBar: () -> Unit = {
         scope.launch {
-            if (selectedTab == DashboardTab.HOME) {
-                if (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset > 0) {
-                    effectiveListState.animateScrollBy(-effectiveListState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
-                } else if (effectiveListState.firstVisibleItemIndex > 0) {
-                    effectiveListState.scrollToItem(0, 0)
+            requestingTopBarFocus = true
+            try {
+                if (selectedTab == DashboardTab.HOME) {
+                    if (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset > 0) {
+                        effectiveListState.animateScrollBy(-effectiveListState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                    } else if (effectiveListState.firstVisibleItemIndex > 0) {
+                        effectiveListState.scrollToItem(0, 0)
+                    }
                 }
+                val targetIdx = lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
+                for (attempt in 0 until 8) {
+                    yield()
+                    if (runCatching { topBarRequesters[targetIdx].requestFocus() }.isSuccess) break
+                    delay(16)
+                }
+            } finally {
+                requestingTopBarFocus = false
             }
-            runCatching { topBarRequesters[lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)].requestFocus() }
         }
     }
     Box(
@@ -409,6 +433,7 @@ fun DashboardScreen(
                 },
                 accountLabel = accountLabel,
                 accountAvatarUrl = accountAvatarUrl,
+                canFocus = topBarCanFocus,
                 itemFocusRequesters = topBarRequesters,
                 onItemFocused = { lastTopBarIndex = it },
                 onFocusChanged = { topBarFocused = it },
@@ -419,8 +444,7 @@ fun DashboardScreen(
                     .graphicsLayer {
                         alpha = topBarAlphaState.value
                         translationY = topBarTranslationYState.value
-                    }
-                    .focusProperties { canFocus = topBarCanFocus },
+                    },
             )
         }
         // 「继续观看」卡片长按右侧面板（手机竖屏切换为底部弹窗，删除该继续播放条目）。

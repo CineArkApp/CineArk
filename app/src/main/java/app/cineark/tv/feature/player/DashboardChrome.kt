@@ -5,6 +5,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
@@ -214,6 +216,7 @@ internal fun DashboardMobileBottomBar(
  * - 中翼：绝对居中的悬浮磨砂 Ark Dock 胶囊舱（推荐 / 媒体库 / 收藏，选中琥珀金暖舱+底光束，聚焦实心琥珀金）
  * - 右翼：磨砂「搜索」胶囊 + 设置方圆钮 + 等宽 TV 实时时钟
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun DashboardTopBar(
     selectedTab: DashboardTab?,
@@ -226,6 +229,7 @@ internal fun DashboardTopBar(
     searchSelected: Boolean = false,
     accountLabel: String? = null,
     accountAvatarUrl: String? = null,
+    canFocus: Boolean = true,
     itemFocusRequesters: List<FocusRequester>? = null,
     onItemFocused: (Int) -> Unit = {},
     onFocusChanged: (Boolean) -> Unit = {},
@@ -238,8 +242,9 @@ internal fun DashboardTopBar(
         return Modifier
             .then(if (selfReq != null) Modifier.focusRequester(selfReq) else Modifier)
             .focusProperties {
-                if (prevReq != null) left = prevReq
-                if (nextReq != null) right = nextReq
+                this.canFocus = canFocus
+                left = prevReq ?: FocusRequester.Cancel
+                right = nextReq ?: FocusRequester.Cancel
             }
             .onFocusChanged { if (it.isFocused) onItemFocused(idx) }
     }
@@ -248,7 +253,11 @@ internal fun DashboardTopBar(
     Box(
         modifier = modifier
             .height(48.dp)
-            .onFocusChanged { onFocusChanged(it.hasFocus) },
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
+            .focusProperties {
+                enter = { if (canFocus) FocusRequester.Default else FocusRequester.Cancel }
+            }
+            .focusGroup(),
     ) {
         // 左翼：CineArk 品牌徽标 + 琥珀分割线 + 可聚焦服务器身份卡
         Row(
@@ -289,6 +298,7 @@ internal fun DashboardTopBar(
             DashboardServerIdentityChip(
                 label = accountLabel,
                 avatarUrl = accountAvatarUrl,
+                canFocus = canFocus,
                 onClick = onAccountClick,
                 modifier = slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME),
             )
@@ -312,6 +322,7 @@ internal fun DashboardTopBar(
             DashboardArkNavTab(
                 text = "推荐",
                 selected = selectedTab == DashboardTab.HOME,
+                canFocus = canFocus,
                 onClick = { onTabSelected(DashboardTab.HOME) },
                 modifier = slotMod(
                     idx = TOPBAR_IDX_HOME,
@@ -323,6 +334,7 @@ internal fun DashboardTopBar(
                 DashboardArkNavTab(
                     text = "媒体库",
                     selected = librarySelected,
+                    canFocus = canFocus,
                     onClick = onLibraryClick,
                     modifier = slotMod(
                         idx = TOPBAR_IDX_LIBRARY,
@@ -334,6 +346,7 @@ internal fun DashboardTopBar(
             DashboardArkNavTab(
                 text = "收藏",
                 selected = selectedTab == DashboardTab.FAVORITES,
+                canFocus = canFocus,
                 onClick = { onTabSelected(DashboardTab.FAVORITES) },
                 modifier = slotMod(
                     idx = TOPBAR_IDX_FAVORITES,
@@ -351,6 +364,7 @@ internal fun DashboardTopBar(
         ) {
             DashboardSearchChip(
                 selected = searchSelected,
+                canFocus = canFocus,
                 onClick = onSearchClick,
                 modifier = slotMod(
                     idx = TOPBAR_IDX_SEARCH,
@@ -361,6 +375,7 @@ internal fun DashboardTopBar(
             DashboardGlassIconButton(
                 icon = Icons.Filled.Settings,
                 contentDescription = "设置",
+                canFocus = canFocus,
                 onClick = onSettingsClick,
                 modifier = slotMod(
                     idx = TOPBAR_IDX_SETTINGS,
@@ -395,6 +410,7 @@ private val TopBarOnlineDotColor = CineArkSuccess
 private fun DashboardTopBarGlassPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    canFocus: Boolean = true,
     focusedScale: Float = 1.05f,
     selected: Boolean = false,
     idleGlass: Boolean = true,
@@ -453,12 +469,14 @@ private fun DashboardTopBarGlassPill(
             )
             .clip(TopBarItemShape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .focusProperties { this.canFocus = canFocus }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
-            .focusable(),
+            .focusProperties { this.canFocus = canFocus }
+            .focusable(enabled = canFocus),
         contentAlignment = Alignment.Center,
     ) {
         content(focused)
@@ -470,6 +488,7 @@ private fun DashboardTopBarGlassPill(
 private fun DashboardServerIdentityChip(
     label: String?,
     avatarUrl: String?,
+    canFocus: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -484,6 +503,7 @@ private fun DashboardServerIdentityChip(
 
     DashboardTopBarGlassPill(
         onClick = onClick,
+        canFocus = canFocus,
         modifier = modifier
             .height(36.dp)
             .widthIn(max = 176.dp),
@@ -561,11 +581,13 @@ private fun DashboardServerIdentityChip(
 private fun DashboardArkNavTab(
     text: String,
     selected: Boolean,
+    canFocus: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     DashboardTopBarGlassPill(
         onClick = onClick,
+        canFocus = canFocus,
         selected = selected,
         idleGlass = false,
         showFocusGlow = true,
@@ -612,11 +634,13 @@ private fun DashboardArkNavTab(
 @Composable
 private fun DashboardSearchChip(
     selected: Boolean,
+    canFocus: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     DashboardTopBarGlassPill(
         onClick = onClick,
+        canFocus = canFocus,
         focusedScale = 1.06f,
         selected = selected,
         selectedBorderAlpha = 0.60f,
@@ -656,11 +680,13 @@ private fun DashboardSearchChip(
 private fun DashboardGlassIconButton(
     icon: ImageVector,
     contentDescription: String,
+    canFocus: Boolean = true,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     DashboardTopBarGlassPill(
         onClick = onClick,
+        canFocus = canFocus,
         focusedScale = 1.07f,
         modifier = modifier.size(36.dp),
     ) { focused ->

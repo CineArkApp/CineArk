@@ -348,4 +348,29 @@ class DashboardSectionsTest {
             resolveDashboardReturnTarget(DashboardReturnFocus("sec_removed", "shared-1", fallbackIndex = 0), homeEntries),
         )
     }
+
+    @Test
+    fun dashboardTopBarVisibilityAndFocusGateRespectScrollOffset() {
+        // 首页顶部（index=0 且偏移 < 120）时顶栏可见且允许聚焦。
+        assertTrue(shouldShowDashboardTopBar(DashboardTab.HOME, 0, 0, topBarFocused = false))
+        assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 0, 0, topBarFocused = false))
+        assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 0, DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX - 1, topBarFocused = false))
+
+        // 首页仍在 index=0（Hero 残留在视口边缘）但向下滚动已达到阈值时，顶栏隐藏且禁止被 2D 焦点搜索跳入。
+        assertFalse(shouldShowDashboardTopBar(DashboardTab.HOME, 0, DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX, topBarFocused = false))
+        assertFalse(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 0, DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX, topBarFocused = false))
+        assertFalse(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 0, 480, topBarFocused = false))
+        assertFalse(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 1, 0, topBarFocused = false))
+
+        // 显式请求回顶栏聚焦或顶栏已处于焦点内时临时放行，保证回顶/返回焦点恢复链路正常。
+        assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 1, 0, topBarFocused = false, requestingTopBarFocus = true))
+        assertTrue(shouldShowDashboardTopBar(DashboardTab.HOME, 1, 0, topBarFocused = true))
+        assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.HOME, 1, 0, topBarFocused = true))
+
+        // 非首页标签（媒体库 / 收藏）始终保持顶栏可见且可聚焦。
+        assertTrue(shouldShowDashboardTopBar(DashboardTab.LIBRARY, 3, 240, topBarFocused = false))
+        assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.LIBRARY, 3, 240, topBarFocused = false))
+        assertTrue(shouldShowDashboardTopBar(DashboardTab.FAVORITES, 2, 180, topBarFocused = false))
+        assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.FAVORITES, 2, 180, topBarFocused = false))
+    }
 }

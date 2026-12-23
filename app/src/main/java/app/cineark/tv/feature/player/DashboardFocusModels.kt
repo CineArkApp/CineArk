@@ -39,6 +39,35 @@ internal const val TOPBAR_IDX_FAVORITES = 3
 internal const val TOPBAR_IDX_SEARCH = 4
 internal const val TOPBAR_IDX_SETTINGS = 5
 internal const val TOPBAR_ITEM_COUNT = 6
+internal const val DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX = 120
+
+/** 判断悬浮顶栏是否处于可见状态（非首页始终显示；首页仅在首项顶部阈内或顶栏已聚焦时显示）。 */
+internal fun shouldShowDashboardTopBar(
+    selectedTab: DashboardTab,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    topBarFocused: Boolean,
+): Boolean = selectedTab != DashboardTab.HOME ||
+    (firstVisibleItemIndex == 0 && firstVisibleItemScrollOffset < DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX) ||
+    topBarFocused
+
+/**
+ * 判断悬浮顶栏是否允许接收焦点。
+ * 必须与 [shouldShowDashboardTopBar] 同步校验 [firstVisibleItemScrollOffset]，
+ * 防止首页滚离 Hero 后顶栏已隐藏却仍被 D-Pad 2D 焦点搜索从正文短行右侧跳入搜索/设置。
+ */
+internal fun canDashboardTopBarAcceptFocus(
+    selectedTab: DashboardTab,
+    firstVisibleItemIndex: Int,
+    firstVisibleItemScrollOffset: Int,
+    topBarFocused: Boolean,
+    requestingTopBarFocus: Boolean = false,
+): Boolean = requestingTopBarFocus || shouldShowDashboardTopBar(
+    selectedTab = selectedTab,
+    firstVisibleItemIndex = firstVisibleItemIndex,
+    firstVisibleItemScrollOffset = firstVisibleItemScrollOffset,
+    topBarFocused = topBarFocused,
+)
 
 internal val DASHBOARD_TYPE_ORDER = listOf(
     ItemType.MOVIE, ItemType.SERIES, ItemType.EPISODE,

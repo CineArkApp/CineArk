@@ -176,4 +176,25 @@ class TvFocusTest {
         assertFalse(throttler.shouldConsumeRepeat(down, isKeyDown = false, repeatCount = 0, nowMs = 1_350L))
         assertFalse(throttler.shouldConsumeRepeat(down, isKeyDown = true, repeatCount = 0, nowMs = 1_370L))
     }
+
+    @Test
+    fun horizontalRowBoundaryKeyTrapConsumesOnlyFirstLeftAndLastRightOnKeyDown() {
+        // 单卡行首尾重合：左右均拦截，非 KeyDown 与非左右键放行。
+        assertTrue(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = true, isDirectionRight = false, isFirst = true, isLast = true))
+        assertTrue(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = false, isDirectionRight = true, isFirst = true, isLast = true))
+        assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = false, isDirectionLeft = true, isDirectionRight = false, isFirst = true, isLast = true))
+        assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = false, isDirectionRight = false, isFirst = true, isLast = true))
+
+        // 首卡仅拦向左，向右放行到下一张卡。
+        assertTrue(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = true, isDirectionRight = false, isFirst = true, isLast = false))
+        assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = false, isDirectionRight = true, isFirst = true, isLast = false))
+
+        // 中间卡左右均放行。
+        assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = true, isDirectionRight = false, isFirst = false, isLast = false))
+        assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = false, isDirectionRight = true, isFirst = false, isLast = false))
+
+        // 末卡仅拦向右，防止短行（如 3 张继续观看卡）按右键跳入顶栏搜索/设置；向左放行。
+        assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = true, isDirectionRight = false, isFirst = false, isLast = true))
+        assertTrue(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = false, isDirectionRight = true, isFirst = false, isLast = true))
+    }
 }

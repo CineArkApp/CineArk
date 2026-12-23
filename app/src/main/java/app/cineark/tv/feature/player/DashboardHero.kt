@@ -88,6 +88,7 @@ import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
+import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.adaptive.resolveHeroThumbClickAction
 import app.cineark.tv.core.ui.adaptive.resolveShouldAutoPlayHeroTrailer
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowHeroThumbStrip
@@ -603,6 +604,7 @@ internal fun DashboardHero(
                                     .width(dimens.heroThumbWidth)
                                     .aspectRatio(16f / 9f)
                                     .zIndex(if (focused || thumbHovered) 1f else 0f)
+                                    .arkHorizontalRowBoundaryTrap(isFirst = idx == 0, isLast = idx == items.lastIndex)
                                     .optionalFocusRequesters(
                                         if (idx == activeRequesterIdx) firstCardFocusRequester else null,
                                         if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
