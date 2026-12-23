@@ -35,6 +35,9 @@
 - **缩略图预览与播放进度上报节流**：
   - 快进缩略图新增 150ms 预览防抖、同瓦片 350ms 取消宽限窗口及 404 15 分钟冷却，避免遥控器连续快进重复下载同一瓦片。
   - 播放进度周期心跳调整为 20 秒且暂停态禁发；连续快进与弱网瞬时缓冲均加入 1.5 秒防抖；新增 `PauseReportFilter` 合并暂停、失焦与退后台 `onStop()` 重复上报；本地播放进度改为 `SerializedProgressPersister` 串行 FIFO 落盘。
+- **TV 聚焦胶囊裁切与首页横向焦点逸出修复**：
+  - 为详情页与播放页分季/分段胶囊 `LazyRow`、播控栏操作胶囊 `LazyRow` 补齐缩放留白 `contentPadding` 及聚焦 `zIndex`，并为 Bento 滚动列表补充垂直留白，修复选中放大后首尾圆角与边缘被裁切溢出的问题。
+  - 将 `DashboardTopBar` 的 `canFocus` 下沉至 `focusGroup` 入组门禁与全部顶栏子按钮并同步校验 `firstVisibleItemScrollOffset < 120`，同时为 `ArkMediaBookshelfRow`、Hero 缩略图条、媒体库目录网格与选集剧照行首尾卡片增加横向边界按键拦截，彻底修复首页「继续观看」等短行按右键跳入顶栏「搜索 / 设置」的问题。
 
 ## [0.1.4] - 2026-12-20
 

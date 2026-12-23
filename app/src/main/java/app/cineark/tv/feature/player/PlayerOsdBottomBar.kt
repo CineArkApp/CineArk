@@ -12,6 +12,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -63,6 +64,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
@@ -272,12 +274,14 @@ internal fun OsdBottomBarV2(
         modifier
             .fillMaxWidth()
             .background(PlayerOsdScrimBrush)
-            .padding(start = 48.dp, end = 48.dp, top = 28.dp, bottom = 20.dp),
+            .padding(top = 28.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 第 1 行：片名 + 极简徽章 | 当前时间 / 预计结束时间
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 48.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -311,6 +315,7 @@ internal fun OsdBottomBarV2(
 
         // 第 2 行：可拖动进度条（左右微调 + 确认播放/暂停 + ↓ 回到胶囊 + ↑ 收起底栏）
         Row(
+            modifier = Modifier.padding(horizontal = 48.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -435,9 +440,11 @@ internal fun OsdBottomBarV2(
         }
 
         // 第 3 行：横向可滚动图文胶囊（防止 960dp 屏幕下跳过片头+版本同时出现时挤压倍速/设置）
+        // Row 左边距退让 8dp 并交给 LazyRow contentPadding，确保首尾胶囊聚焦 1.06x 缩放不被裁剪且静息时与上方 48dp 左对齐。
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(start = 40.dp, end = 48.dp)
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (event.key) {
@@ -457,7 +464,8 @@ internal fun OsdBottomBarV2(
         ) {
             LazyRow(
                 modifier = Modifier.weight(1f),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (activeIntroPrompt != null) {
@@ -567,7 +575,7 @@ internal fun OsdBottomBarV2(
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(4.dp))
             Text(
                 text = if (hasEpisodes) "↓ 选集 · ↑ 进度" else "↑ 进度",
                 style = MaterialTheme.typography.bodySmall,
@@ -598,6 +606,7 @@ private fun OsdActionPill(
     Row(
         modifier = Modifier
             .height(40.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s

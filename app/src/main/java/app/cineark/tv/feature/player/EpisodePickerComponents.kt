@@ -78,6 +78,7 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
@@ -242,6 +243,7 @@ fun SegmentedEpisodePicker(
                 if (seasons.size > 1) {
                     LazyRow(
                         modifier = Modifier.weight(1f),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -284,6 +286,7 @@ fun SegmentedEpisodePicker(
             if (buckets.size > 1) {
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -300,10 +303,17 @@ fun SegmentedEpisodePicker(
                     }
                 }
             }
-        } else if (showHeaderRow) Row(
+        } else if (showHeaderRow) {
+            val isBucketsLeading = seasons.size <= 1 && compactDrawerStyle && buckets.size > 1
+            val headerStartPadding = if (isBucketsLeading) {
+                (horizontalPadding - 6.dp).coerceAtLeast(0.dp)
+            } else {
+                horizontalPadding
+            }
+            Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = horizontalPadding)
+                .padding(start = headerStartPadding, end = horizontalPadding)
                 .onFocusChanged { headerRowFocused = it.hasFocus }
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -355,9 +365,6 @@ fun SegmentedEpisodePicker(
                     fontWeight = FontWeight.SemiBold,
                     color = ArkTextPrimary,
                 )
-                if (buckets.size > 1) {
-                    Spacer(Modifier.width(4.dp))
-                }
             }
 
             if (buckets.size > 1) {
@@ -365,6 +372,7 @@ fun SegmentedEpisodePicker(
                     modifier = Modifier
                         .weight(1f)
                         .arkHorizontalKeyThrottle(),
+                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -405,6 +413,7 @@ fun SegmentedEpisodePicker(
                     focusRequester = modeToggleFocus,
                     onModeChange = onViewModeChange,
                 )
+            }
             }
         }
 
@@ -474,6 +483,7 @@ private fun PickerMiniPill(
     )
     Row(
         modifier = Modifier
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
@@ -693,7 +703,8 @@ private fun EpisodeCardsStrip(
                 Column(
                     modifier = Modifier
                         .width(cardWidth)
-                        .zIndex(if (focused) 1f else 0f),
+                        .zIndex(if (focused) 1f else 0f)
+                        .arkHorizontalRowBoundaryTrap(isFirst = idx == 0, isLast = idx == slice.lastIndex),
                 ) {
                     Box(
                         modifier = Modifier
@@ -904,6 +915,7 @@ private fun EpisodeNumberGrid(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
+                                .zIndex(if (focused) 1f else 0f)
                                 .graphicsLayer {
                                     val s = cellScaleState.value
                                     scaleX = s

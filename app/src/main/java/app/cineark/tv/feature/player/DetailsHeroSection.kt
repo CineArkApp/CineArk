@@ -64,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkFocusBg
@@ -541,6 +542,7 @@ private fun DetailsSelectorCapsule(
     Row(
         modifier = modifier
             .height(34.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
@@ -603,6 +605,7 @@ private fun DetailsPrimaryPill(
     Row(
         modifier = modifier
             .height(46.dp)
+            .zIndex(if (focused && enabled) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
@@ -672,6 +675,7 @@ private fun DetailsSecondaryPill(
     Row(
         modifier = modifier
             .height(46.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
@@ -725,6 +729,7 @@ private fun DetailsIconButton(
     Box(
         modifier
             .size(46.dp)
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s

@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
@@ -578,7 +579,8 @@ internal fun PlayerBentoOsdPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 260.dp)
-                            .verticalScroll(listScrollState),
+                            .verticalScroll(listScrollState)
+                            .padding(vertical = 3.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         BentoListCard(
@@ -690,7 +692,8 @@ internal fun PlayerBentoOsdPanel(
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(max = 310.dp)
-                        .verticalScroll(listScrollState),
+                        .verticalScroll(listScrollState)
+                        .padding(vertical = 3.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (audioTracks.isEmpty()) {
@@ -781,7 +784,8 @@ internal fun PlayerBentoOsdPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(max = 260.dp)
-                            .verticalScroll(listScrollState),
+                            .verticalScroll(listScrollState)
+                            .padding(vertical = 3.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         versions.forEachIndexed { pos, ver ->
@@ -1079,6 +1083,7 @@ private fun BentoTileContainer(
 
     Box(
         modifier = modifier
+            .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
