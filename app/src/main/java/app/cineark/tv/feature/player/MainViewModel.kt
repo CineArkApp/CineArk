@@ -340,6 +340,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Hero 缩略图焦点切换：防抖 700ms 后自动拉取评分聚合与宣传片直链。 */
     fun onHeroItemFocused(item: LibraryItem) = homeAndAccountCoordinator.onHeroItemFocused(item)
 
+    /** Hero 宣传片播放失败时自动切到下一条候选直链（如豆瓣切 IMDb）。 */
+    fun onHeroTrailerPlaybackError(failedUrl: String) = homeAndAccountCoordinator.onHeroTrailerPlaybackError(failedUrl)
+
     // —— 媒体库分页浏览与收藏 ——
 
     /** 载入收藏列表（首页「收藏」标签 / 收藏页）。 */

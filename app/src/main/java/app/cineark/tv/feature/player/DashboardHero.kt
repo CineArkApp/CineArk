@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -129,6 +130,8 @@ internal fun DashboardHero(
     heroTrailerUrlFlow: StateFlow<String?>? = null,
     heroTrailerAuthHost: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
+    onHeroActiveItemVisible: (LibraryItem) -> Unit = {},
+    onHeroTrailerError: (String) -> Unit = {},
     heroVisible: Boolean = true,
     heroIndex: Int = 0,
     stripListState: LazyListState = rememberLazyListState(),
@@ -205,6 +208,15 @@ internal fun DashboardHero(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val effectiveHeroVisible = heroVisible && lifecycleStarted
+    val latestOnHeroActiveVisible by rememberUpdatedState(onHeroActiveItemVisible)
+    val latestOnHeroTrailerError by rememberUpdatedState(onHeroTrailerError)
+    // TV/大屏停留或返回当前推荐海报时确保幂等触发预告片解析（不依赖 heroIndex 发生变化）。
+    LaunchedEffect(hero?.id, allowAutoTrailer, effectiveHeroVisible) {
+        val activeHero = hero
+        if (allowAutoTrailer && effectiveHeroVisible && activeHero != null) {
+            latestOnHeroActiveVisible(activeHero)
+        }
+    }
     // 防抖释放/创建宣传片播放器：紧凑竖屏手机默认不自动播宣传片以省流量和电量；应用退后台立即停播释放。
     var trailerActive by remember(hero?.id, collectedTrailer, allowAutoTrailer) { mutableStateOf(false) }
     var trailerReady by remember(hero?.id, collectedTrailer, trailerActive) { mutableStateOf(false) }
@@ -212,7 +224,7 @@ internal fun DashboardHero(
         if (!lifecycleStarted) {
             trailerActive = false
         } else if (allowAutoTrailer && effectiveHeroVisible && !collectedTrailer.isNullOrBlank()) {
-            delay(650)
+            delay(350)
             trailerActive = true
         } else {
             delay(360)
@@ -243,7 +255,9 @@ internal fun DashboardHero(
                                 trailerReady = true
                             }
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                                android.util.Log.w("CineArkHeroTrailer", "Trailer playback failed: ${error.errorCodeName}", error)
                                 trailerReady = false
+                                latestOnHeroTrailerError(collectedTrailer)
                             }
                         })
                         setMediaItem(MediaItem.fromUri(collectedTrailer))
@@ -264,13 +278,51 @@ internal fun DashboardHero(
         }
     }
 
+    val backdropAlpha by animateFloatAsState(
+        targetValue = if (trailerReady) 0f else 1f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "hero_backdrop_alpha",
+    )
+
     Box(modifier.fillMaxSize()) {
+        // 视频层固定以 alpha=1f 置于 Backdrop 下方，确保 Android TV 上 TextureView 立即创建 SurfaceTexture 并触发 onRenderedFirstFrame；
+        // 首帧就绪后由上层 Backdrop 平滑淡出露出预告片，避免黑屏闪烁与 alpha=0f 跳过绘制死锁。
+        if (activeTrailerPlayer != null) {
+            AndroidView(
+                factory = { ctx ->
+                    runCatching {
+                        android.view.LayoutInflater.from(ctx)
+                            .inflate(app.cineark.tv.R.layout.hero_trailer_player_view, null) as PlayerView
+                    }.getOrElse {
+                        PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        }
+                    }.apply {
+                        layoutParams = android.view.ViewGroup.LayoutParams(
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                    }
+                },
+                update = { view ->
+                    if (view.player !== activeTrailerPlayer) view.player = activeTrailerPlayer
+                },
+                onRelease = { view ->
+                    view.player = null
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
         // 高清 Backdrop：TV 端保持 Crossfade 防抖切换；非 TV 端使用 HorizontalPager 支持左右滑动切换推荐影片与点击进详情。
         if (profile.isTv || pagerState == null || items.isEmpty()) {
             Crossfade(
                 targetState = displayedBgUrl,
                 animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
                 label = "hero_backdrop",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = backdropAlpha },
             ) { bgUrl ->
                 if (bgUrl != null) {
                     AsyncImage(
@@ -295,6 +347,7 @@ internal fun DashboardHero(
             ) { page ->
                 val pageItem = items[page]
                 val pageBgUrl = pageItem.backdropUrl ?: pageItem.imageTag
+                val pageCoverAlpha = if (page == safeHeroIndex) backdropAlpha else 1f
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -309,33 +362,20 @@ internal fun DashboardHero(
                             model = pageBgUrl,
                             contentDescription = pageItem.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { alpha = pageCoverAlpha },
                         )
                     } else {
                         Box(
                             Modifier
                                 .fillMaxSize()
+                                .graphicsLayer { alpha = pageCoverAlpha }
                                 .background(HeroFallbackBrush),
                         )
                     }
                 }
             }
-        }
-        if (activeTrailerPlayer != null) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                    }
-                },
-                update = { view ->
-                    if (view.player !== activeTrailerPlayer) view.player = activeTrailerPlayer
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = if (trailerReady) 1f else 0f },
-            )
         }
         // 左侧深色渐暗遮罩：仅在非紧凑横屏/TV 端渲染，手机竖屏全幅释放清晰海报。
         if (!isCompactMobile) {

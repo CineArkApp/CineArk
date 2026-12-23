@@ -8,10 +8,13 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.core.data.cache.db.MetadataCache
+import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.data.home.HomeChartsRepository
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -68,6 +71,16 @@ class AccountSwitchTest {
             val i = rows.indexOfFirst { it.id == id }
             if (i >= 0) rows[i] = rows[i].copy(lastUsed = ts)
         }
+    }
+
+    private class InMemoryMetadataCacheDao : MetadataCacheDao {
+        private val store = java.util.concurrent.ConcurrentHashMap<Pair<String, String>, MetadataCache>()
+        override suspend fun get(p: String, k: String): MetadataCache? = store[p to k]
+        override suspend fun put(entry: MetadataCache) { store[entry.provider to entry.key] = entry }
+        override suspend fun prune(cutoff: Long) { store.entries.removeIf { it.value.cachedAt < cutoff } }
+        override suspend fun pruneExpired(nowMs: Long) { store.entries.removeIf { it.value.expireAt < nowMs } }
+        override suspend fun clearProvider(p: String) { store.entries.removeIf { it.key.first == p } }
+        override suspend fun clearAllTables() { store.clear() }
     }
 
     private fun testApp(root: File): Application = object : Application() {
@@ -614,6 +627,173 @@ class AccountSwitchTest {
             assertEquals("切回默认排序应命中 openLibraryView 预填的分类型内存缓存", 4, recordedQueries.size)
             assertEquals(listOf("m-all", "s-all"), uiState.libraryViewItems?.map { it.id })
         } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun heroTrailerFallsBackFromLocalErrorToDoubanThenImdbOnPlaybackError() = runBlocking {
+        val tempDir = Files.createTempDirectory("hero_trailer_fallback_test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val nowMs = 10_000L
+            val server = MediaServer("srv-tr", "Home", "https://home.test", ServerType.JELLYFIN, "tok", "u1")
+            var uiState = MainUiState(servers = listOf(server), activeServer = server)
+            val doubanCalls = AtomicInteger(0)
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("/LocalTrailers") -> 500 to "Server Error"
+                    url.contains("m.douban.com/rexxar/api/v2/movie/3541415/trailers") -> {
+                        doubanCalls.incrementAndGet()
+                        200 to """{"trailers":[{"title":"中国预告片","type":"A","video_url":"https://vt3.doubanio.com/t1.mp4"}]}"""
+                    }
+                    url.contains("api.graphql.imdb.com") -> 200 to """
+                        {
+                          "data": {
+                            "title": {
+                              "primaryVideos": {
+                                "edges": [{
+                                  "node": {
+                                    "id": "vi1",
+                                    "name": {"value": "Official Trailer"},
+                                    "contentType": {"displayName": {"value": "Trailer"}},
+                                    "playbackURLs": [
+                                      {"url": "https://imdb-video.media-imdb.com/hd720.mp4", "videoMimeType": "MP4", "videoDefinition": "DEF_720p"}
+                                    ]
+                                  }
+                                }]
+                              }
+                            }
+                          }
+                        }
+                    """.trimIndent()
+                    else -> 404 to "{}"
+                }
+            }
+            val repo = ServerRepository(InMemoryServerDao(), http, clockMs = { nowMs })
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = testApp(tempDir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, tempDir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { MetadataRepository(cache = InMemoryMetadataCacheDao(), http = http) },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(ratingSources = "媒体库") },
+                scope = scope,
+                readState = { uiState },
+                updateState = { transform -> uiState = transform(uiState) },
+                currentEpoch = { 1L },
+                onReloadServerHome = {},
+                reportError = { _, e -> e.message.orEmpty() },
+                clockMs = { nowMs },
+            )
+            val heroItem = LibraryItem(
+                id = "m-inception",
+                name = "盗梦空间",
+                type = ItemType.MOVIE,
+                year = 2010,
+                imdbId = "tt1375666",
+                doubanId = "3541415",
+            )
+
+            // 本地预告片 500 异常不应阻断外部兜底，应先输出豆瓣直链 MP4
+            coordinator.onHeroItemFocused(heroItem)
+            val deadline = System.currentTimeMillis() + 4_000L
+            while (coordinator.heroTrailerUrl.value == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertEquals("https://vt3.doubanio.com/t1.mp4", coordinator.heroTrailerUrl.value)
+
+            // 同一条目重复触发聚焦保持幂等，不重复请求
+            coordinator.onHeroItemFocused(heroItem)
+            assertEquals(1, doubanCalls.get())
+
+            // 若豆瓣直链播放报错，自动切换到 IMDb 候选直链；全部失败后清空回退海报
+            coordinator.onHeroTrailerPlaybackError("https://vt3.doubanio.com/t1.mp4")
+            val fallbackDeadline = System.currentTimeMillis() + 2_000L
+            while (coordinator.heroTrailerUrl.value == null && System.currentTimeMillis() < fallbackDeadline) {
+                Thread.sleep(20)
+            }
+            assertEquals("https://imdb-video.media-imdb.com/hd720.mp4", coordinator.heroTrailerUrl.value)
+            coordinator.onHeroTrailerPlaybackError("https://imdb-video.media-imdb.com/hd720.mp4")
+            assertNull(coordinator.heroTrailerUrl.value)
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun heroTrailerPublishesFastDoubanWithoutWaitingForSlowImdbOrMetadata() = runBlocking {
+        val tempDir = Files.createTempDirectory("hero_trailer_fast_douban_test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val slowGate = CountDownLatch(1)
+        try {
+            val nowMs = 20_000L
+            val server = MediaServer("srv-tr2", "Home", "https://home.test", ServerType.JELLYFIN, "tok", "u1")
+            var uiState = MainUiState(servers = listOf(server), activeServer = server)
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    url.contains("/LocalTrailers") -> 200 to "[]"
+                    url.contains("m.douban.com/rexxar/api/v2/movie/3541415/trailers") ->
+                        200 to """{"trailers":[{"title":"中国预告片","type":"A","video_url":"https://vt3.doubanio.com/fast.mp4"}]}"""
+                    url.contains("api.graphql.imdb.com") -> {
+                        slowGate.await(5, TimeUnit.SECONDS)
+                        200 to """{"data":{"title":{"primaryVideos":{"edges":[{"node":{"id":"vi2","contentType":{"displayName":{"value":"Trailer"}},"playbackURLs":[{"url":"https://imdb-video.media-imdb.com/slow.mp4","videoMimeType":"MP4","videoDefinition":"DEF_720p"}]}}]}}}}"""
+                    }
+                    else -> {
+                        // 模拟慢速外部评分源
+                        slowGate.await(5, TimeUnit.SECONDS)
+                        404 to "{}"
+                    }
+                }
+            }
+            val repo = ServerRepository(InMemoryServerDao(), http, clockMs = { nowMs })
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = testApp(tempDir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, tempDir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { MetadataRepository(cache = InMemoryMetadataCacheDao(), http = http) },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(ratingSources = "媒体库") },
+                scope = scope,
+                readState = { uiState },
+                updateState = { transform -> uiState = transform(uiState) },
+                currentEpoch = { 1L },
+                onReloadServerHome = {},
+                reportError = { _, e -> e.message.orEmpty() },
+                clockMs = { nowMs },
+            )
+            val heroItem = LibraryItem(
+                id = "m-fast-db",
+                name = "盗梦空间",
+                type = ItemType.MOVIE,
+                year = 2010,
+                imdbId = "tt1375666",
+                doubanId = "3541415",
+            )
+
+            coordinator.onHeroItemFocused(heroItem)
+            val deadline = System.currentTimeMillis() + 2_500L
+            while (coordinator.heroTrailerUrl.value == null && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20)
+            }
+            assertEquals("IMDb 与元数据尚未返回时，豆瓣直链应已抢先产出", "https://vt3.doubanio.com/fast.mp4", coordinator.heroTrailerUrl.value)
+
+            // 放行慢速 IMDb 后，若豆瓣播放报错仍可无缝切换至 IMDb 候选
+            slowGate.countDown()
+            coordinator.onHeroTrailerPlaybackError("https://vt3.doubanio.com/fast.mp4")
+            val fallbackDeadline = System.currentTimeMillis() + 2_500L
+            while (coordinator.heroTrailerUrl.value == null && System.currentTimeMillis() < fallbackDeadline) {
+                Thread.sleep(20)
+            }
+            assertEquals("https://imdb-video.media-imdb.com/slow.mp4", coordinator.heroTrailerUrl.value)
+        } finally {
+            slowGate.countDown()
             scope.cancel()
             tempDir.deleteRecursively()
         }

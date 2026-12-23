@@ -417,6 +417,7 @@ class MainActivity : ComponentActivity() {
                                 .orEmpty()
                         },
                         onHeroFocusChanged = { item -> vm.onHeroItemFocused(item) },
+                        onHeroTrailerError = { url -> vm.onHeroTrailerPlaybackError(url) },
                         hideHomeRecommendations = appSettings.hideHomeRecommendations,
                         homeCharts = if (dashboardTab != DashboardTab.HOME || !appSettings.homeRankings) {
                             emptyList()

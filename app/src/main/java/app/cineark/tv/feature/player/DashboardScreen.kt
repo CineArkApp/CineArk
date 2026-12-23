@@ -91,6 +91,7 @@ fun DashboardScreen(
     heroTrailerAuthHost: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
     onHeroFocusChanged: (LibraryItem) -> Unit = {},
+    onHeroTrailerError: (String) -> Unit = {},
     hideHomeRecommendations: Boolean = false,
     homeCharts: List<HomeChartRow> = emptyList(),
     onChartWorkClick: (ChartWork) -> Unit = {},
@@ -289,6 +290,7 @@ fun DashboardScreen(
             heroTrailerAuthHost = heroTrailerAuthHost,
             heroTrailerAuthHeaders = heroTrailerAuthHeaders,
             onHeroFocusChanged = onHeroFocusChanged,
+            onHeroTrailerError = onHeroTrailerError,
             onHeroFocusStateChanged = { heroFocused = it },
             returnToHeroSignal = returnToHeroSignal,
             onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
@@ -490,6 +492,7 @@ private fun DashboardContent(
     heroTrailerAuthHost: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
     onHeroFocusChanged: (LibraryItem) -> Unit,
+    onHeroTrailerError: (String) -> Unit = {},
     onHeroFocusStateChanged: (Boolean) -> Unit = {},
     returnToHeroSignal: Int = 0,
     onBodyCardFocused: (String?) -> Unit = {},
@@ -747,6 +750,7 @@ private fun DashboardContent(
         activeReturnFocus = activeReturnFocus,
         onHeroIndexChange = setHeroIndex,
         onHeroFocusChanged = onHeroFocusChanged,
+        onHeroTrailerError = onHeroTrailerError,
         onHeroFocusStateUpdate = { focused ->
             heroFocusedSync.value = focused
             heroFocused = focused
