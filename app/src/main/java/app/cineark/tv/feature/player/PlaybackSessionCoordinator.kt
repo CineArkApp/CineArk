@@ -236,9 +236,8 @@ internal class PlaybackSessionCoordinator(
         outroStartMs: Long? = null,
         durationMs: Long,
     ) {
-        val activeServerId = readState().activeServer?.id
-        val serverId = _currentSession.value?.playSource?.let { activeServerId } ?: activeServerId
-        val scopeKey = buildIntroMarkScopeKey(serverId, item)
+        val server = _currentSession.value?.server ?: detailServer() ?: readState().activeServer
+        val scopeKey = buildIntroMarkScopeKey(server?.id, item)
         val title = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name
         scope.launch {
             val dao = introManualMarkDao()
@@ -267,7 +266,7 @@ internal class PlaybackSessionCoordinator(
 
     /** 清除当前季/片手动片头片尾标记并重新加载自动来源。 */
     fun clearManualIntroMark(item: LibraryItem, durationMs: Long) {
-        val server = readState().activeServer
+        val server = _currentSession.value?.server ?: detailServer() ?: readState().activeServer
         val scopeKey = buildIntroMarkScopeKey(server?.id, item)
         scope.launch {
             runCatching { introManualMarkDao().delete(scopeKey) }
@@ -303,7 +302,11 @@ internal class PlaybackSessionCoordinator(
         }
     }
 
-    private suspend fun prefetchForItem(server: MediaServer, rawItem: LibraryItem) {
+    private suspend fun prefetchForItem(
+        server: MediaServer,
+        rawItem: LibraryItem,
+        warmStream: Boolean = true,
+    ) {
         val repo = serverRepository()
         val target: LibraryItem = when (rawItem.type) {
             ItemType.MOVIE, ItemType.EPISODE -> rawItem
@@ -328,7 +331,9 @@ internal class PlaybackSessionCoordinator(
             VideoVersionRule.fromSettings(settingsState()),
         )
         val source = runCatching { resolvePlaySourceCached(server, target, chosenVersion) }.getOrNull() ?: return
-        mediaPrefetcher.warmStreamHead(source)
+        if (warmStream) {
+            mediaPrefetcher.warmStreamHead(source)
+        }
     }
 
     private suspend fun startPlayback(
@@ -573,7 +578,7 @@ internal class PlaybackSessionCoordinator(
             }
             publishPlayback(ctrl, item, activeVersionId = chosenVersion?.id, source = source, server = server)
             onReady?.invoke()
-            // 若开启媒体预取，延迟 4s 避开首帧抢带宽，在后台预取下一集流头。
+            // 若开启媒体预取，延迟 4s 仅预解析下一集播放源元数据，不在播放中再开第二路媒体流连接，防止触发服务端并发流限制。
             if (s.mediaPrefetch) {
                 val eps = readState().episodes
                 val nextIdx = eps.indexOfFirst { it.id == item.id } + 1
@@ -582,7 +587,7 @@ internal class PlaybackSessionCoordinator(
                     prefetchJob?.cancel()
                     prefetchJob = scope.launch {
                         delay(4_000)
-                        prefetchForItem(server, nextEp)
+                        prefetchForItem(server, nextEp, warmStream = false)
                     }
                 }
             }

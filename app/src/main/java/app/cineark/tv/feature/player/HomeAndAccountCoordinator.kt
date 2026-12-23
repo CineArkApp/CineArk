@@ -9,7 +9,6 @@ import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CachedHome
 import app.cineark.tv.core.data.cache.LibraryCache
-import app.cineark.tv.core.data.cache.TimedValue
 import app.cineark.tv.core.data.home.HomeChartsRepository
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.metadata.AggregatedMetadata
@@ -20,6 +19,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -55,7 +55,10 @@ internal class HomeAndAccountCoordinator(
     private val currentEpoch: () -> Long,
     private val onReloadServerHome: (MediaServer?) -> Unit,
     private val reportError: (String, Throwable) -> String,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
+    private data class CachedTrailer(val url: String?, val storedAtMs: Long)
+
     private val _heroMetadata = MutableStateFlow<AggregatedMetadata?>(null)
     val heroMetadata: StateFlow<AggregatedMetadata?> = _heroMetadata.asStateFlow()
 
@@ -65,9 +68,18 @@ internal class HomeAndAccountCoordinator(
     private var homeJob: Job? = null
     private var chartsJob: Job? = null
     private var heroFocusJob: Job? = null
+    private var profileSyncJob: Job? = null
     private var currentHeroFocusId: String? = null
     private val heroMetaCache = BoundedLruMap<String, AggregatedMetadata>(100)
-    private val heroTrailerCache = BoundedLruMap<String, TimedValue<String>>(64)
+    private val heroTrailerCache = BoundedLruMap<String, CachedTrailer>(64)
+    private val profileSyncedAtMs = ConcurrentHashMap<String, Long>()
+    private val fullHomeCachedAtMs = ConcurrentHashMap<String, Long>()
+
+    fun recordHomeCacheTimestamp(serverId: String, cachedAtMs: Long) {
+        if (cachedAtMs > 0L) {
+            fullHomeCachedAtMs[serverId] = cachedAtMs
+        }
+    }
 
     fun cancelHomeLoad() {
         homeJob?.cancel()
@@ -85,6 +97,8 @@ internal class HomeAndAccountCoordinator(
     fun clearMemoryCaches() {
         heroMetaCache.clear()
         heroTrailerCache.clear()
+        profileSyncedAtMs.clear()
+        fullHomeCachedAtMs.clear()
     }
 
     /** 监听设置项变动（隐藏首页推荐、首页推荐过滤、首页影视榜单、TMDB Key、元数据语言、评分源）实时联动。 */
@@ -164,17 +178,39 @@ internal class HomeAndAccountCoordinator(
         }
     }
 
-    /** 静默从服务器同步用户名（User.Name）、服务器名（ServerName）与头像 tag。 */
-    suspend fun syncAllAccountProfiles(servers: List<MediaServer>) {
+    /** 静默从服务器同步用户名（User.Name）、服务器名（ServerName）与头像 tag（按服 10 分钟冷却，防频繁反复请求）。 */
+    suspend fun syncAllAccountProfiles(servers: List<MediaServer>, forceRefresh: Boolean = false) {
         val repo = serverRepository()
+        val now = clockMs()
         var changed = false
         for (srv in servers) {
+            currentCoroutineContext().ensureActive()
             if (srv.accessToken.isNullOrBlank() || srv.userId.isNullOrBlank()) continue
-            val synced = runCatching { repo.syncAccountProfile(srv) }.getOrNull()
-            if (synced != null && synced != srv) changed = true
+            val syncKey = "${srv.id}|${srv.userId}|${srv.baseUrl}"
+            val lastSync = profileSyncedAtMs[syncKey]
+            val missingName = srv.username.isNullOrBlank()
+            if (!forceRefresh && !missingName && lastSync != null &&
+                (now - lastSync) in 0L until CachePolicy.SERVER_ACCOUNT_SYNC_COOLDOWN_MS
+            ) {
+                continue
+            }
+            val synced = try {
+                repo.syncAccountProfile(srv)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            currentCoroutineContext().ensureActive()
+            if (synced != null) {
+                profileSyncedAtMs[syncKey] = clockMs()
+                if (synced != srv) changed = true
+            }
         }
+        currentCoroutineContext().ensureActive()
         if (changed) {
             val fresh = repo.servers()
+            currentCoroutineContext().ensureActive()
             updateState { cur ->
                 val curId = cur.activeServer?.id
                 val freshActive = curId?.let { id -> fresh.firstOrNull { it.id == id } } ?: cur.activeServer
@@ -183,10 +219,13 @@ internal class HomeAndAccountCoordinator(
         }
     }
 
-    /** 进入「谁在看」时按需刷新账号资料与头像。 */
-    fun refreshAccountProfiles() {
-        scope.launch {
-            syncAllAccountProfiles(readState().servers)
+    /** 进入「谁在看」时按需刷新账号资料与头像（带并发去重与按服冷却）。 */
+    fun refreshAccountProfiles(forceRefresh: Boolean = false) {
+        if (readState().servers.isEmpty()) return
+        if (!forceRefresh && profileSyncJob?.isActive == true) return
+        profileSyncJob?.cancel()
+        profileSyncJob = scope.launch {
+            syncAllAccountProfiles(readState().servers, forceRefresh = forceRefresh)
         }
     }
 
@@ -204,6 +243,9 @@ internal class HomeAndAccountCoordinator(
             val cached = LibraryCache.read(appContext, server.id)
             currentCoroutineContext().ensureActive()
             if (epoch != currentEpoch()) return
+            if (cached != null && cached.cachedAtMs > 0L) {
+                fullHomeCachedAtMs[server.id] = cached.cachedAtMs
+            }
             if (cached != null && cached.items.isNotEmpty()) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
                 updateState {
@@ -298,20 +340,24 @@ internal class HomeAndAccountCoordinator(
                         libraryViews = views,
                     )
                 }
-                LibraryCache.write(
-                    appContext,
-                    server.id,
-                    CachedHome(
-                        items = combined,
-                        resumeItems = resume,
-                        libraryViews = views,
-                        librarySections = readState().librarySections,
-                    ),
-                )
-                // 按媒体库分类（/Views）分批并发拉取每个库的最新入库横栏，首屏 4 个秒出，其余分批补齐。
-                if (views.isNotEmpty()) {
+                // 按媒体库分类（/Views）分批低并发（每批 2 个）拉取每个库的最新入库横栏，完成后统一原子落盘一次。
+                if (views.isEmpty()) {
+                    val syncedAt = clockMs().coerceAtLeast(1L)
+                    fullHomeCachedAtMs[server.id] = syncedAt
+                    LibraryCache.write(
+                        appContext,
+                        server.id,
+                        CachedHome(
+                            items = combined,
+                            resumeItems = resume,
+                            libraryViews = views,
+                            librarySections = readState().librarySections,
+                            cachedAtMs = syncedAt,
+                        ),
+                    )
+                } else {
                     val sectionMap = ConcurrentHashMap<String, HomeLibrarySection>()
-                    for (batch in views.chunked(4)) {
+                    for (batch in views.chunked(2)) {
                         if (epoch != currentEpoch() || readState().activeServer?.id != server.id) break
                         batch.map { view ->
                             async {
@@ -335,28 +381,34 @@ internal class HomeAndAccountCoordinator(
                         }
                     }
                     val finalSections = views.mapNotNull { sectionMap[it.id] }
-                    if (epoch == currentEpoch() && readState().activeServer?.id == server.id && finalSections.isNotEmpty()) {
-                        val curFilter = settingsState().homeRecFilter
-                        val refreshedHero = if (curFilter != "未设置") {
-                            buildDailyHeroItems(combined, curFilter, finalSections)
-                        } else {
-                            readState().heroItems
+                    if (epoch == currentEpoch() && readState().activeServer?.id == server.id) {
+                        val effectiveSections = finalSections.ifEmpty { readState().librarySections }
+                        if (finalSections.isNotEmpty()) {
+                            val curFilter = settingsState().homeRecFilter
+                            val refreshedHero = if (curFilter != "未设置") {
+                                buildDailyHeroItems(combined, curFilter, finalSections)
+                            } else {
+                                readState().heroItems
+                            }
+                            updateState { cur ->
+                                cur.copy(
+                                    librarySections = finalSections,
+                                    heroItems = refreshedHero,
+                                    resumeItems = enrichResumeRatings(cur.resumeItems, combined, finalSections),
+                                )
+                            }
                         }
-                        updateState { cur ->
-                            cur.copy(
-                                librarySections = finalSections,
-                                heroItems = refreshedHero,
-                                resumeItems = enrichResumeRatings(cur.resumeItems, combined, finalSections),
-                            )
-                        }
+                        val syncedAt = clockMs().coerceAtLeast(1L)
+                        fullHomeCachedAtMs[server.id] = syncedAt
                         LibraryCache.write(
                             appContext,
                             server.id,
                             CachedHome(
                                 items = combined,
-                                resumeItems = resume,
+                                resumeItems = enrichResumeRatings(resume, combined, effectiveSections),
                                 libraryViews = views,
-                                librarySections = finalSections,
+                                librarySections = effectiveSections,
+                                cachedAtMs = syncedAt,
                             ),
                         )
                     }
@@ -403,11 +455,18 @@ internal class HomeAndAccountCoordinator(
         }
     }
 
-    /** 刷新服务端「继续观看」列表并同步首页磁盘缓存。 */
+    /** 刷新服务端「继续观看」列表并同步首页磁盘缓存（保留上次全量首页同步时间戳，避免滑动重置冷启动软 TTL）。 */
     suspend fun refreshResumeFromServer(server: MediaServer) {
         val epoch = currentEpoch()
         if (readState().activeServer?.id != server.id) return
-        val apiResume = runCatching { serverRepository().resumeItems(server, 20) }.getOrNull() ?: return
+        val apiResume = try {
+            serverRepository().resumeItems(server, 20)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return
+        }
+        currentCoroutineContext().ensureActive()
         val snapshot = readState()
         if (epoch != currentEpoch() || snapshot.activeServer?.id != server.id) return
         val enrichedResume = enrichResumeRatings(apiResume, snapshot.items, snapshot.librarySections)
@@ -415,8 +474,15 @@ internal class HomeAndAccountCoordinator(
             if (epoch != currentEpoch() || cur.activeServer?.id != server.id) cur
             else cur.copy(resumeItems = enrichedResume)
         }
+        val preservedCachedAtMs = fullHomeCachedAtMs[server.id]
+            ?: LibraryCache.read(appContext, server.id)?.cachedAtMs?.takeIf { it > 0L }?.also {
+                fullHomeCachedAtMs.putIfAbsent(server.id, it)
+            }
+            ?: 1L
+        currentCoroutineContext().ensureActive()
         val latest = readState()
         if (epoch != currentEpoch() || latest.activeServer?.id != server.id) return
+        val finalCachedAtMs = fullHomeCachedAtMs[server.id] ?: preservedCachedAtMs
         LibraryCache.write(
             appContext,
             server.id,
@@ -425,6 +491,7 @@ internal class HomeAndAccountCoordinator(
                 resumeItems = enrichedResume,
                 libraryViews = latest.libraryViews,
                 librarySections = latest.librarySections,
+                cachedAtMs = finalCachedAtMs,
             ),
         )
     }
@@ -433,6 +500,7 @@ internal class HomeAndAccountCoordinator(
     fun removeServer(server: MediaServer) {
         scope.launch {
             val repo = serverRepository()
+            fullHomeCachedAtMs.remove(server.id)
             runCatching { repo.removeByServerId(server.id) }
             val next = repo.servers()
             updateState { it.copy(servers = next) }
@@ -645,15 +713,21 @@ internal class HomeAndAccountCoordinator(
         currentHeroFocusId = item.id
         heroFocusJob?.cancel()
         val cachedMeta = heroMetaCache[item.id]
+        val now = clockMs()
         val cachedTrailerEntry = heroTrailerCache[item.id]
-        val cachedTrailer = cachedTrailerEntry?.takeIf {
-            System.currentTimeMillis() - it.storedAtMs < CachePolicy.TRAILER_MEMORY_TTL_MS
-        }?.value
-        if (cachedTrailerEntry != null && cachedTrailer == null) {
+        val trailerTtl = if (cachedTrailerEntry?.url != null) {
+            CachePolicy.TRAILER_MEMORY_TTL_MS
+        } else {
+            CachePolicy.TRAILER_MISS_MEMORY_TTL_MS
+        }
+        val hasFreshTrailerCache = cachedTrailerEntry != null && (now - cachedTrailerEntry.storedAtMs) in 0L until trailerTtl
+        val cachedTrailer = if (hasFreshTrailerCache) cachedTrailerEntry?.url else null
+        if (cachedTrailerEntry != null && !hasFreshTrailerCache) {
             heroTrailerCache.remove(item.id)
         }
         _heroMetadata.value = cachedMeta
         _heroTrailerUrl.value = cachedTrailer
+        if (cachedMeta != null && hasFreshTrailerCache) return
         val server = readState().activeServer
         val epoch = currentEpoch()
         heroFocusJob = scope.launch {
@@ -681,15 +755,13 @@ internal class HomeAndAccountCoordinator(
             if (md != null) {
                 _heroMetadata.value = md
             }
-            if (cachedTrailer != null) return@launch
+            if (hasFreshTrailerCache) return@launch
             val trailerUrl = resolveTrailerUrl(server, item, md)
             ensureActive()
             if (epoch != currentEpoch()) return@launch
-            if (trailerUrl != null) {
-                heroTrailerCache[item.id] = TimedValue(trailerUrl, System.currentTimeMillis())
-                if (currentHeroFocusId == item.id) {
-                    _heroTrailerUrl.value = trailerUrl
-                }
+            heroTrailerCache[item.id] = CachedTrailer(trailerUrl, clockMs())
+            if (trailerUrl != null && currentHeroFocusId == item.id) {
+                _heroTrailerUrl.value = trailerUrl
             }
         }
     }

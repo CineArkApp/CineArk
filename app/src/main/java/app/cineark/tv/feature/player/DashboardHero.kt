@@ -127,6 +127,8 @@ internal fun DashboardHero(
     heroTrailerUrl: String? = null,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
+    heroTrailerAuthHost: String? = null,
+    heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
     heroVisible: Boolean = true,
     heroIndex: Int = 0,
     stripListState: LazyListState = rememberLazyListState(),
@@ -187,11 +189,29 @@ internal fun DashboardHero(
         }
     }
     val context = LocalContext.current
-    var trailerReady by remember(hero?.id, collectedTrailer) { mutableStateOf(false) }
-    // 防抖释放/创建宣传片播放器：紧凑竖屏手机默认不自动播宣传片以省流量和电量。
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    var lifecycleStarted by remember(lifecycleOwner) {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> lifecycleStarted = true
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> lifecycleStarted = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    val effectiveHeroVisible = heroVisible && lifecycleStarted
+    // 防抖释放/创建宣传片播放器：紧凑竖屏手机默认不自动播宣传片以省流量和电量；应用退后台立即停播释放。
     var trailerActive by remember(hero?.id, collectedTrailer, allowAutoTrailer) { mutableStateOf(false) }
-    LaunchedEffect(heroVisible, hero?.id, collectedTrailer, allowAutoTrailer) {
-        if (allowAutoTrailer && heroVisible && !collectedTrailer.isNullOrBlank()) {
+    var trailerReady by remember(hero?.id, collectedTrailer, trailerActive) { mutableStateOf(false) }
+    LaunchedEffect(effectiveHeroVisible, lifecycleStarted, hero?.id, collectedTrailer, allowAutoTrailer) {
+        if (!lifecycleStarted) {
+            trailerActive = false
+        } else if (allowAutoTrailer && effectiveHeroVisible && !collectedTrailer.isNullOrBlank()) {
             delay(650)
             trailerActive = true
         } else {
@@ -199,13 +219,18 @@ internal fun DashboardHero(
             trailerActive = false
         }
     }
-    val activeTrailerPlayer = remember(hero?.id, collectedTrailer, trailerActive) {
+    val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
+    val activeTrailerPlayer = remember(hero?.id, collectedTrailer, trailerActive, heroTrailerAuthHost, heroTrailerAuthHeaders) {
         if (!collectedTrailer.isNullOrBlank() && trailerActive) {
             runCatching {
-                val httpFactory = androidx.media3.datasource.DefaultHttpDataSource.Factory()
-                    .setAllowCrossProtocolRedirects(true)
-                    .setConnectTimeoutMs(10_000)
-                    .setReadTimeoutMs(15_000)
+                val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
+                    ?: fallbackHttpClientLazy.value
+                val trailerHttp = createStreamingHttpClient(
+                    baseClient = baseHttp,
+                    primaryHost = heroTrailerAuthHost,
+                    primaryHostHeaders = heroTrailerAuthHeaders,
+                )
+                val httpFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(trailerHttp)
                     .setUserAgent("CineArk/${BuildConfig.VERSION_NAME}")
                 ExoPlayer.Builder(context)
                     .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
@@ -223,14 +248,14 @@ internal fun DashboardHero(
                         })
                         setMediaItem(MediaItem.fromUri(collectedTrailer))
                         prepare()
-                        playWhenReady = heroVisible
+                        playWhenReady = effectiveHeroVisible
                     }
             }.getOrNull()
         } else null
     }
-    LaunchedEffect(activeTrailerPlayer, heroVisible) {
+    LaunchedEffect(activeTrailerPlayer, effectiveHeroVisible) {
         activeTrailerPlayer?.let { p ->
-            runCatching { p.playWhenReady = heroVisible }
+            runCatching { p.playWhenReady = effectiveHeroVisible }
         }
     }
     DisposableEffect(activeTrailerPlayer) {

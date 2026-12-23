@@ -33,7 +33,7 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
             .components {
                 add(MediaImageCacheKeyInterceptor())
                 add(EmojiAvatarFetcher.Factory())
-                add(OkHttpNetworkFetcherFactory(callFactory = { graph.httpClient }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { graph.imageHttpClient }))
                 add(BitmapFactoryDecoder.Factory())
             }
             .memoryCache {

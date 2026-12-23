@@ -5,6 +5,12 @@ import app.cineark.tv.feature.player.SeekThumbnailSession
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +27,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 class CacheSystemTest {
 
@@ -159,5 +167,284 @@ class CacheSystemTest {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun coalescingTtlCacheDeduplicatesConcurrentLoadsRespectsTtlAndDoesNotCacheErrors() = runBlocking {
+        var nowMs = 1_000L
+        val cache = CoalescingTtlCache<String>(maxEntries = 8, ttlMs = 10_000L, clockMs = { nowMs })
+        val calls = AtomicInteger(0)
+        val gate = CompletableDeferred<Unit>()
+
+        val jobs = List(4) {
+            async {
+                cache.getOrLoad("k1") {
+                    calls.incrementAndGet()
+                    gate.await()
+                    "v1"
+                }
+            }
+        }
+        gate.complete(Unit)
+        assertEquals(listOf("v1", "v1", "v1", "v1"), jobs.awaitAll())
+        assertEquals("并发请求应合并为 1 次", 1, calls.get())
+
+        // TTL 内再次访问命中缓存
+        assertEquals("v1", cache.getOrLoad("k1") { calls.incrementAndGet(); "v2" })
+        assertEquals(1, calls.get())
+
+        // 过期后重新加载
+        nowMs += 10_001L
+        assertEquals("v2", cache.getOrLoad("k1") { calls.incrementAndGet(); "v2" })
+        assertEquals(2, calls.get())
+
+        // 失败不写缓存
+        val err = runCatching {
+            cache.getOrLoad("err") {
+                calls.incrementAndGet()
+                error("boom")
+            }
+        }.exceptionOrNull()
+        assertEquals("boom", err?.message)
+        assertEquals("ok", cache.getOrLoad("err") { calls.incrementAndGet(); "ok" })
+        assertEquals(4, calls.get())
+    }
+
+    @Test
+    fun coalescingTtlCacheCancelsLoaderOnlyWhenAllWaitersCancel() = runBlocking {
+        val cache = CoalescingTtlCache<String>(maxEntries = 8, ttlMs = 10_000L)
+
+        // 场景 1：双等待方仅取消其一，剩余等待方仍正常拿到结果
+        val started1 = CompletableDeferred<Unit>()
+        val gate1 = CompletableDeferred<Unit>()
+        val waiterA = async {
+            cache.getOrLoad("shared") {
+                started1.complete(Unit)
+                gate1.await()
+                "shared-val"
+            }
+        }
+        started1.await()
+        val waiterB = async { cache.getOrLoad("shared") { "never" } }
+        // 等待 B 挂接到同一 in-flight 任务后再取消 A
+        kotlinx.coroutines.yield()
+        waiterA.cancelAndJoin()
+        gate1.complete(Unit)
+        assertEquals("shared-val", waiterB.await())
+
+        // 场景 2：唯一等待方取消时，底层 loader 必须收到取消信号
+        val started2 = CompletableDeferred<Unit>()
+        val loaderCancelled = AtomicBoolean(false)
+        val done2 = CompletableDeferred<Unit>()
+        val soleWaiter = launch {
+            cache.getOrLoad("solo") {
+                try {
+                    started2.complete(Unit)
+                    CompletableDeferred<String>().await()
+                } catch (ce: CancellationException) {
+                    loaderCancelled.set(true)
+                    throw ce
+                } finally {
+                    done2.complete(Unit)
+                }
+            }
+        }
+        started2.await()
+        soleWaiter.cancelAndJoin()
+        done2.await()
+        assertTrue("唯一等待方取消后应立即取消底层 loader", loaderCancelled.get())
+    }
+
+    @Test
+    fun coalescingTtlCacheInvalidateAndClearDetachInFlightAndPreventCachePoisoning() = runBlocking {
+        val cache = CoalescingTtlCache<String>(maxEntries = 8, ttlMs = 10_000L)
+
+        // 场景 1：invalidate(key) 剥离在途请求；旧请求早于新请求完成也不得污染缓存，且新请求不合并到旧请求
+        val started1 = CompletableDeferred<Unit>()
+        val gate1 = CompletableDeferred<Unit>()
+        val started2 = CompletableDeferred<Unit>()
+        val gate2 = CompletableDeferred<Unit>()
+        val staleWaiter = async {
+            cache.getOrLoad("k1") {
+                started1.complete(Unit)
+                gate1.await()
+                "stale-1"
+            }
+        }
+        started1.await()
+        cache.invalidate("k1")
+
+        val freshWaiter = async {
+            cache.getOrLoad("k1") {
+                started2.complete(Unit)
+                gate2.await()
+                "fresh-2"
+            }
+        }
+        started2.await()
+        gate1.complete(Unit)
+        assertEquals("stale-1", staleWaiter.await())
+        assertNull("失效前的在途旧请求完成时不得回写缓存", cache.getIfFresh("k1"))
+
+        gate2.complete(Unit)
+        assertEquals("fresh-2", freshWaiter.await())
+        assertEquals("fresh-2", cache.getIfFresh("k1"))
+
+        // 场景 2：旧请求晚于新请求完成，也不得覆盖新请求写入的缓存
+        val lateStaleStarted = CompletableDeferred<Unit>()
+        val lateStaleGate = CompletableDeferred<Unit>()
+        val lateStaleWaiter = async {
+            cache.getOrLoad("k2") {
+                lateStaleStarted.complete(Unit)
+                lateStaleGate.await()
+                "stale-k2"
+            }
+        }
+        lateStaleStarted.await()
+        cache.invalidate("k2")
+        assertEquals("fresh-k2", cache.getOrLoad("k2") { "fresh-k2" })
+        assertEquals("fresh-k2", cache.getIfFresh("k2"))
+        lateStaleGate.complete(Unit)
+        assertEquals("stale-k2", lateStaleWaiter.await())
+        assertEquals("晚完成的旧在途请求不得覆盖新缓存", "fresh-k2", cache.getIfFresh("k2"))
+
+        // 场景 3：invalidateIf 仅剥离匹配前缀的在途请求，不影响其他 key
+        val srv1Started = CompletableDeferred<Unit>()
+        val srv1Gate = CompletableDeferred<Unit>()
+        val srv2Started = CompletableDeferred<Unit>()
+        val srv2Gate = CompletableDeferred<Unit>()
+        val srv1Stale = async {
+            cache.getOrLoad("srv1|a") {
+                srv1Started.complete(Unit)
+                srv1Gate.await()
+                "srv1-old"
+            }
+        }
+        val srv2Ok = async {
+            cache.getOrLoad("srv2|a") {
+                srv2Started.complete(Unit)
+                srv2Gate.await()
+                "srv2-ok"
+            }
+        }
+        srv1Started.await()
+        srv2Started.await()
+        cache.invalidateIf { it.startsWith("srv1|") }
+        val srv1FreshStarted = CompletableDeferred<Unit>()
+        val srv1FreshGate = CompletableDeferred<Unit>()
+        val srv1Fresh = async {
+            cache.getOrLoad("srv1|a") {
+                srv1FreshStarted.complete(Unit)
+                srv1FreshGate.await()
+                "srv1-new"
+            }
+        }
+        srv1FreshStarted.await()
+        srv1Gate.complete(Unit)
+        assertEquals("srv1-old", srv1Stale.await())
+        assertNull(cache.getIfFresh("srv1|a"))
+        srv1FreshGate.complete(Unit)
+        assertEquals("srv1-new", srv1Fresh.await())
+        assertEquals("srv1-new", cache.getIfFresh("srv1|a"))
+        srv2Gate.complete(Unit)
+        assertEquals("srv2-ok", srv2Ok.await())
+        assertEquals("srv2-ok", cache.getIfFresh("srv2|a"))
+
+        // 场景 4：clear() 剥离在途请求且被剥离的唯一等待方取消时仍能正常取消底层 loader
+        val clearStarted = CompletableDeferred<Unit>()
+        val clearCancelled = AtomicBoolean(false)
+        val clearDone = CompletableDeferred<Unit>()
+        val detachedWaiter = launch {
+            cache.getOrLoad("c1") {
+                try {
+                    clearStarted.complete(Unit)
+                    CompletableDeferred<String>().await()
+                } catch (ce: CancellationException) {
+                    clearCancelled.set(true)
+                    throw ce
+                } finally {
+                    clearDone.complete(Unit)
+                }
+            }
+        }
+        clearStarted.await()
+        cache.clear()
+        assertEquals("c1-fresh", cache.getOrLoad("c1") { "c1-fresh" })
+        detachedWaiter.cancelAndJoin()
+        clearDone.await()
+        assertTrue("clear 剥离后的在途请求在等待方取消时仍应取消底层 loader", clearCancelled.get())
+        assertEquals("c1-fresh", cache.getIfFresh("c1"))
+    }
+
+    @Test
+    fun coalescingTtlCacheForceRefreshStartsNewLoadInsteadOfJoiningInFlight() = runBlocking {
+        val cache = CoalescingTtlCache<String>(maxEntries = 8, ttlMs = 10_000L)
+        val loads = AtomicInteger(0)
+        val started1 = CompletableDeferred<Unit>()
+        val gate1 = CompletableDeferred<Unit>()
+        val started2 = CompletableDeferred<Unit>()
+        val gate2 = CompletableDeferred<Unit>()
+
+        val original = async {
+            cache.getOrLoad("k") {
+                loads.incrementAndGet()
+                started1.complete(Unit)
+                gate1.await()
+                "old-in-flight"
+            }
+        }
+        started1.await()
+
+        val forced = async {
+            cache.getOrLoad("k", forceRefresh = true) {
+                loads.incrementAndGet()
+                started2.complete(Unit)
+                gate2.await()
+                "forced-fresh"
+            }
+        }
+        started2.await()
+        assertEquals("forceRefresh 必须启动新请求而非合并到旧在途请求", 2, loads.get())
+
+        // 新请求完成后，后续普通请求命中新缓存；旧请求晚到也不得覆盖缓存
+        gate2.complete(Unit)
+        assertEquals("forced-fresh", forced.await())
+        assertEquals("forced-fresh", cache.getIfFresh("k"))
+
+        gate1.complete(Unit)
+        assertEquals("old-in-flight", original.await())
+        assertEquals("旧在途请求完成后不得覆盖 forceRefresh 写入的新值", "forced-fresh", cache.getIfFresh("k"))
+
+        // 旧请求先于 forceRefresh 完成时也不得污染缓存，且期间普通调用应合并到新的 forceRefresh 请求
+        cache.clear()
+        val started3 = CompletableDeferred<Unit>()
+        val gate3 = CompletableDeferred<Unit>()
+        val started4 = CompletableDeferred<Unit>()
+        val gate4 = CompletableDeferred<Unit>()
+        val w3 = async {
+            cache.getOrLoad("k2") {
+                started3.complete(Unit)
+                gate3.await()
+                "old-k2"
+            }
+        }
+        started3.await()
+        val w4 = async {
+            cache.getOrLoad("k2", forceRefresh = true) {
+                started4.complete(Unit)
+                gate4.await()
+                "new-k2"
+            }
+        }
+        started4.await()
+        val w5 = async { cache.getOrLoad("k2") { "should-coalesce-onto-w4" } }
+        kotlinx.coroutines.yield()
+        gate3.complete(Unit)
+        assertEquals("old-k2", w3.await())
+        assertNull("被 forceRefresh 剥离的旧请求先完成时不得写缓存", cache.getIfFresh("k2"))
+        gate4.complete(Unit)
+        assertEquals("new-k2", w4.await())
+        assertEquals("new-k2", w5.await())
+        assertEquals("new-k2", cache.getIfFresh("k2"))
     }
 }

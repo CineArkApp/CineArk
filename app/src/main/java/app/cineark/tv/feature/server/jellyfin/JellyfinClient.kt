@@ -10,6 +10,7 @@ import app.cineark.tv.feature.server.MediaBrowserApiClient
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.str
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -161,27 +162,109 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
     }
 
     /** 拉取 Jellyfin 原生 MediaSegments (10.10+) 或兼容旧版 Intro-Skipper 插件接口。 */
-    suspend fun mediaSegments(itemId: String, durationMs: Long = 0L): List<IntroSegment> {
-        val native = runCatching {
-            http.execute(authed("$base/MediaSegments/$itemId")) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                parseJellyfinMediaSegments(resp.body!!.string(), durationMs)
-            }
-        }.getOrNull().orEmpty()
-        if (native.isNotEmpty()) return native
+    suspend fun mediaSegments(itemId: String, durationMs: Long = 0L): List<IntroSegment> =
+        mediaSegmentsWithProbe(itemId, durationMs).segments
 
-        for (legacyPath in listOf("Episode/$itemId/IntroTimestamps", "Episode/$itemId/IntroSkipperSegments")) {
-            val legacy = runCatching {
-                http.execute(authed("$base/$legacyPath")) { resp ->
-                    if (!resp.isSuccessful) return@execute emptyList()
-                    parseLegacyIntroSkipper(resp.body!!.string(), durationMs)
-                }
-            }.getOrNull().orEmpty()
-            if (legacy.isNotEmpty()) return legacy
+    /**
+     * 按已知服务端能力模式查询片头/片尾片段，避免不支持的 Jellyfin 服务端每集重复触发 3 次 404，
+     * 也避免 Jellyfin 10.10+ 原生接口返回空列表（200）后继续无谓回落到旧版插件 404 接口。
+     */
+    internal suspend fun mediaSegmentsWithProbe(
+        itemId: String,
+        durationMs: Long = 0L,
+        knownMode: MediaSegmentsEndpointMode = MediaSegmentsEndpointMode.UNKNOWN,
+    ): MediaSegmentsProbeResult {
+        if (knownMode == MediaSegmentsEndpointMode.UNSUPPORTED) {
+            return MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNSUPPORTED, authoritative = true)
         }
-        return emptyList()
+
+        suspend fun queryPath(
+            path: String,
+            parserFn: (String, Long) -> List<IntroSegment>,
+        ): Pair<Int?, List<IntroSegment>> {
+            return runCatching {
+                http.execute(authed("$base/$path")) { resp ->
+                    val code = resp.code
+                    val segs = if (resp.isSuccessful) parserFn(resp.body!!.string(), durationMs) else emptyList()
+                    code to segs
+                }
+            }.getOrElse { t ->
+                if (t is CancellationException) throw t
+                null to emptyList()
+            }
+        }
+
+        suspend fun probeLegacy(nativeDefinitivelyUnsupported: Boolean): MediaSegmentsProbeResult {
+            var allDefinitivelyUnsupported = nativeDefinitivelyUnsupported
+            val legacyCandidates = listOf(
+                "Episode/$itemId/IntroTimestamps" to MediaSegmentsEndpointMode.LEGACY_TIMESTAMPS,
+                "Episode/$itemId/IntroSkipperSegments" to MediaSegmentsEndpointMode.LEGACY_SKIPPER,
+            )
+            for ((legacyPath, legacyMode) in legacyCandidates) {
+                val (code, segs) = queryPath(legacyPath, ::parseLegacyIntroSkipper)
+                if (code != null && code in 200..299) {
+                    return MediaSegmentsProbeResult(segs, legacyMode, authoritative = true)
+                }
+                if (code == null || code !in UNSUPPORTED_SEGMENT_STATUS_CODES) {
+                    allDefinitivelyUnsupported = false
+                }
+            }
+            return if (allDefinitivelyUnsupported) {
+                MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNSUPPORTED, authoritative = true)
+            } else {
+                MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNKNOWN, authoritative = false)
+            }
+        }
+
+        when (knownMode) {
+            MediaSegmentsEndpointMode.NATIVE -> {
+                val (code, segs) = queryPath("MediaSegments/$itemId", ::parseJellyfinMediaSegments)
+                if (code != null && code in 200..299) {
+                    return MediaSegmentsProbeResult(segs, MediaSegmentsEndpointMode.NATIVE, authoritative = true)
+                }
+                if (code == null || code !in UNSUPPORTED_SEGMENT_STATUS_CODES) {
+                    return MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.NATIVE, authoritative = false)
+                }
+                return probeLegacy(nativeDefinitivelyUnsupported = true)
+            }
+            MediaSegmentsEndpointMode.LEGACY_TIMESTAMPS -> {
+                val (code, segs) = queryPath("Episode/$itemId/IntroTimestamps", ::parseLegacyIntroSkipper)
+                val ok = code != null && code in 200..299
+                return MediaSegmentsProbeResult(segs, MediaSegmentsEndpointMode.LEGACY_TIMESTAMPS, authoritative = ok)
+            }
+            MediaSegmentsEndpointMode.LEGACY_SKIPPER -> {
+                val (code, segs) = queryPath("Episode/$itemId/IntroSkipperSegments", ::parseLegacyIntroSkipper)
+                val ok = code != null && code in 200..299
+                return MediaSegmentsProbeResult(segs, MediaSegmentsEndpointMode.LEGACY_SKIPPER, authoritative = ok)
+            }
+            else -> Unit
+        }
+
+        val (nativeCode, nativeSegs) = queryPath("MediaSegments/$itemId", ::parseJellyfinMediaSegments)
+        if (nativeCode != null && nativeCode in 200..299) {
+            return MediaSegmentsProbeResult(nativeSegs, MediaSegmentsEndpointMode.NATIVE, authoritative = true)
+        }
+        return probeLegacy(nativeDefinitivelyUnsupported = nativeCode != null && nativeCode in UNSUPPORTED_SEGMENT_STATUS_CODES)
+    }
+
+    companion object {
+        private val UNSUPPORTED_SEGMENT_STATUS_CODES = setOf(404, 405, 501)
     }
 }
+
+internal enum class MediaSegmentsEndpointMode {
+    UNKNOWN,
+    NATIVE,
+    LEGACY_TIMESTAMPS,
+    LEGACY_SKIPPER,
+    UNSUPPORTED,
+}
+
+internal data class MediaSegmentsProbeResult(
+    val segments: List<IntroSegment>,
+    val mode: MediaSegmentsEndpointMode,
+    val authoritative: Boolean,
+)
 
 /** 解析 Jellyfin 10.10+ 原生 GET /MediaSegments/{itemId} 响应。 */
 internal fun parseJellyfinMediaSegments(rawJson: String, durationMs: Long = 0L): List<IntroSegment> {

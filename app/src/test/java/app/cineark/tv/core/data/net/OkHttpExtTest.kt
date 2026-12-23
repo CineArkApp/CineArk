@@ -1,5 +1,8 @@
 package app.cineark.tv.core.data.net
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -13,6 +16,10 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class OkHttpExtTest {
     @Test
@@ -45,5 +52,31 @@ class OkHttpExtTest {
         }.exceptionOrNull()
         assertEquals("invalid JSON", failure?.message)
         assertTrue(closed)
+    }
+
+    @Test
+    fun cancellingCoroutineCancelsInFlightOkHttpCall() = runBlocking {
+        val started = CountDownLatch(1)
+        val observedCancel = AtomicBoolean(false)
+        val finished = CountDownLatch(1)
+        val request = Request.Builder().url("https://example.test/slow").build()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            started.countDown()
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                Thread.sleep(10)
+            }
+            observedCancel.set(chain.call().isCanceled())
+            finished.countDown()
+            throw IOException("Canceled")
+        }.build()
+
+        val job = launch(Dispatchers.Default) {
+            runCatching { client.execute(request) { it.code } }
+        }
+        assertTrue("请求应已进入 OkHttp 调度", started.await(3, TimeUnit.SECONDS))
+        job.cancelAndJoin()
+        assertTrue("底层请求应感知取消并结束", finished.await(3, TimeUnit.SECONDS))
+        assertTrue("协程取消必须立刻取消底层 OkHttp Call", observedCancel.get())
     }
 }

@@ -20,7 +20,11 @@ class LocalQrServersTest {
 
     @Test
     fun qrLoginServerServesAmberGoldFormAndSavedPage() {
-        val server = QrLoginServer(callbackDispatcher = Dispatchers.Unconfined)
+        var nowMs = 100_000L
+        val server = QrLoginServer(
+            callbackDispatcher = Dispatchers.Unconfined,
+            clockMs = { nowMs },
+        )
         try {
             val latch = CountDownLatch(1)
             var captured: QrLoginServer.QrLoginResult? = null
@@ -29,17 +33,34 @@ class LocalQrServersTest {
                 latch.countDown()
             }
             assertTrue(url.startsWith("http://"))
-            val localUrl = "http://127.0.0.1:${server.port}/"
+            assertTrue(url.contains("/login/"))
+            val token = url.substringAfterLast('/')
+            val base = "http://127.0.0.1:${server.port}"
 
-            val getConn = URL(localUrl).openConnection() as HttpURLConnection
+            // 无 Token 根路径应拒绝（404）
+            val noTokenConn = URL("$base/").openConnection() as HttpURLConnection
+            assertEquals(404, noTokenConn.responseCode)
+
+            val getConn = URL("$base/login/$token").openConnection() as HttpURLConnection
             assertEquals(200, getConn.responseCode)
             val getHtml = getConn.inputStream.bufferedReader(Charsets.UTF_8).readText()
             assertTrue(getHtml.contains("添加账号 — CineArk"))
+            assertTrue(getHtml.contains("/submit/$token"))
             assertTrue(getHtml.contains("#F5A623"))
             assertTrue(getHtml.contains("#0B0D12"))
 
+            // 超出 64 KiB 上限（含恶意大 Content-Length）应立刻返回 413 而不分配超大数组致 OOM
+            val oversizeStatus = java.net.Socket("127.0.0.1", server.port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "POST /submit/$token HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 100000000\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+            }
+            assertTrue("应返回 413：$oversizeStatus", oversizeStatus.contains("413"))
+
             val postBody = "url=http%3A%2F%2F192.168.1.20%3A8096&name=%E6%88%91%E7%9A%84%E5%BD%B1%E5%BA%93&user=alice&pass=secret"
-            val postConn = (URL("${localUrl}submit").openConnection() as HttpURLConnection).apply {
+            val postConn = (URL("$base/submit/$token").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 outputStream.use { it.write(postBody.toByteArray(Charsets.UTF_8)) }
@@ -55,6 +76,86 @@ class LocalQrServersTest {
             assertEquals("我的影库", captured?.serverName)
             assertEquals("alice", captured?.username)
             assertEquals("secret", captured?.password)
+
+            // 过期后应返回 410 Gone
+            nowMs += QrLoginServer.TTL_MS + 1L
+            val expiredConn = URL("$base/login/$token").openConnection() as HttpURLConnection
+            assertEquals(410, expiredConn.responseCode)
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun qrLoginServerRejectsOverflowOrInvalidContentLengthAndSuppressesCallbackAfterStop() {
+        val server = QrLoginServer(callbackDispatcher = Dispatchers.Unconfined)
+        try {
+            val callbackCount = java.util.concurrent.atomic.AtomicInteger(0)
+            val url = server.start { callbackCount.incrementAndGet() }
+            val token = url.substringAfterLast('/')
+            val port = server.port
+
+            // 1) Content-Length > Int.MAX_VALUE（9999999999）必须返回 413 且不得提前发送 100 Continue
+            val overflowStatus = java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "POST /submit/$token HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Expect: 100-continue\r\n" +
+                    "Content-Length: 9999999999\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+            }
+            assertTrue("超 Int.MAX_VALUE 应返回 413：$overflowStatus", overflowStatus.contains("413"))
+
+            // 2) 非法 Content-Length（abc）必须返回 400 且不得提前发送 100 Continue
+            val invalidStatus = java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "POST /submit/$token HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Expect: 100-continue\r\n" +
+                    "Content-Length: abc\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+            }
+            assertTrue("非法 Content-Length 应返回 400：$invalidStatus", invalidStatus.contains("400"))
+
+            // 3) 头部包含 \r\r\n\r\n 边界时也能正常解析返回 200
+            val crEdgeStatus = java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "GET /login/$token HTTP/1.1\r\nHost: 127.0.0.1\r\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+            }
+            assertTrue("\\r\\r\\n\\r\\n 边界应正常返回 200：$crEdgeStatus", crEdgeStatus.contains("200"))
+
+            // 4) 在途 POST 请求收到头之后调用 stop()，再写入请求体不得触发 onResult 回调
+            val bodyBytes = "url=http%3A%2F%2F192.168.1.99%3A8096&name=Late&user=bob&pass=pw".toByteArray(Charsets.UTF_8)
+            java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val headersOnly = "POST /submit/$token HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Content-Length: ${bodyBytes.size}\r\n\r\n"
+                val out = sock.getOutputStream()
+                out.write(headersOnly.toByteArray(Charsets.US_ASCII))
+                out.flush()
+                Thread.sleep(60)
+
+                server.stop()
+
+                runCatching {
+                    out.write(bodyBytes)
+                    out.flush()
+                }
+                val respLine = runCatching {
+                    sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine()
+                }.getOrNull()
+                assertTrue("stop() 后的在途 POST 不得返回 200：$respLine", respLine == null || !respLine.contains("200"))
+            }
+            Thread.sleep(50)
+            assertEquals("stop() 后不得触发 onResult 回调", 0, callbackCount.get())
         } finally {
             server.shutdown()
         }
