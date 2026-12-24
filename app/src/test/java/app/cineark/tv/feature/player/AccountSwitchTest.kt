@@ -94,6 +94,7 @@ class AccountSwitchTest {
     fun homeStartsThirdSectionWhileFirstIsStillPending() = runBlocking {
         val dir = Files.createTempDirectory("home_window").toFile()
         val gate = CountDownLatch(1)
+        val firstSections = CountDownLatch(2)
         try {
             val app = testApp(dir)
             val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "token", "u")
@@ -102,12 +103,20 @@ class AccountSwitchTest {
             val peak = AtomicInteger()
             val http = mockHttp { request ->
                 val parent = request.url.queryParameter("ParentId")
+                if (request.url.encodedPath.endsWith("/Views")) {
+                    return@mockHttp 200 to """{"Items":[{"Id":"v1","Name":"A"},{"Id":"v2","Name":"B"},{"Id":"v3","Name":"C"}]}"""
+                }
+                val response = 200 to """{"Items":[{"Id":"m","Name":"M","Type":"Movie"}]}"""
+                if (parent == null) return@mockHttp response
                 peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
                 try {
+                    // 只统计分区请求。让前两个请求先重叠，避免 v2 在 v1 获得调度前就完成。
+                    if (parent == "v1" || parent == "v2") {
+                        firstSections.countDown()
+                        check(firstSections.await(3, TimeUnit.SECONDS))
+                    }
                     if (parent == "v1") gate.await(8, TimeUnit.SECONDS)
-                    if (request.url.encodedPath.endsWith("/Views")) {
-                        200 to """{"Items":[{"Id":"v1","Name":"A"},{"Id":"v2","Name":"B"},{"Id":"v3","Name":"C"}]}"""
-                    } else 200 to """{"Items":[{"Id":"m","Name":"M","Type":"Movie"}]}"""
+                    response
                 } finally {
                     active.decrementAndGet()
                 }
@@ -132,6 +141,7 @@ class AccountSwitchTest {
             coroutineContext.job.children.toList().joinAll()
             assertEquals(listOf("v1", "v2", "v3"), state.librarySections.map { it.view.id })
         } finally {
+            repeat(2) { firstSections.countDown() }
             gate.countDown()
             dir.deleteRecursively()
         }
