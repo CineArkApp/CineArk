@@ -18,8 +18,11 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/** Dashboard 顶部标签（顶栏标签：推荐 / 媒体库 / 收藏）。 */
-enum class DashboardTab { HOME, LIBRARY, FAVORITES }
+/**
+ * Dashboard 主导航标签（顶栏/底栏呈现：首页 / 历史 / 收藏）。
+ * 保留 [LIBRARY] 兼容旧单测与历史路由入口，不再作为顶栏/底栏标签展示。
+ */
+enum class DashboardTab { HOME, HISTORY, FAVORITES, LIBRARY }
 
 /** 首页返回焦点目标（精确记录来源分区与条目键，避免跨栏同 ID 串位）。 */
 data class DashboardReturnFocus(
@@ -34,11 +37,14 @@ internal const val DASHBOARD_RETURN_VIEW_ALL_KEY = "__view_all__"
 
 internal const val TOPBAR_IDX_ACCOUNT = 0
 internal const val TOPBAR_IDX_HOME = 1
-internal const val TOPBAR_IDX_LIBRARY = 2
+internal const val TOPBAR_IDX_HISTORY = 2
 internal const val TOPBAR_IDX_FAVORITES = 3
 internal const val TOPBAR_IDX_SEARCH = 4
 internal const val TOPBAR_IDX_SETTINGS = 5
-internal const val TOPBAR_ITEM_COUNT = 6
+internal const val TOPBAR_SLOT_COUNT = 6
+internal const val TOPBAR_ITEM_COUNT = TOPBAR_SLOT_COUNT
+/** 兼容旧路由单测别名；主导航第 2 槽位现为「历史」[TOPBAR_IDX_HISTORY]。 */
+internal const val TOPBAR_IDX_LIBRARY = TOPBAR_IDX_HISTORY
 internal const val DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX = 120
 
 /** 判断悬浮顶栏是否处于可见状态（非首页始终显示；首页仅在首项顶部阈内或顶栏已聚焦时显示）。 */
@@ -217,24 +223,76 @@ internal fun Modifier.dashboardSectionVerticalNav(
     }
 }
 
+/**
+ * 计算相邻离屏行进入 LazyColumn 组合树所需的最小滚动像素。
+ * 避免仅轻推 4px 无法越过当前边缘行底部/顶部溢出量导致目标行始终未进入组合树、方向键卡死。
+ */
+internal fun computeAdjacentSectionRevealScrollPx(
+    goingDown: Boolean,
+    edgeItemOffset: Int,
+    edgeItemSize: Int,
+    viewportStartOffset: Int,
+    viewportEndOffset: Int,
+    mainAxisItemSpacing: Int,
+    extraPx: Int = 8,
+): Float = if (goingDown) {
+    val bottomOverhang = (edgeItemOffset + edgeItemSize + mainAxisItemSpacing - viewportEndOffset)
+        .coerceAtLeast(0)
+    (bottomOverhang + extraPx).toFloat()
+} else {
+    val topOverhang = (viewportStartOffset - edgeItemOffset + mainAxisItemSpacing)
+        .coerceAtLeast(0)
+    -(topOverhang + extraPx).toFloat()
+}
+
 internal suspend fun focusDashboardLazySection(
     verticalListState: LazyListState,
     horizontalListState: LazyListState,
     targetColumnIndex: Int,
     targetRequester: FocusRequester,
 ) {
-    val lastVis = verticalListState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-    val firstVis = verticalListState.layoutInfo.visibleItemsInfo.firstOrNull()?.index ?: 0
-    if (targetColumnIndex == lastVis + 1 || targetColumnIndex == firstVis - 1) {
-        val goingDown = targetColumnIndex > lastVis
-        // 仅用 4px 轻推触发相邻离屏行进入组合树，避免 16px 硬跳打断在途弹簧动画。
-        verticalListState.scroll { scrollBy(if (goingDown) 4f else -4f) }
-    } else {
-        verticalListState.scrollToItem(index = targetColumnIndex, scrollOffset = 0)
+    val layoutInfo = verticalListState.layoutInfo
+    val visibleItems = layoutInfo.visibleItemsInfo
+    val alreadyVisible = visibleItems.any { it.index == targetColumnIndex }
+    if (!alreadyVisible) {
+        val lastItem = visibleItems.lastOrNull()
+        val firstItem = visibleItems.firstOrNull()
+        when {
+            lastItem != null && targetColumnIndex == lastItem.index + 1 -> {
+                val delta = computeAdjacentSectionRevealScrollPx(
+                    goingDown = true,
+                    edgeItemOffset = lastItem.offset,
+                    edgeItemSize = lastItem.size,
+                    viewportStartOffset = layoutInfo.viewportStartOffset,
+                    viewportEndOffset = layoutInfo.viewportEndOffset,
+                    mainAxisItemSpacing = layoutInfo.mainAxisItemSpacing,
+                )
+                verticalListState.scroll { scrollBy(delta) }
+            }
+            firstItem != null && targetColumnIndex == firstItem.index - 1 -> {
+                val delta = computeAdjacentSectionRevealScrollPx(
+                    goingDown = false,
+                    edgeItemOffset = firstItem.offset,
+                    edgeItemSize = firstItem.size,
+                    viewportStartOffset = layoutInfo.viewportStartOffset,
+                    viewportEndOffset = layoutInfo.viewportEndOffset,
+                    mainAxisItemSpacing = layoutInfo.mainAxisItemSpacing,
+                )
+                verticalListState.scroll { scrollBy(delta) }
+            }
+            else -> {
+                verticalListState.scrollToItem(index = targetColumnIndex, scrollOffset = 0)
+            }
+        }
     }
     yield()
-    for (attempt in 0 until 8) {
+    for (attempt in 0 until 12) {
         val rowVis = verticalListState.layoutInfo.visibleItemsInfo.any { it.index == targetColumnIndex }
+        if (!rowVis && attempt >= 1) {
+            verticalListState.scrollToItem(index = targetColumnIndex, scrollOffset = 0)
+            delay(16)
+            continue
+        }
         if (rowVis && horizontalListState.layoutInfo.visibleItemsInfo.isNotEmpty() &&
             runCatching { targetRequester.requestFocus() }.isSuccess
         ) {

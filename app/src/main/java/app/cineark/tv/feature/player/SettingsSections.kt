@@ -180,6 +180,26 @@ internal fun PlaybackDecodeContent(
         )
     }
 
+    SettingsSectionCard("显示与刷新率", accent, onInspect, railFocus) {
+        toggle(
+            label = "自动匹配视频帧率",
+            subtitle = "电视 / 盒子按片源帧率切换输出",
+            checked = s.autoMatchFrameRate,
+            description = "自动匹配 23.976 / 24 / 25 / 50 / 60Hz 等刷新率；已有系统级帧率自适应的盒子可保持关闭。",
+            onBadge = "已开启",
+            offBadge = "系统默认",
+            onChange = { store?.setAutoMatchFrameRate(it) },
+        )
+        stepper(
+            label = "切换黑屏延迟起播",
+            options = REFRESH_RATE_DELAY_OPTIONS,
+            current = s.refreshRateSwitchDelayMs,
+            valueLabel = ::formatRefreshRateDelayLabel,
+            description = "仅在电视/盒子检测到 HDMI 刷新率变化时暂缓出画，防黑屏吞片头；未切帧率时零延迟。",
+            onSelect = { store?.setRefreshRateSwitchDelayMs(it) },
+        )
+    }
+
     SettingsSectionCard("播放缓冲与预读", accent, onInspect, railFocus) {
         stepper(
             label = "缓冲策略",
@@ -201,7 +221,7 @@ internal fun PlaybackDecodeContent(
             options = BUFFER_MEMORY_OPTIONS,
             current = s.customBufferMemoryMb,
             valueLabel = { "${it} MB" },
-            description = "分配播放器与预读缓冲内存，按物理内存封顶。",
+            description = "分配播放器与预读缓冲内存，并带 64MB 剩余堆实时熔断保护。",
             onSelect = { store?.setCustomBufferMemoryMb(it) },
         )
         toggle(
@@ -212,6 +232,23 @@ internal fun PlaybackDecodeContent(
             onBadge = "已开启",
             offBadge = "已关闭",
             onChange = { store?.setReadAheadEnabled(it) },
+        )
+        toggle(
+            label = "下一集无缝预加载",
+            subtitle = "临近集尾预缓冲下一集，切集秒开",
+            checked = s.nextEpisodePreload,
+            description = "复用播放器共享内存预算预加载下一集；ASS 特效字幕保守回退重载，严格单连接网盘可关闭。",
+            onBadge = "已开启",
+            offBadge = "已关闭",
+            onChange = { store?.setNextEpisodePreload(it) },
+        )
+        stepper(
+            label = "预加载触发进度",
+            options = NEXT_EPISODE_PRELOAD_TRIGGER_OPTIONS,
+            current = s.nextEpisodePreloadTriggerPercent,
+            valueLabel = { "${it}%" },
+            description = "单集播至此进度（或当前集缓冲至末尾）时触发下一集预加载。",
+            onSelect = { store?.setNextEpisodePreloadTriggerPercent(it) },
         )
     }
 

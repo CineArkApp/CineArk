@@ -62,6 +62,18 @@ internal class DetailsActionHandler(
                     val nextMap = cur.itemFavoriteOverrides.toMutableMap().apply {
                         put(server.id to item.id, nextFav)
                     }
+                    val nextFavoritesByServer = cur.personal.favoritesByServer[server.id]?.let { existing ->
+                        val updatedItems = if (nextFav) {
+                            if (existing.items.any { it.id == item.id }) {
+                                existing.items.map { if (it.id == item.id) it.copy(userDataFavorite = true) else it }
+                            } else {
+                                listOf(item.copy(userDataFavorite = true)) + existing.items
+                            }
+                        } else {
+                            existing.items.filterNot { it.id == item.id }
+                        }
+                        cur.personal.favoritesByServer + (server.id to existing.copy(items = updatedItems))
+                    } ?: cur.personal.favoritesByServer
                     val sameItem = sameServer && cur.currentItem?.id == item.id
                     cur.copy(
                         currentItem = if (sameItem) cur.currentItem?.copy(userDataFavorite = nextFav) else cur.currentItem,
@@ -77,6 +89,7 @@ internal class DetailsActionHandler(
                         detailsPreviewEpisode = cur.detailsPreviewEpisode?.let { prev ->
                             if (sameServer && prev.id == item.id) prev.copy(userDataFavorite = nextFav) else prev
                         },
+                        personal = cur.personal.copy(favoritesByServer = nextFavoritesByServer),
                         itemFavoriteOverrides = nextMap,
                         currentItemFavoriteOverride = if (sameItem) {
                             nextFav
@@ -132,6 +145,15 @@ internal class DetailsActionHandler(
                 val sameSeries = isSeries && sameServer && readState().currentItem?.id == item.id
                 updateState { cur ->
                     val isActive = server.id == cur.activeServer?.id
+                    val nextHistoryByServer = if (nextPlayed) {
+                        cur.personal.historyByServer[server.id]?.let { existing ->
+                            cur.personal.historyByServer + (server.id to existing.copy(
+                                items = existing.items.filterNot { it.id == item.id || (isSeries && it.seriesId == item.id) },
+                            ))
+                        } ?: cur.personal.historyByServer
+                    } else {
+                        cur.personal.historyByServer
+                    }
                     cur.copy(
                         currentItem = if (sameServer && cur.currentItem?.id == item.id) updated else cur.currentItem,
                         libraryViewItems = if (isActive) cur.libraryViewItems?.map {
@@ -144,6 +166,7 @@ internal class DetailsActionHandler(
                             sec.copy(items = sec.items.map { if (it.id == item.id) updated else it })
                         } else cur.librarySections,
                         favorites = if (isActive) cur.favorites.map { if (it.id == item.id) updated else it } else cur.favorites,
+                        personal = cur.personal.copy(historyByServer = nextHistoryByServer),
                         episodes = when {
                             !sameServer || (isSeries && !sameSeries) -> cur.episodes
                             sameSeries -> cur.episodes.map {
@@ -182,31 +205,74 @@ internal class DetailsActionHandler(
         }
     }
 
-    /** 删除「继续观看」记录（长按菜单「删除该继续播放」）：重置服务器续播位置并清本地进度。 */
-    fun removeFromResume(item: LibraryItem) {
-        val server = readState().activeServer ?: return
+    /** 删除「继续观看」记录（长按菜单「删除该继续播放」）：重置服务器续播位置并清本地进度；失败时回滚乐观移除。 */
+    fun removeFromResume(item: LibraryItem, target: MediaServer? = null) {
+        val server = target ?: readState().activeServer ?: return
+        val active = server.id == readState().activeServer?.id
         val epoch = currentEpoch()
+        val beforeState = readState()
+        val hadInResume = active && beforeState.resumeItems.any { it.id == item.id }
+        val hadInHistory = beforeState.personal.historyByServer[server.id]?.items?.any { it.id == item.id } == true
         updateState { cur ->
-            cur.copy(resumeItems = cur.resumeItems.filterNot { it.id == item.id })
+            val nextHistoryByServer = cur.personal.historyByServer[server.id]?.let { existing ->
+                cur.personal.historyByServer + (server.id to existing.copy(
+                    items = existing.items.filterNot { it.id == item.id },
+                ))
+            } ?: cur.personal.historyByServer
+            cur.copy(
+                resumeItems = if (active) cur.resumeItems.filterNot { it.id == item.id } else cur.resumeItems,
+                personal = cur.personal.copy(historyByServer = nextHistoryByServer),
+            )
         }
         scope.launch {
             val repo = serverRepository()
             // Emby/Jellyfin 清除续播位置标准做法：先置已看再置未看以归零 PlaybackPositionTicks。
-            runCatching {
-                repo.setPlayed(server, item.id, true)
-                repo.setPlayed(server, item.id, false)
-                playbackPositionDao().upsert(
-                    PlaybackPosition(
-                        itemId = item.id,
-                        serverId = server.id,
-                        positionMs = 0L,
-                        durationMs = (item.runTicks ?: 0L) / 10_000L,
-                        watched = false,
-                    ),
-                )
-            }
-            if (epoch == currentEpoch()) {
-                onRefreshResumeFromServer(server)
+            val ok = runCatching {
+                val markedPlayed = repo.setPlayed(server, item.id, true)
+                val resetUnplayed = if (markedPlayed) repo.setPlayed(server, item.id, false) else false
+                if (markedPlayed && resetUnplayed) {
+                    playbackPositionDao().upsert(
+                        PlaybackPosition(
+                            itemId = item.id,
+                            serverId = server.id,
+                            positionMs = 0L,
+                            durationMs = (item.runTicks ?: 0L) / 10_000L,
+                            watched = false,
+                        ),
+                    )
+                    true
+                } else {
+                    false
+                }
+            }.getOrDefault(false)
+            if (epoch != currentEpoch()) return@launch
+            if (ok) {
+                if (active) onRefreshResumeFromServer(server)
+            } else {
+                updateState { cur ->
+                    val restoredResume = if (active && hadInResume && cur.resumeItems.none { it.id == item.id }) {
+                        listOf(item) + cur.resumeItems
+                    } else {
+                        cur.resumeItems
+                    }
+                    val restoredHistory = if (hadInHistory) {
+                        cur.personal.historyByServer[server.id]?.let { existing ->
+                            if (existing.items.any { it.id == item.id }) {
+                                cur.personal.historyByServer
+                            } else {
+                                cur.personal.historyByServer + (server.id to existing.copy(
+                                    items = filterAndSortResumeItems(existing.items + item),
+                                ))
+                            }
+                        } ?: cur.personal.historyByServer
+                    } else {
+                        cur.personal.historyByServer
+                    }
+                    cur.copy(
+                        resumeItems = restoredResume,
+                        personal = cur.personal.copy(historyByServer = restoredHistory),
+                    )
+                }
             }
         }
     }

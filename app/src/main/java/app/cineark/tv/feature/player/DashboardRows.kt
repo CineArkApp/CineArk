@@ -144,7 +144,7 @@ internal fun ResumeDeleteActionRow(
 /** 「继续观看」长按右侧 280dp 面板。 */
 @Composable
 internal fun ResumeActionSidePanel(
-    item: LibraryItem,
+    title: String,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -160,7 +160,7 @@ internal fun ResumeActionSidePanel(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name,
+            text = title,
             style = MaterialTheme.typography.titleLarge,
             color = ArkTextPrimary,
             maxLines = 2,
@@ -448,54 +448,6 @@ private fun collectionTypeDisplayLabel(collectionType: String?): String? =
         "photos" -> "照片"
         else -> null
     }
-
-/**
- * 「继续观看」栏目：16:9 卡 392×220px + 底缘 3.5dp 进度条（白/半透灰）
- * + 仅聚焦卡左下暗底「继续播放」胶囊 + 居中剧名。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun DashboardResumeRow(
-    items: List<LibraryItem>,
-    onItemClick: (Int, LibraryItem) -> Unit,
-    onItemLongPress: (LibraryItem) -> Unit = {},
-    onCardFocused: (String?) -> Unit = {},
-    showCardWatchIndicators: Boolean = true,
-    showCardRatings: Boolean = true,
-    cardGlowEnabled: Boolean = true,
-    cardBorderBreathingEnabled: Boolean = true,
-    listState: LazyListState = rememberLazyListState(),
-    firstCardFocusRequester: FocusRequester? = null,
-    returnFocusTargetIndex: Int? = null,
-    returnCardFocusRequester: FocusRequester? = null,
-    modifier: Modifier = Modifier,
-) {
-    ArkMediaBookshelfRow(
-        title = "继续观看",
-        items = items,
-        itemKey = { it.id },
-        modifier = modifier,
-        spacing = LocalArkDimens.current.landscapeSpacing,
-        listState = listState,
-        firstCardFocusRequester = firstCardFocusRequester,
-        returnFocusTargetIndex = returnFocusTargetIndex,
-        returnCardFocusRequester = returnCardFocusRequester,
-    ) { idx, item, rowFocused, entryReq, returnReq ->
-        DashboardResumeCard(
-            item = item,
-            rowFocused = rowFocused,
-            showCardWatchIndicators = showCardWatchIndicators,
-            showCardRatings = showCardRatings,
-            cardGlowEnabled = cardGlowEnabled,
-            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-            onClick = { onItemClick(idx, item) },
-            onLongClick = { onItemLongPress(item) },
-            onCardFocused = onCardFocused,
-            cardFocusRequester = entryReq,
-            secondaryFocusRequester = returnReq,
-        )
-    }
-}
 
 /**
  * 「媒体库」2:1 宽卡横栏：
@@ -794,15 +746,15 @@ private fun DashboardViewAllCard(
 }
 
 /**
- * 收藏页 2:3 竖版海报书架：
- * 卡宽 124dp（248px）、2:3、圆角 12dp、间距 20dp；固定槽高防抖动，支持角标与评分。
+ * 「继续观看」栏目（严格当前服务器）：16:9 卡 392×220px + 底缘 3.5dp 进度条
+ * + 仅聚焦卡左下暗底「继续播放」胶囊 + 居中剧名。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-internal fun FavoritesPosterRow(
-    title: String,
+internal fun DashboardResumeRow(
     items: List<LibraryItem>,
     onItemClick: (Int, LibraryItem) -> Unit,
+    onItemLongPress: (LibraryItem) -> Unit = {},
     onCardFocused: (String?) -> Unit = {},
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -814,38 +766,29 @@ internal fun FavoritesPosterRow(
     returnCardFocusRequester: FocusRequester? = null,
     modifier: Modifier = Modifier,
 ) {
-    val dimens = LocalArkDimens.current
     ArkMediaBookshelfRow(
-        title = title,
+        title = "继续观看",
         items = items,
         itemKey = { it.id },
         modifier = modifier,
-        spacing = dimens.portraitSpacing,
+        spacing = LocalArkDimens.current.landscapeSpacing,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
         returnCardFocusRequester = returnCardFocusRequester,
     ) { idx, item, rowFocused, entryReq, returnReq ->
-        ArkMediaCard(
-            title = item.cardTitleText(),
-            subtitle = item.cardSubtitleText(),
-            imageUrl = item.imageTag ?: item.backdropUrl,
-            aspectRatio = 2f / 3f,
-            cardWidth = dimens.portraitCardWidth,
-            placeholderText = item.name.take(1),
-            optimizeMaxWidth = ArkCardMetrics.PortraitImageMaxWidth,
-            played = item.userDataPlayed,
-            unplayedCount = item.unplayedItemCount,
-            rating = item.communityRating,
-            showWatchIndicators = showCardWatchIndicators,
-            showRatings = showCardRatings,
+        DashboardResumeCard(
+            item = item,
             rowFocused = rowFocused,
+            showCardWatchIndicators = showCardWatchIndicators,
+            showCardRatings = showCardRatings,
             cardGlowEnabled = cardGlowEnabled,
             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            onClick = { onItemClick(idx, item) },
+            onLongClick = { onItemLongPress(item) },
+            onCardFocused = onCardFocused,
             cardFocusRequester = entryReq,
             secondaryFocusRequester = returnReq,
-            onFocused = onCardFocused,
-            onClick = { onItemClick(idx, item) },
         )
     }
 }

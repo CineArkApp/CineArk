@@ -58,10 +58,14 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val homeChartLayouts: String = "",
         // —— 播放 ——
         val ffmpegAudioDecode: Boolean = false,
+        val autoMatchFrameRate: Boolean = false,
+        val refreshRateSwitchDelayMs: Int = 2_000,
         val playbackBufferMode: String = "自动",
         val customBufferDurationSec: Int = 50,
         val customBufferMemoryMb: Int = 96,
         val readAheadEnabled: Boolean = true,
+        val nextEpisodePreload: Boolean = false,
+        val nextEpisodePreloadTriggerPercent: Int = 90,
         val defaultVideoVersion: String = "自动",
         val videoPrefResolution: String = "不限",
         val videoPrefDynamicRange: String = "不限",
@@ -142,10 +146,14 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             homeRankings = value(K_HOME_RANKINGS, false),
             homeChartLayouts = value(K_HOME_CHART_LAYOUTS, ""),
             ffmpegAudioDecode = value(K_FFMPEG_AUDIO, false),
+            autoMatchFrameRate = value(K_AUTO_MATCH_FRAME_RATE, false),
+            refreshRateSwitchDelayMs = value(K_REFRESH_RATE_SWITCH_DELAY_MS, 2_000).coerceIn(0, 5_000),
             playbackBufferMode = value(K_PLAYBACK_BUFFER_MODE, "自动"),
             customBufferDurationSec = value(K_CUSTOM_BUFFER_DURATION_SEC, 50).coerceIn(15, 180),
             customBufferMemoryMb = value(K_CUSTOM_BUFFER_MEMORY_MB, 96).coerceIn(32, 256),
             readAheadEnabled = value(K_READ_AHEAD_ENABLED, true),
+            nextEpisodePreload = value(K_NEXT_EPISODE_PRELOAD, false),
+            nextEpisodePreloadTriggerPercent = value(K_NEXT_EPISODE_PRELOAD_TRIGGER_PERCENT, 90).coerceIn(75, 95),
             defaultVideoVersion = value(K_DEFAULT_VIDEO_VER, "自动"),
             videoPrefResolution = value(K_VIDEO_PREF_RES, "不限"),
             videoPrefDynamicRange = value(K_VIDEO_PREF_RANGE, "不限"),
@@ -211,6 +219,11 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         setHomeChartLayouts(next)
     }
     fun setFfmpegAudioDecode(v: Boolean) { prefs.edit().putBoolean(K_FFMPEG_AUDIO, v).apply(); _state.value = read() }
+    fun setAutoMatchFrameRate(v: Boolean) { prefs.edit().putBoolean(K_AUTO_MATCH_FRAME_RATE, v).apply(); _state.value = read() }
+    fun setRefreshRateSwitchDelayMs(ms: Int) {
+        prefs.edit().putInt(K_REFRESH_RATE_SWITCH_DELAY_MS, ms.coerceIn(0, 5_000)).apply()
+        _state.value = read()
+    }
     /** 套用播放缓冲策略预设；切到「自定义」时保留用户已调整的时长与内存值。 */
     fun applyPlaybackBufferPreset(mode: String) {
         val editor = prefs.edit().putString(K_PLAYBACK_BUFFER_MODE, mode)
@@ -248,6 +261,14 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     }
     fun setReadAheadEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(K_READ_AHEAD_ENABLED, enabled).apply()
+        _state.value = read()
+    }
+    fun setNextEpisodePreload(enabled: Boolean) {
+        prefs.edit().putBoolean(K_NEXT_EPISODE_PRELOAD, enabled).apply()
+        _state.value = read()
+    }
+    fun setNextEpisodePreloadTriggerPercent(percent: Int) {
+        prefs.edit().putInt(K_NEXT_EPISODE_PRELOAD_TRIGGER_PERCENT, percent.coerceIn(75, 95)).apply()
         _state.value = read()
     }
     fun setDefaultVideoVersion(v: String) { prefs.edit().putString(K_DEFAULT_VIDEO_VER, v).apply(); _state.value = read() }
@@ -375,10 +396,14 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_HOME_RANKINGS = "home_rankings"
         private const val K_HOME_CHART_LAYOUTS = "home_chart_layouts"
         private const val K_FFMPEG_AUDIO = "ffmpeg_audio_decode"
+        private const val K_AUTO_MATCH_FRAME_RATE = "auto_match_frame_rate"
+        private const val K_REFRESH_RATE_SWITCH_DELAY_MS = "refresh_rate_switch_delay_ms"
         private const val K_PLAYBACK_BUFFER_MODE = "playback_buffer_mode"
         private const val K_CUSTOM_BUFFER_DURATION_SEC = "custom_buffer_duration_sec"
         private const val K_CUSTOM_BUFFER_MEMORY_MB = "custom_buffer_memory_mb"
         private const val K_READ_AHEAD_ENABLED = "read_ahead_enabled"
+        private const val K_NEXT_EPISODE_PRELOAD = "next_episode_preload"
+        private const val K_NEXT_EPISODE_PRELOAD_TRIGGER_PERCENT = "next_episode_preload_trigger_percent"
         private const val K_DEFAULT_VIDEO_VER = "default_video_version"
         private const val K_VIDEO_PREF_RES = "video_pref_resolution"
         private const val K_VIDEO_PREF_RANGE = "video_pref_dynamic_range"

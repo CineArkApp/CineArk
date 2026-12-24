@@ -39,7 +39,12 @@ import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,6 +68,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -242,7 +248,7 @@ fun AddAccountScreen(
                     value = baseUrl,
                     onValueChange = { baseUrl = it },
                     placeholder = "服务器地址（如 192.168.1.100:8096）",
-                    icon = "🖥",
+                    icon = Icons.Filled.Dns,
                     ime = ImeAction.Next,
                     focusRequester = serverFocus,
                     nextFocusRequester = userFocus,
@@ -252,7 +258,7 @@ fun AddAccountScreen(
                     value = user,
                     onValueChange = { user = it },
                     placeholder = "用户名",
-                    icon = "👤",
+                    icon = Icons.Filled.Person,
                     ime = ImeAction.Next,
                     focusRequester = userFocus,
                     nextFocusRequester = passFocus,
@@ -406,7 +412,7 @@ fun AddAccountScreen(
                 value = baseUrl,
                 onValueChange = { baseUrl = it },
                 placeholder = "服务器地址（如 192.168.1.100:8096）",
-                icon = "🖥",
+                icon = Icons.Filled.Dns,
                 ime = ImeAction.Next,
                 focusRequester = serverFocus,
                 nextFocusRequester = userFocus,
@@ -416,7 +422,7 @@ fun AddAccountScreen(
                 value = user,
                 onValueChange = { user = it },
                 placeholder = "用户名",
-                icon = "👤",
+                icon = Icons.Filled.Person,
                 ime = ImeAction.Next,
                 focusRequester = userFocus,
                 nextFocusRequester = passFocus,
@@ -509,7 +515,7 @@ internal fun AccountPasswordField(
             value = value,
             onValueChange = onValueChange,
             placeholder = "密码",
-            icon = "🔒",
+            icon = Icons.Filled.Lock,
             ime = ImeAction.Done,
             focusRequester = focusRequester,
             nextFocusRequester = nextFocusRequester,
@@ -527,7 +533,7 @@ private fun ArkInputField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    icon: String,
+    icon: ImageVector,
     ime: ImeAction,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
@@ -559,7 +565,12 @@ private fun ArkInputField(
             height = 52.dp,
             horizontalSpacing = 12.dp,
             leadingContent = {
-                Text(text = icon, fontSize = 18.sp)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = ArkTextSecondary,
+                    modifier = Modifier.size(20.dp),
+                )
             },
             containerFocusRequester = focusRequester,
             visualTransformation = visualTransformation,
@@ -642,7 +653,12 @@ private fun ArkInputField(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        Text(icon, style = MaterialTheme.typography.titleMedium, color = ArkTextSecondary)
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (editing || containerFocused) ArkAccentGold else ArkTextSecondary,
+            modifier = Modifier.size(20.dp),
+        )
         if (!editing) {
             Box(
                 modifier = Modifier.weight(1f),

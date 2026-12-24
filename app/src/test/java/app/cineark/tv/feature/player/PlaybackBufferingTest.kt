@@ -2,6 +2,8 @@ package app.cineark.tv.feature.player
 
 import androidx.media3.common.C
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.server.ExternalSubtitle
+import app.cineark.tv.feature.server.PlaySource
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,6 +25,9 @@ class PlaybackBufferingTest {
             totalRamMb = 4096L,
         )
         assertEquals(50_000, normalCfg.maxBufferMs)
+        assertEquals(1_000, normalCfg.bufferForPlaybackMs)
+        assertEquals(2_500, normalCfg.bufferForPlaybackAfterRebufferMs)
+        assertEquals(15_000, normalCfg.backBufferMs)
         assertTrue(normalCfg.readAheadBytes > 0)
 
         val highBitrateCfg = resolvePlaybackBufferConfig(
@@ -32,7 +37,8 @@ class PlaybackBufferingTest {
             totalRamMb = 4096L,
         )
         assertEquals(90_000, highBitrateCfg.maxBufferMs)
-        assertEquals(8_000, highBitrateCfg.bufferForPlaybackAfterRebufferMs)
+        assertEquals(1_500, highBitrateCfg.bufferForPlaybackMs)
+        assertEquals(4_000, highBitrateCfg.bufferForPlaybackAfterRebufferMs)
         assertTrue(highBitrateCfg.targetBufferBytes + highBitrateCfg.readAheadBytes > normalCfg.targetBufferBytes + normalCfg.readAheadBytes)
 
         val customCfg = resolvePlaybackBufferConfig(
@@ -47,9 +53,18 @@ class PlaybackBufferingTest {
             totalRamMb = 1500L,
         )
         assertEquals(120_000, customCfg.maxBufferMs)
-        // 低内存设备必须严格封顶，防止 OOM/LMK
+        // 低内存设备必须严格封顶并收缩回看缓冲，防止 OOM/LMK
         assertTrue(customCfg.targetBufferBytes <= 65 * 1024 * 1024)
         assertTrue(customCfg.readAheadBytes <= 24 * 1024 * 1024)
+        assertEquals(6_000, customCfg.backBufferMs)
+
+        val midRamCfg = resolvePlaybackBufferConfig(
+            settings = autoSettings,
+            streamBitrateBps = 12_000_000L,
+            largeMemoryClassMb = 256,
+            totalRamMb = 2048L,
+        )
+        assertEquals(10_000, midRamCfg.backBufferMs)
 
         val disabledReadAhead = resolvePlaybackBufferConfig(
             settings = autoSettings.copy(readAheadEnabled = false),
@@ -58,6 +73,7 @@ class PlaybackBufferingTest {
             totalRamMb = 4096L,
         )
         assertEquals(0, disabledReadAhead.readAheadBytes)
+        assertEquals(2_000, disabledReadAhead.bufferForPlaybackMs)
 
         val hlsCfg = resolvePlaybackBufferConfig(
             settings = autoSettings,
@@ -67,6 +83,64 @@ class PlaybackBufferingTest {
             isHls = true,
         )
         assertEquals(0, hlsCfg.readAheadBytes)
+    }
+
+    @Test
+    fun heapGuardPausesLoadingAboveTenSecondsWhenFreeHeapBelow64Mb() {
+        // 缓冲不足 10s 时即使剩余堆紧张也放行，避免直接卡死起播
+        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 9_000_000L, freeHeapBytes = 16L * 1024 * 1024))
+        // 缓冲 >= 10s 且剩余堆 < 64MB → 触发熔断停拉
+        assertFalse(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 10_000_000L, freeHeapBytes = 63L * 1024 * 1024))
+        // 剩余堆 >= 64MB → 允许继续缓冲
+        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 25_000_000L, freeHeapBytes = 64L * 1024 * 1024))
+
+        // 下一集预加载必须同时满足预算未满且剩余堆 >= 64MB
+        assertTrue(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 40 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 80L * 1024 * 1024))
+        assertFalse(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 64 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 128L * 1024 * 1024))
+        assertFalse(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 16 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 48L * 1024 * 1024))
+    }
+
+    @Test
+    fun nextEpisodePreloadTriggersByPercentOrTailEofAndGuardsAssAndCrossHost() {
+        val dur = 1_000_000L // ~16.7min
+        assertFalse(shouldTriggerNextEpisodePreload(positionMs = 500_000L, durationMs = dur, bufferedPositionMs = 560_000L, triggerPercent = 90))
+        // 达到 90% 触发
+        assertTrue(shouldTriggerNextEpisodePreload(positionMs = 900_000L, durationMs = dur, bufferedPositionMs = 930_000L, triggerPercent = 90))
+        // 进度 75% 但当前集已缓冲到 EOF（零并发连接）→ 允许提前预载
+        assertTrue(shouldTriggerNextEpisodePreload(positionMs = 750_000L, durationMs = dur, bufferedPositionMs = 999_000L, triggerPercent = 90))
+        // 进度不足 70% 即使已缓存到 EOF 也不提前拉下集
+        assertFalse(shouldTriggerNextEpisodePreload(positionMs = 600_000L, durationMs = dur, bufferedPositionMs = 1_000_000L, triggerPercent = 90))
+        // 极短视频 (<60s) 不触发
+        assertFalse(shouldTriggerNextEpisodePreload(positionMs = 45_000L, durationMs = 50_000L, bufferedPositionMs = 50_000L, triggerPercent = 80))
+
+        val ep1 = PlaySource(
+            itemId = "ep1",
+            streamUrl = "https://emby.home.test/Videos/1/stream.mkv",
+            container = "mkv",
+            directPlay = true,
+            requestHeaders = mapOf("X-Emby-Token" to "tok"),
+        )
+        val ep2 = PlaySource(
+            itemId = "ep2",
+            streamUrl = "https://emby.home.test/Videos/2/stream.mkv",
+            container = "mkv",
+            directPlay = true,
+            requestHeaders = mapOf("X-Emby-Token" to "tok"),
+        )
+        assertTrue(canReusePlayerForPreloadedNextEpisode(ep1, ep2, currentAssLikely = false, nextAssLikely = false))
+        // ASS 字幕保守回退标准重载
+        assertFalse(canReusePlayerForPreloadedNextEpisode(ep1, ep2, currentAssLikely = true, nextAssLikely = false))
+        assertFalse(canReusePlayerForPreloadedNextEpisode(ep1, ep2, currentAssLikely = false, nextAssLikely = true))
+        val assSub = ExternalSubtitle(index = 3, language = "zh", title = "特效字幕", codec = "ass", url = "https://emby.home.test/sub.ass")
+        assertTrue(isSourceAssLikely(listOf(assSub)))
+        // HLS 流回退标准重载
+        val hlsEp2 = ep2.copy(streamUrl = "https://emby.home.test/Videos/2/master.m3u8", container = "m3u8", directPlay = false)
+        assertFalse(canReusePlayerForPreloadedNextEpisode(ep1, hlsEp2, currentAssLikely = false, nextAssLikely = false))
+        // 跨主机或透传头变化回退标准重载
+        val otherHostEp2 = ep2.copy(streamUrl = "https://cdn2.other.test/2.mkv")
+        assertFalse(canReusePlayerForPreloadedNextEpisode(ep1, otherHostEp2, currentAssLikely = false, nextAssLikely = false))
+        val diffHeaderEp2 = ep2.copy(requiredHttpHeaders = mapOf("Referer" to "https://drive.test/"))
+        assertFalse(canReusePlayerForPreloadedNextEpisode(ep1, diffHeaderEp2, currentAssLikely = false, nextAssLikely = false))
     }
 
     @Test

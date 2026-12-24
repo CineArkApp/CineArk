@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -13,11 +14,20 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.MediaBrowserApiClient
+import app.cineark.tv.feature.server.PlaySource
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -80,12 +90,6 @@ internal fun resolvePlaybackBufferConfig(
 
     val maxBufferMs = durationSec * 1000
     val minBufferMs = (maxBufferMs * 0.45f).toInt().coerceIn(10_000, minOf(45_000, maxBufferMs))
-    val bufferForPlaybackMs = if (highBitrate) 3_000 else 2_000
-    val bufferForPlaybackAfterRebufferMs = when {
-        highBitrate -> 8_000
-        durationSec >= 90 -> 6_500
-        else -> 5_000
-    }.coerceAtMost(minBufferMs)
 
     val (heapMb, offHeapMb) = if (!settings.readAheadEnabled || isHls || totalBudgetMb <= 32) {
         totalBudgetMb.coerceIn(24, safeHeapCapMb) to 0
@@ -96,12 +100,31 @@ internal fun resolvePlaybackBufferConfig(
         clampedHeapMb to if (rawOffHeapMb < 8) 0 else rawOffHeapMb
     }
 
+    // 有堆外单连接预读托底时可适当收紧起播/恢复阈值，提升起播与 Seek 响应速度。
+    val bufferForPlaybackMs = when {
+        offHeapMb > 0 && highBitrate -> 1_500
+        offHeapMb > 0 -> 1_000
+        highBitrate -> 2_000
+        else -> 1_250
+    }
+    val bufferForPlaybackAfterRebufferMs = when {
+        highBitrate -> 4_000
+        durationSec >= 90 -> 3_500
+        else -> 2_500
+    }.coerceAtMost(minBufferMs)
+    // 低内存电视动态缩减回看缓冲，把宝贵堆空间留给前向缓冲。
+    val backBufferMs = when {
+        (totalRamMb in 1L..1600L) || heapMb <= 32 -> 6_000
+        (totalRamMb in 1601L..2600L) || heapMb <= 48 -> 10_000
+        else -> 15_000
+    }
+
     return PlaybackBufferConfig(
         minBufferMs = minBufferMs,
         maxBufferMs = maxBufferMs,
         bufferForPlaybackMs = bufferForPlaybackMs,
         bufferForPlaybackAfterRebufferMs = bufferForPlaybackAfterRebufferMs,
-        backBufferMs = 15_000,
+        backBufferMs = backBufferMs,
         targetBufferBytes = heapMb * 1024 * 1024,
         readAheadBytes = offHeapMb * 1024 * 1024,
         modeLabel = settings.playbackBufferMode,
@@ -625,9 +648,160 @@ internal fun buildBufferingDataSourceFactory(
     }
 }
 
+internal const val DEFAULT_MIN_FREE_HEAP_BYTES: Long = 64L * 1024L * 1024L
+internal const val HEAP_GUARD_MIN_BUFFERED_US: Long = 10_000_000L
+internal const val NEXT_EPISODE_PRELOAD_TARGET_US: Long = 30_000_000L
+
+/** 查询当前进程实时剩余可用 JVM 堆字节数（maxMemory - usedMemory）。 */
+internal fun queryRemainingJvmHeapBytes(): Long {
+    val rt = Runtime.getRuntime()
+    val used = (rt.totalMemory() - rt.freeMemory()).coerceAtLeast(0L)
+    return (rt.maxMemory() - used).coerceAtLeast(0L)
+}
+
+/** 纯函数：当已缓冲不少于 10s 且实时剩余堆低于 64MB 安全红线时暂停继续拉流，防止低内存设备 OOM。 */
+internal fun shouldAllowBufferedLoadByHeap(
+    bufferedDurationUs: Long,
+    freeHeapBytes: Long,
+    minBufferedUs: Long = HEAP_GUARD_MIN_BUFFERED_US,
+    minFreeHeapBytes: Long = DEFAULT_MIN_FREE_HEAP_BYTES,
+): Boolean {
+    if (bufferedDurationUs < minBufferedUs) return true
+    return freeHeapBytes >= minFreeHeapBytes
+}
+
+/** 纯函数：下一集预加载必须同时满足堆预算未超限且剩余可用 JVM 堆不低于安全红线。 */
+internal fun shouldAllowPreloadByBudgetAndHeap(
+    allocatedBytes: Int,
+    targetBufferBytes: Int,
+    freeHeapBytes: Long,
+    minFreeHeapBytes: Long = DEFAULT_MIN_FREE_HEAP_BYTES,
+): Boolean = (targetBufferBytes <= 0 || allocatedBytes < targetBufferBytes) &&
+    freeHeapBytes >= minFreeHeapBytes
+
+/** 判断当前播放进度是否达到触发下一集无缝预加载的条件（达到触发百分比，或当前集缓冲已至文件尾且进度 ≥ 70%）。 */
+internal fun shouldTriggerNextEpisodePreload(
+    positionMs: Long,
+    durationMs: Long,
+    bufferedPositionMs: Long,
+    triggerPercent: Int,
+): Boolean {
+    if (durationMs < 60_000L || positionMs <= 0L) return false
+    val progressPct = (positionMs * 100.0) / durationMs.toDouble()
+    val clampedTrigger = triggerPercent.coerceIn(75, 95)
+    if (progressPct >= clampedTrigger) return true
+    val reachedTailEof = bufferedPositionMs >= (durationMs - 2_000L) && progressPct >= 70.0
+    return reachedTailEof
+}
+
+internal fun isHlsPlaySource(source: PlaySource): Boolean =
+    source.container.equals("ts", ignoreCase = true) ||
+        source.container.equals("m3u8", ignoreCase = true) ||
+        source.streamUrl.contains(".m3u8", ignoreCase = true)
+
+internal fun isSourceAssLikely(
+    externalSubtitles: List<ExternalSubtitle>,
+    isAssActive: Boolean = false,
+    hasAssTrack: Boolean = false,
+): Boolean = isAssActive || hasAssTrack || externalSubtitles.any {
+    it.codec.equals("ass", ignoreCase = true) || it.codec.equals("ssa", ignoreCase = true)
+}
+
+/**
+ * 判定两集之间能否安全复用同一个 ExoPlayer 进行原生 Playlist 下一集预加载：
+ * - 任一集涉及 ASS/SSA 特效字幕时保守回退标准重载，避免 libass 跨 MediaItem 残留状态；
+ * - 仅限直连流且同源主机、请求头与透传头一致时复用，其余情况静默回退常规切集。
+ */
+internal fun canReusePlayerForPreloadedNextEpisode(
+    currentSource: PlaySource,
+    nextSource: PlaySource,
+    currentAssLikely: Boolean,
+    nextAssLikely: Boolean,
+): Boolean {
+    if (currentAssLikely || nextAssLikely) return false
+    if (isHlsPlaySource(currentSource) || isHlsPlaySource(nextSource)) return false
+    val curHost = currentSource.streamUrl.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+        ?: return false
+    val nextHost = nextSource.streamUrl.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
+        ?: return false
+    if (!curHost.equals(nextHost, ignoreCase = true)) return false
+    if (currentSource.requestHeaders != nextSource.requestHeaders) return false
+    val curReq = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(currentSource.requiredHttpHeaders)
+    val nextReq = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(nextSource.requiredHttpHeaders)
+    return curReq == nextReq
+}
+
+/**
+ * 带 JVM 实时剩余堆 64 MB 熔断保护的自适应 LoadControl：
+ * - 已缓冲 ≥ 10s 且剩余可用堆 < 64 MB 时立刻停拉，避免海报/字幕/图片解码与大缓冲叠加触发 OOM；
+ * - 下一集 Playlist 预加载共享同一套内存上限与剩余堆红线，不与当前集争抢关键内存。
+ */
 @OptIn(UnstableApi::class)
-internal fun buildAdaptiveLoadControl(config: PlaybackBufferConfig): DefaultLoadControl {
-    return DefaultLoadControl.Builder()
+internal class HeapGuardedLoadControl(
+    private val delegate: DefaultLoadControl,
+    private val targetBufferBytes: Int,
+    private val minFreeHeapBytes: Long = DEFAULT_MIN_FREE_HEAP_BYTES,
+    private val minBufferedUsForGuard: Long = HEAP_GUARD_MIN_BUFFERED_US,
+    private val freeHeapBytesProvider: () -> Long = ::queryRemainingJvmHeapBytes,
+) : LoadControl {
+
+    override fun onPrepared(playerId: PlayerId) = delegate.onPrepared(playerId)
+
+    override fun onTracksSelected(
+        parameters: LoadControl.Parameters,
+        trackGroups: TrackGroupArray,
+        trackSelections: Array<out ExoTrackSelection?>,
+    ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+
+    override fun onStopped(playerId: PlayerId) = delegate.onStopped(playerId)
+
+    override fun onReleased(playerId: PlayerId) = delegate.onReleased(playerId)
+
+    override fun getAllocator(playerId: PlayerId): Allocator = delegate.getAllocator(playerId)
+
+    override fun getBackBufferDurationUs(playerId: PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
+
+    override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean =
+        delegate.retainBackBufferFromKeyframe(playerId)
+
+    override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean {
+        if (!delegate.shouldContinueLoading(parameters)) return false
+        return shouldAllowBufferedLoadByHeap(
+            bufferedDurationUs = parameters.bufferedDurationUs,
+            freeHeapBytes = freeHeapBytesProvider(),
+            minBufferedUs = minBufferedUsForGuard,
+            minFreeHeapBytes = minFreeHeapBytes,
+        )
+    }
+
+    override fun shouldContinuePreloading(
+        playerId: PlayerId,
+        timeline: Timeline,
+        mediaPeriodId: MediaSource.MediaPeriodId,
+        bufferedDurationUs: Long,
+    ): Boolean {
+        if (!delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)) {
+            return false
+        }
+        val allocatedBytes = runCatching { delegate.getAllocator(playerId).totalBytesAllocated }.getOrDefault(0)
+        return shouldAllowPreloadByBudgetAndHeap(
+            allocatedBytes = allocatedBytes,
+            targetBufferBytes = targetBufferBytes,
+            freeHeapBytes = freeHeapBytesProvider(),
+            minFreeHeapBytes = minFreeHeapBytes,
+        )
+    }
+
+    override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean =
+        delegate.shouldStartPlayback(parameters)
+}
+
+@OptIn(UnstableApi::class)
+internal fun buildAdaptiveLoadControl(
+    config: PlaybackBufferConfig,
+    freeHeapBytesProvider: () -> Long = ::queryRemainingJvmHeapBytes,
+): LoadControl {
+    val delegate = DefaultLoadControl.Builder()
         .setBufferDurationsMs(
             config.minBufferMs,
             config.maxBufferMs,
@@ -638,4 +812,9 @@ internal fun buildAdaptiveLoadControl(config: PlaybackBufferConfig): DefaultLoad
         .setPrioritizeTimeOverSizeThresholds(false)
         .setBackBuffer(config.backBufferMs, true)
         .build()
+    return HeapGuardedLoadControl(
+        delegate = delegate,
+        targetBufferBytes = config.targetBufferBytes,
+        freeHeapBytesProvider = freeHeapBytesProvider,
+    )
 }

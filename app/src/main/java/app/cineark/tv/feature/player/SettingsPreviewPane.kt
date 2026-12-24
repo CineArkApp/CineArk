@@ -500,6 +500,17 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
             PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s", Modifier.weight(1f))
             PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}")
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val rateLabel = if (settings.autoMatchFrameRate) "自动匹配" else "系统默认"
+            val delayLabel = formatRefreshRateDelayLabel(settings.refreshRateSwitchDelayMs)
+            PreviewMiniChip("刷新率：$rateLabel · 延迟 $delayLabel", Modifier.weight(1f))
+            PreviewMiniChip(
+                if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
+            )
+        }
     }
 }
 

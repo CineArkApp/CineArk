@@ -361,6 +361,17 @@ class PlayerController(
         private set
     var playWhenReady by mutableStateOf(true)
         private set
+    /** 正在等待 HDMI 刷新率切换黑屏同步：期间不弹暂停图标、不误报暂停进度。 */
+    var isWaitingForDisplaySync by mutableStateOf(false)
+        private set
+    private var resumeAfterDisplaySync = false
+    private var disableExoFrameRateSwitching = false
+    var isNextEpisodePreloaded by mutableStateOf(false)
+        private set
+    private var preloadedNextItemId: String? = null
+    private var preloadedNextSource: PlaySource? = null
+    private var onVideoFrameRateDetected: ((Float) -> Unit)? = null
+    private var onPreloadCheckTick: ((posMs: Long, durMs: Long, bufferedPosMs: Long) -> Unit)? = null
     private var playbackSpeedState by mutableFloatStateOf(1f)
     val playbackSpeed: Float get() = playbackSpeedState
     var playbackEnded by mutableStateOf(false)
@@ -539,15 +550,193 @@ class PlayerController(
         onPlaybackEnded = cb
     }
 
+    /** 注册解码器实际视频帧率回调（供观影会话级刷新率控制器校验/纠偏）。 */
+    fun setOnVideoFrameRateDetected(cb: ((Float) -> Unit)?) {
+        onVideoFrameRateDetected = cb
+    }
+
+    /** 注册下一集预加载进度检测回调（复用播放器 500ms 遥测节拍，零额外定时任务）。 */
+    fun setOnPreloadCheckTick(cb: ((posMs: Long, durMs: Long, bufferedPosMs: Long) -> Unit)?) {
+        onPreloadCheckTick = cb
+    }
+
+    /** 运行时同步是否关闭 ExoPlayer 内置切帧策略（交由 App 主动调用 Surface.setFrameRate）。 */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun setDisableExoFrameRateSwitching(disabled: Boolean) {
+        disableExoFrameRateSwitching = disabled
+        player?.setVideoChangeFrameRateStrategy(
+            if (disabled) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+            else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS,
+        )
+    }
+
+    /** 刷新率发生切换时暂缓起播，等待电视 HDMI 握手亮屏，不触发暂停 UI 或暂停上报。 */
+    fun beginDisplaySyncHold(): Boolean {
+        val p = player ?: return false
+        if (playbackEnded || playerError != null) return false
+        if (!p.playWhenReady && !isWaitingForDisplaySync) return false
+        isWaitingForDisplaySync = true
+        resumeAfterDisplaySync = true
+        if (p.playWhenReady) {
+            p.playWhenReady = false
+        }
+        return true
+    }
+
+    /** 结束刷新率切换同步等待并恢复起播。 */
+    fun endDisplaySyncHold(userInitiated: Boolean = false) {
+        if (!isWaitingForDisplaySync) return
+        val shouldResume = resumeAfterDisplaySync || userInitiated
+        isWaitingForDisplaySync = false
+        resumeAfterDisplaySync = false
+        if (shouldResume && !playbackEnded && playerError == null) {
+            player?.playWhenReady = true
+        }
+    }
+
+    /** 检测当前剧集是否使用或包含 ASS/SSA 特效字幕（用于保守回退标准重载）。 */
+    fun isCurrentAssLikely(): Boolean = isSourceAssLikely(
+        externalSubtitles = lastSource?.externalSubtitles.orEmpty(),
+        isAssActive = isAssActive,
+        hasAssTrack = (assHandler?.track != null) || flattenedTextTracks().any {
+            it.format.sampleMimeType == MimeTypes.TEXT_SSA || it.format.codecs == MimeTypes.TEXT_SSA
+        },
+    )
+
+    /** 判断指定剧集是否已成功挂载到当前 ExoPlayer Playlist 预加载槽位。 */
+    fun hasPreloadedNextEpisode(itemId: String): Boolean =
+        preloadedNextItemId == itemId && preloadedNextSource != null && (player?.mediaItemCount ?: 0) > 1
+
+    /** 将下一集挂入 ExoPlayer Playlist，由 Media3 PreloadConfiguration 在共享堆预算内预缓冲。 */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun preloadNextEpisode(itemId: String, source: PlaySource): Boolean {
+        val p = player ?: return false
+        val cur = lastSource ?: return false
+        if (preloadedNextItemId == itemId && p.mediaItemCount > 1) return true
+        val compatible = canReusePlayerForPreloadedNextEpisode(
+            currentSource = cur,
+            nextSource = source,
+            currentAssLikely = isCurrentAssLikely(),
+            nextAssLikely = isSourceAssLikely(source.externalSubtitles),
+        )
+        if (!compatible) return false
+        if (p.mediaItemCount > 1) {
+            p.removeMediaItems(1, p.mediaItemCount)
+        }
+        p.addMediaItem(buildMediaItem(source))
+        p.pauseAtEndOfMediaItems = true
+        preloadedNextItemId = itemId
+        preloadedNextSource = source
+        isNextEpisodePreloaded = true
+        return true
+    }
+
+    /** 取消并移除已挂载的下一集预加载项，恢复常规末集结束行为。 */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun cancelNextEpisodePreload() {
+        val p = player
+        if (p != null && p.mediaItemCount > 1) {
+            p.removeMediaItems(1, p.mediaItemCount)
+        }
+        p?.pauseAtEndOfMediaItems = false
+        preloadedNextItemId = null
+        preloadedNextSource = null
+        isNextEpisodePreloaded = false
+    }
+
+    /**
+     * 原地切换至已预加载的下一集（复用当前 ExoPlayer 与 Surface，零重建、零二次 HDMI 握手）：
+     * - 先按当前集身份补齐 Stopped 进度上报，再清空单集状态并推进到 Playlist 第 2 项；
+     * - 切完后移除旧第 0 项，确保当前播放集始终位于 index 0。
+     */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun transitionToPreloadedNextEpisode(
+        itemId: String,
+        serverId: String,
+        knownDurationMs: Long,
+        resumeFromMs: Long = 0L,
+    ): Boolean {
+        val p = player ?: return false
+        val nextSrc = preloadedNextSource?.takeIf { preloadedNextItemId == itemId && p.mediaItemCount > 1 }
+            ?: return false
+        // 若用户提前点下一集（未到自然集尾），先用旧集回调上报旧集停播进度。
+        flushStoppedReport(completed = playbackEnded)
+
+        cancelPendingProgressReports()
+        pauseReports.reset()
+        preloadedNextItemId = null
+        preloadedNextSource = null
+        isNextEpisodePreloaded = false
+        isWaitingForDisplaySync = false
+        resumeAfterDisplaySync = false
+        endedNotified = false
+        playbackEnded = false
+        playerError = null
+        isBuffering = false
+        playbackReadySeen = false
+        stoppedReported = false
+        lastSource = nextSrc
+        retriedWithDvFallback = false
+        retriedWithFfmpegFallback = false
+        activeIntroSegment = null
+        introMap = null
+        introSegments = emptyList()
+        lastIntroRequest = null
+        lastAssStyleHints = emptyList()
+        autoSkippedKeys.clear()
+        initialDanmakuLoad = null
+        danmakuJob?.cancel()
+        danmakuSearchJob?.cancel()
+        danmakuContext.clear()
+        drawOps = emptyList()
+        danmakuState = DanmakuLoadState()
+        danmakuOffsetMsState = 0L
+        pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
+        pendingRestoreAudioTrackIndex = null
+        pendingSubtitlePolicy = null
+        pendingPreferredAudio = null
+        onProgressReport = null
+        onPlaybackEnded = null
+        onPreloadCheckTick = null
+        setResumeIdentity(itemId, serverId, knownDurationMs)
+        val startMs = resumeFromMs.coerceAtLeast(0L)
+        lastPosMs = startMs
+        initialResumeMs = startMs
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        lastReportedPlaying = null
+        lastReportedPlayWhenReady = null
+
+        p.pauseAtEndOfMediaItems = false
+        p.seekTo(1, startMs)
+        p.removeMediaItem(0)
+        if (p.playbackState == androidx.media3.common.Player.STATE_IDLE) {
+            p.prepare()
+        }
+        p.playWhenReady = true
+        playWhenReady = true
+        mediaStats = PlayerMediaStats(
+            streamContainer = nextSrc.container,
+            directPlay = nextSrc.directPlay,
+            usingFfmpegAudio = preferFfmpegAudioState || forcePcmAudioForSpeed,
+        )
+        tracksRevision += 1
+        refreshMediaStats()
+        startTicker()
+        return true
+    }
+
     fun prepare(
         source: PlaySource,
         resumeFromMs: Long = 0L,
         preferFfmpegAudio: Boolean = this.preferFfmpegAudio,
         bufferConfig: PlaybackBufferConfig? = null,
+        disableExoFrameRateSwitching: Boolean = this.disableExoFrameRateSwitching,
     ) {
         lastSource = source
         lastBufferConfig = bufferConfig
         this.preferFfmpegAudioState = preferFfmpegAudio
+        this.disableExoFrameRateSwitching = disableExoFrameRateSwitching
         forcePcmAudioForSpeed = false
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
@@ -605,39 +794,9 @@ class PlayerController(
         }
     }
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun prepareInternal(
-        source: PlaySource,
-        resumeFromMs: Long,
-        forceDvFallback: Boolean,
-        forceFfmpegFallback: Boolean,
-        autoPlay: Boolean = true,
-        targetPlaybackSpeed: Float = 1f,
-    ) {
-        try {
-        cancelPendingProgressReports()
-        pauseReports.reset()
-        endedNotified = false
-        isBuffering = true
-        playerError = null
-        playbackEnded = false
-        isPlaying = false
-        playWhenReady = autoPlay
-        playbackSpeedState = targetPlaybackSpeed
-        activeIntroSegment = null
-        tracksRevision += 1
-        lastPosMs = resumeFromMs.coerceAtLeast(0L)
-        initialResumeMs = resumeFromMs.coerceAtLeast(0L)
-        playbackReadySeen = false
-        stoppedReported = false
-        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
-        lastReportedPlaying = null
-        lastReportedPlayWhenReady = null
+    private fun buildMediaItem(source: PlaySource): MediaItem {
         val builder = MediaItem.Builder().setUri(source.streamUrl)
-        if (source.container.equals("ts", ignoreCase = true) ||
-            source.container.equals("m3u8", ignoreCase = true) ||
-            source.streamUrl.contains(".m3u8", ignoreCase = true)
-        ) {
+        if (isHlsPlaySource(source)) {
             builder.setMimeType(MimeTypes.APPLICATION_M3U8)
         }
         // 注入服务端外挂字幕（SRT / VTT / ASS），过滤掉外挂 XML 弹幕流并标记 ext: 前缀以便区分外挂/内封。
@@ -654,10 +813,44 @@ class PlayerController(
             }
             builder.setSubtitleConfigurations(subConfigs)
         }
-        val item = builder.build()
-        val isHls = source.container.equals("ts", ignoreCase = true) ||
-            source.container.equals("m3u8", ignoreCase = true) ||
-            source.streamUrl.contains(".m3u8", ignoreCase = true)
+        return builder.build()
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun prepareInternal(
+        source: PlaySource,
+        resumeFromMs: Long,
+        forceDvFallback: Boolean,
+        forceFfmpegFallback: Boolean,
+        autoPlay: Boolean = true,
+        targetPlaybackSpeed: Float = 1f,
+    ) {
+        try {
+        cancelPendingProgressReports()
+        pauseReports.reset()
+        preloadedNextItemId = null
+        preloadedNextSource = null
+        isNextEpisodePreloaded = false
+        isWaitingForDisplaySync = false
+        resumeAfterDisplaySync = false
+        endedNotified = false
+        isBuffering = true
+        playerError = null
+        playbackEnded = false
+        isPlaying = false
+        playWhenReady = autoPlay
+        playbackSpeedState = targetPlaybackSpeed
+        activeIntroSegment = null
+        tracksRevision += 1
+        lastPosMs = resumeFromMs.coerceAtLeast(0L)
+        initialResumeMs = resumeFromMs.coerceAtLeast(0L)
+        playbackReadySeen = false
+        stoppedReported = false
+        lastReportAtMs = android.os.SystemClock.elapsedRealtime()
+        lastReportedPlaying = null
+        lastReportedPlayWhenReady = null
+        val item = buildMediaItem(source)
+        val isHls = isHlsPlaySource(source)
         activeBufferSlot?.dispose()
         val effectiveBufferConfig = lastBufferConfig ?: resolvePlaybackBufferConfig(
             settings = AppSettingsStore.Settings(),
@@ -797,6 +990,10 @@ class PlayerController(
         val p = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setVideoChangeFrameRateStrategy(
+                if (disableExoFrameRateSwitching) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
+                else C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS,
+            )
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
@@ -808,7 +1005,22 @@ class PlayerController(
             .setHandleAudioBecomingNoisy(true)
             .build().apply {
                 val exoPlayer = this
+                setPreloadConfiguration(ExoPlayer.PreloadConfiguration(NEXT_EPISODE_PRELOAD_TARGET_US))
+                pauseAtEndOfMediaItems = false
                 newAssHandler.init(exoPlayer)
+                addAnalyticsListener(object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                    override fun onVideoInputFormatChanged(
+                        eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                        format: androidx.media3.common.Format,
+                        decoderReuseEvaluation: androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                    ) {
+                        val fps = format.frameRate
+                        if (fps.isFinite() && fps > 0f) {
+                            onVideoFrameRateDetected?.invoke(fps)
+                        }
+                        refreshMediaStats()
+                    }
+                })
                 addListener(object : androidx.media3.common.Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                         android.util.Log.e("CineArkPlayer", "Playback error: ${error.errorCodeName} ${error.message}", error)
@@ -864,6 +1076,7 @@ class PlayerController(
                     override fun onIsPlayingChanged(playing: Boolean) {
                         this@PlayerController.isPlaying = playing
                         if (playing) startTicker()
+                        if (this@PlayerController.isWaitingForDisplaySync) return
                         if (!playbackReadySeen || stoppedReported ||
                             exoPlayer.playbackState == androidx.media3.common.Player.STATE_ENDED
                         ) {
@@ -901,6 +1114,20 @@ class PlayerController(
                     }
                     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                         this@PlayerController.playWhenReady = playWhenReady
+                        if (!playWhenReady &&
+                            reason == androidx.media3.common.Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM &&
+                            exoPlayer.mediaItemCount > 1
+                        ) {
+                            this@PlayerController.isBuffering = false
+                            this@PlayerController.playbackEnded = true
+                            if (!endedNotified) {
+                                endedNotified = true
+                                flushStoppedReport(completed = true)
+                                onPlaybackEnded?.invoke()
+                            }
+                            return
+                        }
+                        if (this@PlayerController.isWaitingForDisplaySync) return
                         if (!playWhenReady && playbackReadySeen && !stoppedReported &&
                             exoPlayer.playbackState != androidx.media3.common.Player.STATE_ENDED
                         ) {
@@ -1552,8 +1779,12 @@ class PlayerController(
                 val now = android.os.SystemClock.elapsedRealtime()
                 if (now - lastTelemetryAtMs >= 500L) {
                     lastTelemetryAtMs = now
-                    bufferedAheadMs = (p.bufferedPosition - pos).coerceAtLeast(0L)
+                    val bufferedPos = p.bufferedPosition.coerceAtLeast(pos)
+                    bufferedAheadMs = (bufferedPos - pos).coerceAtLeast(0L)
                     downloadBytesPerSec = activeBandwidthMeter?.currentBytesPerSec(now) ?: 0L
+                    if (playing && !playbackEnded && preloadedNextItemId == null) {
+                        onPreloadCheckTick?.invoke(pos, effectiveDurationMs(), bufferedPos)
+                    }
                 }
                 if (playbackReadySeen && !stoppedReported &&
                     shouldSendPeriodicProgressReport(
@@ -1869,6 +2100,13 @@ class PlayerController(
         flushStoppedReport(completed = playbackEnded)
         onProgressReport = null
         onPlaybackEnded = null
+        onVideoFrameRateDetected = null
+        onPreloadCheckTick = null
+        preloadedNextItemId = null
+        preloadedNextSource = null
+        isNextEpisodePreloaded = false
+        isWaitingForDisplaySync = false
+        resumeAfterDisplaySync = false
         runCatching { player?.release() }
         player = null
         activeBufferSlot?.dispose()

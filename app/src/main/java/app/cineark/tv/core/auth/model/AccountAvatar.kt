@@ -11,8 +11,8 @@ import java.net.URLEncoder
 /**
  * 账号头像配置模型。
  * - `null` 表示默认头像（使用媒体服务器用户头像或服务器品牌徽标）。
- * - [Emoji] 表示圆形底色 + 居中 Emoji 字符。
- * - [Library] 表示从在线图标目录选取的自定义图标（支持本地缓存）。
+ * - [Library] 表示从第三方图标包/图标目录选取的自定义图标（支持本地缓存）。
+ * - [Emoji] 仅保留用于兼容历史已保存账号与备份的反序列化，不再提供新增入口。
  */
 @Serializable
 sealed interface AccountAvatar {
@@ -56,35 +56,13 @@ data class AccountLibraryIcon(
 )
 
 object AccountAvatarPresets {
-    /** 默认不内置第三方在线图标库地址；如需自定义图标目录可在调用方传入镜像列表。 */
+    /** 默认不内置第三方在线图标库地址；如需自定义第三方图标包可在调用方传入镜像列表。 */
     const val DEFAULT_AVATAR_CATALOG_URL = ""
 
     val CATALOG_MIRROR_URLS: List<String> = emptyList()
 
-    /** CineArk 影院暖色与现代强调色 12 色板。 */
-    val emojiColors: List<Long> = listOf(
-        0xFFF5A623L,
-        0xFFFF6B4AL,
-        0xFFD97706L,
-        0xFF0EA5E9L,
-        0xFF14B8A6L,
-        0xFF10B981L,
-        0xFF6366F1L,
-        0xFFEC4899L,
-        0xFF8B5CF6L,
-        0xFF64748BL,
-        0xFFEAB308L,
-        0xFFEF4444L,
-    )
-
-    /** CineArk 精选头像 Emoji 分组（5 组 × 12 枚）。 */
-    val emojiCategories: List<Pair<String, List<String>>> = listOf(
-        "影院" to listOf("🎬", "🍿", "🎞️", "🎧", "📺", "🎭", "🎟️", "🎙️", "🎵", "🎮", "📸", "✨"),
-        "动物" to listOf("🦊", "🦉", "🐱", "🐶", "🐺", "🐻", "🐼", "🦁", "🐧", "🐬", "🦋", "🐢"),
-        "美食" to listOf("☕", "🍵", "🍕", "🍜", "🍣", "🍔", "🥐", "🍩", "🍓", "🍑", "🥑", "🍋"),
-        "自然" to listOf("🌙", "⭐", "☀️", "🔥", "🌊", "🌈", "❄️", "🍀", "🌸", "🌲", "🍁", "💎"),
-        "探索" to listOf("🚀", "🧭", "⛵", "🪐", "✈️", "🏔️", "🏝️", "🏰", "🔭", "🗺️", "🎈", "⚡"),
-    )
+    /** 兼容旧版未携带背景色参数的 `cineark-emoji://` URI 解析兜底色。 */
+    private const val LEGACY_DEFAULT_EMOJI_COLOR: Long = 0xFFF5A623L
 
     const val EMOJI_SCHEME = "cineark-emoji"
     private val json = Json {
@@ -133,7 +111,7 @@ object AccountAvatarPresets {
             }
         }
         val ch = character?.takeIf { it.isNotEmpty() } ?: return null
-        val col = (colorLong ?: emojiColors.first()).toInt()
+        val col = (colorLong ?: LEGACY_DEFAULT_EMOJI_COLOR).toInt()
         return ch to col
     }
 

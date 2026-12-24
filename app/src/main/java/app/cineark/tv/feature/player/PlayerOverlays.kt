@@ -380,6 +380,7 @@ internal fun PlayerInfoHud(
     title: String,
     controller: PlayerController,
     aspectMode: PlayerAspectMode,
+    displayRefreshRateHz: Float = 0f,
     isMobileTouch: Boolean = false,
     onDismiss: (() -> Unit)? = null,
 ) {
@@ -393,7 +394,9 @@ internal fun PlayerInfoHud(
     }
     val resText = if (stats.videoWidth > 0 && stats.videoHeight > 0) "${stats.videoWidth}×${stats.videoHeight}" else "读取中…"
     val fpsText = if (stats.videoFps > 0f) " · %.2f fps".format(stats.videoFps) else ""
-    val videoLine = listOfNotNull(resText, stats.videoCodec).joinToString(" · ") + fpsText
+    val displayHzLabel = formatRefreshRateLabel(displayRefreshRateHz)
+    val displayHzText = if (displayHzLabel.isNotEmpty()) " · 屏幕 $displayHzLabel" else ""
+    val videoLine = listOfNotNull(resText, stats.videoCodec).joinToString(" · ") + fpsText + displayHzText
     val audioLine = listOfNotNull(
         stats.audioLanguage,
         stats.audioCodec,
@@ -447,11 +450,18 @@ internal fun PlayerInfoHud(
         InfoHudRow("串流", streamLine)
         InfoHudRow(
             "缓冲 / 速率",
-            formatBufferHudText(
-                bufferedAheadMs = controller.bufferedAheadMs,
-                downloadBytesPerSec = controller.downloadBytesPerSec,
-                readAheadMb = controller.activeReadAheadMb,
-            ),
+            buildString {
+                append(
+                    formatBufferHudText(
+                        bufferedAheadMs = controller.bufferedAheadMs,
+                        downloadBytesPerSec = controller.downloadBytesPerSec,
+                        readAheadMb = controller.activeReadAheadMb,
+                    ),
+                )
+                if (controller.isNextEpisodePreloaded) {
+                    append(" · 下集已预载")
+                }
+            },
         )
         InfoHudRow("字幕", subStatus)
         InfoHudRow("片头片尾", formatIntroHudText(controller.introSegments))

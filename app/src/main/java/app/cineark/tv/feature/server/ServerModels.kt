@@ -93,6 +93,7 @@ data class MediaVersion(
     val maxAudioChannels: Int? = null,
     val audioSummary: String? = null,
     val audioTracks: List<MediaAudioTrack> = emptyList(),
+    val videoFrameRate: Float? = null,
 )
 
 /** 媒体章节 / 服务端标记（Emby MarkerType 或 MKV/MP4 内嵌章节）。 */
@@ -161,6 +162,7 @@ data class LibraryItem(
     val trickplay: Map<String, TrickplayInfo> = emptyMap(), // Jellyfin Trickplay 缩略图规格（按 mediaSourceId）
     val originalTitle: String? = null,   // 服务端 OriginalTitle（电影/剧集原片名）
     val seasonName: String? = null,      // 服务端 SeasonName（单集所属季名，如「游郭篇」「第二季」）
+    val lastPlayedMs: Long? = null,      // UserData.LastPlayedDate，跨服排序使用 UTC 时间
 ) {
     /** 卡片下方主标题：单集优先展示所属剧集名。 */
     fun cardTitleText(): String =

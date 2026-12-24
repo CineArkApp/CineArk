@@ -17,6 +17,7 @@ import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CancellationException
@@ -44,7 +45,7 @@ internal fun MediaServer.cacheScope(): String {
 }
 
 internal fun CachedHome.isFreshFor(server: MediaServer, now: Long): Boolean =
-    accountScope == server.cacheScope() && items.isNotEmpty() && cachedAtMs > 1L &&
+    accountScope == server.cacheScope() && (items.isNotEmpty() || librarySections.isNotEmpty()) && cachedAtMs > 1L &&
         now - cachedAtMs in 0L until CachePolicy.SERVER_HOME_SOFT_TTL_MS
 
 /**
@@ -68,6 +69,7 @@ internal class HomeAndAccountCoordinator(
     private val reportError: (String, Throwable) -> String,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val onServerRemoved: (MediaServer) -> Unit = {},
+    private val sectionRetryDelayMs: Long = 3_200L,
 ) {
     private data class CachedTrailer(val urls: List<String>, val storedAtMs: Long)
 
@@ -78,6 +80,7 @@ internal class HomeAndAccountCoordinator(
     val heroTrailerUrl: StateFlow<String?> = _heroTrailerUrl.asStateFlow()
 
     private var homeJob: Job? = null
+    private var homeJobSilent: Boolean = false
     private var loginJob: Job? = null
     private val loginSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var chartsJob: Job? = null
@@ -102,8 +105,10 @@ internal class HomeAndAccountCoordinator(
 
     fun cancelHomeLoad() {
         val hadActive = homeJob?.isActive == true
+        val wasSilent = homeJobSilent
+        homeJobSilent = false
         homeJob?.cancel()
-        if (hadActive) updateState { it.copy(loading = false) }
+        if (hadActive && !wasSilent) updateState { it.copy(loading = false) }
     }
 
     /** 清理添加账号/登录页自身的加载态与报错，并取消未完成的登录请求。 */
@@ -274,13 +279,24 @@ internal class HomeAndAccountCoordinator(
         }
     }
 
-    /** 在门面完成代次递增与切号清理后，启动新的首页全量拉取。 */
-    fun startHomeLoad(server: MediaServer, skipCacheRead: Boolean, epoch: Long) {
+    /** 在门面完成代次递增与切号清理后，启动新的首页全量拉取。`silentLoading = true` 供跨服直开媒体库后台预热首页使用，不覆写 `loading`/`error`/`libraryViewItems`。 */
+    fun startHomeLoad(
+        server: MediaServer,
+        skipCacheRead: Boolean,
+        epoch: Long,
+        silentLoading: Boolean = false,
+    ) {
         homeJob?.cancel()
-        homeJob = scope.launch { fetchServerHome(server, skipCacheRead, epoch) }
+        homeJobSilent = silentLoading
+        homeJob = scope.launch { fetchServerHome(server, skipCacheRead, epoch, silentLoading) }
     }
 
-    private suspend fun fetchServerHome(server: MediaServer, skipCacheRead: Boolean, epoch: Long) {
+    private suspend fun fetchServerHome(
+        server: MediaServer,
+        skipCacheRead: Boolean,
+        epoch: Long,
+        silentLoading: Boolean,
+    ) {
         val st = settingsState()
         val repo = serverRepository()
         if (!skipCacheRead) {
@@ -291,7 +307,7 @@ internal class HomeAndAccountCoordinator(
             if (cached != null && cached.cachedAtMs > 0L) {
                 recordHomeCacheTimestamp(server, cached.cachedAtMs)
             }
-            if (cached != null && cached.items.isNotEmpty()) {
+            if (cached != null && (cached.items.isNotEmpty() || cached.librarySections.isNotEmpty())) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
                 updateState {
                     it.copy(
@@ -301,12 +317,12 @@ internal class HomeAndAccountCoordinator(
                         resumeItems = cached.resumeItems,
                         libraryViews = cached.libraryViews,
                         librarySections = cached.librarySections,
-                        loading = false,
-                        error = null,
-                        libraryViewItems = null,
+                        loading = if (silentLoading) it.loading else false,
+                        error = if (silentLoading) it.error else null,
+                        libraryViewItems = if (silentLoading) it.libraryViewItems else null,
                     )
                 }
-                if (!st.hideHomeRecommendations) {
+                if (!silentLoading && !st.hideHomeRecommendations) {
                     cachedHero.firstOrNull()?.let { onHeroItemFocused(it) }
                 }
                 if (cached.isFreshFor(server, clockMs())) {
@@ -318,16 +334,16 @@ internal class HomeAndAccountCoordinator(
                 _heroTrailerUrl.value = null
                 updateState {
                     it.copy(
-                        loading = true,
-                        error = null,
+                        loading = if (silentLoading) it.loading else true,
+                        error = if (silentLoading) it.error else null,
                         activeServer = server,
                         heroItems = emptyList(),
                         librarySections = emptyList(),
-                        libraryViewItems = null,
+                        libraryViewItems = if (silentLoading) it.libraryViewItems else null,
                     )
                 }
             }
-        } else if (readState().items.isEmpty()) {
+        } else if (!silentLoading && readState().items.isEmpty()) {
             if (epoch != currentEpoch()) return
             updateState { it.copy(loading = true, error = null, activeServer = server) }
         }
@@ -375,18 +391,34 @@ internal class HomeAndAccountCoordinator(
                     it.copy(
                         items = combined,
                         heroItems = dailyHero,
-                        loading = false,
-                        error = null,
+                        loading = if (silentLoading) it.loading else false,
+                        error = if (silentLoading) it.error else null,
                     )
                 }
-                if (!settingsState().hideHomeRecommendations) {
+                if (!silentLoading && !settingsState().hideHomeRecommendations) {
                     dailyHero.firstOrNull()?.let { onHeroItemFocused(it) }
                 }
                 val apiResume = resumeDeferred.await()
-                val fetchedViews = viewsDeferred.await()
+                var fetchedViews = viewsDeferred.await()?.distinctBy { it.id }
                 ensureActive()
                 if (epoch != currentEpoch()) return@coroutineScope
-                val views = fetchedViews ?: previous.libraryViews
+                fun stillCurrent() = epoch == currentEpoch() && readState().activeServer?.id == server.id
+                // 初始四路并发若触发瞬态错误或 RequestBackoff 3s 冷却导致 /Views 失败，等待冷却窗口后重试一次，避免首页丢失全部媒体库。
+                if (fetchedViews == null && stillCurrent()) {
+                    if (sectionRetryDelayMs > 0L) delay(sectionRetryDelayMs)
+                    ensureActive()
+                    if (stillCurrent()) {
+                        fetchedViews = try {
+                            repo.userViews(server, forceRefresh = true).distinctBy { it.id }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            null
+                        }
+                    }
+                }
+                if (!stillCurrent()) return@coroutineScope
+                val views = fetchedViews ?: previous.libraryViews.distinctBy { it.id }
                 val resume = enrichResumeRatings(apiResume ?: previous.resumeItems.ifEmpty { fallbackResume }, combined, previous.librarySections)
                 updateState {
                     it.copy(
@@ -396,30 +428,64 @@ internal class HomeAndAccountCoordinator(
                 }
                 // 目录故障时保留原有横栏，不再根据旧目录批量发起请求。
                 val sections = previous.librarySections.associateBy { it.view.id }.toMutableMap()
-                var complete = moviesRes.isSuccess && seriesRes.isSuccess && fetchedViews != null
-                fun stillCurrent() = epoch == currentEpoch() && readState().activeServer?.id == server.id
+                val effectiveViews = fetchedViews.orEmpty()
+                val failedIndices = mutableListOf<Int>()
                 // 前四项已完成，两个工作协程可以独立领取下一栏，慢栏不阻塞其它栏。
-                fetchedViews.orEmpty().forEachConcurrentResult(2, request = { view ->
+                effectiveViews.forEachConcurrentResult(2, request = { view ->
                     if (!stillCurrent()) return@forEachConcurrentResult null
-                    val types = when (view.collectionType?.lowercase()) {
-                        "movies" -> listOf(ItemType.MOVIE)
-                        "tvshows" -> listOf(ItemType.SERIES)
-                        else -> listOf(ItemType.MOVIE, ItemType.SERIES)
-                    }
-                    runCatching { repo.latestItems(server, view.id, 14, types) }.getOrNull()
+                    fetchViewSectionItems(repo, server, view)
                 }) { index, latest ->
                     if (!stillCurrent()) return@forEachConcurrentResult
-                    val view = views[index]
+                    val view = effectiveViews[index]
                     when {
-                        latest == null -> complete = false
+                        latest == null -> failedIndices += index
                         latest.isEmpty() -> sections.remove(view.id)
                         else -> sections[view.id] = HomeLibrarySection(view, latest)
                     }
-                    updateState { it.copy(librarySections = views.mapNotNull { v -> sections[v.id] }) }
+                    updateState { it.copy(librarySections = mergeHomeLibrarySections(effectiveViews, sections)) }
+                }
+                ensureActive()
+                // 若部分媒体库因短时网络抖动或同主机 RequestBackoff 3s 冷却而级联失败，冷却结束后自动补拉失败分库（最多 2 轮，无进展即止），确保展示全部媒体库。
+                var pendingRetry = failedIndices.toList()
+                var retryRound = 0
+                while (pendingRetry.isNotEmpty() && retryRound < 2 && stillCurrent()) {
+                    retryRound++
+                    if (sectionRetryDelayMs > 0L) delay(sectionRetryDelayMs)
+                    ensureActive()
+                    if (!stillCurrent()) break
+                    val nextFailed = mutableListOf<Int>()
+                    var progressed = false
+                    pendingRetry.forEachConcurrentResult(2, request = { viewIdx ->
+                        if (!stillCurrent()) return@forEachConcurrentResult null
+                        fetchViewSectionItems(repo, server, effectiveViews[viewIdx])
+                    }) { retryPos, latest ->
+                        if (!stillCurrent()) return@forEachConcurrentResult
+                        val viewIdx = pendingRetry[retryPos]
+                        val view = effectiveViews[viewIdx]
+                        when {
+                            latest == null -> nextFailed += viewIdx
+                            latest.isEmpty() -> {
+                                progressed = true
+                                sections.remove(view.id)
+                            }
+                            else -> {
+                                progressed = true
+                                sections[view.id] = HomeLibrarySection(view, latest)
+                            }
+                        }
+                        updateState { it.copy(librarySections = mergeHomeLibrarySections(effectiveViews, sections)) }
+                    }
+                    pendingRetry = nextFailed
+                    if (!progressed) break
                 }
                 ensureActive()
                 if (!stillCurrent()) return@coroutineScope
-                val finalSections = if (fetchedViews == null) previous.librarySections else views.mapNotNull { sections[it.id] }
+                val complete = moviesRes.isSuccess && seriesRes.isSuccess && fetchedViews != null && pendingRetry.isEmpty()
+                val finalSections = if (fetchedViews == null) {
+                    previous.librarySections
+                } else {
+                    mergeHomeLibrarySections(effectiveViews, sections)
+                }
                 val filter = settingsState().homeRecFilter
                 updateState { cur ->
                     cur.copy(
@@ -439,7 +505,7 @@ internal class HomeAndAccountCoordinator(
                 resumeDeferred.cancel()
                 viewsDeferred.cancel()
                 val e = moviesRes.exceptionOrNull()
-                if (epoch == currentEpoch()) {
+                if (!silentLoading && epoch == currentEpoch()) {
                     updateState { cur ->
                         if (cur.items.isEmpty()) {
                             cur.copy(loading = false, error = reportError("openServer", e ?: RuntimeException("browse failed")))
@@ -449,6 +515,35 @@ internal class HomeAndAccountCoordinator(
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 拉取单个媒体库在首页展示的最新入库条目：
+     * - 使用 `resolveLibraryViewTypes` 正确匹配 movies / tvshows / music / boxsets / homevideos / playlists 等全类型；
+     * - 当指定类型查询返回合法空列表时，与 `LibraryBrowseCoordinator` 一致回退直属子项查询，避免自定义或混合媒体库在首页消失；
+     * - 遇到瞬态网络/限流异常返回 null（透传 CancellationException），由上层在冷却后自动补拉。
+     */
+    private suspend fun fetchViewSectionItems(
+        repo: ServerRepository,
+        server: MediaServer,
+        view: MediaLibraryView,
+    ): List<LibraryItem>? {
+        val types = resolveLibraryViewTypes(view.collectionType)
+        val latest = try {
+            repo.latestItems(server, view.id, 14, types)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            return null
+        }
+        if (latest.isNotEmpty() || types.isEmpty()) return latest
+        return try {
+            repo.browse(server, parentId = view.id, limit = 14, types = emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
         }
     }
 

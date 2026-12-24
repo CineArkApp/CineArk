@@ -69,6 +69,9 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -397,7 +400,11 @@ internal fun DashboardHero(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .padding(bottom = if (isCompactMobile) 14.dp else 38.dp),
+                .padding(bottom = when {
+                    !isCompactMobile -> 38.dp
+                    items.size > 1 -> 6.dp
+                    else -> 14.dp
+                }),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (hero != null) {
@@ -519,29 +526,32 @@ internal fun DashboardHero(
                 if (isCompactMobile) {
                     if (items.size > 1) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             items.indices.forEach { idx ->
                                 val active = idx == safeHeroIndex
                                 val dotWidth by animateDpAsState(
-                                    targetValue = if (active) 22.dp else 6.dp,
-                                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                                    targetValue = if (active) 10.dp else 3.dp,
+                                    animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                                     label = "heroDotWidth",
                                 )
                                 Box(
                                     modifier = Modifier
-                                        .width(dotWidth)
-                                        .height(5.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) CineArkPrimary else Color.White.copy(alpha = 0.30f))
+                                        .semantics {
+                                            contentDescription = "推荐海报 ${idx + 1}/${items.size}"
+                                            selected = active
+                                        }
                                         .clickable(
                                             interactionSource = remember { MutableInteractionSource() },
                                             indication = null,
-                                        ) { onHeroSelected(idx) },
+                                        ) { onHeroSelected(idx) }
+                                        .padding(horizontal = 3.dp, vertical = 8.dp)
+                                        .width(dotWidth)
+                                        .height(3.dp)
+                                        .clip(CircleShape)
+                                        .background(if (active) CineArkPrimary else Color.White.copy(alpha = 0.36f)),
                                 )
                             }
                         }

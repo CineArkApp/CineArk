@@ -2,6 +2,7 @@ package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.metadata.CastMember
+import java.time.Instant
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -153,6 +154,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             parentIndexNumber = o.int("ParentIndexNumber")?.takeIf { it >= 0 },
             indexNumber = o.int("IndexNumber")?.takeIf { it >= 0 },
             userDataPlayed = userData?.bool("Played") ?: false,
+            lastPlayedMs = userData?.str("LastPlayedDate")?.takeIf { it.isNotBlank() }?.let {
+                runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
+            },
             userDataFavorite = userData?.bool("IsFavorite") ?: false,
             unplayedItemCount = userData?.int("UnplayedItemCount")?.takeIf { it > 0 },
             playbackPositionTicks = userData?.long("PlaybackPositionTicks")?.takeIf { it > 0 },
@@ -277,6 +281,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             var res: String? = null
             var vCodec: String? = null
             var vRange: String? = null
+            var vFrameRate: Float? = null
             val audioCodecs = mutableListOf<String>()
             val audioTracks = mutableListOf<MediaAudioTrack>()
             var audioOrder = 0
@@ -291,6 +296,8 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                         res = resolution(s)
                         vCodec = s.str("Codec").takeIf { it.isNotBlank() }?.uppercase()
                         vRange = parseVideoDynamicRange(s)
+                        vFrameRate = (s.float("RealFrameRate") ?: s.float("AverageFrameRate"))
+                            ?.takeIf { it.isFinite() && it in 10f..240f }
                     }
                     "Audio" -> {
                         val (codecLabel, codecRank) = parseAudioCodecProfile(s)
@@ -358,6 +365,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 maxAudioChannels = maxAudioCh,
                 audioSummary = bestAudioSummary,
                 audioTracks = audioTracks,
+                videoFrameRate = vFrameRate,
             )
         }
     }
@@ -495,6 +503,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
 
     private fun JsonObject.long(key: String): Long? =
         (this[key] as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+
+    private fun JsonObject.float(key: String): Float? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.toFloatOrNull()
 
     private fun JsonObject.bool(key: String): Boolean =
         (this[key] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() ?: false

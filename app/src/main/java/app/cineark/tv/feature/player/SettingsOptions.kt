@@ -86,6 +86,14 @@ internal val SUBTITLE_SIZE_OPTIONS = listOf("小", "标准", "大", "特大")
 internal val BUFFER_MODE_OPTIONS = listOf("自动", "标准", "高码率大缓冲", "自定义")
 internal val BUFFER_DURATION_OPTIONS = listOf(15, 30, 50, 90, 120, 180)
 internal val BUFFER_MEMORY_OPTIONS = listOf(32, 64, 96, 128, 160, 192, 256)
+internal val REFRESH_RATE_DELAY_OPTIONS = listOf(0, 1_500, 2_000, 3_000, 5_000)
+internal val NEXT_EPISODE_PRELOAD_TRIGGER_OPTIONS = listOf(80, 85, 90, 95)
+
+internal fun formatRefreshRateDelayLabel(delayMs: Int): String = when {
+    delayMs <= 0 -> "关闭"
+    delayMs % 1000 == 0 -> "${delayMs / 1000} 秒"
+    else -> "%.1f 秒".format(delayMs / 1000.0)
+}
 internal val SUBTITLE_POS_OPTIONS = listOf("底部", "标准", "偏高")
 internal val SUBTITLE_COLOR_OPTIONS = listOf("白色", "黄色", "浅灰")
 internal val SEEK_STEP_OPTIONS = listOf(10_000L, 15_000L, 30_000L, 60_000L)

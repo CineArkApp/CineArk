@@ -1,24 +1,38 @@
 package app.cineark.tv.feature.player
 
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,10 +40,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -41,9 +57,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Label
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -51,6 +72,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -60,9 +82,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -70,6 +94,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -87,6 +112,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import app.cineark.tv.R
@@ -98,36 +124,48 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
+import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
 import app.cineark.tv.core.ui.theme.CineArkControlHover
 import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkError
-import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
+import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.PanelBg
 import app.cineark.tv.core.ui.adaptive.ArkTextField
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.core.ui.theme.tvClickable
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 
 private val PillShape = RoundedCornerShape(percent = 50)
 private val RouteDialogShape = RoundedCornerShape(18.dp)
@@ -138,10 +176,10 @@ private val RouteOverlayGlowBrush = Brush.radialGradient(
     colors = listOf(ArkAccentGold.copy(alpha = 0.14f), Color.Transparent),
     radius = 900f,
 )
-private val EMOJI_COLOR_ROWS = AccountAvatarPresets.emojiColors.chunked(6)
-private val EMOJI_CATEGORY_CHUNKS = AccountAvatarPresets.emojiCategories.map { (cat, emojis) -> cat to emojis.chunked(8) }
-private val AVATAR_TABS_BASIC = listOf("默认", "Emoji")
-private val AVATAR_TABS_WITH_CATALOG = listOf("默认", "Emoji", "图标库")
+private val AVATAR_MODE_TABS = listOf("默认", "图标库")
+private const val AVATAR_TAB_DEFAULT = 0
+private const val AVATAR_TAB_ICON_PACK = 1
+private val IconPackEmptyCardShape = RoundedCornerShape(14.dp)
 private val FocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
 
 /** 长按菜单可选动作。 */
@@ -462,12 +500,11 @@ private fun AccountMenuCapsule(
 
 /**
  * 编辑显示资料双栏浮层：
- * - 顶栏：左「编辑显示资料」；右「恢复默认」+「保存」。
- * - 左栏：圆形头像预览 + 实时昵称/服务器名；选中 Emoji 模式时下方展示 12 色「背景颜色」选择器。
+ * - 顶栏：左「编辑显示资料」；右「恢复默认」+「保存」+「取消」。
+ * - 左栏：圆形头像预览 + 实时昵称/服务器名。
  * - 竖线分隔。
- * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」分段胶囊（默认 / Emoji；配置在线目录时支持图标库）+ 对应选择列表。
+ * - 右栏：「显示名称」「服务器备注名」输入框 + 「头像」分段胶囊（默认 / 图标库，预留第三方图标包入口）+ 对应选择列表。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountEditProfileOverlay(
     account: WatchAccount,
@@ -484,20 +521,10 @@ fun AccountEditProfileOverlay(
     var userInput by remember(account.id) { mutableStateOf(account.userName) }
     var serverInput by remember(account.id) { mutableStateOf(account.serverName) }
     var selectedAvatar by remember(account.id) { mutableStateOf(account.avatarOverride) }
-    var selectedEmojiColor by remember(account.id) {
-        mutableStateOf(
-            (account.avatarOverride as? AccountAvatar.Emoji)?.color
-                ?: AccountAvatarPresets.emojiColors.first(),
-        )
-    }
     val hasOnlineCatalog = AccountAvatarPresets.CATALOG_MIRROR_URLS.isNotEmpty() || iconCatalog.isNotEmpty()
-    var activeTab by remember(account.id, hasOnlineCatalog) {
+    var activeTab by remember(account.id) {
         mutableIntStateOf(
-            when (account.avatarOverride) {
-                is AccountAvatar.Emoji -> 1
-                is AccountAvatar.Library -> if (hasOnlineCatalog) 2 else 0
-                null -> 0
-            },
+            if (account.avatarOverride is AccountAvatar.Library) AVATAR_TAB_ICON_PACK else AVATAR_TAB_DEFAULT,
         )
     }
     var iconQuery by remember(account.id) { mutableStateOf("") }
@@ -506,7 +533,7 @@ fun AccountEditProfileOverlay(
         if (profile.isTv) runCatching { nameFieldFocus.requestFocus() }
     }
     LaunchedEffect(activeTab, hasOnlineCatalog) {
-        if (hasOnlineCatalog && activeTab == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+        if (hasOnlineCatalog && activeTab == AVATAR_TAB_ICON_PACK && iconCatalog.isEmpty() && !iconCatalogLoading) {
             onLoadIconCatalog()
         }
     }
@@ -572,7 +599,7 @@ fun AccountEditProfileOverlay(
                         userInput = account.userName
                         serverInput = account.serverName
                         selectedAvatar = null
-                        activeTab = 0
+                        activeTab = AVATAR_TAB_DEFAULT
                     },
                 )
                 AppearanceActionButton(
@@ -659,21 +686,20 @@ fun AccountEditProfileOverlay(
                                 .padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            val avatarTabs = if (hasOnlineCatalog) AVATAR_TABS_WITH_CATALOG else AVATAR_TABS_BASIC
-                            avatarTabs.forEachIndexed { idx, label ->
+                            AVATAR_MODE_TABS.forEachIndexed { idx, label ->
                                 AvatarModeTab(
                                     text = label,
                                     selected = activeTab == idx,
                                     onClick = {
                                         activeTab = idx
-                                        if (idx == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+                                        if (idx == AVATAR_TAB_ICON_PACK && hasOnlineCatalog && iconCatalog.isEmpty() && !iconCatalogLoading) {
                                             onLoadIconCatalog()
                                         }
                                     },
                                 )
                             }
                         }
-                        if (iconCatalogError != null && activeTab == 2) {
+                        if (iconCatalogError != null && activeTab == AVATAR_TAB_ICON_PACK && hasOnlineCatalog) {
                             Text(
                                 text = iconCatalogError,
                                 style = MaterialTheme.typography.bodySmall,
@@ -683,7 +709,7 @@ fun AccountEditProfileOverlay(
                     }
                 }
                 when (activeTab) {
-                    0 -> {
+                    AVATAR_TAB_DEFAULT -> {
                         item(key = "default-avatar") {
                             DefaultAvatarOptionRow(
                                 defaultAvatarUrl = account.defaultAvatarUrl,
@@ -694,134 +720,89 @@ fun AccountEditProfileOverlay(
                             )
                         }
                     }
-                    1 -> {
-                        item(key = "mobile-emoji-colors") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("背景颜色", style = MaterialTheme.typography.labelMedium, color = ArkTextSecondary)
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    AccountAvatarPresets.emojiColors.forEach { colorLong ->
-                                        EmojiColorSwatch(
-                                            color = Color(colorLong.toInt()),
-                                            selected = selectedEmojiColor == colorLong,
-                                            onClick = {
-                                                selectedEmojiColor = colorLong
-                                                val curEmoji = selectedAvatar as? AccountAvatar.Emoji
-                                                selectedAvatar = curEmoji?.copy(color = colorLong)
-                                                    ?: AccountAvatar.Emoji("😀", colorLong)
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        val currentEmojiChar = (selectedAvatar as? AccountAvatar.Emoji)?.character
-                        EMOJI_CATEGORY_CHUNKS.forEach { (categoryName, chunks) ->
-                            item(key = "mobile-emoji-$categoryName") {
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text(categoryName, style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        chunks.flatten().forEach { emoji ->
-                                            AvatarPickerCircleTile(
-                                                selected = currentEmojiChar == emoji,
-                                                sizeDp = 46,
-                                                onClick = {
-                                                    selectedAvatar = AccountAvatar.Emoji(
-                                                        character = emoji,
-                                                        color = selectedEmojiColor,
-                                                    )
-                                                },
-                                            ) {
-                                                Text(text = emoji, fontSize = 22.sp, textAlign = TextAlign.Center)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
                     else -> {
-                        item(key = "mobile-lib-search") {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                AppearanceTextField(
-                                    value = iconQuery,
-                                    onValueChange = { iconQuery = it },
-                                    placeholder = "搜索图标名称",
-                                    leadingIcon = Icons.Filled.Search,
-                                )
-                                if (iconCatalogLoading) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        CircularProgressIndicator(
-                                            color = ArkTextPrimary,
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                        )
-                                        Text("加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
-                                    }
-                                } else if (iconCatalog.isEmpty()) {
-                                    AppearanceActionButton(text = "重新加载", primary = false, onClick = onLoadIconCatalog)
-                                }
-                            }
-                        }
-                        if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
-                            item(key = "mobile-lib-empty") {
-                                Text("无匹配图标", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                        if (!hasOnlineCatalog) {
+                            item(key = "mobile-icon-pack-placeholder") {
+                                ThirdPartyIconPackEmptyCard()
                             }
                         } else {
-                            val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
-                            itemsIndexed(filteredIconRows, key = { idx, row -> "m-lib-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    rowIcons.forEach { icon ->
-                                        val iconRequest = remember(icon.url) {
-                                            ImageRequest.Builder(iconContext).data(icon.url).size(128).build()
-                                        }
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            horizontalAlignment = Alignment.CenterHorizontally,
+                            item(key = "mobile-lib-search") {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AppearanceTextField(
+                                        value = iconQuery,
+                                        onValueChange = { iconQuery = it },
+                                        placeholder = "搜索图标名称",
+                                        leadingIcon = Icons.Filled.Search,
+                                    )
+                                    if (iconCatalogLoading) {
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            AvatarPickerCircleTile(
-                                                selected = selectedLibUrl == icon.url,
-                                                sizeDp = 50,
-                                                onClick = {
-                                                    selectedAvatar = AccountAvatar.Library(
-                                                        fileName = "",
-                                                        catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
-                                                        imageUrl = icon.url,
-                                                        name = icon.name,
-                                                    )
-                                                },
+                                            CircularProgressIndicator(
+                                                color = ArkTextPrimary,
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp,
+                                            )
+                                            Text("加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+                                        }
+                                    } else if (iconCatalog.isEmpty()) {
+                                        AppearanceActionButton(text = "重新加载", primary = false, onClick = onLoadIconCatalog)
+                                    }
+                                }
+                            }
+                            if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
+                                item(key = "mobile-lib-empty") {
+                                    Text("无匹配图标", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                                }
+                            } else {
+                                val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
+                                itemsIndexed(filteredIconRows, key = { idx, row -> "m-lib-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        rowIcons.forEach { icon ->
+                                            val iconRequest = remember(icon.url) {
+                                                ImageRequest.Builder(iconContext).data(icon.url).size(128).build()
+                                            }
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                horizontalAlignment = Alignment.CenterHorizontally,
                                             ) {
-                                                AsyncImage(
-                                                    model = iconRequest,
-                                                    contentDescription = icon.name,
-                                                    contentScale = ContentScale.Crop,
-                                                    modifier = Modifier.fillMaxSize(),
+                                                AvatarPickerCircleTile(
+                                                    selected = selectedLibUrl == icon.url,
+                                                    sizeDp = 50,
+                                                    onClick = {
+                                                        selectedAvatar = AccountAvatar.Library(
+                                                            fileName = "",
+                                                            catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
+                                                            imageUrl = icon.url,
+                                                            name = icon.name,
+                                                        )
+                                                    },
+                                                ) {
+                                                    AsyncImage(
+                                                        model = iconRequest,
+                                                        contentDescription = icon.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                }
+                                                Spacer(Modifier.height(4.dp))
+                                                Text(
+                                                    text = icon.name,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = ArkTextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    textAlign = TextAlign.Center,
                                                 )
                                             }
-                                            Spacer(Modifier.height(4.dp))
-                                            Text(
-                                                text = icon.name,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = ArkTextSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                textAlign = TextAlign.Center,
-                                            )
                                         }
-                                    }
-                                    repeat((4 - rowIcons.size).coerceAtLeast(0)) {
-                                        Spacer(Modifier.weight(1f))
+                                        repeat((4 - rowIcons.size).coerceAtLeast(0)) {
+                                            Spacer(Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }
@@ -840,7 +821,7 @@ fun AccountEditProfileOverlay(
             .padding(horizontal = 48.dp, vertical = 30.dp),
     ) {
         Column(Modifier.fillMaxSize()) {
-            // 顶栏：左大标题 + 右「恢复默认」「保存」
+            // 顶栏：左大标题 + 右「恢复默认」「保存」「取消」
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -859,7 +840,7 @@ fun AccountEditProfileOverlay(
                         userInput = account.userName
                         serverInput = account.serverName
                         selectedAvatar = null
-                        activeTab = 0
+                        activeTab = AVATAR_TAB_DEFAULT
                     },
                 )
                 Spacer(Modifier.width(10.dp))
@@ -880,7 +861,7 @@ fun AccountEditProfileOverlay(
                 modifier = Modifier.fillMaxSize(),
                 horizontalArrangement = Arrangement.spacedBy(32.dp),
             ) {
-                // 左栏：账号预览 + Emoji 背景色板（仅 Emoji 页签显示）
+                // 左栏：账号预览
                 Column(
                     modifier = Modifier
                         .width(224.dp)
@@ -929,37 +910,6 @@ fun AccountEditProfileOverlay(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    if (selectedAvatar is AccountAvatar.Emoji || activeTab == 1) {
-                        Spacer(Modifier.height(22.dp))
-                        Text(
-                            text = "背景颜色",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ArkTextSecondary,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        EMOJI_COLOR_ROWS.forEach { rowColors ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                rowColors.forEach { colorLong ->
-                                    val isColorSelected = selectedEmojiColor == colorLong
-                                    EmojiColorSwatch(
-                                        color = Color(colorLong.toInt()),
-                                        selected = isColorSelected,
-                                        onClick = {
-                                            selectedEmojiColor = colorLong
-                                            val curEmoji = selectedAvatar as? AccountAvatar.Emoji
-                                            selectedAvatar = curEmoji?.copy(color = colorLong)
-                                                ?: AccountAvatar.Emoji("😀", colorLong)
-                                        },
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(10.dp))
-                        }
-                    }
                 }
                 // 垂直分割线
                 Box(
@@ -969,7 +919,7 @@ fun AccountEditProfileOverlay(
                         .padding(bottom = 24.dp)
                         .background(CineArkGlassHighlight),
                 )
-                // 右栏：显示名称 / 服务器备注名 + 头像分段切换（默认 / Emoji；配置在线目录时支持图标库）+ 选择列表
+                // 右栏：显示名称 / 服务器备注名 + 头像分段切换（默认 / 图标库）+ 选择列表
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -1011,21 +961,20 @@ fun AccountEditProfileOverlay(
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        val avatarTabs = if (hasOnlineCatalog) AVATAR_TABS_WITH_CATALOG else AVATAR_TABS_BASIC
-                        avatarTabs.forEachIndexed { idx, label ->
+                        AVATAR_MODE_TABS.forEachIndexed { idx, label ->
                             AvatarModeTab(
                                 text = label,
                                 selected = activeTab == idx,
                                 onClick = {
                                     activeTab = idx
-                                    if (idx == 2 && iconCatalog.isEmpty() && !iconCatalogLoading) {
+                                    if (idx == AVATAR_TAB_ICON_PACK && hasOnlineCatalog && iconCatalog.isEmpty() && !iconCatalogLoading) {
                                         onLoadIconCatalog()
                                     }
                                 },
                             )
                         }
                     }
-                    if (iconCatalogError != null && activeTab == 2) {
+                    if (iconCatalogError != null && activeTab == AVATAR_TAB_ICON_PACK && hasOnlineCatalog) {
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = iconCatalogError,
@@ -1042,7 +991,7 @@ fun AccountEditProfileOverlay(
                         verticalArrangement = Arrangement.spacedBy(18.dp),
                     ) {
                         when (activeTab) {
-                            0 -> {
+                            AVATAR_TAB_DEFAULT -> {
                                 item(key = "default-avatar") {
                                     DefaultAvatarOptionRow(
                                         defaultAvatarUrl = account.defaultAvatarUrl,
@@ -1053,148 +1002,113 @@ fun AccountEditProfileOverlay(
                                     )
                                 }
                             }
-                            1 -> {
-                                val currentEmojiChar = (selectedAvatar as? AccountAvatar.Emoji)?.character
-                                EMOJI_CATEGORY_CHUNKS.forEach { (categoryName, chunks) ->
-                                    chunks.forEachIndexed { chunkIdx, rowEmojis ->
-                                        item(key = "emoji-$categoryName-$chunkIdx") {
-                                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                if (chunkIdx == 0) {
-                                                    Text(
-                                                        text = categoryName,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        color = ArkTextSecondary,
-                                                    )
-                                                }
+                            else -> {
+                                if (!hasOnlineCatalog) {
+                                    item(key = "library-icon-pack-placeholder") {
+                                        ThirdPartyIconPackEmptyCard()
+                                    }
+                                } else {
+                                    item(key = "library-search") {
+                                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                            AppearanceTextField(
+                                                value = iconQuery,
+                                                onValueChange = { iconQuery = it },
+                                                placeholder = "搜索图标名称",
+                                                leadingIcon = Icons.Filled.Search,
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text("第三方图标库", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                                                Text(
+                                                    text = if (iconCatalogLoading) "加载中…" else "${iconCatalog.size} 个图标",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = ArkTextSecondary,
+                                                )
+                                            }
+                                            if (iconCatalogLoading) {
                                                 Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
                                                 ) {
-                                                    rowEmojis.forEach { emoji ->
-                                                        val isSelected = currentEmojiChar == emoji
-                                                        AvatarPickerCircleTile(
-                                                            selected = isSelected,
-                                                            sizeDp = 48,
-                                                            onClick = {
-                                                                selectedAvatar = AccountAvatar.Emoji(
-                                                                    character = emoji,
-                                                                    color = selectedEmojiColor,
-                                                                )
-                                                            },
-                                                        ) {
-                                                            Text(
-                                                                text = emoji,
-                                                                fontSize = 24.sp,
-                                                                textAlign = TextAlign.Center,
-                                                            )
-                                                        }
-                                                    }
+                                                    CircularProgressIndicator(
+                                                        color = ArkTextPrimary,
+                                                        modifier = Modifier.size(20.dp),
+                                                        strokeWidth = 2.dp,
+                                                    )
+                                                    Text("加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
                                                 }
+                                            } else if (iconCatalog.isEmpty()) {
+                                                AppearanceActionButton(
+                                                    text = "重新加载",
+                                                    primary = false,
+                                                    onClick = onLoadIconCatalog,
+                                                )
                                             }
                                         }
                                     }
-                                }
-                            }
-                            else -> {
-                                item(key = "library-search") {
-                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                        AppearanceTextField(
-                                            value = iconQuery,
-                                            onValueChange = { iconQuery = it },
-                                            placeholder = "搜索图标名称",
-                                            leadingIcon = Icons.Filled.Search,
-                                        )
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Text("在线图标库", style = MaterialTheme.typography.bodyMedium, color = ArkTextSecondary)
+                                    if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
+                                        item(key = "library-empty") {
                                             Text(
-                                                text = if (iconCatalogLoading) "加载中…" else "${iconCatalog.size} 个图标",
+                                                text = "无匹配图标",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = ArkTextSecondary,
                                             )
                                         }
-                                        if (iconCatalogLoading) {
+                                    } else {
+                                        val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
+                                        itemsIndexed(filteredIconRows, key = { idx, row -> "lib-row-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
                                             Row(
-                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(14.dp),
                                             ) {
-                                                CircularProgressIndicator(
-                                                    color = ArkTextPrimary,
-                                                    modifier = Modifier.size(20.dp),
-                                                    strokeWidth = 2.dp,
-                                                )
-                                                Text("加载图标库…", style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
-                                            }
-                                        } else if (iconCatalog.isEmpty()) {
-                                            AppearanceActionButton(
-                                                text = "重新加载",
-                                                primary = false,
-                                                onClick = onLoadIconCatalog,
-                                            )
-                                        }
-                                    }
-                                }
-                                if (!iconCatalogLoading && iconCatalog.isNotEmpty() && filteredIconRows.isEmpty()) {
-                                    item(key = "library-empty") {
-                                        Text(
-                                            text = "无匹配图标",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = ArkTextSecondary,
-                                        )
-                                    }
-                                } else {
-                                    val selectedLibUrl = (selectedAvatar as? AccountAvatar.Library)?.imageUrl
-                                    itemsIndexed(filteredIconRows, key = { idx, row -> "lib-row-$idx-${row.firstOrNull()?.url.orEmpty()}" }) { _, rowIcons ->
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp),
-                                        ) {
-                                            rowIcons.forEach { icon ->
-                                                val isSelected = selectedLibUrl == icon.url
-                                                val iconRequest = remember(icon.url) {
-                                                    ImageRequest.Builder(iconContext)
-                                                        .data(icon.url)
-                                                        .size(128)
-                                                        .build()
-                                                }
-                                                Column(
-                                                    modifier = Modifier.weight(1f),
-                                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                                ) {
-                                                    AvatarPickerCircleTile(
-                                                        selected = isSelected,
-                                                        sizeDp = 52,
-                                                        onClick = {
-                                                            selectedAvatar = AccountAvatar.Library(
-                                                                fileName = "",
-                                                                catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
-                                                                imageUrl = icon.url,
-                                                                name = icon.name,
-                                                            )
-                                                        },
+                                                rowIcons.forEach { icon ->
+                                                    val isSelected = selectedLibUrl == icon.url
+                                                    val iconRequest = remember(icon.url) {
+                                                        ImageRequest.Builder(iconContext)
+                                                            .data(icon.url)
+                                                            .size(128)
+                                                            .build()
+                                                    }
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
                                                     ) {
-                                                        AsyncImage(
-                                                            model = iconRequest,
-                                                            contentDescription = icon.name,
-                                                            contentScale = ContentScale.Crop,
-                                                            modifier = Modifier.fillMaxSize(),
+                                                        AvatarPickerCircleTile(
+                                                            selected = isSelected,
+                                                            sizeDp = 52,
+                                                            onClick = {
+                                                                selectedAvatar = AccountAvatar.Library(
+                                                                    fileName = "",
+                                                                    catalogUrl = AccountAvatarPresets.DEFAULT_AVATAR_CATALOG_URL,
+                                                                    imageUrl = icon.url,
+                                                                    name = icon.name,
+                                                                )
+                                                            },
+                                                        ) {
+                                                            AsyncImage(
+                                                                model = iconRequest,
+                                                                contentDescription = icon.name,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize(),
+                                                            )
+                                                        }
+                                                        Spacer(Modifier.height(5.dp))
+                                                        Text(
+                                                            text = icon.name,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = ArkTextSecondary,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            textAlign = TextAlign.Center,
                                                         )
                                                     }
-                                                    Spacer(Modifier.height(5.dp))
-                                                    Text(
-                                                        text = icon.name,
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = ArkTextSecondary,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        textAlign = TextAlign.Center,
-                                                    )
                                                 }
-                                            }
-                                            repeat((6 - rowIcons.size).coerceAtLeast(0)) {
-                                                Spacer(Modifier.weight(1f))
+                                                repeat((6 - rowIcons.size).coerceAtLeast(0)) {
+                                                    Spacer(Modifier.weight(1f))
+                                                }
                                             }
                                         }
                                     }
@@ -1204,6 +1118,55 @@ fun AccountEditProfileOverlay(
                     }
                 }
             }
+        }
+    }
+}
+
+/** 尚未配置第三方图标包时的静态预留空态卡（不发起无效网络请求）。 */
+@Composable
+private fun ThirdPartyIconPackEmptyCard(
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(IconPackEmptyCardShape)
+            .background(CineArkGlassFill, IconPackEmptyCardShape)
+            .border(1.dp, CineArkGlassBorder, IconPackEmptyCardShape)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(CineArkPrimary.copy(alpha = 0.14f))
+                .border(1.dp, CineArkPrimary.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.PhotoLibrary,
+                contentDescription = null,
+                tint = CineArkGoldLight,
+                modifier = Modifier.size(22.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "暂未配置第三方图标包",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary,
+            )
+            Text(
+                text = "后续支持导入第三方图标包，当前请先使用服务器默认头像。",
+                style = MaterialTheme.typography.bodySmall,
+                color = ArkTextSecondary,
+            )
         }
     }
 }
@@ -1318,53 +1281,6 @@ private fun AvatarPickerCircleTile(
                     modifier = Modifier.size(12.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun EmojiColorSwatch(
-    color: Color,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.16f else 1f,
-        animationSpec = FocusScaleSpec,
-        label = "emojiSwatchScale",
-    )
-    Box(
-        modifier = Modifier
-            .size(28.dp)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(CircleShape)
-            .background(color)
-            .border(
-                width = if (focused) 2.5.dp else if (selected) 2.dp else 1.dp,
-                color = if (focused || selected) Color.White else CineArkGlassBorderStrong,
-                shape = CircleShape,
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .focusable(),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (selected) {
-            Icon(
-                imageVector = Icons.Filled.Check,
-                contentDescription = "已选中颜色",
-                tint = ArkBgDeep,
-                modifier = Modifier.size(14.dp),
-            )
         }
     }
 }
@@ -2171,5 +2087,1065 @@ private fun RouteQrCodeBox(content: String?, modifier: Modifier = Modifier) {
                 modifier = Modifier.size(28.dp),
             )
         }
+    }
+}
+
+// —— 统一左侧滑出「服务器与媒体库」抽屉（TV 与手机统一从屏幕左侧滑入）——
+
+private val DrawerTvPanelShape = RoundedCornerShape(20.dp)
+private val DrawerMobilePanelShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+private val DrawerServerCardShape = RoundedCornerShape(14.dp)
+private val DrawerServerHeaderShape = RoundedCornerShape(10.dp)
+private val DrawerTogglePillShape = RoundedCornerShape(9.dp)
+private val DrawerRouteChipShape = RoundedCornerShape(8.dp)
+private val DrawerLibraryCardShape = RoundedCornerShape(10.dp)
+private val DrawerFooterButtonShape = RoundedCornerShape(11.dp)
+private val DrawerLibraryCardScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.42f to CineArkBg.copy(alpha = 0.20f),
+        1.0f to CineArkBg.copy(alpha = 0.88f),
+    ),
+)
+
+private const val DRAWER_MAX_INLINE_LIBRARIES = 6
+private const val DRAWER_OVERFLOW_LEADING_LIBRARIES = 5
+
+/** 抽屉中单个服务器的媒体库目录状态快照。 */
+@Immutable
+data class DrawerServerLibraries(
+    val views: List<MediaLibraryView> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+internal data class DrawerRouteChoice(
+    val label: String,
+    val routeUrl: String?,
+    val active: Boolean,
+)
+
+/** 解析服务器可切换的线路集合（仅当总可用线路数 > 1 时返回非空列表）。 */
+internal fun resolveDrawerRouteChoices(server: MediaServer): List<DrawerRouteChoice> {
+    if (server.routes.isEmpty()) return emptyList()
+    val defaultUrl = server.defaultBaseUrl.ifBlank { server.baseUrl }.trim().trimEnd('/')
+    val normalizedSelected = server.selectedRouteUrl?.trim()?.trimEnd('/')
+    val activeDefault = normalizedSelected.isNullOrBlank()
+    val choices = mutableListOf<DrawerRouteChoice>()
+    val hasDefaultInList = server.routes.any {
+        it.url.trim().trimEnd('/').equals(defaultUrl, ignoreCase = true)
+    }
+    if (!hasDefaultInList) {
+        choices += DrawerRouteChoice(
+            label = "默认",
+            routeUrl = null,
+            active = activeDefault,
+        )
+    }
+    server.routes.forEach { route ->
+        val normalizedRouteUrl = route.url.trim().trimEnd('/')
+        val matchesDefault = normalizedRouteUrl.equals(defaultUrl, ignoreCase = true)
+        val isSelected = if (hasDefaultInList && activeDefault) {
+            matchesDefault
+        } else {
+            !activeDefault && normalizedSelected.equals(normalizedRouteUrl, ignoreCase = true)
+        }
+        choices += DrawerRouteChoice(
+            label = route.name.ifBlank { route.url },
+            routeUrl = if (hasDefaultInList && matchesDefault) null else route.url,
+            active = isSelected,
+        )
+    }
+    return if (choices.size > 1) choices else emptyList()
+}
+
+private sealed interface DrawerLibrarySlot {
+    data class ViewCard(val view: MediaLibraryView) : DrawerLibrarySlot
+    data class MoreCard(val remainingCount: Int, val totalCount: Int) : DrawerLibrarySlot
+}
+
+/**
+ * 统一左侧滑出「服务器与媒体库」抽屉（TV 与手机统一从屏幕左侧滑入，无彩点、无跨服搜索开关）：
+ * - 顶栏：「服务器与媒体库」+ 关闭按钮；
+ * - 服务器列表：活跃服务器暖金玻璃高亮；多线路活跃服内联展示线路切换胶囊；右侧「媒体库 ▾/▴」展开 2 列 2:1 服务器原图目录卡（最多 3 行 6 张，超出显示前 5 张 + 第 6 张「其余 N 个 ›」跳转全屏网格）；
+ * - 底栏：「+ 添加服务器」与「管理全部账号」。
+ */
+@Composable
+fun ServerLibraryDrawerOverlay(
+    visible: Boolean,
+    servers: List<MediaServer>,
+    activeServerId: String?,
+    librariesForServer: (serverId: String) -> DrawerServerLibraries,
+    onSelectServer: (MediaServer) -> Unit,
+    onSelectRoute: (serverId: String, routeUrl: String?) -> Unit,
+    onOpenLibraryView: (MediaServer, MediaLibraryView) -> Unit,
+    onOpenAllLibraries: (MediaServer) -> Unit,
+    onRetryServerLibraries: (serverId: String) -> Unit,
+    onAddServer: () -> Unit,
+    onManageAccounts: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    ArkBackHandler(enabled = visible, onBack = onDismiss)
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(durationMillis = 180)),
+            exit = fadeOut(tween(durationMillis = 150)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(CineArkScrimMedium)
+                    .pointerInput(onDismiss) {
+                        detectTapGestures { onDismiss() }
+                    },
+            )
+        }
+
+        AnimatedVisibility(
+            visible = visible,
+            modifier = Modifier.align(Alignment.CenterStart),
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+            ) { -it } + fadeIn(tween(durationMillis = 180)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+            ) { -it } + fadeOut(tween(durationMillis = 140)),
+        ) {
+            ServerLibraryDrawerPanel(
+                visible = visible,
+                servers = servers,
+                activeServerId = activeServerId,
+                librariesForServer = librariesForServer,
+                onSelectServer = onSelectServer,
+                onSelectRoute = onSelectRoute,
+                onOpenLibraryView = onOpenLibraryView,
+                onOpenAllLibraries = onOpenAllLibraries,
+                onRetryServerLibraries = onRetryServerLibraries,
+                onAddServer = onAddServer,
+                onManageAccounts = onManageAccounts,
+                onDismiss = onDismiss,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun ServerLibraryDrawerPanel(
+    visible: Boolean,
+    servers: List<MediaServer>,
+    activeServerId: String?,
+    librariesForServer: (serverId: String) -> DrawerServerLibraries,
+    onSelectServer: (MediaServer) -> Unit,
+    onSelectRoute: (serverId: String, routeUrl: String?) -> Unit,
+    onOpenLibraryView: (MediaServer, MediaLibraryView) -> Unit,
+    onOpenAllLibraries: (MediaServer) -> Unit,
+    onRetryServerLibraries: (serverId: String) -> Unit,
+    onAddServer: () -> Unit,
+    onManageAccounts: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val profile = LocalArkUiProfile.current
+    val isMobile = profile.isMobileLayout
+    val defaultExpandedId = activeServerId ?: servers.firstOrNull()?.id
+    var expandedServerIds by remember(defaultExpandedId) {
+        mutableStateOf(setOfNotNull(defaultExpandedId))
+    }
+    val firstServerFocus = remember { FocusRequester() }
+    val activeServerFocus = remember { FocusRequester() }
+    val closeBtnFocus = remember { FocusRequester() }
+    val focusTargetServerId = servers.firstOrNull { it.id == activeServerId }?.id
+        ?: servers.firstOrNull()?.id
+    val initialServerFocus = if (focusTargetServerId != null && focusTargetServerId == servers.firstOrNull()?.id) {
+        firstServerFocus
+    } else {
+        activeServerFocus
+    }
+    LaunchedEffect(visible, profile.isTv, servers.isNotEmpty(), focusTargetServerId) {
+        if (!visible || !profile.isTv) return@LaunchedEffect
+        yield()
+        val ok = if (servers.isNotEmpty()) {
+            runCatching { initialServerFocus.requestFocus() }.isSuccess ||
+                (initialServerFocus !== firstServerFocus && runCatching { firstServerFocus.requestFocus() }.isSuccess)
+        } else {
+            false
+        }
+        if (!ok) {
+            runCatching { closeBtnFocus.requestFocus() }
+        }
+    }
+
+    val panelShape = if (isMobile) DrawerMobilePanelShape else DrawerTvPanelShape
+    val compactTopSafe = rememberCompactTopSafePadding(extra = 6.dp)
+    val panelModifier = if (isMobile) {
+        Modifier
+            .fillMaxHeight()
+            .fillMaxWidth(0.84f)
+            .widthIn(min = 290.dp, max = 380.dp)
+            .clip(panelShape)
+            .background(CineArkGlassFillStrong, panelShape)
+            .border(1.dp, CineArkGlassBorder, panelShape)
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
+            .navigationBarsPadding()
+            .padding(top = compactTopSafe)
+    } else {
+        Modifier
+            .fillMaxHeight()
+            .padding(start = 18.dp, top = 18.dp, bottom = 18.dp)
+            .width(384.dp)
+            .clip(panelShape)
+            .background(CineArkGlassFillStrong, panelShape)
+            .border(1.dp, CineArkGlassBorder, panelShape)
+    }
+
+    Column(
+        modifier = panelModifier
+            .pointerInput(Unit) { detectTapGestures {} }
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup(),
+    ) {
+        // 抽屉顶栏
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "服务器与媒体库",
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(8.dp))
+            DrawerCloseIconButton(
+                onClick = onDismiss,
+                focusRequester = closeBtnFocus,
+                downFocusRequester = if (servers.isNotEmpty()) firstServerFocus else null,
+            )
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(CineArkGlassBorder.copy(alpha = 0.55f)),
+        )
+
+        // 服务器卡片列表
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            if (servers.isEmpty()) {
+                item(key = "drawer-empty-servers") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "暂无已添加的服务器",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ArkTextSecondary,
+                        )
+                    }
+                }
+            } else {
+                itemsIndexed(servers, key = { _, srv -> srv.id }) { idx, server ->
+                    val isActive = server.id == activeServerId
+                    val isExpanded = server.id in expandedServerIds
+                    val libState = librariesForServer(server.id)
+                    val rowRequester = when {
+                        idx == 0 -> firstServerFocus
+                        server.id == focusTargetServerId -> activeServerFocus
+                        else -> null
+                    }
+                    DrawerServerCard(
+                        server = server,
+                        isActive = isActive,
+                        isExpanded = isExpanded,
+                        libraries = libState,
+                        headerFocusRequester = rowRequester,
+                        headerUpFocusRequester = if (idx == 0) closeBtnFocus else null,
+                        onSelectServer = { onSelectServer(server) },
+                        onToggleExpanded = {
+                            expandedServerIds = if (isExpanded) {
+                                expandedServerIds - server.id
+                            } else {
+                                expandedServerIds + server.id
+                            }
+                        },
+                        onSelectRoute = { routeUrl -> onSelectRoute(server.id, routeUrl) },
+                        onOpenLibraryView = { view -> onOpenLibraryView(server, view) },
+                        onOpenAllLibraries = { onOpenAllLibraries(server) },
+                        onRetryLibraries = { onRetryServerLibraries(server.id) },
+                    )
+                }
+            }
+        }
+
+        // 底栏双按钮：+ 添加服务器 / 管理全部账号
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(CineArkGlassBorder.copy(alpha = 0.55f)),
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            DrawerFooterButton(
+                text = "+ 添加服务器",
+                blockLeft = true,
+                blockRight = false,
+                onClick = onAddServer,
+                modifier = Modifier.weight(1f),
+            )
+            DrawerFooterButton(
+                text = "管理全部账号",
+                blockLeft = false,
+                blockRight = true,
+                onClick = onManageAccounts,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerCloseIconButton(
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    downFocusRequester: FocusRequester? = null,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.07f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "drawerCloseScale",
+    )
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .focusProperties {
+                up = FocusRequester.Cancel
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+                if (downFocusRequester != null) down = downFocusRequester
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(CircleShape)
+            .then(
+                if (focused) {
+                    Modifier
+                        .background(CineArkGoldBrush, CircleShape)
+                        .border(1.dp, CineArkGoldLight, CircleShape)
+                } else {
+                    Modifier
+                        .background(CineArkGlassHighlight, CircleShape)
+                        .border(1.dp, CineArkGlassBorder, CircleShape)
+                },
+            )
+            .arkInteractive(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Close,
+            contentDescription = "关闭",
+            tint = if (focused) ArkFocusText else ArkTextPrimary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerServerCard(
+    server: MediaServer,
+    isActive: Boolean,
+    isExpanded: Boolean,
+    libraries: DrawerServerLibraries,
+    headerFocusRequester: FocusRequester?,
+    headerUpFocusRequester: FocusRequester?,
+    onSelectServer: () -> Unit,
+    onToggleExpanded: () -> Unit,
+    onSelectRoute: (routeUrl: String?) -> Unit,
+    onOpenLibraryView: (MediaLibraryView) -> Unit,
+    onOpenAllLibraries: () -> Unit,
+    onRetryLibraries: () -> Unit,
+) {
+    val routeChoices = remember(server, isActive) {
+        if (isActive) resolveDrawerRouteChoices(server) else emptyList()
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(DrawerServerCardShape)
+            .background(if (isActive) CineArkGlassFillWarm else CineArkGlassFill, DrawerServerCardShape)
+            .border(
+                width = 1.dp,
+                color = if (isActive) CineArkPrimary.copy(alpha = 0.55f) else CineArkGlassBorder.copy(alpha = 0.65f),
+                shape = DrawerServerCardShape,
+            )
+            .padding(10.dp),
+    ) {
+        // 头部：服务器身份行（点击切服）+ 右侧「媒体库 ▾/▴」展开切换钮
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DrawerServerHeaderButton(
+                server = server,
+                isActive = isActive,
+                focusRequester = headerFocusRequester,
+                upFocusRequester = headerUpFocusRequester,
+                onClick = onSelectServer,
+                modifier = Modifier.weight(1f),
+            )
+            DrawerLibraryTogglePill(
+                expanded = isExpanded,
+                upFocusRequester = headerUpFocusRequester,
+                onClick = onToggleExpanded,
+            )
+        }
+
+        // 活跃服务器且配置多线路时：单行可横滚线路切换胶囊（首尾边界锁死，杜绝换行逃逸焦）
+        if (routeChoices.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, start = 2.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "线路",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = ArkTextSecondary,
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    routeChoices.forEachIndexed { idx, choice ->
+                        DrawerRouteChip(
+                            label = choice.label,
+                            active = choice.active,
+                            blockLeft = idx == 0,
+                            blockRight = idx == routeChoices.lastIndex,
+                            onClick = { onSelectRoute(choice.routeUrl) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 展开后的媒体库 2 列 2:1 原图封面网格
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = expandVertically(tween(180)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(150)) + fadeOut(tween(120)),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                when {
+                    libraries.loading && libraries.views.isEmpty() -> {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CircularProgressIndicator(
+                                color = CineArkPrimary,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = "加载媒体库…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = ArkTextSecondary,
+                            )
+                        }
+                    }
+                    !libraries.error.isNullOrBlank() && libraries.views.isEmpty() -> {
+                        DrawerLibraryRetryCard(onClick = onRetryLibraries)
+                    }
+                    libraries.views.isEmpty() -> {
+                        Text(
+                            text = "暂无媒体库",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ArkTextSecondary,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                        )
+                    }
+                    else -> {
+                        val slots = remember(libraries.views) {
+                            if (libraries.views.size <= DRAWER_MAX_INLINE_LIBRARIES) {
+                                libraries.views.map { DrawerLibrarySlot.ViewCard(it) }
+                            } else {
+                                val leading = libraries.views
+                                    .take(DRAWER_OVERFLOW_LEADING_LIBRARIES)
+                                    .map { DrawerLibrarySlot.ViewCard(it) }
+                                val remaining = libraries.views.size - DRAWER_OVERFLOW_LEADING_LIBRARIES
+                                leading + DrawerLibrarySlot.MoreCard(
+                                    remainingCount = remaining,
+                                    totalCount = libraries.views.size,
+                                )
+                            }
+                        }
+                        slots.chunked(2).forEach { rowSlots ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rowSlots.forEachIndexed { colIdx, slot ->
+                                    val isLeft = colIdx == 0
+                                    val isRight = colIdx == 1 || rowSlots.size == 1
+                                    when (slot) {
+                                        is DrawerLibrarySlot.ViewCard -> DrawerLibraryCoverCard(
+                                            view = slot.view,
+                                            blockLeft = isLeft,
+                                            blockRight = isRight,
+                                            onClick = { onOpenLibraryView(slot.view) },
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        is DrawerLibrarySlot.MoreCard -> DrawerMoreLibrariesCard(
+                                            remainingCount = slot.remainingCount,
+                                            totalCount = slot.totalCount,
+                                            blockLeft = isLeft,
+                                            blockRight = isRight,
+                                            onClick = onOpenAllLibraries,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                if (rowSlots.size == 1) {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerServerHeaderButton(
+    server: MediaServer,
+    isActive: Boolean,
+    focusRequester: FocusRequester?,
+    upFocusRequester: FocusRequester?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val displayName = server.name.trim().ifBlank { server.baseUrl }
+    val subtitle = server.username?.trim()?.takeIf { it.isNotEmpty() && !it.equals(displayName, ignoreCase = true) }
+    Row(
+        modifier = modifier
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .focusProperties {
+                left = FocusRequester.Cancel
+                if (upFocusRequester != null) up = upFocusRequester
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerServerHeaderShape)
+            .then(
+                if (focused) {
+                    Modifier
+                        .background(CineArkGoldBrush, DrawerServerHeaderShape)
+                        .border(1.dp, CineArkGoldLight, DrawerServerHeaderShape)
+                } else {
+                    Modifier
+                },
+            )
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(CineArkControlIdle)
+                .border(
+                    width = 1.dp,
+                    color = when {
+                        focused -> CineArkBg.copy(alpha = 0.25f)
+                        isActive -> CineArkPrimary.copy(alpha = 0.65f)
+                        else -> CineArkGlassBorder
+                    },
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            AccountAvatarCircleContent(
+                avatarUrl = server.avatarUrl,
+                avatarOverride = server.avatarOverride,
+                fallbackInitial = (server.username ?: displayName).take(1).uppercase(),
+                serverType = server.type,
+                emojiSizeSp = 17,
+                showBrandFallback = true,
+            )
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = displayName,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp),
+                fontWeight = if (focused || isActive) FontWeight.Bold else FontWeight.SemiBold,
+                color = when {
+                    focused -> ArkFocusText
+                    isActive -> CineArkGoldLight
+                    else -> ArkTextPrimary
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    color = if (focused) CineArkTextOnFocusMuted else ArkTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerLibraryTogglePill(
+    expanded: Boolean,
+    upFocusRequester: FocusRequester?,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .height(30.dp)
+            .focusProperties {
+                right = FocusRequester.Cancel
+                if (upFocusRequester != null) up = upFocusRequester
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerTogglePillShape)
+            .then(
+                when {
+                    focused -> Modifier
+                        .background(CineArkGoldBrush, DrawerTogglePillShape)
+                        .border(1.dp, CineArkGoldLight, DrawerTogglePillShape)
+                    expanded -> Modifier
+                        .background(CineArkPrimary.copy(alpha = 0.16f), DrawerTogglePillShape)
+                        .border(1.dp, CineArkPrimary.copy(alpha = 0.45f), DrawerTogglePillShape)
+                    else -> Modifier
+                        .background(CineArkGlassHighlight, DrawerTogglePillShape)
+                        .border(1.dp, CineArkGlassBorder, DrawerTogglePillShape)
+                },
+            )
+            .arkInteractive(onClick = onClick)
+            .padding(start = 9.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Text(
+            text = "媒体库",
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            fontWeight = if (focused || expanded) FontWeight.SemiBold else FontWeight.Medium,
+            color = when {
+                focused -> ArkFocusText
+                expanded -> CineArkGoldLight
+                else -> ArkTextSecondary
+            },
+            maxLines = 1,
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = if (expanded) "收起媒体库" else "展开媒体库",
+            tint = when {
+                focused -> ArkFocusText
+                expanded -> CineArkGoldLight
+                else -> ArkTextSecondary
+            },
+            modifier = Modifier.size(15.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerRouteChip(
+    label: String,
+    active: Boolean,
+    blockLeft: Boolean,
+    blockRight: Boolean,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "drawerRouteScale",
+    )
+    Box(
+        modifier = Modifier
+            .height(26.dp)
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .focusProperties {
+                if (blockLeft) left = FocusRequester.Cancel
+                if (blockRight) right = FocusRequester.Cancel
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerRouteChipShape)
+            .then(
+                when {
+                    focused -> Modifier
+                        .background(CineArkGoldBrush, DrawerRouteChipShape)
+                        .border(1.5.dp, CineArkGoldLight, DrawerRouteChipShape)
+                    active -> Modifier
+                        .background(CineArkGoldBrush, DrawerRouteChipShape)
+                    else -> Modifier
+                        .background(CineArkGlassHighlight, DrawerRouteChipShape)
+                        .border(1.dp, CineArkGlassBorder, DrawerRouteChipShape)
+                },
+            )
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+            fontWeight = if (active || focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (active || focused) ArkFocusText else ArkTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** 抽屉内 2:1 媒体库原图封面卡片（对齐首页 2:1 媒体库卡片风格）。 */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerLibraryCoverCard(
+    view: MediaLibraryView,
+    blockLeft: Boolean,
+    blockRight: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val profile = LocalArkUiProfile.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    var focused by remember { mutableStateOf(false) }
+    val optimizedUrl = remember(view.imageUrl) {
+        optimizeCardImageUrl(view.imageUrl, ArkCardMetrics.LandscapeImageMaxWidth)
+    }
+    var loadFailed by remember(optimizedUrl) { mutableStateOf(false) }
+    val highlighted = focused || (profile.useHoverEffects && hovered)
+    val scaleState = animateFloatAsState(
+        targetValue = when {
+            highlighted -> 1.04f
+            pressed && profile.useTouchRipple -> 0.97f
+            else -> 1f
+        },
+        animationSpec = FocusScaleSpec,
+        label = "drawerLibCardScale",
+    )
+    Box(
+        modifier = modifier
+            .aspectRatio(2f / 1f)
+            .zIndex(if (highlighted) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .focusProperties {
+                if (blockLeft) left = FocusRequester.Cancel
+                if (blockRight) right = FocusRequester.Cancel
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerLibraryCardShape)
+            .background(DashboardLibraryTileBrush, DrawerLibraryCardShape)
+            .border(
+                width = if (highlighted) 2.dp else 1.dp,
+                color = if (highlighted) CineArkGoldLight else CineArkGlassBorder.copy(alpha = 0.72f),
+                shape = DrawerLibraryCardShape,
+            )
+            .arkInteractive(onClick = onClick, interactionSource = interactionSource),
+    ) {
+        if (!optimizedUrl.isNullOrBlank() && !loadFailed) {
+            AsyncImage(
+                model = optimizedUrl,
+                contentDescription = view.name,
+                contentScale = ContentScale.Crop,
+                onSuccess = { success ->
+                    ImagePaletteExtractor.cacheFromCoilImageAsync(optimizedUrl, success.result.image)
+                },
+                onError = { loadFailed = true },
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(DrawerLibraryCardScrim),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(start = 9.dp, top = 9.dp)
+                    .width(20.dp)
+                    .height(2.5.dp)
+                    .clip(ResumePillShape)
+                    .background(CineArkBeamBrush),
+            )
+        }
+        Text(
+            text = view.name,
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, lineHeight = 15.sp),
+            fontWeight = FontWeight.SemiBold,
+            color = if (highlighted) CineArkGoldLight else ArkTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .padding(horizontal = 9.dp, vertical = 7.dp),
+        )
+        if (highlighted) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(CineArkPrimary),
+            )
+        }
+    }
+}
+
+/** 抽屉媒体库第 6 格 2:1 溢出卡：「其余 N 个 ›」+ 副文「共 M 个媒体库」。 */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerMoreLibrariesCard(
+    remainingCount: Int,
+    totalCount: Int,
+    blockLeft: Boolean,
+    blockRight: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val profile = LocalArkUiProfile.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val hovered by interactionSource.collectIsHoveredAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
+    var focused by remember { mutableStateOf(false) }
+    val highlighted = focused || (profile.useHoverEffects && hovered)
+    val scaleState = animateFloatAsState(
+        targetValue = when {
+            highlighted -> 1.04f
+            pressed && profile.useTouchRipple -> 0.97f
+            else -> 1f
+        },
+        animationSpec = FocusScaleSpec,
+        label = "drawerMoreLibScale",
+    )
+    Box(
+        modifier = modifier
+            .aspectRatio(2f / 1f)
+            .zIndex(if (highlighted) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .focusProperties {
+                if (blockLeft) left = FocusRequester.Cancel
+                if (blockRight) right = FocusRequester.Cancel
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerLibraryCardShape)
+            .then(
+                if (highlighted) {
+                    Modifier
+                        .background(CineArkGoldBrush, DrawerLibraryCardShape)
+                        .border(2.dp, CineArkGoldLight, DrawerLibraryCardShape)
+                } else {
+                    Modifier
+                        .background(CineArkGlassFillWarm, DrawerLibraryCardShape)
+                        .border(1.dp, CineArkPrimary.copy(alpha = 0.48f), DrawerLibraryCardShape)
+                },
+            )
+            .arkInteractive(onClick = onClick, interactionSource = interactionSource)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "其余 $remainingCount 个 ›",
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                fontWeight = FontWeight.Bold,
+                color = if (highlighted) ArkFocusText else CineArkGoldLight,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "共 $totalCount 个媒体库",
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                color = if (highlighted) CineArkTextOnFocusMuted else ArkTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 抽屉内媒体库加载失败内联磨砂重试卡。 */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerLibraryRetryCard(
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusProperties {
+                left = FocusRequester.Cancel
+                right = FocusRequester.Cancel
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerLibraryCardShape)
+            .then(
+                if (focused) {
+                    Modifier
+                        .background(CineArkGoldBrush, DrawerLibraryCardShape)
+                        .border(1.5.dp, CineArkGoldLight, DrawerLibraryCardShape)
+                } else {
+                    Modifier
+                        .background(CineArkGlassHighlight, DrawerLibraryCardShape)
+                        .border(1.dp, CineArkGlassBorder, DrawerLibraryCardShape)
+                },
+            )
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Refresh,
+            contentDescription = "重试",
+            tint = if (focused) ArkFocusText else CineArkGoldLight,
+            modifier = Modifier.size(16.dp),
+        )
+        Text(
+            text = "目录加载超时 · 点击重试",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) ArkFocusText else ArkTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun DrawerFooterButton(
+    text: String,
+    blockLeft: Boolean,
+    blockRight: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.03f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "drawerFooterBtnScale",
+    )
+    Box(
+        modifier = modifier
+            .height(40.dp)
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .focusProperties {
+                if (blockLeft) left = FocusRequester.Cancel
+                if (blockRight) right = FocusRequester.Cancel
+                down = FocusRequester.Cancel
+            }
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clip(DrawerFooterButtonShape)
+            .then(
+                if (focused) {
+                    Modifier
+                        .background(CineArkGoldBrush, DrawerFooterButtonShape)
+                        .border(1.dp, CineArkGoldLight, DrawerFooterButtonShape)
+                } else {
+                    Modifier
+                        .background(CineArkGlassHighlight, DrawerFooterButtonShape)
+                        .border(1.dp, CineArkGlassBorder, DrawerFooterButtonShape)
+                },
+            )
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) ArkFocusText else ArkTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

@@ -63,12 +63,18 @@ data class MainUiState(
     val searchLoading: Boolean = false,
     val searchError: String? = null,
     val failedSearchServers: List<String> = emptyList(),
+    val searchServerScopeId: String? = null,
     val lastSearchQuery: String = "",
     val error: String? = null,
     val searchResults: List<app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit> = emptyList(),
     val serverSearchResults: List<LibraryItem> = emptyList(),
     val crossServerSearchGroups: List<CrossServerSearchGroup> = emptyList(),
     val favorites: List<LibraryItem> = emptyList(),
+    val personal: PersonalState = PersonalState(),
+    val personalExpandedGrid: PersonalExpandedGridTarget? = null,
+    val allServerLibraries: Map<String, ServerLibrariesState> = emptyMap(),
+    val recentLibraryViewIds: Map<String, List<String>> = emptyMap(),
+    val allLibrariesGridServer: MediaServer? = null,
     val seasons: List<LibraryItem> = emptyList(),
     val episodes: List<LibraryItem> = emptyList(),
     val selectedSeasonId: String? = null,
@@ -136,6 +142,13 @@ internal fun MainUiState.forAccount(server: MediaServer?) = MainUiState(
     avatarCatalog = avatarCatalog,
     avatarCatalogLoading = avatarCatalogLoading,
     avatarCatalogError = avatarCatalogError,
+    allServerLibraries = if (server == null) {
+        emptyMap()
+    } else {
+        val validIds = servers.mapTo(HashSet(servers.size)) { it.id }
+        allServerLibraries.filterKeys { it in validIds }
+    },
+    recentLibraryViewIds = if (server == null) emptyMap() else recentLibraryViewIds,
 )
 
 /** 播放结束后的下一步动作：自动连播下一集或退出回到详情页。 */

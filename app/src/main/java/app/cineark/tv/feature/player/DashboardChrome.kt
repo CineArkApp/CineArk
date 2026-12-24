@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -27,10 +26,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -58,13 +57,11 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import app.cineark.tv.R
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -80,12 +77,11 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
-import app.cineark.tv.core.ui.theme.CineArkSuccess
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 
-/** 手机竖屏/窄窗精简顶栏（方案 A）：品牌徽标 + 服务器身份卡（左），设置图标按钮（右）；搜索已下沉底栏。 */
+/** 手机竖屏/窄窗精简顶栏：服务器身份卡（左），设置图标按钮（右）；搜索已下沉底栏。 */
 @Composable
 internal fun DashboardCompactTopBar(
     accountLabel: String?,
@@ -99,24 +95,14 @@ internal fun DashboardCompactTopBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.weight(1f, fill = false),
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ic_cineark_mark),
-                contentDescription = "CineArk",
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(TopBarLogoShape),
-            )
-            DashboardServerIdentityChip(
-                label = accountLabel,
-                avatarUrl = accountAvatarUrl,
-                onClick = onAccountClick,
-            )
-        }
+        DashboardServerIdentityChip(
+            label = accountLabel,
+            avatarUrl = accountAvatarUrl,
+            onClick = onAccountClick,
+            modifier = Modifier
+                .weight(1f, fill = false)
+                .padding(end = 12.dp),
+        )
         DashboardGlassIconButton(
             icon = Icons.Filled.Settings,
             contentDescription = "设置",
@@ -131,14 +117,13 @@ private val FloatingDockBottomScrim = Brush.verticalGradient(
     listOf(Color.Transparent, CineArkBg.copy(alpha = 0.84f), CineArkBg),
 )
 
-/** 手机竖屏/窄窗底部悬浮磨砂胶囊坞（方案 A 四键）：推荐 / 媒体库 / 搜索 / 收藏。 */
+/** 手机竖屏/窄窗底部悬浮磨砂胶囊坞（四键）：首页 / 历史 / 收藏 / 搜索。 */
 @Composable
 internal fun DashboardMobileBottomBar(
     selectedTab: DashboardTab?,
     onTabSelected: (DashboardTab) -> Unit,
     onSearchClick: () -> Unit,
     searchSelected: Boolean = false,
-    onLibraryClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     data class DockItem(
@@ -148,12 +133,10 @@ internal fun DashboardMobileBottomBar(
         val onClick: () -> Unit,
     )
     val items = listOf(
-        DockItem("推荐", Icons.Filled.Home, selectedTab == DashboardTab.HOME) { onTabSelected(DashboardTab.HOME) },
-        DockItem("媒体库", Icons.Filled.VideoLibrary, selectedTab == DashboardTab.LIBRARY) {
-            if (onLibraryClick != null) onLibraryClick() else onTabSelected(DashboardTab.LIBRARY)
-        },
-        DockItem("搜索", Icons.Filled.Search, searchSelected, onSearchClick),
+        DockItem("首页", Icons.Filled.Home, selectedTab == DashboardTab.HOME) { onTabSelected(DashboardTab.HOME) },
+        DockItem("历史", Icons.Filled.History, selectedTab == DashboardTab.HISTORY) { onTabSelected(DashboardTab.HISTORY) },
         DockItem("收藏", Icons.Filled.Favorite, selectedTab == DashboardTab.FAVORITES) { onTabSelected(DashboardTab.FAVORITES) },
+        DockItem("搜索", Icons.Filled.Search, searchSelected, onSearchClick),
     )
     Box(
         modifier = modifier
@@ -212,8 +195,8 @@ internal fun DashboardMobileBottomBar(
 
 /**
  * CineArk 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
- * - 左翼：CineArk 品牌徽标与琥珀金字标 + 琥珀细竖线 + 磨砂服务器身份卡
- * - 中翼：绝对居中的悬浮磨砂 Ark Dock 胶囊舱（推荐 / 媒体库 / 收藏，选中琥珀金暖舱+底光束，聚焦实心琥珀金）
+ * - 左翼：磨砂服务器身份卡（仅圆形账号头像 + 服务器名称，点击滑出左侧服务器与媒体库抽屉）
+ * - 中翼：绝对居中的悬浮磨砂 Ark Dock 胶囊舱（首页 / 历史 / 收藏，选中琥珀金暖舱+底光束，聚焦实心琥珀金）
  * - 右翼：磨砂「搜索」胶囊 + 设置方圆钮 + 等宽 TV 实时时钟
  */
 @OptIn(ExperimentalComposeUiApi::class)
@@ -224,8 +207,6 @@ internal fun DashboardTopBar(
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onAccountClick: () -> Unit,
-    onLibraryClick: (() -> Unit)? = null,
-    librarySelected: Boolean = false,
     searchSelected: Boolean = false,
     accountLabel: String? = null,
     accountAvatarUrl: String? = null,
@@ -249,7 +230,6 @@ internal fun DashboardTopBar(
             .onFocusChanged { if (it.isFocused) onItemFocused(idx) }
     }
 
-    val hasLibrary = onLibraryClick != null
     Box(
         modifier = modifier
             .height(48.dp)
@@ -259,50 +239,16 @@ internal fun DashboardTopBar(
             }
             .focusGroup(),
     ) {
-        // 左翼：CineArk 品牌徽标 + 琥珀分割线 + 可聚焦服务器身份卡
-        Row(
-            modifier = Modifier.align(Alignment.CenterStart),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_cineark_mark),
-                    contentDescription = "CineArk",
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(TopBarLogoShape),
-                )
-                Text(
-                    text = "CINEARK",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 11.5.sp,
-                        lineHeight = 14.sp,
-                        letterSpacing = 1.6.sp,
-                        shadow = TopBarTextShadow,
-                    ),
-                    fontWeight = FontWeight.ExtraBold,
-                    color = CineArkGoldLight,
-                    maxLines = 1,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .width(1.dp)
-                    .height(16.dp)
-                    .background(CineArkPrimary.copy(alpha = 0.35f)),
-            )
-            DashboardServerIdentityChip(
-                label = accountLabel,
-                avatarUrl = accountAvatarUrl,
-                canFocus = canFocus,
-                onClick = onAccountClick,
-                modifier = slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME),
-            )
-        }
+        // 左翼：仅磨砂服务器身份卡（圆形头像 + 服务器名称，无 Logo/箭标/彩点）
+        DashboardServerIdentityChip(
+            label = accountLabel,
+            avatarUrl = accountAvatarUrl,
+            canFocus = canFocus,
+            onClick = onAccountClick,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .then(slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME)),
+        )
 
         // 中翼：悬浮磨砂 Ark Dock 主导航（不 clip 外层，确保聚焦 1.05x 发光不被裁切）
         Row(
@@ -320,29 +266,27 @@ internal fun DashboardTopBar(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             DashboardArkNavTab(
-                text = "推荐",
+                text = "首页",
                 selected = selectedTab == DashboardTab.HOME,
                 canFocus = canFocus,
                 onClick = { onTabSelected(DashboardTab.HOME) },
                 modifier = slotMod(
                     idx = TOPBAR_IDX_HOME,
                     prevIdx = TOPBAR_IDX_ACCOUNT,
-                    nextIdx = if (hasLibrary) TOPBAR_IDX_LIBRARY else TOPBAR_IDX_FAVORITES,
+                    nextIdx = TOPBAR_IDX_HISTORY,
                 ),
             )
-            if (onLibraryClick != null) {
-                DashboardArkNavTab(
-                    text = "媒体库",
-                    selected = librarySelected,
-                    canFocus = canFocus,
-                    onClick = onLibraryClick,
-                    modifier = slotMod(
-                        idx = TOPBAR_IDX_LIBRARY,
-                        prevIdx = TOPBAR_IDX_HOME,
-                        nextIdx = TOPBAR_IDX_FAVORITES,
-                    ),
-                )
-            }
+            DashboardArkNavTab(
+                text = "历史",
+                selected = selectedTab == DashboardTab.HISTORY,
+                canFocus = canFocus,
+                onClick = { onTabSelected(DashboardTab.HISTORY) },
+                modifier = slotMod(
+                    idx = TOPBAR_IDX_HISTORY,
+                    prevIdx = TOPBAR_IDX_HOME,
+                    nextIdx = TOPBAR_IDX_FAVORITES,
+                ),
+            )
             DashboardArkNavTab(
                 text = "收藏",
                 selected = selectedTab == DashboardTab.FAVORITES,
@@ -350,7 +294,7 @@ internal fun DashboardTopBar(
                 onClick = { onTabSelected(DashboardTab.FAVORITES) },
                 modifier = slotMod(
                     idx = TOPBAR_IDX_FAVORITES,
-                    prevIdx = if (hasLibrary) TOPBAR_IDX_LIBRARY else TOPBAR_IDX_HOME,
+                    prevIdx = TOPBAR_IDX_HISTORY,
                     nextIdx = TOPBAR_IDX_SEARCH,
                 ),
             )
@@ -401,7 +345,6 @@ private val TopBarTextShadow = Shadow(
     offset = Offset(0f, 1.5f),
     blurRadius = 8f,
 )
-private val TopBarOnlineDotColor = CineArkSuccess
 
 /**
  * 顶栏统一磨砂/琥珀金聚焦胶囊壳（绘制层 `graphicsLayer` 读取缩放状态，消除 60fps 聚焦重组）。
@@ -483,7 +426,7 @@ private fun DashboardTopBarGlassPill(
     }
 }
 
-/** 顶栏左侧：CineArk 服务器身份卡（金边圆头像 + 服务器名 + 在线微点，聚焦琥珀金实心填充）。 */
+/** 顶栏左侧只标识当前账号和服务器，不暗示连接状态。 */
 @Composable
 private fun DashboardServerIdentityChip(
     label: String?,
@@ -506,7 +449,7 @@ private fun DashboardServerIdentityChip(
         canFocus = canFocus,
         modifier = modifier
             .height(36.dp)
-            .widthIn(max = 176.dp),
+            .widthIn(max = 196.dp),
     ) { focused ->
         Row(
             modifier = Modifier.padding(start = 5.dp, end = 11.dp),
@@ -565,12 +508,6 @@ private fun DashboardServerIdentityChip(
                 color = if (focused) ArkFocusText else ArkTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (focused) ArkFocusText.copy(alpha = 0.72f) else TopBarOnlineDotColor),
             )
         }
     }

@@ -474,7 +474,7 @@ internal class DetailsNavigationCoordinator(
     }
 
     /** 删除「继续观看」记录（长按菜单「删除该继续播放」）：重置服务器续播位置并清本地进度。 */
-    fun removeFromResume(item: LibraryItem) = actionHandler.removeFromResume(item)
+    fun removeFromResume(item: LibraryItem, server: MediaServer) = actionHandler.removeFromResume(item, server)
 
     /** 单集直达播放或打开详情时自动补拉同季选集列表，确保选集抽屉与自动连播可用。 */
     suspend fun ensureEpisodesLoadedForEpisode(server: MediaServer, ep: LibraryItem) =

@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +34,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -47,6 +50,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -74,6 +78,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -90,6 +96,12 @@ import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkControlHover
 import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
@@ -102,10 +114,20 @@ import kotlinx.coroutines.yield
 
 private val SearchFieldShape = RoundedCornerShape(10.dp)
 private val SearchPillShape = RoundedCornerShape(50)
+private val SearchServerBadgeShape = RoundedCornerShape(6.dp)
 private val SearchFocusScaleSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = 700f,
 )
+
+internal fun shouldShowSearchMultiServerRow(servers: List<MediaServer>): Boolean =
+    servers.size > 1
+
+internal fun shouldShowSearchCardServerBadge(
+    servers: List<MediaServer>,
+    crossServerSearch: Boolean,
+    searchServerScopeId: String?,
+): Boolean = servers.size > 1 && crossServerSearch && searchServerScopeId == null
 
 /**
  * 媒体搜索页。
@@ -131,9 +153,11 @@ fun SearchScreen(
     onPickCrossServerItem: (MediaServer, LibraryItem) -> Unit = { _, item -> onPickLibraryItem(item) },
     onBack: () -> Unit,
     onTabSelected: (DashboardTab) -> Unit = { onBack() },
-    onLibraryClick: (() -> Unit)? = null,
     onSettingsClick: () -> Unit = {},
     onAccountClick: () -> Unit = {},
+    crossServerSearch: Boolean = false,
+    onToggleCrossServerSearch: (Boolean) -> Unit = {},
+    onSelectSearchServerScope: (String?) -> Unit = {},
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
@@ -155,7 +179,15 @@ fun SearchScreen(
         localQuery = next
         onQueryChange?.invoke(next)
     }
+    val searchServers = remember(state.activeServer, state.servers) { state.personalServers() }
+    val showMultiServerControls = shouldShowSearchMultiServerRow(searchServers)
+    val showCardServerBadge = shouldShowSearchCardServerBadge(
+        servers = searchServers,
+        crossServerSearch = crossServerSearch,
+        searchServerScopeId = state.searchServerScopeId,
+    )
     val focusRequester = remember { FocusRequester() }
+    val searchControlsFirstFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -190,7 +222,6 @@ fun SearchScreen(
                 accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() },
                 accountAvatarUrl = state.activeServer?.avatarUrl,
                 onTabSelected = onTabSelected,
-                onLibraryClick = onLibraryClick,
                 onSearchClick = { runCatching { focusRequester.requestFocus() } },
                 onSettingsClick = onSettingsClick,
                 onAccountClick = onAccountClick,
@@ -211,6 +242,14 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(top = if (isCompactMobile) 0.dp else 110.dp),
         ) {
+            val moveDownFromSearchField: () -> Unit = {
+                keyboardController?.hide()
+                if (showMultiServerControls) {
+                    runCatching { searchControlsFirstFocus.requestFocus() }
+                } else {
+                    runCatching { firstResultFocus.requestFocus() }
+                }
+            }
             if (isCompactMobile) {
                 Row(
                     modifier = Modifier
@@ -220,7 +259,7 @@ fun SearchScreen(
                             start = dimens.pageMarginHorizontal,
                             end = dimens.pageMarginHorizontal,
                             top = rememberCompactTopSafePadding(extra = 8.dp),
-                            bottom = 10.dp,
+                            bottom = if (showMultiServerControls) 8.dp else 10.dp,
                         ),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -239,14 +278,10 @@ fun SearchScreen(
                             onClearSearch()
                         },
                         onMoveUp = {},
-                        onMoveDown = {
-                            keyboardController?.hide()
-                            runCatching { firstResultFocus.requestFocus() }
-                        },
+                        onMoveDown = moveDownFromSearchField,
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Spacer(Modifier.height(10.dp))
             } else {
                 ArkSearchField(
                     query = query,
@@ -262,17 +297,42 @@ fun SearchScreen(
                         keyboardController?.hide()
                         runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() }
                     },
-                    onMoveDown = {
-                        keyboardController?.hide()
-                        runCatching { firstResultFocus.requestFocus() }
-                    },
+                    onMoveDown = moveDownFromSearchField,
                     modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal),
                 )
-                Spacer(Modifier.height(26.dp))
             }
             val trimmedQuery = query.trim()
             val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
             val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
+            if (showMultiServerControls) {
+                SearchMultiServerControlRow(
+                    servers = searchServers,
+                    activeServerId = state.activeServer?.id,
+                    crossServerSearch = crossServerSearch,
+                    selectedServerScopeId = state.searchServerScopeId,
+                    failedServerIds = if (trimmedQuery.isNotEmpty() && !isSearchingCurrent) {
+                        state.failedSearchServers.toSet()
+                    } else {
+                        emptySet()
+                    },
+                    firstControlFocus = searchControlsFirstFocus,
+                    onToggleCrossServer = { onToggleCrossServerSearch(!crossServerSearch) },
+                    onSelectScope = onSelectSearchServerScope,
+                    onMoveUp = { runCatching { focusRequester.requestFocus() } },
+                    onMoveDown = {
+                        if (hasResults) runCatching { firstResultFocus.requestFocus() }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (isCompactMobile) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                        .padding(
+                            top = if (isCompactMobile) 2.dp else 12.dp,
+                            bottom = if (isCompactMobile) 8.dp else 14.dp,
+                        ),
+                )
+            } else {
+                Spacer(Modifier.height(if (isCompactMobile) 10.dp else 26.dp))
+            }
             if (trimmedQuery.isNotEmpty() && !isSearchingCurrent && state.searchError == null) {
                 state.searchWarning(state.failedSearchServers)?.let { warning ->
                     Text(
@@ -318,28 +378,29 @@ fun SearchScreen(
                     }
                 }
                 else -> {
-                    val showServerPrefix = state.crossServerSearchGroups.size > 1 ||
-                        state.crossServerSearchGroups.firstOrNull()?.server?.id != state.activeServer?.id
-                    val librarySections = remember(state.crossServerSearchGroups, state.serverSearchResults, showServerPrefix) {
+                    val librarySections = remember(state.crossServerSearchGroups, state.serverSearchResults) {
                         buildList {
                             if (state.crossServerSearchGroups.isNotEmpty()) {
-                                state.crossServerSearchGroups.forEach { group ->
-                                    val prefix = if (showServerPrefix) "${group.server.name} · " else ""
-                                    val movies = group.items.filter { it.type == ItemType.MOVIE }
-                                    val shows = group.items.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
-                                    val others = group.items.filterNot {
+                                val movies = state.crossServerSearchGroups.flatMap { group ->
+                                    group.items.filter { it.type == ItemType.MOVIE }.map { it.toSearchCardModel(group.server) }
+                                }
+                                val shows = state.crossServerSearchGroups.flatMap { group ->
+                                    group.items.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
+                                        .map { it.toSearchCardModel(group.server) }
+                                }
+                                val others = state.crossServerSearchGroups.flatMap { group ->
+                                    group.items.filterNot {
                                         it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE
-                                    }
-                                    if (movies.isNotEmpty()) {
-                                        add(SearchPosterRowModel("srv_${group.server.id}_movie", "${prefix}电影", movies.map { it.toSearchCardModel(group.server) }))
-                                    }
-                                    if (shows.isNotEmpty()) {
-                                        add(SearchPosterRowModel("srv_${group.server.id}_show", "${prefix}剧集", shows.map { it.toSearchCardModel(group.server) }))
-                                    }
-                                    if (others.isNotEmpty()) {
-                                        val label = if (showServerPrefix) "${group.server.name} · 其他" else "媒体库其他"
-                                        add(SearchPosterRowModel("srv_${group.server.id}_other", label, others.map { it.toSearchCardModel(group.server) }))
-                                    }
+                                    }.map { it.toSearchCardModel(group.server) }
+                                }
+                                if (movies.isNotEmpty()) {
+                                    add(SearchPosterRowModel("lib_movie", "电影", movies))
+                                }
+                                if (shows.isNotEmpty()) {
+                                    add(SearchPosterRowModel("lib_show", "剧集", shows))
+                                }
+                                if (others.isNotEmpty()) {
+                                    add(SearchPosterRowModel("lib_other", "媒体库其他", others))
                                 }
                             } else {
                                 val movies = state.serverSearchResults.filter { it.type == ItemType.MOVIE }
@@ -382,6 +443,7 @@ fun SearchScreen(
                             SearchPosterBookshelfRow(
                                 title = row.title,
                                 cards = row.cards,
+                                showCardServerBadge = showCardServerBadge,
                                 onCardClick = { card ->
                                     when {
                                         card.libraryItem != null && card.server != null ->
@@ -409,11 +471,170 @@ fun SearchScreen(
                 selectedTab = null,
                 searchSelected = true,
                 onTabSelected = onTabSelected,
-                onLibraryClick = onLibraryClick,
                 onSearchClick = { runCatching { focusRequester.requestFocus() } },
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
+    }
+}
+
+/** 多服务器模式下搜索框下方的紧凑磨砂控制行：跨服开关 + 服务器范围胶囊（单服模式隐藏）。 */
+@Composable
+private fun SearchMultiServerControlRow(
+    servers: List<MediaServer>,
+    activeServerId: String?,
+    crossServerSearch: Boolean,
+    selectedServerScopeId: String?,
+    failedServerIds: Set<String>,
+    firstControlFocus: FocusRequester,
+    onToggleCrossServer: () -> Unit,
+    onSelectScope: (String?) -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dimens = LocalArkDimens.current
+    val allServersSelected = crossServerSearch && selectedServerScopeId == null
+    Row(
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = dimens.pageMarginHorizontal)
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.DirectionUp -> { onMoveUp(); true }
+                        Key.DirectionDown -> { onMoveDown(); true }
+                        else -> false
+                    }
+                } else false
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SearchScopePill(
+            text = if (crossServerSearch) "跨服: 开" else "跨服: 关",
+            selected = crossServerSearch,
+            showRetryIcon = false,
+            focusRequester = firstControlFocus,
+            onClick = onToggleCrossServer,
+        )
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(16.dp)
+                .background(CineArkGlassBorder),
+        )
+        SearchScopePill(
+            text = "全部服务器",
+            selected = allServersSelected,
+            showRetryIcon = allServersSelected && failedServerIds.isNotEmpty(),
+            onClick = { onSelectScope(null) },
+        )
+        servers.forEach { server ->
+            val selected = selectedServerScopeId == server.id ||
+                (!crossServerSearch && selectedServerScopeId == null && server.id == activeServerId)
+            val label = server.name.ifBlank { server.type.name }
+            SearchScopePill(
+                text = label,
+                selected = selected,
+                showRetryIcon = server.id in failedServerIds,
+                onClick = { onSelectScope(server.id) },
+            )
+        }
+    }
+}
+
+/** 紧凑磨砂范围胶囊（纯文案+可选低调重试图标，零彩色圆点）。 */
+@Composable
+private fun SearchScopePill(
+    text: String,
+    selected: Boolean,
+    showRetryIcon: Boolean,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = SearchFocusScaleSpec,
+        label = "searchScopePillScale",
+    )
+    val bgColor = when {
+        focused -> ArkFocusBg
+        selected -> CineArkGlassFillWarm
+        else -> CineArkGlassFill
+    }
+    val borderColor = when {
+        focused -> Color.White
+        selected -> CineArkPrimary.copy(alpha = 0.55f)
+        else -> CineArkGlassBorder
+    }
+    val textColor = when {
+        focused -> ArkFocusText
+        selected -> CineArkGoldLight
+        else -> ArkTextSecondary
+    }
+    Row(
+        modifier = modifier
+            .height(32.dp)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(SearchPillShape)
+            .background(bgColor, SearchPillShape)
+            .border(1.dp, borderColor, SearchPillShape)
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 136.dp),
+        )
+        if (showRetryIcon) {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = "重试",
+                tint = if (focused) ArkFocusText else ArkAccentGold,
+                modifier = Modifier.size(13.dp),
+            )
+        }
+    }
+}
+
+/** 跨服全部结果卡片左上角磨砂纯文字服务器徽标（仅展示服务器名，零彩色圆点）。 */
+@Composable
+private fun SearchCardServerBadge(
+    serverName: String,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .clip(SearchServerBadgeShape)
+            .background(CineArkGlassFillStrong)
+            .border(0.75.dp, CineArkGlassBorder, SearchServerBadgeShape)
+            .padding(horizontal = 7.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = serverName,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            fontWeight = FontWeight.Medium,
+            color = ArkTextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.widthIn(max = 96.dp),
+        )
     }
 }
 
@@ -851,6 +1072,7 @@ private fun TmdbProvider.SearchHit.toSearchCardModel(): SearchPosterCardModel = 
 private fun SearchPosterBookshelfRow(
     title: String,
     cards: List<SearchPosterCardModel>,
+    showCardServerBadge: Boolean = false,
     onCardClick: (SearchPosterCardModel) -> Unit,
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -876,6 +1098,9 @@ private fun SearchPosterBookshelfRow(
         pivotSpec = searchPivot,
         firstCardFocusRequester = firstCardFocus,
     ) { _, card, rowFocused, entryReq, _ ->
+        val serverBadgeName = if (showCardServerBadge) {
+            card.server?.let { it.name.ifBlank { it.type.name } }
+        } else null
         ArkMediaCard(
             title = card.title,
             subtitle = card.subtitle,
@@ -894,6 +1119,16 @@ private fun SearchPosterBookshelfRow(
             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
             cardFocusRequester = entryReq,
             onClick = { onCardClick(card) },
+            overlayContent = if (serverBadgeName != null) {
+                {
+                    SearchCardServerBadge(
+                        serverName = serverBadgeName,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp),
+                    )
+                }
+            } else null,
         )
     }
 }

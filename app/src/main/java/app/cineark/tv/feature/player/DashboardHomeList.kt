@@ -27,10 +27,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
@@ -97,7 +103,7 @@ internal fun DashboardHomeList(
     rowListState: (String) -> LazyListState,
     contentFocusRequester: FocusRequester,
     sectionEntryRequester: (String) -> FocusRequester,
-    bindSectionEntryRequester: (String, FocusRequester) -> Unit,
+    bindSectionEntryRequester: (String, FocusRequester) -> Unit = { _, _ -> },
     returnCardFocusRequester: FocusRequester,
     returnFocus: DashboardReturnFocus?,
     activeReturnFocus: DashboardReturnFocus?,
@@ -119,32 +125,57 @@ internal fun DashboardHomeList(
     modifier: Modifier = Modifier,
 ) {
     // 首页第一屏全屏仅展示每日推荐 Hero；向下按方向键再平滑切入第二屏首行内容。
-    val groups = remember(data.items, data.librarySections.isEmpty()) {
-        groupHomeDashboardItems(data.items, useTypeGroups = data.librarySections.isEmpty())
+    val distinctLibrarySections = remember(data.librarySections) {
+        data.librarySections.distinctBy { it.view.id }
+    }
+    val groups = remember(data.items, distinctLibrarySections.isEmpty()) {
+        groupHomeDashboardItems(data.items, useTypeGroups = distinctLibrarySections.isEmpty())
     }
     val orderedTypes = remember(groups) { orderHomeDashboardTypes(groups) }
     val firstSectionKey = resolveFirstHomeBodySectionKey(
         resumeItems = data.resumeItems,
         libraryViews = data.libraryViews,
         homeCharts = data.homeCharts,
-        librarySections = data.librarySections,
+        librarySections = distinctLibrarySections,
         orderedTypes = orderedTypes,
     )
     val hasBodyRows = firstSectionKey != null
     val coroutineScope = rememberCoroutineScope()
     var verticalNavJob by remember { mutableStateOf<Job?>(null) }
     var pendingHomeSectionIdx by remember { mutableStateOf<Int?>(null) }
+    val latestShowHero by rememberUpdatedState(data.showHero)
+    val latestHeroItems by rememberUpdatedState(data.heroItems)
+    val latestHeroIndex by rememberUpdatedState(data.heroIndex)
     val navigateUpToHero: () -> Unit = {
         verticalNavJob?.cancel()
         pendingHomeSectionIdx = 0
         val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
             try {
-                val heroVis = listState.firstVisibleItemIndex == 0
-                val targetIdx = data.heroIndex.coerceIn(0, (data.heroItems.size - 1).coerceAtLeast(0))
+                val layoutInfo = listState.layoutInfo
+                val heroVis = layoutInfo.visibleItemsInfo.any { it.index == 0 }
+                val targetIdx = latestHeroIndex.coerceIn(0, (latestHeroItems.size - 1).coerceAtLeast(0))
                 if (!heroVis) {
-                    if (listState.firstVisibleItemIndex == 1) {
-                        listState.scroll { scrollBy(-4f) }
+                    val firstVis = layoutInfo.visibleItemsInfo.firstOrNull()
+                    val lastVis = layoutInfo.visibleItemsInfo.lastOrNull()
+                    val revealDelta = if (firstVis != null && lastVis != null) {
+                        computeRevealAdjacentSectionScrollPx(
+                            targetColumnIndex = 0,
+                            firstVisibleIndex = firstVis.index,
+                            firstVisibleOffset = firstVis.offset,
+                            lastVisibleIndex = lastVis.index,
+                            lastVisibleEndOffset = lastVis.offset + lastVis.size,
+                            viewportStartOffset = layoutInfo.viewportStartOffset,
+                            viewportEndOffset = layoutInfo.viewportEndOffset,
+                            mainAxisItemSpacing = layoutInfo.mainAxisItemSpacing,
+                        )
+                    } else null
+                    if (revealDelta != null) {
+                        listState.scroll { scrollBy(revealDelta) }
                     } else {
+                        listState.scrollToItem(index = 0, scrollOffset = 0)
+                    }
+                    yield()
+                    if (listState.layoutInfo.visibleItemsInfo.none { it.index == 0 }) {
                         listState.scrollToItem(index = 0, scrollOffset = 0)
                     }
                 }
@@ -153,7 +184,7 @@ internal fun DashboardHomeList(
                 }
                 yield()
                 if (runCatching { contentFocusRequester.requestFocus() }.isFailure) {
-                    for (attempt in 0 until 5) {
+                    for (attempt in 0 until 8) {
                         delay(20)
                         if (runCatching { contentFocusRequester.requestFocus() }.isSuccess) break
                     }
@@ -174,7 +205,7 @@ internal fun DashboardHomeList(
         data.resumeItems,
         data.libraryViews,
         data.homeCharts,
-        data.librarySections,
+        distinctLibrarySections,
         orderedTypes,
         groups,
     ) {
@@ -184,7 +215,7 @@ internal fun DashboardHomeList(
             resumeItems = data.resumeItems,
             libraryViews = data.libraryViews,
             homeCharts = data.homeCharts,
-            librarySections = data.librarySections,
+            librarySections = distinctLibrarySections,
             orderedTypes = orderedTypes,
             groups = groups,
         )
@@ -192,8 +223,10 @@ internal fun DashboardHomeList(
     val homeSectionIndexMap = remember(homeSectionEntries) {
         indexDashboardSections(homeSectionEntries)
     }
+    val latestHomeEntries by rememberUpdatedState(homeSectionEntries)
+    val latestHomeIndexMap by rememberUpdatedState(homeSectionIndexMap)
     val navigateToHomeSection: (Int) -> Unit = { targetIdx ->
-        val target = homeSectionEntries.getOrNull(targetIdx)
+        val target = latestHomeEntries.getOrNull(targetIdx)
         if (target != null) {
             if (target.sectionKey == DASHBOARD_RETURN_HERO_SECTION) {
                 navigateUpToHero()
@@ -201,7 +234,7 @@ internal fun DashboardHomeList(
                 verticalNavJob?.cancel()
                 onHeroFocusStateUpdate(false)
                 val hState = rowListState(target.sectionKey)
-                val req = if (!data.showHero && targetIdx == 0) {
+                val req = if (!latestShowHero && targetIdx == 0) {
                     contentFocusRequester
                 } else {
                     sectionEntryRequester(target.sectionKey)
@@ -215,7 +248,7 @@ internal fun DashboardHomeList(
                     // 目标已可见时请求焦点可能同步完成，必须先登记任务再执行 finally。
                     val job = coroutineScope.launch(start = CoroutineStart.LAZY) {
                         try {
-                            focusDashboardLazySection(
+                            focusHomeLazySection(
                                 verticalListState = listState,
                                 horizontalListState = hState,
                                 targetColumnIndex = target.columnIndex,
@@ -232,14 +265,16 @@ internal fun DashboardHomeList(
         }
     }
     val navigateDownFromHero: () -> Unit = {
-        if (homeSectionEntries.size > 1) {
+        if (latestHomeEntries.size > 1) {
             navigateToHomeSection(1)
         }
     }
+    // 禁止用 contentFocusRequester 覆写 sectionEntryRequester(sectionKey)，避免首行动态前移后两行共享同一 FocusRequester。
+    @Suppress("UNUSED_EXPRESSION")
+    bindSectionEntryRequester
     fun bodyRowFocusRequester(sectionKey: String): FocusRequester {
         val entryPos = homeSectionIndexMap[sectionKey] ?: -1
         return if (!data.showHero && entryPos == 0) {
-            bindSectionEntryRequester(sectionKey, contentFocusRequester)
             contentFocusRequester
         } else {
             sectionEntryRequester(sectionKey)
@@ -251,15 +286,29 @@ internal fun DashboardHomeList(
             Modifier.padding(top = 26.dp)
         } else Modifier
         if (entryPos < 0) return base
-        return base.dashboardSectionVerticalNav(
-            entryPos = entryPos,
-            totalCount = homeSectionEntries.size,
-            effectivePosition = {
-                if (verticalNavJob?.isActive == true) pendingHomeSectionIdx ?: entryPos else entryPos
-            },
-            onNavigateToSection = navigateToHomeSection,
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
-        )
+        return base.onPreviewKeyEvent { ev ->
+            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val livePos = latestHomeIndexMap[sectionKey] ?: entryPos
+            val curPos = if (verticalNavJob?.isActive == true) pendingHomeSectionIdx ?: livePos else livePos
+            val totalCount = latestHomeEntries.size
+            when (ev.key) {
+                Key.DirectionDown -> {
+                    resolveVerticalSectionStep(curPos, totalCount, directionDown = true)
+                        ?.let(navigateToHomeSection)
+                    true
+                }
+                Key.DirectionUp -> {
+                    val prevIdx = resolveVerticalSectionStep(curPos, totalCount, directionDown = false)
+                    if (prevIdx != null) {
+                        navigateToHomeSection(prevIdx)
+                    } else {
+                        onNavigateUpToTopBar()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
     }
     val firstRowRequester: FocusRequester = firstSectionKey?.let(::bodyRowFocusRequester) ?: contentFocusRequester
     val resolvedHomeReturn = remember(activeReturnFocus, homeSectionEntries) {
@@ -368,7 +417,7 @@ internal fun DashboardHomeList(
                     }
                 }
             }
-            // 第 1 栏目「继续观看」：16:9 卡 + 底缘进度条（由 /Items/Resume 拉取，有续播才显示）。
+            // 第 1 栏目「继续观看」：16:9 卡 + 底缘进度条（仅展示当前活动服务器 /Items/Resume，不聚合跨服记录）。
             if (data.resumeItems.isNotEmpty()) {
                 item(key = DASHBOARD_RESUME_SECTION_KEY) {
                     CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
@@ -445,8 +494,8 @@ internal fun DashboardHomeList(
                     }
                 }
             }
-            if (data.librarySections.isNotEmpty()) {
-                itemsIndexed(data.librarySections, key = { _, sec -> dashboardLibrarySectionKey(sec.view.id) }) { _, sec ->
+            if (distinctLibrarySections.isNotEmpty()) {
+                itemsIndexed(distinctLibrarySections, key = { _, sec -> dashboardLibrarySectionKey(sec.view.id) }) { _, sec ->
                     val sectionKey = dashboardLibrarySectionKey(sec.view.id)
                     val rowMod = bodyRowNavModifier(sectionKey, topPadding = true)
                     val cardReq = bodyRowFocusRequester(sectionKey)
@@ -519,5 +568,61 @@ internal fun DashboardHomeList(
                 Spacer(Modifier.height(if (display.isCompactChrome) 104.dp + navBarBottom else 72.dp))
             }
         }
+    }
+}
+
+/**
+ * 将离屏目标首页分区滚入可见区并完成落焦：
+ * - 对相邻离屏行按真实视口超出像素一次推入（修复旧版 `scrollBy(±4f)` 在行高超界时打断弹簧且无法揭露下一行导致 ↓ 卡死的问题）；
+ * - 若因异步测量或动态高度仍未入屏，重试阶段直接 `scrollToItem` 保底对齐，确保可一路走到底部最后一个媒体库。
+ */
+private suspend fun focusHomeLazySection(
+    verticalListState: LazyListState,
+    horizontalListState: LazyListState,
+    targetColumnIndex: Int,
+    targetRequester: FocusRequester,
+) {
+    val layoutInfo = verticalListState.layoutInfo
+    val visible = layoutInfo.visibleItemsInfo
+    if (visible.none { it.index == targetColumnIndex }) {
+        val firstItem = visible.firstOrNull()
+        val lastItem = visible.lastOrNull()
+        val adjacentDelta = if (firstItem != null && lastItem != null) {
+            computeRevealAdjacentSectionScrollPx(
+                targetColumnIndex = targetColumnIndex,
+                firstVisibleIndex = firstItem.index,
+                firstVisibleOffset = firstItem.offset,
+                lastVisibleIndex = lastItem.index,
+                lastVisibleEndOffset = lastItem.offset + lastItem.size,
+                viewportStartOffset = layoutInfo.viewportStartOffset,
+                viewportEndOffset = layoutInfo.viewportEndOffset,
+                mainAxisItemSpacing = layoutInfo.mainAxisItemSpacing,
+            )
+        } else null
+        if (adjacentDelta != null) {
+            verticalListState.scroll { scrollBy(adjacentDelta) }
+        } else {
+            verticalListState.scrollToItem(index = targetColumnIndex, scrollOffset = 0)
+        }
+    }
+    yield()
+    for (attempt in 0 until 16) {
+        val rowVis = verticalListState.layoutInfo.visibleItemsInfo.any { it.index == targetColumnIndex }
+        if (!rowVis) {
+            if (attempt >= 1) {
+                verticalListState.scrollToItem(index = targetColumnIndex, scrollOffset = 0)
+            }
+            delay(16)
+            continue
+        }
+        if (horizontalListState.layoutInfo.visibleItemsInfo.isNotEmpty() &&
+            runCatching { targetRequester.requestFocus() }.isSuccess
+        ) {
+            break
+        }
+        if (attempt == 2 && horizontalListState.firstVisibleItemIndex > 0) {
+            horizontalListState.scrollToItem(0)
+        }
+        delay(16)
     }
 }

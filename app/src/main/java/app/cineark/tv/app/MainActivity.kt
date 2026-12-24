@@ -34,7 +34,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.collectAsState
 import app.cineark.tv.core.crash.RecoveryActivity
@@ -47,13 +50,24 @@ import app.cineark.tv.feature.player.MainViewModel
 import app.cineark.tv.feature.player.TvKeyState
 import app.cineark.tv.feature.player.ServerPickerScreen
 import app.cineark.tv.feature.player.AddAccountScreen
+import app.cineark.tv.feature.player.CrossServerVersionCandidate
 import app.cineark.tv.feature.player.DASHBOARD_RETURN_TOPBAR_SECTION
+import app.cineark.tv.feature.player.DashboardLibraryDirectoriesGrid
 import app.cineark.tv.feature.player.DashboardReturnFocus
 import app.cineark.tv.feature.player.DashboardScreen
 import app.cineark.tv.feature.player.DashboardTab
+import app.cineark.tv.feature.player.DrawerServerLibraries
+import app.cineark.tv.feature.player.ServerLibraryDrawerOverlay
 import app.cineark.tv.feature.player.TOPBAR_IDX_FAVORITES
+import app.cineark.tv.feature.player.TOPBAR_IDX_HISTORY
 import app.cineark.tv.feature.player.TOPBAR_IDX_HOME
-import app.cineark.tv.feature.player.TOPBAR_IDX_LIBRARY
+import app.cineark.tv.feature.player.cacheScope
+import app.cineark.tv.feature.player.orderedServerLibraries
+import app.cineark.tv.feature.player.personalExpandedGridCards
+import app.cineark.tv.feature.player.personalFavoritesShelf
+import app.cineark.tv.feature.player.personalHistoryShelf
+import app.cineark.tv.feature.player.personalServers
+import app.cineark.tv.feature.player.rawServerLibraries
 import app.cineark.tv.feature.player.LibraryScreen
 import app.cineark.tv.feature.player.LibrarySortBy
 import app.cineark.tv.feature.player.LibraryStatusFilter
@@ -102,8 +116,10 @@ class MainActivity : ComponentActivity() {
     // 首屏策略：无服务器时直接进入添加账号页，并保留显式回退栈。
     private var navState by mutableStateOf(NavState())
     private var pendingLogin by mutableStateOf<app.cineark.tv.feature.server.MediaServer?>(null)
-    // Dashboard 顶栏标签（首页/收藏），受控状态。
+    // Dashboard 顶栏标签（首页/历史/收藏），受控状态。
     private var dashboardTab by mutableStateOf(DashboardTab.HOME)
+    // 左侧服务器与媒体库抽屉显示状态。
+    private var serverDrawerVisible by mutableStateOf(false)
     // 账号选择页长按账号打开操作菜单与资料/线路编辑浮层。
     private var menuAccount by mutableStateOf<WatchAccount?>(null)
     private var editingProfileAccount by mutableStateOf<WatchAccount?>(null)
@@ -113,7 +129,11 @@ class MainActivity : ComponentActivity() {
     private var libraryFilterType by mutableStateOf<ItemType?>(null)
     private var libraryTitle by mutableStateOf<String?>(null)
     private var dashboardListState = LazyListState()
+    private var historyListState = LazyListState()
+    private var historyGridState = LazyGridState()
     private var favoritesListState = LazyListState()
+    private var personalExpandedGridState = LazyGridState()
+    private var personalExpandedReturnCardKey by mutableStateOf<String?>(null)
     private var dashboardRowListStates = mutableMapOf<String, LazyListState>()
     private var dashboardHeroIndex by mutableStateOf(0)
     private var dashboardInitialHeroLanded by mutableStateOf(false)
@@ -128,13 +148,56 @@ class MainActivity : ComponentActivity() {
 
     private fun resetBrowseScrollStates() {
         dashboardListState = LazyListState()
+        historyListState = LazyListState()
+        historyGridState = LazyGridState()
         favoritesListState = LazyListState()
+        personalExpandedGridState = LazyGridState()
+        personalExpandedReturnCardKey = null
         dashboardRowListStates = mutableMapOf()
         dashboardHeroIndex = 0
         dashboardInitialHeroLanded = false
         dashboardReturnFocus = null
+        serverDrawerVisible = false
+        vm.closePersonalExpandedGrid()
+        vm.closeAllLibrariesGrid()
         resetLibraryBrowseState()
         searchQuery = ""
+    }
+
+    private fun openLibraryFromDrawerOrGrid(
+        srv: app.cineark.tv.feature.server.MediaServer,
+        view: app.cineark.tv.feature.server.MediaLibraryView,
+        hasServers: Boolean,
+        activeServer: app.cineark.tv.feature.server.MediaServer?,
+        activeRoute: Route,
+    ) {
+        val switchingServer = activeServer == null ||
+            srv.id != activeServer.id ||
+            srv.cacheScope() != activeServer.cacheScope()
+        if (switchingServer) {
+            dashboardListState = LazyListState()
+            historyListState = LazyListState()
+            historyGridState = LazyGridState()
+            favoritesListState = LazyListState()
+            personalExpandedGridState = LazyGridState()
+            personalExpandedReturnCardKey = null
+            dashboardRowListStates = mutableMapOf()
+            dashboardHeroIndex = 0
+            dashboardInitialHeroLanded = false
+            dashboardReturnFocus = null
+            vm.closePersonalExpandedGrid()
+            searchQuery = ""
+        }
+        resetLibraryBrowseState()
+        activeLibraryView = view
+        libraryFilterType = null
+        libraryTitle = view.name
+        vm.openServerLibrary(srv, view)
+        if (activeRoute == Route.Search) {
+            navState = NavState(current = Route.Library, backStack = listOf(Route.Dashboard))
+        } else {
+            navigateTo(Route.Library, hasServers)
+        }
     }
 
     private fun resetLibraryBrowseState() {
@@ -204,12 +267,14 @@ class MainActivity : ComponentActivity() {
     ) {
         if (navState.active(hasServers) != Route.Player) return
         val cameFromDetails = navState.backStack.lastOrNull() == Route.Details
+        val playingServer = vm.currentSession.value?.server ?: vm.uiState.value.detailServer
         vm.stopPlayback()
         val next = navState.exitPlayerToDetails(hasServers, currentItem != null)
         android.util.Log.i("CineArkNav", "playbackComplete -> ${next.active(hasServers)} depth=${next.backStack.size}")
         navState = next
         if (!cameFromDetails && currentItem != null && next.active(hasServers) == Route.Details) {
-            vm.openItemOnServer(null, currentItem, fromCrossServer = false)
+            val isCross = playingServer != null && playingServer.id != vm.uiState.value.activeServer?.id
+            vm.openItemOnServer(playingServer, currentItem, fromCrossServer = isCross)
         }
     }
 
@@ -314,6 +379,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @OptIn(ExperimentalComposeUiApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // 处于恢复模式时跳转恢复页
@@ -343,6 +409,18 @@ class MainActivity : ComponentActivity() {
                 val configuredStartRoute = startupRoute(appSettings.startupPage)
                 // 首屏路由：无服务器直达 AddAccount；有服务器按设置项「启动页面」（首页推荐/谁在看/收藏）落页。
                 val activeRoute = navState.active(hasServers, configuredStartRoute)
+                if (activeRoute == Route.Dashboard && state.serversLoaded &&
+                    (dashboardTab == DashboardTab.HISTORY || dashboardTab == DashboardTab.FAVORITES)
+                ) {
+                    LaunchedEffect(dashboardTab, state.activeServer?.id, state.servers) {
+                        vm.observePersonal(dashboardTab)
+                    }
+                }
+                LaunchedEffect(serverDrawerVisible, state.allLibrariesGridServer?.id, state.servers) {
+                    if ((serverDrawerVisible || state.allLibrariesGridServer != null) && state.servers.isNotEmpty()) {
+                        vm.loadAllServerLibraries()
+                    }
+                }
                 if (activeRoute == Route.Library) {
                     LaunchedEffect(state.activeServer?.id) { vm.observeLibraryChanges() }
                 }
@@ -350,7 +428,6 @@ class MainActivity : ComponentActivity() {
                     if (state.serversLoaded && navState.current == null && hasServers) {
                         val tab = startupDashboardTab(appSettings.startupPage)
                         dashboardTab = tab
-                        if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
                         resetTo(configuredStartRoute)
                     } else if (state.serversLoaded && !hasServers) {
                         val cur = navState.current
@@ -364,13 +441,24 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
-                // 遥控器返回键逐级回退，避免在子页面直接退出到桌面。
-                val hasOverlay = menuAccount != null || editingProfileAccount != null || editingRouteAccount != null
+                // 遥控器返回键逐级回退，避免在子页面直接退出到桌面（仅拦截当前活跃路由上可见的浮层）。
+                val accountOverlayActive = activeRoute == Route.WhoIsWatching &&
+                    (menuAccount != null || editingProfileAccount != null || editingRouteAccount != null)
+                val rootDrawerOrGridActive = (activeRoute == Route.Dashboard || activeRoute == Route.Search) &&
+                    (serverDrawerVisible || state.allLibrariesGridServer != null)
+                val dashboardOverlayActive = activeRoute == Route.Dashboard && state.personalExpandedGrid != null
+                val hasOverlay = accountOverlayActive || rootDrawerOrGridActive || dashboardOverlayActive
                 ArkBackHandler(enabled = hasOverlay) {
                     when {
-                        editingProfileAccount != null -> editingProfileAccount = null
-                        editingRouteAccount != null -> editingRouteAccount = null
-                        menuAccount != null -> menuAccount = null
+                        accountOverlayActive && editingProfileAccount != null -> editingProfileAccount = null
+                        accountOverlayActive && editingRouteAccount != null -> editingRouteAccount = null
+                        accountOverlayActive && menuAccount != null -> menuAccount = null
+                        rootDrawerOrGridActive && serverDrawerVisible -> serverDrawerVisible = false
+                        rootDrawerOrGridActive && state.allLibrariesGridServer != null -> vm.closeAllLibrariesGrid()
+                        dashboardOverlayActive && state.personalExpandedGrid != null -> {
+                            personalExpandedReturnCardKey = null
+                            vm.closePersonalExpandedGrid()
+                        }
                     }
                 }
                 ArkBackHandler(enabled = state.serversLoaded && !hasOverlay && navState.canHandleBack(hasServers)) {
@@ -388,14 +476,91 @@ class MainActivity : ComponentActivity() {
                 }
                 if (!state.serversLoaded) {
                     Box(Modifier.fillMaxSize().background(ArkBgDeep))
-                } else when (activeRoute) {
+                } else Box(Modifier.fillMaxSize()) {
+                    val hasRootOverlay = (activeRoute == Route.Dashboard || activeRoute == Route.Search) &&
+                        (serverDrawerVisible || state.allLibrariesGridServer != null)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .focusProperties {
+                                canFocus = !hasRootOverlay
+                                enter = { if (hasRootOverlay) FocusRequester.Cancel else FocusRequester.Default }
+                            },
+                    ) {
+                    when (activeRoute) {
                     Route.Dashboard -> DashboardScreen(
+                        personalHistoryShelf = remember(state.activeServer, state.servers, state.personal, state.resumeItems) {
+                            state.personalHistoryShelf()
+                        },
+                        personalFavoritesShelf = remember(state.activeServer, state.servers, state.personal, state.favorites) {
+                            state.personalFavoritesShelf()
+                        },
+                        onPersonalClick = { card ->
+                            openDetails(hasServers) {
+                                vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != state.activeServer?.id)
+                            }
+                        },
+                        onPersonalPlay = { card ->
+                            if (card.item.type == ItemType.SERIES || card.item.type == ItemType.SEASON) {
+                                openDetails(hasServers) {
+                                    vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != state.activeServer?.id)
+                                }
+                            } else {
+                                vm.playCrossServerCandidate(
+                                    CrossServerVersionCandidate(
+                                        key = card.key,
+                                        server = card.server,
+                                        item = card.item,
+                                        version = null,
+                                        serverLabel = card.serverLabel,
+                                        displayName = card.item.cardTitleText(),
+                                        resolutionSpec = "",
+                                        detailSpec = "",
+                                    ),
+                                )
+                                navigateTo(Route.Player, hasServers)
+                            }
+                        },
+                        onRemoveResume = { item -> vm.removeFromResume(item) },
+                        onRemovePersonalResume = { card -> vm.removePersonalResumeItem(card) },
+                        onRemovePersonalFavorite = { card -> vm.removePersonalFavorite(card) },
+                        onRetryHistoryServer = { serverId -> vm.retryPersonalHistoryServer(serverId) },
+                        onRetryFavoritesServer = { serverId -> vm.retryPersonalFavoritesServer(serverId) },
+                        personalExpandedGrid = state.personalExpandedGrid,
+                        personalExpandedGridCards = remember(
+                            state.personalExpandedGrid,
+                            state.activeServer,
+                            state.servers,
+                            state.personal,
+                            state.favorites,
+                            state.resumeItems,
+                        ) {
+                            state.personalExpandedGrid?.let { state.personalExpandedGridCards(it) }.orEmpty()
+                        },
+                        personalExpandedGridState = personalExpandedGridState,
+                        personalExpandedReturnCardKey = personalExpandedReturnCardKey,
+                        onPersonalExpandedItemClick = { card ->
+                            personalExpandedReturnCardKey = card.key
+                            openDetails(hasServers) {
+                                vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != state.activeServer?.id)
+                            }
+                        },
+                        onPersonalExpandedReturnFocusConsumed = { personalExpandedReturnCardKey = null },
+                        onOpenPersonalExpandedGrid = { server, feed, itemType, title ->
+                            personalExpandedGridState = LazyGridState()
+                            personalExpandedReturnCardKey = null
+                            vm.openPersonalExpandedGrid(server, feed, itemType, title)
+                        },
+                        onClosePersonalExpandedGrid = {
+                            personalExpandedReturnCardKey = null
+                            vm.closePersonalExpandedGrid()
+                        },
+                        hasExternalOverlay = hasRootOverlay,
                         items = if (dashboardTab == DashboardTab.FAVORITES) state.favorites else state.items,
                         selectedTab = dashboardTab,
                         onTabSelected = { tab ->
                             dashboardTab = tab
                             dashboardReturnFocus = null
-                            if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
                             if (tab == DashboardTab.LIBRARY) vm.refreshLibraryViewsIfNeeded()
                         },
                         onItemClick = { item ->
@@ -407,7 +572,7 @@ class MainActivity : ComponentActivity() {
                             navigateTo(Route.Search, hasServers)
                         },
                         onSettingsClick = { navigateTo(Route.Settings, hasServers) },
-                        onAccountClick = { navigateTo(Route.WhoIsWatching, hasServers) },
+                        onAccountClick = { serverDrawerVisible = true },
                         onOpenLibrary = { type, title ->
                             resetLibraryBrowseState()
                             activeLibraryView = null
@@ -456,7 +621,6 @@ class MainActivity : ComponentActivity() {
                             vm.openLibraryView(view)
                             navigateTo(Route.Library, hasServers)
                         },
-                        onRemoveResume = { item -> vm.removeFromResume(item) },
                         accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() }
                             ?: state.activeServer?.let { displayUserName(it) },
                         accountAvatarUrl = state.activeServer?.avatarUrl,
@@ -464,6 +628,8 @@ class MainActivity : ComponentActivity() {
                         error = state.error,
                         resumeItems = if (dashboardTab != DashboardTab.HOME) emptyList() else state.resumeItems,
                         listState = dashboardListState,
+                        historyListState = historyListState,
+                        historyGridState = historyGridState,
                         favoritesListState = favoritesListState,
                         rowListStates = dashboardRowListStates,
                         externalHeroIndex = dashboardHeroIndex,
@@ -526,23 +692,19 @@ class MainActivity : ComponentActivity() {
                         onBack = { navigateBack(hasServers, state.currentItem != null) },
                         onTabSelected = { tab ->
                             dashboardTab = tab
-                            val tabIdx = if (tab == DashboardTab.FAVORITES) TOPBAR_IDX_FAVORITES else TOPBAR_IDX_HOME
+                            val tabIdx = when (tab) {
+                                DashboardTab.HISTORY -> TOPBAR_IDX_HISTORY
+                                DashboardTab.FAVORITES -> TOPBAR_IDX_FAVORITES
+                                else -> TOPBAR_IDX_HOME
+                            }
                             dashboardReturnFocus = DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, tabIdx.toString(), tabIdx)
-                            if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
-                            resetTo(Route.Dashboard)
-                        },
-                        onLibraryClick = {
-                            dashboardTab = DashboardTab.LIBRARY
-                            dashboardReturnFocus = DashboardReturnFocus(
-                                DASHBOARD_RETURN_TOPBAR_SECTION,
-                                TOPBAR_IDX_LIBRARY.toString(),
-                                TOPBAR_IDX_LIBRARY,
-                            )
-                            vm.refreshLibraryViewsIfNeeded()
                             resetTo(Route.Dashboard)
                         },
                         onSettingsClick = { navigateTo(Route.Settings, hasServers) },
-                        onAccountClick = { navigateTo(Route.WhoIsWatching, hasServers) },
+                        onAccountClick = { serverDrawerVisible = true },
+                        crossServerSearch = appSettings.crossServerSearch,
+                        onToggleCrossServerSearch = { enabled -> vm.setCrossServerSearch(enabled, searchQuery) },
+                        onSelectSearchServerScope = { serverId -> vm.selectSearchServerScope(serverId, searchQuery) },
                         showCardWatchIndicators = appSettings.showCardWatchIndicators,
                         showCardRatings = appSettings.showCardRatings,
                         cardGlowEnabled = appSettings.cardGlowEnabled,
@@ -874,6 +1036,113 @@ class MainActivity : ComponentActivity() {
                         },
                         onBack = { navigateBack(hasServers, state.currentItem != null) },
                     )
+                    }
+                    }
+                    // 左侧抽屉点击「其余 N 个 ›」展开的全屏 2:1 媒体库目录网格。
+                    val allLibServer = state.allLibrariesGridServer
+                    if (allLibServer != null && (activeRoute == Route.Dashboard || activeRoute == Route.Search)) {
+                        val rawLibs = state.rawServerLibraries(allLibServer.id)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .focusProperties {
+                                    canFocus = !serverDrawerVisible
+                                    enter = { if (serverDrawerVisible) FocusRequester.Cancel else FocusRequester.Default }
+                                },
+                        ) {
+                            DashboardLibraryDirectoriesGrid(
+                                server = allLibServer,
+                                views = rawLibs.views,
+                                onOpenLibraryView = { srv, view ->
+                                    vm.closeAllLibrariesGrid()
+                                    openLibraryFromDrawerOrGrid(
+                                        srv = srv,
+                                        view = view,
+                                        hasServers = hasServers,
+                                        activeServer = state.activeServer,
+                                        activeRoute = activeRoute,
+                                    )
+                                },
+                                onBack = { vm.closeAllLibrariesGrid() },
+                                loading = rawLibs.loading,
+                                error = rawLibs.error,
+                                onRetry = { vm.retryServerLibraries(allLibServer.id) },
+                                cardGlowEnabled = appSettings.cardGlowEnabled,
+                                cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                    // 左滑统一服务器与媒体库抽屉（TV 与手机均从左侧滑出，仅展示已认证服务器）。
+                    if (activeRoute == Route.Dashboard || activeRoute == Route.Search) {
+                        val drawerServers = remember(state.activeServer, state.servers) {
+                            state.personalServers()
+                        }
+                        ServerLibraryDrawerOverlay(
+                            visible = serverDrawerVisible,
+                            servers = drawerServers,
+                            activeServerId = state.activeServer?.id,
+                            librariesForServer = { serverId ->
+                                val lib = state.orderedServerLibraries(serverId)
+                                DrawerServerLibraries(
+                                    views = lib.views,
+                                    loading = lib.loading,
+                                    error = lib.error,
+                                )
+                            },
+                            onSelectServer = { srv ->
+                                serverDrawerVisible = false
+                                if (srv.accessToken.isNullOrBlank() || srv.userId.isNullOrBlank()) {
+                                    pendingLogin = srv
+                                    navigateTo(Route.Login, hasServers)
+                                    return@ServerLibraryDrawerOverlay
+                                }
+                                val active = state.activeServer
+                                val sameActive = active != null &&
+                                    srv.id == active.id &&
+                                    srv.userId == active.userId &&
+                                    srv.baseUrl == active.baseUrl &&
+                                    srv.accessToken == active.accessToken &&
+                                    state.items.isNotEmpty()
+                                if (!sameActive) {
+                                    vm.openServer(srv)
+                                    resetTo(Route.Dashboard, resetScroll = true)
+                                } else if (activeRoute != Route.Dashboard) {
+                                    resetTo(Route.Dashboard, resetScroll = false)
+                                }
+                            },
+                            onSelectRoute = { serverId, routeUrl ->
+                                vm.selectServerRoute(serverId, routeUrl)
+                            },
+                            onOpenLibraryView = { srv, view ->
+                                serverDrawerVisible = false
+                                openLibraryFromDrawerOrGrid(
+                                    srv = srv,
+                                    view = view,
+                                    hasServers = hasServers,
+                                    activeServer = state.activeServer,
+                                    activeRoute = activeRoute,
+                                )
+                            },
+                            onOpenAllLibraries = { srv ->
+                                serverDrawerVisible = false
+                                vm.openAllLibrariesGrid(srv)
+                            },
+                            onRetryServerLibraries = { serverId ->
+                                vm.retryServerLibraries(serverId)
+                            },
+                            onAddServer = {
+                                serverDrawerVisible = false
+                                addAccountRoute(hasServers)
+                            },
+                            onManageAccounts = {
+                                serverDrawerVisible = false
+                                navigateTo(Route.WhoIsWatching, hasServers)
+                            },
+                            onDismiss = { serverDrawerVisible = false },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
                 }
             }
         }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.MainActivity.NavState
@@ -172,7 +175,7 @@ class DashboardHomeRegressionTest {
         }
 
         if (tv) {
-            val homeTab = hasText("推荐") and hasClickAction()
+            val homeTab = hasText("首页") and hasClickAction()
             waitFor(homeTab)
             compose.onAllNodes(homeTab).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onAllNodes(homeTab).onFirst().assertIsFocused()
@@ -181,7 +184,7 @@ class DashboardHomeRegressionTest {
             key(Key.DirectionDown)
             waitFor(cardMatcher("甲") and isFocused())
             key(Key.DirectionUp)
-            waitFor(hasText("推荐") and isFocused())
+            waitFor(hasText("首页") and isFocused())
 
             // 从首行跨行进入第 2 分区第 2 张卡并打开详情。
             key(Key.DirectionDown)
@@ -241,12 +244,26 @@ class DashboardHomeRegressionTest {
         var heroIndex by mutableIntStateOf(0)
         var initialLanded by mutableStateOf(false)
         var savedFocus: DashboardReturnFocus? = null
+        var restoring by mutableStateOf<DashboardReturnFocus?>(null)
+        var settingsOpen by mutableStateOf(false)
         val clicked = mutableListOf<String>()
 
         screen {
+            if (settingsOpen) {
+                BackHandler {
+                    restoring = savedFocus
+                    settingsOpen = false
+                }
+                androidx.compose.material3.Text("设置测试页")
+                return@screen
+            }
             DashboardScreen(
                 items = listOf(h1, h2),
                 heroItems = listOf(h1, h2),
+                accountLabel = "家庭影院",
+                onSettingsClick = { settingsOpen = true },
+                returnFocus = restoring,
+                onReturnFocusConsumed = { restoring = null },
                 resumeItems = listOf(r1),
                 libraryViews = listOf(v1),
                 librarySections = sections,
@@ -273,7 +290,7 @@ class DashboardHomeRegressionTest {
 
             // Hero ↔ 顶栏往返。
             key(Key.DirectionUp)
-            waitFor(hasText("推荐") and isFocused())
+            waitFor(hasText("首页") and isFocused())
             key(Key.DirectionDown)
             waitFor(isFocused())
             compose.runOnIdle { assertEquals(0, listState.firstVisibleItemIndex) }
@@ -306,6 +323,39 @@ class DashboardHomeRegressionTest {
             compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
             waitFor(isFocused())
         } else {
+            val server = hasText("家庭影院")
+            val settings = hasContentDescription("设置")
+            waitFor(server)
+            waitFor(settings)
+            val second = hasContentDescription("推荐海报 2/2")
+            compose.onNode(second).performTouchInput { click() }
+            compose.waitUntil(5000) { heroIndex == 1 }
+            compose.onNode(second).assertIsSelected()
+
+            // 向上浏览时，顶栏不再拦截正文；稍微反向滑动就能切换服务器。
+            compose.onRoot().performTouchInput {
+                swipe(center, center - Offset(0f, height * 0.28f), durationMillis = 600)
+            }
+            compose.waitUntil(5000) { !exists(server) && !exists(settings) }
+            waitFor(hasText("收藏") and hasClickAction())
+            compose.onRoot().performTouchInput {
+                swipe(center, center + Offset(0f, height * 0.10f), durationMillis = 600)
+            }
+            waitFor(server)
+            waitFor(settings)
+            compose.waitUntil(5000) { !listState.isScrollInProgress }
+            val position = compose.runOnIdle {
+                assertTrue(listState.canScrollBackward)
+                listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset
+            }
+            compose.onNode(settings).performTouchInput { click() }
+            waitFor(hasText("设置测试页"))
+            back()
+            waitFor(server)
+            compose.runOnIdle {
+                assertEquals(null, restoring)
+                assertEquals(position, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
+            }
             val lowerCard = cardMatcher("丙")
             scrollMobileUntil(lowerCard)
             compose.waitUntil(5000) { listState.firstVisibleItemIndex > 0 }
@@ -316,6 +366,7 @@ class DashboardHomeRegressionTest {
             }
             back()
             compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
+            waitFor(server)
         }
     }
 
@@ -348,9 +399,9 @@ class DashboardHomeRegressionTest {
         if (tv) {
             compose.waitUntil(5000) { initialLanded }
             key(Key.DirectionUp)
-            waitFor(hasText("推荐") and isFocused())
+            waitFor(hasText("首页") and isFocused())
             key(Key.DirectionRight)
-            waitFor(hasText("媒体库") and isFocused())
+            waitFor(hasText("历史") and isFocused())
             key(Key.DirectionRight)
             waitFor(hasText("收藏") and isFocused())
             key(Key.Enter)
@@ -362,9 +413,9 @@ class DashboardHomeRegressionTest {
             key(Key.DirectionUp)
             waitFor(hasText("收藏") and isFocused())
             key(Key.DirectionLeft)
-            waitFor(hasText("媒体库") and isFocused())
+            waitFor(hasText("历史") and isFocused())
             key(Key.DirectionLeft)
-            waitFor(hasText("推荐") and isFocused())
+            waitFor(hasText("首页") and isFocused())
             key(Key.Enter)
             compose.waitUntil(5000) { selectedTab == DashboardTab.HOME }
             compose.waitUntil(5000) {
@@ -377,7 +428,7 @@ class DashboardHomeRegressionTest {
             compose.waitUntil(5000) { selectedTab == DashboardTab.FAVORITES }
             waitFor(cardMatcher("甲"))
 
-            val homeTab = hasText("推荐") and hasClickAction()
+            val homeTab = hasText("首页") and hasClickAction()
             waitFor(homeTab)
             compose.onAllNodes(homeTab).onFirst().performTouchInput { click() }
             compose.waitUntil(5000) { selectedTab == DashboardTab.HOME }
@@ -536,6 +587,64 @@ class DashboardHomeRegressionTest {
         assertTrue(compose.onAllNodes(hasText("搜索") and isFocused()).fetchSemanticsNodes().isEmpty())
         assertTrue(compose.onAllNodes(hasContentDescription("设置") and isFocused()).fetchSemanticsNodes().isEmpty())
         key(Key.DirectionUp)
-        waitFor(hasText("推荐") and isFocused())
+        waitFor(hasText("首页") and isFocused())
+    }
+
+    @Test
+    fun homeDisplaysAllLibrarySectionsAndDpadDownReachesLastLibrary() {
+        val h1 = movie("h1", "推荐首片")
+        val r1 = movie("r1", "续播影片")
+        val prefixes = listOf("甲", "乙", "丙", "丁", "戊", "己", "庚", "辛", "壬", "癸")
+        val views = (1..10).map { i -> MediaLibraryView("v$i", "媒体库$i") }
+        val sections = views.mapIndexed { idx, v ->
+            val num = idx + 1
+            HomeLibrarySection(v, listOf(movie("item_$num", "${prefixes[idx]}库首片")))
+        }
+        val listState = LazyListState()
+        var initialLanded by mutableStateOf(false)
+
+        screen {
+            DashboardScreen(
+                items = listOf(h1),
+                heroItems = listOf(h1),
+                resumeItems = listOf(r1),
+                libraryViews = views,
+                librarySections = sections,
+                selectedTab = DashboardTab.HOME,
+                onTabSelected = {},
+                onItemClick = {},
+                listState = listState,
+                initialHeroLandedExternal = initialLanded,
+                onInitialHeroLanded = { initialLanded = true },
+            )
+        }
+
+        if (tv) {
+            compose.waitUntil(5000) { initialLanded }
+            waitFor(isFocused())
+            // Hero -> 续播 -> 媒体库入口 -> 第 1..10 个媒体库，连续按 ↓ 必须可直达最后一个媒体库。
+            key(Key.DirectionDown)
+            waitFor(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick) and isFocused())
+            key(Key.DirectionDown)
+            waitFor(hasText("媒体库1") and hasClickAction() and isFocused())
+            for (i in 1..10) {
+                key(Key.DirectionDown)
+                waitFor(cardMatcher(prefixes[i - 1]) and isFocused())
+            }
+            waitFor(hasText("媒体库10"))
+            compose.runOnIdle {
+                assertTrue(listState.layoutInfo.visibleItemsInfo.any { it.key == "sec_v10" })
+            }
+            // 从最后一个媒体库连续按 ↑ 应可顺利回到第 1 个媒体库。
+            for (i in 9 downTo 1) {
+                key(Key.DirectionUp)
+                waitFor(cardMatcher(prefixes[i - 1]) and isFocused())
+            }
+        } else {
+            val lastCard = cardMatcher(prefixes.last())
+            scrollMobileUntil(lastCard, maxSwipes = 24)
+            waitFor(hasText("媒体库10"))
+            waitFor(lastCard)
+        }
     }
 }

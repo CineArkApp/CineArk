@@ -15,7 +15,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -33,9 +32,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeUp
+import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.MainActivity.NavState
 import app.cineark.tv.app.MainActivity.Route
+import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
@@ -43,6 +44,7 @@ import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -51,7 +53,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** 收藏分支双端回归：TV 验证焦点落点与跳行稳定性，手机验证列表滚动位置与触摸可达。 */
+/** 收藏与历史分支双端回归：TV 验证焦点落点与跳行稳定性，手机验证列表滚动位置、多服纯文本分组与行末「全部」网格。 */
 @OptIn(ExperimentalTestApi::class)
 class DashboardFavoritesRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
@@ -133,6 +135,112 @@ class DashboardFavoritesRegressionTest {
     private fun favOther(id: String, name: String) = LibraryItem(id = id, name = name, type = ItemType.OTHER)
 
     @Test
+    fun multiServerHistoryAndFavoritesRenderPureHeadersAndOpenRightServerCard() {
+        val srvA = MediaServer(id = "a", name = "家庭影院", baseUrl = "http://nas.local", type = ServerType.JELLYFIN)
+        val srvB = MediaServer(id = "b", name = "客厅云盘", baseUrl = "http://cloud.local", type = ServerType.EMBY)
+        val srvC = MediaServer(id = "c", name = "离线节点", baseUrl = "http://offline.local", type = ServerType.JELLYFIN)
+        val now = System.currentTimeMillis()
+        val movieA = favMovie("m1", "远山来信").copy(
+            year = 2025,
+            runTicks = 60_000_000_000L,
+            playbackPositionTicks = 25_000_000_000L,
+            lastPlayedMs = now,
+        )
+        val movieB = favMovie("m2", "海风回响").copy(
+            year = 2024,
+            runTicks = 60_000_000_000L,
+            playbackPositionTicks = 40_000_000_000L,
+            lastPlayedMs = now - 60_000L,
+        )
+        val cardA = PersonalCard(srvA, movieA)
+        val cardB = PersonalCard(srvB, movieB)
+        val historyShelf = PersonalHistoryShelf(
+            servers = listOf(srvA, srvB, srvC),
+            sections = listOf(
+                PersonalHistoryServerSection(srvA, listOf(cardA)),
+                PersonalHistoryServerSection(srvB, listOf(cardB)),
+                PersonalHistoryServerSection(srvC, errorMessage = "连接超时"),
+            ),
+            loading = false,
+            isMultiServer = true,
+        )
+        val favCardsMany = (1..14).map { idx ->
+            PersonalCard(srvA, favMovie("f$idx", "星辰电影$idx"))
+        }
+        val favoritesShelf = PersonalFavoritesShelf(
+            servers = listOf(srvA, srvC),
+            sections = listOf(
+                PersonalFavoritesServerSection(
+                    server = srvA,
+                    rows = listOf(PersonalFavoriteTypeRow(ItemType.MOVIE, "电影", favCardsMany)),
+                ),
+                PersonalFavoritesServerSection(server = srvC, errorMessage = "连接超时"),
+            ),
+            loading = false,
+            isMultiServer = true,
+        )
+        var selectedTab by mutableStateOf(DashboardTab.HISTORY)
+        var opened: PersonalCard? = null
+        var retriedServerId: String? = null
+        var expandedTarget by mutableStateOf<PersonalExpandedGridTarget?>(null)
+
+        screen {
+            DashboardScreen(
+                items = emptyList(),
+                selectedTab = selectedTab,
+                onTabSelected = { selectedTab = it },
+                onItemClick = { error("不应走当前服默认入口") },
+                personalHistoryShelf = historyShelf,
+                personalFavoritesShelf = favoritesShelf,
+                onPersonalClick = { opened = it },
+                onRetryFavoritesServer = { retriedServerId = it },
+                personalExpandedGrid = expandedTarget,
+                personalExpandedGridCards = if (expandedTarget != null) favCardsMany else emptyList(),
+                onOpenPersonalExpandedGrid = { srv, feed, type, title ->
+                    expandedTarget = PersonalExpandedGridTarget(srv, feed, type, title)
+                },
+                onClosePersonalExpandedGrid = { expandedTarget = null },
+            )
+        }
+
+        // 历史页：纯文本服务器名分组，绝无顶部筛选栏或「全部服务器」胶囊。
+        waitFor(hasText("家庭影院"))
+        waitFor(hasText("客厅云盘"))
+        assertFalse(exists(hasText("全部服务器")))
+        assertFalse(exists(hasText("我的收藏")))
+
+        val cardBMatcher = cardMatcher("海")
+        if (tv) {
+            compose.onAllNodes(cardMatcher("远")).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            key(Key.DirectionDown)
+            waitFor(cardBMatcher and isFocused())
+            key(Key.Enter)
+        } else {
+            scrollMobileUntil(cardBMatcher)
+            compose.onAllNodes(cardBMatcher).onFirst().performTouchInput { click() }
+        }
+        compose.runOnIdle { assertEquals(cardB, opened) }
+
+        // 切换至收藏页：验证超时重试与全屏「全部」网格打开/返回。
+        selectedTab = DashboardTab.FAVORITES
+        waitFor(hasText("家庭影院"))
+        waitFor(hasText("电影"))
+        assertFalse(exists(hasText("全部服务器")))
+        val retryBtn = hasText("重试") and hasClickAction()
+        if (!tv) {
+            scrollMobileUntil(retryBtn)
+            compose.onAllNodes(retryBtn).onFirst().performTouchInput { click() }
+            compose.runOnIdle { assertEquals("c", retriedServerId) }
+        }
+        compose.runOnIdle {
+            expandedTarget = PersonalExpandedGridTarget(srvA, PersonalFeed.FAVORITES, ItemType.MOVIE, "家庭影院 · 电影")
+        }
+        waitFor(hasText("家庭影院 · 电影"))
+        back()
+        compose.waitUntil(5000) { expandedTarget == null }
+    }
+
+    @Test
     fun emptyFavoritesWaitsForLoadingThenConsumesReturnFocusToTopBar() {
         var loading by mutableStateOf(true)
         var returnFocus by mutableStateOf<DashboardReturnFocus?>(DashboardReturnFocus("fav_MOVIE", "gone", 0))
@@ -154,7 +262,7 @@ class DashboardFavoritesRegressionTest {
             )
         }
 
-        waitFor(hasText("暂无收藏"))
+        waitFor(hasText("正在加载…"))
         assertFalse(exists(hasText("暂无内容")))
         compose.runOnIdle {
             assertEquals(0, consumedCount)
@@ -167,7 +275,7 @@ class DashboardFavoritesRegressionTest {
         if (tv) {
             waitFor(hasText("收藏") and isFocused())
         } else {
-            val homeTab = hasText("推荐") and hasClickAction()
+            val homeTab = hasText("首页") and hasClickAction()
             waitFor(homeTab)
             compose.onAllNodes(homeTab).onFirst().performTouchInput { click() }
             compose.waitUntil(5000) { selectedTab == DashboardTab.HOME }
@@ -201,18 +309,18 @@ class DashboardFavoritesRegressionTest {
         }
 
         waitFor(hasText("电影"))
-        waitFor(hasText("收藏的剧"))
+        waitFor(hasText("剧集"))
         if (tv) {
             val firstMovie = cardMatcher("甲")
             waitFor(firstMovie)
             compose.onAllNodes(firstMovie).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onAllNodes(firstMovie).onFirst().assertIsFocused()
 
-            // 按 FAVORITES_TYPE_ORDER 依次跨组向下跳转：MOVIE → EPISODE → SERIES → MUSIC → OTHER。
-            key(Key.DirectionDown)
-            waitFor(cardMatcher("丙") and isFocused())
+            // 按 PERSONAL_FAVORITES_TYPE_ORDER 依次跨组向下跳转：MOVIE → SERIES → EPISODE → MUSIC → OTHER。
             key(Key.DirectionDown)
             waitFor(cardMatcher("丁") and isFocused())
+            key(Key.DirectionDown)
+            waitFor(cardMatcher("丙") and isFocused())
             key(Key.DirectionDown)
             waitFor(cardMatcher("己") and isFocused())
             key(Key.DirectionDown)
@@ -222,9 +330,9 @@ class DashboardFavoritesRegressionTest {
             key(Key.DirectionUp)
             waitFor(cardMatcher("己") and isFocused())
             key(Key.DirectionUp)
-            waitFor(cardMatcher("丁") and isFocused())
-            key(Key.DirectionUp)
             waitFor(cardMatcher("丙") and isFocused())
+            key(Key.DirectionUp)
+            waitFor(cardMatcher("丁") and isFocused())
             key(Key.DirectionUp)
             waitFor(cardMatcher("甲") and isFocused())
             key(Key.DirectionUp)
@@ -240,7 +348,8 @@ class DashboardFavoritesRegressionTest {
             compose.onAllNodes(lastCard).onFirst().performTouchInput { click() }
             compose.runOnIdle {
                 assertEquals(listOf("fo1"), clicked)
-                assertEquals(DashboardReturnFocus("fav_OTHER", "fo1", 0), savedFocus)
+                assertEquals("fav_OTHER", savedFocus?.sectionKey)
+                assertEquals(0, savedFocus?.fallbackIndex)
             }
         }
     }
@@ -292,8 +401,6 @@ class DashboardFavoritesRegressionTest {
             compose.onAllNodes(firstMovie).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onAllNodes(firstMovie).onFirst().assertIsFocused()
             key(Key.DirectionDown)
-            waitFor(cardMatcher("丙") and isFocused())
-            key(Key.DirectionDown)
             waitFor(cardMatcher("丁") and isFocused())
             key(Key.DirectionRight)
             waitFor(cardMatcher("戊") and isFocused())
@@ -307,7 +414,8 @@ class DashboardFavoritesRegressionTest {
         waitFor(hasText("戊剧集二"))
         compose.runOnIdle {
             assertEquals(Route.Details, nav.current)
-            assertEquals(DashboardReturnFocus("fav_SERIES", "fs2", 1), returnFocus)
+            assertEquals("fav_SERIES", returnFocus?.sectionKey)
+            assertEquals(1, returnFocus?.fallbackIndex)
         }
 
         back()
@@ -385,7 +493,6 @@ class DashboardFavoritesRegressionTest {
         }
 
         waitFor(hasText("戊剧集二"))
-        // 模拟在详情页取消收藏当前条目后返回收藏列表。
         favorites = listOf(m1, s1)
         back()
 
@@ -452,7 +559,6 @@ class DashboardFavoritesRegressionTest {
         }
 
         waitFor(hasText("丁剧集一"))
-        // 模拟整组剧集收藏被清空，仅剩电影分组。
         favorites = listOf(m1)
         back()
 

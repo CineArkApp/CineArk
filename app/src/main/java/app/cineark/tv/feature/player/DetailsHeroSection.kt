@@ -85,6 +85,7 @@ import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
+import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import coil3.compose.AsyncImage
 
@@ -162,6 +163,30 @@ internal fun BoxScope.DetailsBackdropLayer(
     )
 }
 
+internal fun formatDetailsCrossServerOriginLabel(
+    detailServer: MediaServer?,
+    activeServer: MediaServer?,
+): String? {
+    if (detailServer == null || activeServer == null) return null
+    if (detailServer.id == activeServer.id) return null
+    val name = detailServer.name.trim().takeIf { it.isNotEmpty() } ?: return null
+    return "来自 $name"
+}
+
+internal fun combineDetailsEyebrowText(
+    eyebrowText: String?,
+    crossServerOriginLabel: String?,
+): String? {
+    val base = eyebrowText?.trim()?.takeIf { it.isNotEmpty() }
+    val origin = crossServerOriginLabel?.trim()?.takeIf { it.isNotEmpty() }
+    return when {
+        base != null && origin != null -> "$base · $origin"
+        base != null -> base
+        origin != null -> origin
+        else -> null
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetailsHeroSection(
@@ -199,6 +224,7 @@ internal fun DetailsHeroSection(
     onTogglePlayed: () -> Unit,
     onOpenCrossServer: () -> Unit,
     onJumpDownToEpisodes: () -> Unit,
+    crossServerOriginLabel: String? = null,
 ) {
     // 首屏 Hero 区（minHeight=432dp，防止双胶囊出现时顶边裁切，底部干净托出选集标题与分段胶囊）
     Box(
@@ -219,9 +245,12 @@ internal fun DetailsHeroSection(
                 ),
             verticalArrangement = Arrangement.Bottom,
         ) {
-            if (!eyebrowText.isNullOrBlank()) {
+            val effectiveEyebrowText = remember(eyebrowText, crossServerOriginLabel) {
+                combineDetailsEyebrowText(eyebrowText, crossServerOriginLabel)
+            }
+            if (!effectiveEyebrowText.isNullOrBlank()) {
                 Text(
-                    text = eyebrowText,
+                    text = effectiveEyebrowText,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Medium,
                     color = DetailsAccentGold,

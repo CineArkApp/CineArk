@@ -482,6 +482,7 @@ fun MediaDetailsScreen(
                     showCrossServerPanel = true
                 },
                 onJumpDownToEpisodes = jumpDownToEpisodes,
+                crossServerOriginLabel = formatDetailsCrossServerOriginLabel(state.detailServer, state.activeServer),
             )
 
             // 下半屏模块顺序重构：剧集优先「多季 + 分段区间 + 剧照/数字网格选集」→ 演职员 → 预告片 → 更多类似的

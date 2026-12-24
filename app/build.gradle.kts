@@ -55,8 +55,8 @@ android {
         applicationId = "app.cineark.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.1.6"
+        versionCode = 8
+        versionName = "0.1.7"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
         resourceConfigurations += listOf("zh", "zh-rTW", "en", "ja", "ko")

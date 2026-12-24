@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.cineark.tv.app.CineArkApplication
@@ -21,6 +22,7 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +50,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private val externalVideoProvider by lazy { ExternalVideoProvider(graph.httpClient) }
+    private val recentLibraryPrefs by lazy {
+        app.getSharedPreferences("cineark_recent_library_views", Context.MODE_PRIVATE)
+    }
+    private val historyRetryJobs = mutableMapOf<String, Job>()
+    private val favoritesRetryJobs = mutableMapOf<String, Job>()
+    private val serverLibrariesJobs = mutableMapOf<String, Job>()
+    private var allServerLibrariesJob: Job? = null
     // 同服刷新只淘汰上次首页请求。切号时再使播放、详情等账号相关回调失效。
     private var homeEpoch = 0L
     private var accountEpoch = 0L
@@ -108,6 +117,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onReloadServerHome = { server -> loadServerHome(server) },
         reportError = ::reportError,
         onServerRemoved = { server ->
+            historyRetryJobs.remove(server.id)?.cancel()
+            favoritesRetryJobs.remove(server.id)?.cancel()
+            serverLibrariesJobs.remove(server.id)?.cancel()
+            recentLibraryPrefs.edit().remove(server.id).apply()
+            updateUiState { cur ->
+                cur.copy(
+                    personal = cur.personal.copy(
+                        historyByServer = cur.personal.historyByServer - server.id,
+                        favoritesByServer = cur.personal.favoritesByServer - server.id,
+                    ),
+                    personalExpandedGrid = cur.personalExpandedGrid?.takeUnless { it.server.id == server.id },
+                    allServerLibraries = cur.allServerLibraries - server.id,
+                    recentLibraryViewIds = cur.recentLibraryViewIds - server.id,
+                    allLibrariesGridServer = cur.allLibrariesGridServer?.takeUnless { it.id == server.id },
+                )
+            }
             crossServerAndSearchCoordinator.onServerRemoved(server.id)
             detailsNavigationCoordinator.onServerRemoved(server.id)
         },
@@ -163,14 +188,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val st = settingsStore.state.value
             val ctx = getApplication<Application>()
-            // 单次 IO 读取账号列表与首服首页缓存，原子化落定首屏路由与每日推荐 Hero，彻底消除闪烁登录页。
+            // 单次 IO 读取账号列表、最近打开的媒体库与首服首页缓存，原子化落定首屏路由与每日推荐 Hero，彻底消除闪烁登录页。
             val startupEpoch = homeEpoch
-            val (servers, cached) = withContext(Dispatchers.IO) {
+            val (servers, cached, recentViews) = withContext(Dispatchers.IO) {
                 val srvs = graph.serverRepository.servers()
                 val firstCache = srvs.firstOrNull()?.let { srv ->
                     LibraryCache.read(ctx, srv.id, srv.cacheScope())
                 }
-                srvs to firstCache
+                val recentMap = readRecentLibraryViewIds(srvs.map { it.id }.toSet())
+                Triple(srvs, firstCache, recentMap)
             }
             if (startupEpoch != homeEpoch) return@launch
             val active = servers.firstOrNull()
@@ -189,6 +215,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         resumeItems = cached.resumeItems,
                         libraryViews = cached.libraryViews,
                         librarySections = cached.librarySections,
+                        recentLibraryViewIds = recentViews,
                         loading = false,
                         error = null,
                         libraryViewItems = null,
@@ -203,6 +230,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         servers = servers,
                         serversLoaded = true,
                         activeServer = active,
+                        recentLibraryViewIds = recentViews,
                         loading = true,
                         error = null,
                     )
@@ -212,6 +240,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         servers = emptyList(),
                         serversLoaded = true,
+                        recentLibraryViewIds = emptyMap(),
                     )
                 }
             }
@@ -242,7 +271,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** 拉取首页全量数据：媒体条目 + 专用续播列表（/Items/Resume）+ 2:1 媒体库视图（/Views）。 */
-    private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false) {
+    private fun loadServerHome(
+        server: MediaServer?,
+        skipCacheRead: Boolean = false,
+        silentLoading: Boolean = false,
+    ) {
         val previous = _uiState.value
         val switched = server == null || previous.activeServer?.cacheScope() != server.cacheScope()
         // 停播会同步触发进度回调，必须先更新代次，包含 A → B → A 的情况。
@@ -256,10 +289,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             homeAndAccountCoordinator.onAccountSwitched()
             playbackSessionCoordinator.onAccountSwitched()
             detailsNavigationCoordinator.onAccountSwitched()
-            _uiState.value = previous.forAccount(server)
+            val reset = previous.forAccount(server)
+            _uiState.value = if (silentLoading) reset.copy(loading = false) else reset
         }
         if (server == null) return
-        homeAndAccountCoordinator.startHomeLoad(server, skipCacheRead, epoch = homeEpoch)
+        homeAndAccountCoordinator.startHomeLoad(
+            server = server,
+            skipCacheRead = skipCacheRead,
+            epoch = homeEpoch,
+            silentLoading = silentLoading,
+        )
     }
 
     // —— 导航快照栈 ——
@@ -349,17 +388,204 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Hero 宣传片播放失败时自动切到下一条候选直链（如豆瓣切 IMDb）。 */
     fun onHeroTrailerPlaybackError(failedUrl: String) = homeAndAccountCoordinator.onHeroTrailerPlaybackError(failedUrl)
 
-    // —— 媒体库分页浏览与收藏 ——
+    // —— 跨服历史、收藏、媒体库与分页浏览 ——
 
-    /** 载入收藏列表（首页「收藏」标签 / 收藏页）。 */
-    fun loadFavorites(forceRefresh: Boolean = false) = libraryBrowseCoordinator.loadFavorites(forceRefresh)
+    private fun readRecentLibraryViewIds(validServerIds: Set<String>): Map<String, List<String>> {
+        if (validServerIds.isEmpty()) return emptyMap()
+        return buildMap {
+            recentLibraryPrefs.all.forEach { (serverId, raw) ->
+                if (serverId in validServerIds && raw is String && raw.isNotBlank()) {
+                    val ids = raw.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+                    if (ids.isNotEmpty()) put(serverId, ids)
+                }
+            }
+        }
+    }
+
+    private fun recordRecentLibraryView(serverId: String, viewId: String) {
+        if (serverId.isBlank() || viewId.isBlank()) return
+        val next = prependRecentLibraryViewId(_uiState.value.recentLibraryViewIds[serverId].orEmpty(), viewId)
+        updateUiState { cur ->
+            cur.copy(recentLibraryViewIds = cur.recentLibraryViewIds + (serverId to next))
+        }
+        recentLibraryPrefs.edit().putString(serverId, next.joinToString(",")).apply()
+    }
+
+    /** 随「历史」或「收藏」页的可见生命周期刷新跨服数据；首页严格只用本服 `resumeItems`。 */
+    internal suspend fun observePersonal(tab: DashboardTab) {
+        observePersonalShelf(
+            tab = tab,
+            repo = graph.serverRepository,
+            read = { _uiState.value },
+            update = { updateUiState(it) },
+        )
+    }
+
+    /** 历史页单服失败重试。 */
+    fun retryPersonalHistoryServer(serverId: String) {
+        historyRetryJobs[serverId]?.cancel()
+        historyRetryJobs[serverId] = viewModelScope.launch {
+            performRetryPersonalHistoryServer(
+                serverId = serverId,
+                repo = graph.serverRepository,
+                read = { _uiState.value },
+                update = { updateUiState(it) },
+            )
+        }
+    }
+
+    /** 收藏页单服失败重试。 */
+    fun retryPersonalFavoritesServer(serverId: String) {
+        favoritesRetryJobs[serverId]?.cancel()
+        favoritesRetryJobs[serverId] = viewModelScope.launch {
+            performRetryPersonalFavoritesServer(
+                serverId = serverId,
+                repo = graph.serverRepository,
+                read = { _uiState.value },
+                update = { updateUiState(it) },
+            )
+        }
+    }
+
+    /** 跨服/本服历史页移出继续观看：定位来源服务器并立即更新历史与首页续播状态。 */
+    fun removePersonalResumeItem(card: PersonalCard) {
+        detailsNavigationCoordinator.removeFromResume(card.item, card.server)
+    }
+
+    /** 跨服/本服收藏页取消收藏：立即更新收藏页与详情状态，失败时回滚重试该服。 */
+    fun removePersonalFavorite(card: PersonalCard) {
+        val server = card.server
+        val item = card.item
+        val epoch = accountEpoch
+        val isActive = server.id == _uiState.value.activeServer?.id
+        updateUiState { cur ->
+            val nextFavByServer = cur.personal.favoritesByServer[server.id]?.let { existing ->
+                cur.personal.favoritesByServer + (server.id to existing.copy(
+                    items = existing.items.filterNot { it.id == item.id },
+                ))
+            } ?: cur.personal.favoritesByServer
+            val nextOverrides = cur.itemFavoriteOverrides + ((server.id to item.id) to false)
+            val sameDetailItem = (cur.detailServer ?: cur.activeServer)?.id == server.id &&
+                cur.currentItem?.id == item.id
+            cur.copy(
+                favorites = if (isActive) cur.favorites.filterNot { it.id == item.id } else cur.favorites,
+                items = if (isActive) cur.items.map { if (it.id == item.id) it.copy(userDataFavorite = false) else it } else cur.items,
+                resumeItems = if (isActive) cur.resumeItems.map { if (it.id == item.id) it.copy(userDataFavorite = false) else it } else cur.resumeItems,
+                librarySections = if (isActive) cur.librarySections.map { sec ->
+                    sec.copy(items = sec.items.map { if (it.id == item.id) it.copy(userDataFavorite = false) else it })
+                } else cur.librarySections,
+                libraryViewItems = if (isActive) cur.libraryViewItems?.map {
+                    if (it.id == item.id) it.copy(userDataFavorite = false) else it
+                } else cur.libraryViewItems,
+                currentItem = if (sameDetailItem) cur.currentItem?.copy(userDataFavorite = false) else cur.currentItem,
+                currentItemFavoriteOverride = if (sameDetailItem) false else cur.currentItemFavoriteOverride,
+                itemFavoriteOverrides = nextOverrides,
+                personal = cur.personal.copy(favoritesByServer = nextFavByServer),
+            )
+        }
+        viewModelScope.launch {
+            val ok = runCatching { graph.serverRepository.setFavorite(server, item.id, false) }.getOrDefault(false)
+            if (epoch != accountEpoch) return@launch
+            if (!ok) {
+                retryPersonalFavoritesServer(server.id)
+            }
+        }
+    }
+
+    /** 打开历史或收藏行尾「全部」全屏多列网格。 */
+    fun openPersonalExpandedGrid(
+        server: MediaServer,
+        feed: PersonalFeed,
+        itemType: ItemType? = null,
+        title: String? = null,
+    ) {
+        val multiServer = _uiState.value.personalServers().size > 1
+        val suffix = when {
+            feed == PersonalFeed.RESUME -> "继续观看"
+            itemType != null -> typeGroupLabel(itemType)
+            else -> "收藏"
+        }
+        val resolvedTitle = title?.takeIf { it.isNotBlank() }
+            ?: if (multiServer) "${server.name} · $suffix" else suffix
+        updateUiState {
+            it.copy(
+                personalExpandedGrid = PersonalExpandedGridTarget(
+                    server = server,
+                    feed = feed,
+                    itemType = itemType,
+                    title = resolvedTitle,
+                ),
+            )
+        }
+    }
+
+    /** 关闭历史或收藏「全部」全屏多列网格。 */
+    fun closePersonalExpandedGrid() {
+        updateUiState { if (it.personalExpandedGrid == null) it else it.copy(personalExpandedGrid = null) }
+    }
+
+    /** 左侧抽屉打开时加载并缓存全部已登录服务器的媒体库目录列表。 */
+    fun loadAllServerLibraries(forceRefresh: Boolean = false) {
+        allServerLibrariesJob?.cancel()
+        allServerLibrariesJob = viewModelScope.launch {
+            performLoadAllServerLibraries(
+                repo = graph.serverRepository,
+                read = { _uiState.value },
+                update = { updateUiState(it) },
+                forceRefresh = forceRefresh,
+            )
+        }
+    }
+
+    /** 左侧抽屉或全屏目录页单服媒体库重试。 */
+    fun retryServerLibraries(serverId: String) {
+        serverLibrariesJobs[serverId]?.cancel()
+        serverLibrariesJobs[serverId] = viewModelScope.launch {
+            performRetryServerLibraries(
+                serverId = serverId,
+                repo = graph.serverRepository,
+                read = { _uiState.value },
+                update = { updateUiState(it) },
+            )
+        }
+    }
+
+    /** 从左侧抽屉或全屏 2:1 目录网格打开指定服务器的媒体库视图（自动记录高频最近打开并在后台静默预热首页，不抢占库加载态）。 */
+    fun openServerLibrary(server: MediaServer, view: MediaLibraryView) {
+        recordRecentLibraryView(server.id, view.id)
+        if (_uiState.value.allLibrariesGridServer != null) {
+            updateUiState { it.copy(allLibrariesGridServer = null) }
+        }
+        if (server.cacheScope() != _uiState.value.activeServer?.cacheScope()) {
+            loadServerHome(server, skipCacheRead = false, silentLoading = true)
+        }
+        libraryBrowseCoordinator.openLibraryView(view)
+    }
+
+    /** 打开指定服务器的全屏 2:1 媒体库目录网格（抽屉内超过 6 个库时点击「其余 N 个 ›」）。 */
+    fun openAllLibrariesGrid(server: MediaServer) {
+        updateUiState { it.copy(allLibrariesGridServer = server) }
+        val existing = _uiState.value.rawServerLibraries(server.id)
+        if (existing.views.isEmpty() && !existing.loading) {
+            retryServerLibraries(server.id)
+        }
+    }
+
+    /** 关闭全屏 2:1 媒体库目录网格。 */
+    fun closeAllLibrariesGrid() {
+        updateUiState { if (it.allLibrariesGridServer == null) it else it.copy(allLibrariesGridServer = null) }
+    }
 
     /** 进入「媒体库」标签时若目录尚未拉取则按需补拉服务器全部媒体库视图。 */
     fun refreshLibraryViewsIfNeeded() = libraryBrowseCoordinator.refreshLibraryViewsIfNeeded()
 
     /** 打开指定媒体库视图或全库分页浏览。 */
-    fun openLibraryView(view: MediaLibraryView?, typeFilter: ItemType? = null) =
+    fun openLibraryView(view: MediaLibraryView?, typeFilter: ItemType? = null) {
+        if (view != null) {
+            _uiState.value.activeServer?.id?.let { recordRecentLibraryView(it, view.id) }
+        }
         libraryBrowseCoordinator.openLibraryView(view, typeFilter)
+    }
 
     /** 媒体库排序 / 筛选 / 归组合集变更：向服务端全库重新拉取第 0 页，保证 4000+ 大库排序准确。 */
     fun reloadLibraryWithOptions(
@@ -491,6 +717,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancelSearch() = crossServerAndSearchCoordinator.cancelSearch()
 
+    /** 搜索页快捷切换「跨服搜索」开关，立即同步设置项并按当前关键词重搜。 */
+    fun setCrossServerSearch(enabled: Boolean, currentQuery: String = _uiState.value.lastSearchQuery) {
+        settingsStore.setCrossServerSearch(enabled)
+        updateUiState { it.copy(searchServerScopeId = null) }
+        val q = currentQuery.trim()
+        if (q.isNotEmpty()) {
+            crossServerAndSearchCoordinator.search(q, force = true)
+        }
+    }
+
+    /** 搜索页切换服务器范围胶囊：`null` 切回全部服务器（自动开启跨服搜索），指定 `serverId` 仅搜索该服。 */
+    fun selectSearchServerScope(serverId: String?, currentQuery: String = _uiState.value.lastSearchQuery) {
+        if (serverId == null && !settingsStore.state.value.crossServerSearch) {
+            settingsStore.setCrossServerSearch(true)
+        }
+        updateUiState { it.copy(searchServerScopeId = serverId) }
+        val q = currentQuery.trim()
+        if (q.isNotEmpty()) {
+            crossServerAndSearchCoordinator.search(q, force = true)
+        }
+    }
+
     /** 跨服务器 + 同服务器其它媒体库「搜索其它版本」：按 ProviderIds + 标题/年份匹配同源可播副本。 */
     fun searchCrossServerVersions() =
         crossServerAndSearchCoordinator.searchCrossServerVersions(detailsNavigationCoordinator.detailServer())
@@ -521,8 +769,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 打开演职员详情页。 */
     fun openPerson(member: CastMember) = detailsNavigationCoordinator.openPerson(member)
 
-    /** 删除「继续观看」记录（长按菜单「删除该继续播放」）：重置服务器续播位置并清本地进度。 */
-    fun removeFromResume(item: LibraryItem) = detailsNavigationCoordinator.removeFromResume(item)
+    /** 删除首页当前服「继续观看」记录（长按菜单「移出继续观看」）：重置服务器续播位置并清本地进度。 */
+    fun removeFromResume(item: LibraryItem) {
+        val server = _uiState.value.activeServer ?: return
+        detailsNavigationCoordinator.removeFromResume(item, server)
+    }
 
     /** 载入外部视频（当前条目的 IMDb tt 播放源 / 豆瓣预告片）。 */
     fun loadExternalVideos() = detailsNavigationCoordinator.loadExternalVideos()

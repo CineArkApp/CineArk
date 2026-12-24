@@ -25,7 +25,7 @@ internal fun groupFavoriteDashboardItems(
 ): Map<ItemType, List<LibraryItem>> = items.groupBy { it.type }
 
 internal fun orderFavoriteDashboardTypes(
-    favGroups: Map<ItemType, List<LibraryItem>>,
+    favGroups: Map<ItemType, *>,
     typeOrder: List<ItemType> = FAVORITES_TYPE_ORDER,
 ): List<ItemType> =
     typeOrder.filter { favGroups.containsKey(it) } +
@@ -123,4 +123,53 @@ internal fun indexDashboardSections(
     entries: List<DashboardSectionEntry>,
 ): Map<String, Int> = buildMap(entries.size) {
     entries.forEachIndexed { idx, entry -> put(entry.sectionKey, idx) }
+}
+
+/** 按服务端原始媒体库顺序汇总全部非空分库横栏，按 view.id 去重，不做数量截断。 */
+internal fun mergeHomeLibrarySections(
+    views: List<MediaLibraryView>,
+    sectionsByViewId: Map<String, HomeLibrarySection>,
+): List<HomeLibrarySection> = views
+    .distinctBy { it.id }
+    .mapNotNull { view -> sectionsByViewId[view.id]?.takeIf { it.items.isNotEmpty() } }
+
+/** 计算纵向切换相邻分区的目标索引；越界时返回 null。 */
+internal fun resolveVerticalSectionStep(
+    currentPosition: Int,
+    totalCount: Int,
+    directionDown: Boolean,
+): Int? = when {
+    totalCount <= 0 -> null
+    directionDown -> (currentPosition + 1).takeIf { it in 0 until totalCount }
+    else -> (currentPosition - 1).takeIf { it in 0 until totalCount }
+}
+
+/**
+ * 计算将紧邻视口外的上一行或下一行推入可见区所需的精确滚动像素：
+ * - 当 `lastVisible` 底部超出视口超过 4px（如 349dp 竖版库行尚在弹簧途中或 4K 高密度画布），
+ *   旧版固定 `scrollBy(±4f)` 会打断弹簧且不足以让目标行进入 `visibleItemsInfo`，导致按 ↓ 卡死走不到末库。
+ * - 按实际超出量 + `revealMarginPx` 一次滚动到位，确保目标行立即进入组合树并获焦。
+ */
+internal fun computeRevealAdjacentSectionScrollPx(
+    targetColumnIndex: Int,
+    firstVisibleIndex: Int,
+    firstVisibleOffset: Int,
+    lastVisibleIndex: Int,
+    lastVisibleEndOffset: Int,
+    viewportStartOffset: Int,
+    viewportEndOffset: Int,
+    mainAxisItemSpacing: Int = 0,
+    revealMarginPx: Int = 8,
+): Float? = when {
+    targetColumnIndex == lastVisibleIndex + 1 -> {
+        val nextItemStart = lastVisibleEndOffset + mainAxisItemSpacing
+        val overhang = (nextItemStart - viewportEndOffset).coerceAtLeast(0)
+        (overhang + revealMarginPx).toFloat()
+    }
+    targetColumnIndex == firstVisibleIndex - 1 -> {
+        val prevItemEnd = firstVisibleOffset - mainAxisItemSpacing
+        val overhang = (viewportStartOffset - prevItemEnd).coerceAtLeast(0)
+        -(overhang + revealMarginPx).toFloat()
+    }
+    else -> null
 }

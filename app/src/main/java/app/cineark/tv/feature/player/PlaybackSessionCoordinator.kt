@@ -70,12 +70,30 @@ internal class PlaybackSessionCoordinator(
     private val _playbackCompleted = MutableStateFlow(0)
     val playbackCompleted: StateFlow<Int> = _playbackCompleted.asStateFlow()
 
+    private data class PreloadedNextEpisodeContext(
+        val server: MediaServer,
+        val item: LibraryItem,
+        val version: MediaVersion?,
+        val source: PlaySource,
+    )
+
     private val windowFocusTracker = WindowFocusPlaybackTracker()
     private var autoNextSuppressedItemId: String? = null
     private val mediaPrefetcher by lazy { MediaPrefetcher(httpClient()) }
     private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
+    private var nextEpisodePreloadJob: Job? = null
+    private var preloadedNextContext: PreloadedNextEpisodeContext? = null
+
+    private fun clearNextEpisodePreloadState(cancelPlayerSlot: Boolean = true) {
+        nextEpisodePreloadJob?.cancel()
+        nextEpisodePreloadJob = null
+        preloadedNextContext = null
+        if (cancelPlayerSlot) {
+            _controller.value?.cancelNextEpisodePreload()
+        }
+    }
 
     fun hasActivePlayback(): Boolean = _currentSession.value != null || playbackJob?.isActive == true
 
@@ -89,6 +107,7 @@ internal class PlaybackSessionCoordinator(
 
     fun onAccountSwitched() {
         prefetchJob?.cancel()
+        clearNextEpisodePreloadState()
         mediaPrefetcher.clear()
     }
 
@@ -107,6 +126,32 @@ internal class PlaybackSessionCoordinator(
         preferredAudio: MediaAudioTrack? = null,
     ) {
         autoNextSuppressedItemId = null
+        val preloaded = preloadedNextContext
+        val liveCtrl = _controller.value
+        val s = settingsState()
+        if (version == null &&
+            preferredAudio == null &&
+            preloaded != null &&
+            liveCtrl != null &&
+            preloaded.server.id == server.id &&
+            preloaded.item.id == item.id &&
+            liveCtrl.preferFfmpegAudio == s.ffmpegAudioDecode &&
+            liveCtrl.hasPreloadedNextEpisode(item.id)
+        ) {
+            playbackJob?.cancel()
+            nextEpisodePreloadJob?.cancel()
+            nextEpisodePreloadJob = null
+            preloadedNextContext = null
+            playbackJob = scope.launch {
+                val switched = transitionToPreloadedNextEpisode(liveCtrl, preloaded)
+                if (!switched) {
+                    _currentSession.value = PlayerSession(item = item, activeVersionId = null, server = server)
+                    startPlayback(server, item, version = null, preferredAudio = null)
+                }
+            }
+            return
+        }
+        clearNextEpisodePreloadState(cancelPlayerSlot = false)
         _currentSession.value = PlayerSession(item = item, activeVersionId = version?.id, server = server)
         playbackJob?.cancel()
         playbackJob = scope.launch {
@@ -130,6 +175,7 @@ internal class PlaybackSessionCoordinator(
         val server = _currentSession.value?.server ?: detailServer() ?: return
         val curPos = _controller.value?.player?.currentPosition?.coerceAtLeast(0L) ?: 0L
         autoNextSuppressedItemId = null
+        clearNextEpisodePreloadState()
         _currentSession.value = PlayerSession(item = item, activeVersionId = version.id, server = server)
         playbackJob?.cancel()
         playbackJob = scope.launch {
@@ -140,6 +186,7 @@ internal class PlaybackSessionCoordinator(
     /** 播放失败时一键重试（可选强制 FFmpeg 音频软解）。 */
     fun retryPlayback(preferFfmpeg: Boolean = false) {
         if (preferFfmpeg) onEnableFfmpegAudioDecode()
+        clearNextEpisodePreloadState()
         val session = _currentSession.value
         val ctrl = _controller.value
         if (ctrl != null && session?.setupError == null) {
@@ -161,6 +208,7 @@ internal class PlaybackSessionCoordinator(
     }
 
     private fun failPlaybackSetup(msg: String) {
+        clearNextEpisodePreloadState(cancelPlayerSlot = false)
         val staleCtrl = _controller.value
         if (staleCtrl != null) {
             _controller.value = null
@@ -170,9 +218,12 @@ internal class PlaybackSessionCoordinator(
         updateState { it.copy(loading = false, error = msg) }
     }
 
-    /** 用户在结尾倒计时卡片点击「取消」后，抑制当前集的自动连播。 */
+    /** 用户在结尾倒计时卡片点击「取消」后，抑制当前集的自动连播并取消已挂载的下一集预加载。 */
     fun setAutoNextSuppressed(itemId: String?) {
         autoNextSuppressedItemId = itemId
+        if (itemId != null) {
+            clearNextEpisodePreloadState()
+        }
     }
 
     /** 将异步选源和起播纳入同一个任务，切号、停止或新的播放请求都可取消它。 */
@@ -192,6 +243,7 @@ internal class PlaybackSessionCoordinator(
     /** 播放一个外部视频 URL（预告片/IMDb）。 */
     fun playExternal(url: String) {
         playbackJob?.cancel()
+        clearNextEpisodePreloadState(cancelPlayerSlot = false)
         val source = PlaySource("ext", url, "mp4", directPlay = true)
         val ctrl = PlayerController(
             context = appContext,
@@ -201,15 +253,20 @@ internal class PlaybackSessionCoordinator(
             baseHttpClient = httpClient(),
         )
         ctrl.setOnPlaybackEnded { _playbackCompleted.value += 1 }
+        val s = settingsState()
         val isHls = source.streamUrl.contains(".m3u8", ignoreCase = true)
         val bufferConfig = resolvePlaybackBufferConfig(
-            settings = settingsState(),
+            settings = s,
             streamBitrateBps = null,
             largeMemoryClassMb = queryLargeMemoryClassMb(appContext),
             totalRamMb = queryTotalRamMb(appContext),
             isHls = isHls,
         )
-        ctrl.prepare(source = source, bufferConfig = bufferConfig)
+        ctrl.prepare(
+            source = source,
+            bufferConfig = bufferConfig,
+            disableExoFrameRateSwitching = s.autoMatchFrameRate,
+        )
         val title = readState().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
         publishPlayback(ctrl, LibraryItem("ext", title, ItemType.OTHER))
     }
@@ -241,6 +298,7 @@ internal class PlaybackSessionCoordinator(
         if (playbackJob?.isActive == true) updateState { it.copy(loading = false) }
         playbackJob?.cancel()
         prefetchJob?.cancel()
+        clearNextEpisodePreloadState(cancelPlayerSlot = false)
         windowFocusTracker.reset()
         autoNextSuppressedItemId = null
         _controller.value?.release()
@@ -561,6 +619,7 @@ internal class PlaybackSessionCoordinator(
                 resumeFromMs = resumeMs,
                 preferFfmpegAudio = s.ffmpegAudioDecode,
                 bufferConfig = bufferConfig,
+                disableExoFrameRateSwitching = s.autoMatchFrameRate,
             )
             if (preferredAudio != null) {
                 ctrl.setPreferredAudio(
@@ -591,6 +650,12 @@ internal class PlaybackSessionCoordinator(
                 item = item,
                 currentItem = readState().currentItem,
                 seasons = readState().seasons,
+            )
+            attachNextEpisodePreloadTrigger(
+                ctrl = ctrl,
+                server = server,
+                item = item,
+                playbackEpoch = playbackEpoch,
             )
             publishPlayback(
                 ctrl = ctrl,
@@ -635,6 +700,248 @@ internal class PlaybackSessionCoordinator(
             android.util.Log.e("CineArkPlayer", "startPlayback failed: $msg", t)
             failPlaybackSetup(msg)
         }
+    }
+
+    /** 监听当前剧集播放进度，在接近集尾（或当前集已缓冲至文件尾）时按设置预加载下一集至 ExoPlayer Playlist。 */
+    private fun attachNextEpisodePreloadTrigger(
+        ctrl: PlayerController,
+        server: MediaServer,
+        item: LibraryItem,
+        playbackEpoch: Long,
+    ) {
+        if (item.type != ItemType.EPISODE) {
+            ctrl.setOnPreloadCheckTick(null)
+            return
+        }
+        var triggeredForEpisode = false
+        ctrl.setOnPreloadCheckTick { posMs, durMs, bufferedPosMs ->
+            if (triggeredForEpisode) return@setOnPreloadCheckTick
+            val s = settingsState()
+            if (!s.nextEpisodePreload) return@setOnPreloadCheckTick
+            if (autoNextSuppressedItemId == item.id) return@setOnPreloadCheckTick
+            if (!shouldTriggerNextEpisodePreload(posMs, durMs, bufferedPosMs, s.nextEpisodePreloadTriggerPercent)) {
+                return@setOnPreloadCheckTick
+            }
+            val eps = readState().episodes
+            val nextIdx = eps.indexOfFirst { it.id == item.id } + 1
+            if (nextIdx !in 1 until eps.size) return@setOnPreloadCheckTick
+            val nextEp = eps[nextIdx]
+            triggeredForEpisode = true
+            nextEpisodePreloadJob?.cancel()
+            nextEpisodePreloadJob = scope.launch {
+                val repo = serverRepository()
+                val detailedNext = if (nextEp.mediaVersions.isEmpty() || nextEp.chapters.isEmpty()) {
+                    runCatching { repo.itemDetail(server, nextEp.id) }.getOrNull() ?: nextEp
+                } else nextEp
+                currentCoroutineContext().ensureActive()
+                if (playbackEpoch != currentEpoch() || _controller.value !== ctrl || autoNextSuppressedItemId == item.id) {
+                    return@launch
+                }
+                val chosenVersion = selectDefaultVideoVersion(
+                    detailedNext.mediaVersions,
+                    VideoVersionRule.fromSettings(settingsState()),
+                )
+                val nextSource = runCatching {
+                    resolvePlaySourceCached(server, detailedNext, chosenVersion, consume = false)
+                }.getOrNull() ?: return@launch
+                currentCoroutineContext().ensureActive()
+                if (playbackEpoch != currentEpoch() || _controller.value !== ctrl || autoNextSuppressedItemId == item.id) {
+                    return@launch
+                }
+                if (ctrl.preloadNextEpisode(detailedNext.id, nextSource)) {
+                    preloadedNextContext = PreloadedNextEpisodeContext(
+                        server = server,
+                        item = detailedNext,
+                        version = chosenVersion,
+                        source = nextSource,
+                    )
+                }
+            }
+        }
+    }
+
+    /** 复用当前已预加载的 ExoPlayer 原地无感切入下一集（避免销毁 Surface 与二次 HDMI 握手）。 */
+    private suspend fun transitionToPreloadedNextEpisode(
+        ctrl: PlayerController,
+        preloaded: PreloadedNextEpisodeContext,
+    ): Boolean {
+        val server = preloaded.server
+        val item = preloaded.item
+        val chosenVersion = preloaded.version
+        val source = preloaded.source
+        val repo = serverRepository()
+        val s = settingsState()
+        val durationMs = (item.runTicks ?: 0L) / 10_000L
+        val localPos = runCatching { playbackPositionDao().get(server.id, item.id) }.getOrNull()
+        currentCoroutineContext().ensureActive()
+        val serverResumeMs = (item.playbackPositionTicks ?: 0L) / 10_000L
+        val resumeMs = resolveResumePositionMs(
+            overrideResumeMs = null,
+            serverPlayed = item.userDataPlayed,
+            serverResumeMs = serverResumeMs,
+            localPosition = localPos,
+            durationMs = durationMs,
+        )
+        if (!ctrl.transitionToPreloadedNextEpisode(
+                itemId = item.id,
+                serverId = server.id,
+                knownDurationMs = durationMs,
+                resumeFromMs = resumeMs,
+            )
+        ) {
+            return false
+        }
+        // 消费掉可能残留在 MediaPrefetcher 里的同项缓存，避免 PlaySessionId 跨次复用。
+        mediaPrefetcher.consumeSource(server.id, item.id, chosenVersion?.id)
+
+        if (item.type == ItemType.EPISODE) {
+            updateState { cur ->
+                val sameSeries = cur.currentItem?.id == item.seriesId ||
+                    cur.currentItem?.seriesId == item.seriesId ||
+                    cur.currentItem?.id == item.id ||
+                    cur.episodes.any { it.id == item.id }
+                if (!sameSeries) cur
+                else {
+                    val curItem = cur.currentItem
+                    val nextCur = if (curItem != null && curItem.type == ItemType.EPISODE) {
+                        syncCurrentEpisodeMetadata(curItem, item)
+                    } else curItem
+                    val nextPreview = if (curItem?.type == ItemType.SERIES) item else cur.detailsPreviewEpisode
+                    cur.copy(
+                        currentItem = nextCur,
+                        lastPlayedEpisodeId = item.id,
+                        detailsPreviewEpisode = nextPreview,
+                    )
+                }
+            }
+            scope.launch { onEnsureEpisodesLoaded(server, item) }
+        }
+
+        val srcId = source.mediaSourceId?.takeIf { it.isNotBlank() }
+            ?: chosenVersion?.id
+            ?: item.mediaVersions.firstOrNull()?.id
+            ?: item.id
+        val playSessionId = source.playSessionId?.takeIf { it.isNotBlank() }
+            ?: UUID.randomUUID().toString().replace("-", "")
+        val reportMutex = Mutex()
+        val sessionStopped = AtomicBoolean(false)
+        val playbackEpoch = currentEpoch()
+        ctrl.setProgressReporter { posMs, durMs, isPaused, stopped, completed ->
+            val effectiveDur = if (durMs > 0L) durMs else durationMs
+            val watched = completed || (effectiveDur > 0L && posMs >= effectiveDur * 0.90)
+            val reportMs = if (watched && effectiveDur > 0L) maxOf(posMs, effectiveDur) else posMs.coerceAtLeast(0L)
+            val ticks = reportMs * 10_000L
+            if (stopped) {
+                if (!sessionStopped.compareAndSet(false, true)) return@setProgressReporter
+                if (playbackEpoch == currentEpoch()) {
+                    updateItemProgressLocally(item, posMs, effectiveDur, watched, server.id == readState().activeServer?.id)
+                }
+                playbackReportScope.launch {
+                    reportMutex.withLock {
+                        runCatching { repo.reportPlaybackStopped(server, item.id, srcId, ticks, playSessionId) }
+                        if (watched) {
+                            runCatching { repo.setPlayed(server, item.id, true) }
+                        }
+                    }
+                    scope.launch refresh@{
+                        if (playbackEpoch != currentEpoch()) return@refresh
+                        if (server.id == readState().activeServer?.id) {
+                            onRefreshResumeFromServer(server)
+                        }
+                        onRefreshSeriesEpisodesAfterPlayback(server, item)
+                    }
+                }
+            } else {
+                if (sessionStopped.get()) return@setProgressReporter
+                playbackReportScope.launch {
+                    reportMutex.withLock {
+                        if (!sessionStopped.get()) {
+                            runCatching {
+                                repo.reportPlaybackProgress(server, item.id, srcId, ticks, isPaused, playSessionId)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        ctrl.setOnPlaybackEnded {
+            if (playbackEpoch != currentEpoch()) return@setOnPlaybackEnded
+            updateItemProgressLocally(item, durationMs, durationMs, watched = true, updateHome = server.id == readState().activeServer?.id)
+            val (action, nextEp) = resolvePlaybackEndedAction(
+                currentItemId = item.id,
+                episodes = readState().episodes,
+                suppressedItemId = autoNextSuppressedItemId,
+            )
+            if (action == PlaybackEndedAction.AUTO_PLAY_NEXT && nextEp != null) {
+                updateState { cur ->
+                    val curItem = cur.currentItem
+                    if (curItem?.type == ItemType.EPISODE) {
+                        cur.copy(
+                            currentItem = syncCurrentEpisodeMetadata(curItem, nextEp),
+                            lastPlayedEpisodeId = nextEp.id,
+                        )
+                    } else {
+                        cur.copy(
+                            lastPlayedEpisodeId = nextEp.id,
+                            detailsPreviewEpisode = if (curItem?.type == ItemType.SERIES) nextEp else cur.detailsPreviewEpisode,
+                        )
+                    }
+                }
+                play(nextEp)
+            } else {
+                _playbackCompleted.value += 1
+            }
+        }
+
+        ctrl.setAssFontScaleForLabel(s.subtitleSize)
+        loadIntroForController(server, ctrl, item, durationMs, s.introDataSource)
+        playbackReportScope.launch {
+            reportMutex.withLock {
+                if (!sessionStopped.get()) {
+                    runCatching {
+                        repo.reportPlaybackStart(server, item.id, srcId, resumeMs * 10_000L, playSessionId)
+                    }
+                }
+            }
+        }
+        val autoSkip = s.introSkipBehavior == "自动跳过"
+        ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
+        ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
+        ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
+        val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
+            item = item,
+            currentItem = readState().currentItem,
+            seasons = readState().seasons,
+        )
+        attachNextEpisodePreloadTrigger(
+            ctrl = ctrl,
+            server = server,
+            item = item,
+            playbackEpoch = playbackEpoch,
+        )
+        windowFocusTracker.reset()
+        _currentSession.value = PlayerSession(
+            item = item,
+            activeVersionId = chosenVersion?.id,
+            playSource = source,
+            server = server,
+            danmakuOriginalTitle = initialDanmakuOrigTitle,
+            danmakuSeasonName = initialDanmakuSeasonName,
+        )
+        updateState { it.copy(loading = false) }
+        ctrl.configureInitialDanmaku(s.danmakuEnabled && s.danmakuAutoEnable) {
+            loadDanmakuForController(
+                server = server,
+                ctrl = ctrl,
+                item = item,
+                durationMs = durationMs,
+                settings = s,
+                playbackEpoch = playbackEpoch,
+                initialOriginalTitle = initialDanmakuOrigTitle,
+                initialSeasonName = initialDanmakuSeasonName,
+            )
+        }
+        return true
     }
 
     private fun loadIntroForController(

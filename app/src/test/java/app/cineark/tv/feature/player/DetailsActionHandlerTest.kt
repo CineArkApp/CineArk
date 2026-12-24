@@ -12,6 +12,9 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -110,6 +113,44 @@ class DetailsActionHandlerTest {
                     .build()
             })
             .build()
+
+    @Test
+    fun historyLoadsUnfinishedResumeOnlyAcrossBothProtocolsAndRetainsFailedServer() = runBlocking {
+        val calls = CopyOnWriteArrayList<Request>()
+        val repo = ServerRepository(FakeServerAccountDao(), mockHttp { req ->
+            calls += req
+            when {
+                req.url.host == "b.test" -> 503 to "{}"
+                else -> 200 to """{"Items":[
+                    {"Id":"42","Name":"未看完山海","Type":"Movie","RunTimeTicks":1000,"UserData":{"Played":false,"PlaybackPositionTicks":350,"LastPlayedDate":"2026-09-12T12:12:00Z"}},
+                    {"Id":"43","Name":"已播完山海","Type":"Movie","RunTimeTicks":1000,"UserData":{"Played":true,"PlaybackPositionTicks":500,"LastPlayedDate":"2026-09-12T13:00:00Z"}}
+                ]}"""
+            }
+        })
+        val servers = listOf(serverA, serverB.copy(type = ServerType.EMBY))
+        var state = MainUiState(activeServer = serverA, servers = servers)
+        val job = launch {
+            observePersonalShelf(DashboardTab.HISTORY, repo, { state }) { state = it(state) }
+        }
+        try {
+            withTimeout(5_000) {
+                while (state.personal.historyByServer.size < 2 ||
+                    state.personal.historyByServer.values.any { it.loading }
+                ) yield()
+            }
+            val shelf = state.personalHistoryShelf()
+            assertEquals(listOf(serverA.id, serverB.id), shelf.sections.map { it.server.id })
+            assertEquals(listOf("42"), shelf.sections[0].cards.map { it.item.id })
+            assertTrue(shelf.sections[0].cards.all { it.item.lastPlayedMs != null && !it.item.userDataPlayed })
+            assertTrue(shelf.sections[1].isError)
+            assertEquals(2, calls.size)
+            assertTrue("历史页严禁请求 IsPlayed", calls.none { it.url.queryParameter("Filters") == "IsPlayed" })
+            assertTrue(calls.any { it.url.encodedPath == "/Users/ua/Items/Resume" })
+            assertTrue(calls.any { it.url.encodedPath == "/emby/Users/ub/Items/Resume" })
+        } finally {
+            job.cancelAndJoin()
+        }
+    }
 
     @Test
     fun favoriteLookupUsesDetailServerForMoviesAndEpisodes() {
@@ -500,6 +541,15 @@ class DetailsActionHandlerTest {
             assertFalse(saved?.watched == true)
             assertEquals(listOf(serverA.id), refreshedServers)
 
+            // 跨服同 ID 只重置来源服，主服的同名条目和本地进度不受影响。
+            val remote = scope.captureLaunch { handler.removeFromResume(item2, serverB) }
+            runBlocking { withTimeout(5_000) { remote.join() } }
+            assertEquals(listOf("POST:/Users/ub/PlayedItems/r2", "DELETE:/Users/ub/PlayedItems/r2"), calls.takeLast(2))
+            assertEquals(listOf(item2), state.resumeItems)
+            assertEquals(0L, dao.rows[serverB.id to "r2"]?.positionMs)
+            assertNull(dao.rows[serverA.id to "r2"])
+            assertEquals(listOf(serverA.id), refreshedServers)
+
             // 切号后不再触发旧账号续播刷新
             blockSecond.set(1)
             val job2 = scope.captureLaunch { handler.removeFromResume(item2) }
@@ -570,6 +620,70 @@ class DetailsActionHandlerTest {
             assertTrue(afterPlayed.librarySections.single().items.single().userDataPlayed)
             assertNull(afterPlayed.librarySections.single().items.single().playbackPositionTicks)
             assertTrue(afterPlayed.favorites.single().userDataPlayed)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun removeFromResumeRollsBackOptimisticRemovalWhenServerCallFails() {
+        val http = mockHttp { 503 to "{}" }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao(
+            initial = listOf(
+                PlaybackPosition(itemId = "r-local", serverId = serverA.id, positionMs = 30_000L, durationMs = 600_000L),
+                PlaybackPosition(itemId = "r-remote", serverId = serverB.id, positionMs = 45_000L, durationMs = 600_000L),
+            ),
+        )
+        val localItem = LibraryItem("r-local", "主服续播", ItemType.MOVIE, playbackPositionTicks = 300_000_000L, runTicks = 6_000_000_000L, lastPlayedMs = 200L)
+        val remoteItem = LibraryItem("r-remote", "跨服续播", ItemType.MOVIE, playbackPositionTicks = 450_000_000L, runTicks = 6_000_000_000L, lastPlayedMs = 300L)
+        var state = MainUiState(
+            activeServer = serverA,
+            servers = listOf(serverA, serverB),
+            resumeItems = listOf(localItem),
+            personal = PersonalState(
+                historyByServer = mapOf(
+                    serverA.id to PersonalServerFeedState(items = listOf(localItem), loaded = true, scope = serverA.cacheScope()),
+                    serverB.id to PersonalServerFeedState(items = listOf(remoteItem), loaded = true, scope = serverB.cacheScope()),
+                ),
+            ),
+        )
+        val stateLock = Any()
+        val scope = RecordingTestScope()
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readState = { synchronized(stateLock) { state } },
+                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                currentEpoch = { 1L },
+                detailServer = { serverA },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = {},
+                onReloadSelectedSeason = {},
+            )
+
+            // 非当前服移除失败：乐观移除后自动回滚，且不清本地进度
+            val remoteJob = scope.captureLaunch { handler.removeFromResume(remoteItem, serverB) }
+            assertTrue(synchronized(stateLock) { state.personal.historyByServer[serverB.id]?.items.orEmpty().isEmpty() })
+            runBlocking { withTimeout(5_000) { remoteJob.join() } }
+            assertEquals(
+                listOf("r-remote"),
+                synchronized(stateLock) { state.personal.historyByServer[serverB.id]?.items?.map { it.id } },
+            )
+            assertEquals(45_000L, dao.rows[serverB.id to "r-remote"]?.positionMs)
+
+            // 当前服移除失败：同样回滚 resumeItems 与 historyByServer
+            val localJob = scope.captureLaunch { handler.removeFromResume(localItem, serverA) }
+            assertTrue(synchronized(stateLock) { state.resumeItems.isEmpty() })
+            runBlocking { withTimeout(5_000) { localJob.join() } }
+            assertEquals(listOf("r-local"), synchronized(stateLock) { state.resumeItems.map { it.id } })
+            assertEquals(
+                listOf("r-local"),
+                synchronized(stateLock) { state.personal.historyByServer[serverA.id]?.items?.map { it.id } },
+            )
+            assertEquals(30_000L, dao.rows[serverA.id to "r-local"]?.positionMs)
         } finally {
             scope.cancel()
         }
