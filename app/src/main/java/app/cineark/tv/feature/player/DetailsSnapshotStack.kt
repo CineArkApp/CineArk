@@ -78,6 +78,7 @@ internal class DetailsSnapshotStack {
         /** 纯状态恢复函数：仅写回快照字段并清空跨服版本、加载和错误，保留当前账号的新首页数据。 */
         fun restoreDetailState(current: MainUiState, snapshot: DetailSnapshot): MainUiState =
             current.copy(
+                detailServer = snapshot.detailServer,
                 currentItem = snapshot.currentItem,
                 currentItemFavoriteOverride = snapshot.currentItemFavoriteOverride,
                 metadata = snapshot.metadata,
@@ -91,6 +92,7 @@ internal class DetailsSnapshotStack {
                 crossServerVersions = emptyList(),
                 crossServerSearching = false,
                 crossServerServerCount = 0,
+                failedVersionServers = emptyList(),
                 loading = false,
                 error = null,
             )

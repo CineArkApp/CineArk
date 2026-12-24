@@ -996,4 +996,85 @@ class ServerRepositoryTest {
         assertEquals("游郭篇", eps[0].seasonName)
         assertEquals("Sound Hashira Tengen Uzui", eps[0].originalTitle)
     }
+
+    @Test
+    fun loginUpdatesBaseUrlAndServerTypeOnExistingAccount() = runBlocking {
+        val dao = FakeServerDao()
+        // 场景 A：局域网已登录账号，DHCP 换 IP 后重登应更新 baseUrl 与 defaultBaseUrl
+        dao.upsert(
+            ServerAccount(
+                serverId = "lan-1",
+                userId = "u1",
+                name = "HomeJF",
+                baseUrl = "http://192.168.1.10:8096",
+                defaultBaseUrl = "http://192.168.1.10:8096",
+                accessToken = "old-tok",
+                type = ServerType.JELLYFIN,
+                username = "alice",
+            ),
+        )
+        // 场景 B：占位账号默认 JELLYFIN，登录探测为 EMBY 时必须同步更新持久化 type
+        dao.upsert(
+            ServerAccount(
+                serverId = "placeholder-emby",
+                userId = "",
+                name = "MyEmby",
+                baseUrl = "http://emby.local:8096",
+                defaultBaseUrl = "http://emby.local:8096",
+                accessToken = "",
+                type = ServerType.JELLYFIN,
+            ),
+        )
+        val http = mockHttp { req ->
+            when {
+                req.url.encodedPath.endsWith("/Users/AuthenticateByName") ->
+                    200 to """{"AccessToken":"fresh-tok","ServerId":"lan-1","User":{"Id":"u1","Name":"alice"}}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = ServerRepository(dao, http)
+
+        val relogged = repo.login(
+            MediaServer("lan-1", "HomeJF", "http://192.168.1.25:8096", ServerType.JELLYFIN),
+            "alice",
+            "pw",
+        )
+        assertEquals("http://192.168.1.25:8096", relogged.baseUrl)
+        assertEquals("http://192.168.1.25:8096", relogged.defaultBaseUrl)
+        assertEquals("http://192.168.1.25:8096", dao.byServerId("lan-1")?.baseUrl)
+
+        val embyLogged = repo.login(
+            MediaServer("placeholder-emby", "MyEmby", "http://emby.local:8096", ServerType.EMBY),
+            "alice",
+            "pw",
+        )
+        assertEquals(ServerType.EMBY, embyLogged.type)
+        assertEquals(ServerType.EMBY, dao.byServerId("placeholder-emby")?.type)
+    }
+
+    @Test
+    fun detectServerTypeDoesNotPoisonMainRequestBackoffOn503() = runBlocking {
+        var now = 50_000L
+        val paths = mutableListOf<String>()
+        val http = mockHttp { req ->
+            paths += req.url.encodedPath
+            when (req.url.encodedPath) {
+                "/System/Info/Public" -> 503 to "Bad Gateway"
+                "/emby/System/Info/Public" -> 200 to """{"ProductName":"Emby Server"}"""
+                "/emby/Users/u1/Views" -> 200 to """{"Items":[{"Id":"v1","Name":"电影","CollectionType":"movies"}]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = ServerRepository(FakeServerDao(), http, clockMs = { now })
+
+        // 探测 /System/Info/Public 返回 503 不应触发 RequestBackoff 拦截紧随的 /emby 探测和登录后 GET
+        assertEquals(ServerType.EMBY, repo.detectServerType("emby.test:8096", ServerType.JELLYFIN))
+        assertEquals(listOf("/System/Info/Public", "/emby/System/Info/Public"), paths)
+
+        val views = repo.userViews(
+            MediaServer("e1", "Emby", "http://emby.test:8096", ServerType.EMBY, "tok", "u1"),
+        )
+        assertEquals(1, views.size)
+        assertEquals("v1", views.single().id)
+    }
 }

@@ -309,4 +309,37 @@ class HomeChartsRepositoryTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun replacingInvalidTmdbKeyWithValidKeyInvalidatesFallbackCache() = runBlocking {
+        val tempDir = Files.createTempDirectory("home_charts_key_swap").toFile()
+        try {
+            var currentKey = "bad-key"
+            val http = mockHttp { req ->
+                val url = req.url.toString()
+                when {
+                    "api.themoviedb.org" in url && "api_key=bad-key" in url -> 401 to """{"status_message":"Invalid API key"}"""
+                    "trending/movie/day" in url -> 200 to """{"results":[{"id":777,"title":"TMDB热映","poster_path":"/p.jpg"}]}"""
+                    "trending/tv/day" in url -> 200 to """{"results":[{"id":778,"name":"TMDB剧集","poster_path":"/p.jpg"}]}"""
+                    "discover/movie" in url -> 200 to """{"results":[{"id":779,"title":"TMDB高分片","poster_path":"/p.jpg"}]}"""
+                    "discover/tv" in url -> 200 to """{"results":[{"id":780,"name":"TMDB高分剧","poster_path":"/p.jpg"}]}"""
+                    "subject_collection/" in url -> 200 to """{"subject_collection_items":[{"id":"d1","type":"movie","title":"豆瓣兜底","pic":{"large":"https://img/d.jpg"}}]}"""
+                    else -> 404 to "{}"
+                }
+            }
+            val repo = HomeChartsRepository(http, { currentKey }, { "zh-CN" }, cacheDir = tempDir)
+            val fallbackRows = repo.loadCharts()
+            assertEquals("豆瓣兜底", fallbackRows.first { it.key == HomeChart.TRENDING_MOVIES.name }.works.first().title)
+            assertTrue("无效 Key 下高分剧集应缺失", fallbackRows.none { it.key == HomeChart.TOP_RATED_SERIES.name })
+
+            // 将无效非空 Key 替换为有效 Key：旧快照的 key 指纹不匹配，必须自动失效并拉取真实 TMDB 榜单
+            currentKey = "good-key"
+            assertNull("更换不同非空 TMDB Key 后旧快照不得被当作命中", repo.readCachedSnapshot())
+            val freshRows = repo.loadCharts()
+            assertEquals("TMDB热映", freshRows.first { it.key == HomeChart.TRENDING_MOVIES.name }.works.first().title)
+            assertTrue("有效 Key 应正常拉回高分剧集榜", freshRows.any { it.key == HomeChart.TOP_RATED_SERIES.name })
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

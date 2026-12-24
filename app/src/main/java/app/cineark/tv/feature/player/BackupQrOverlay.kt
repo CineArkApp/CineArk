@@ -107,10 +107,10 @@ fun BackupQrOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    ArkBackHandler { onDismiss() }
     val scope = rememberCoroutineScope()
     var sessionTick by remember { mutableIntStateOf(0) }
     var uiState by remember { mutableStateOf<BackupQrUiState>(BackupQrUiState.Starting) }
+    ArkBackHandler(enabled = uiState !is BackupQrUiState.Restoring) { onDismiss() }
     val server = remember { BackupTransferServer() }
 
     LaunchedEffect(mode, sessionTick) {

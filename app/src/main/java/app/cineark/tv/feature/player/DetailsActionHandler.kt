@@ -48,24 +48,23 @@ internal class DetailsActionHandler(
     /** 收藏/取消收藏任意条目（详情页主体或选集长按菜单）；同步服务器并刷新状态。 */
     fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) {
         val server = detailServer() ?: return
+        val epoch = currentEpoch()
+        val before = readState()
+        val isActive = server.id == before.activeServer?.id
+        val nextFav = !before.isDetailFavorite(item, server.id)
         scope.launch {
-            val epoch = currentEpoch()
-            val curBefore = readState()
-            val isActive = server.id == curBefore.activeServer?.id
-            val already = curBefore.itemFavoriteOverrides[item.id]
-                ?: (if (item.id == curBefore.currentItem?.id) curBefore.currentItemFavoriteOverride else null)
-                ?: (item.userDataFavorite || curBefore.favorites.any { it.id == item.id })
-            val nextFav = !already
             val ok = runCatching { serverRepository().setFavorite(server, item.id, nextFav) }.getOrDefault(false)
             if (epoch != currentEpoch()) return@launch
+            val sameServer = detailServer()?.id == server.id
+            if (!sameServer && !isActive && readState().servers.none { it.id == server.id }) return@launch
             if (ok) {
-                val updated = item.copy(userDataFavorite = nextFav)
                 updateState { cur ->
                     val nextMap = cur.itemFavoriteOverrides.toMutableMap().apply {
-                        put(item.id, nextFav)
+                        put(server.id to item.id, nextFav)
                     }
+                    val sameItem = sameServer && cur.currentItem?.id == item.id
                     cur.copy(
-                        currentItem = if (cur.currentItem?.id == item.id) updated else cur.currentItem,
+                        currentItem = if (sameItem) cur.currentItem?.copy(userDataFavorite = nextFav) else cur.currentItem,
                         items = if (isActive) cur.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.items,
                         resumeItems = if (isActive) cur.resumeItems.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.resumeItems,
                         librarySections = if (isActive) cur.librarySections.map { sec ->
@@ -74,12 +73,12 @@ internal class DetailsActionHandler(
                         libraryViewItems = if (isActive) cur.libraryViewItems?.map {
                             if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it
                         } else cur.libraryViewItems,
-                        episodes = cur.episodes.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it },
+                        episodes = if (sameServer) cur.episodes.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.episodes,
                         detailsPreviewEpisode = cur.detailsPreviewEpisode?.let { prev ->
-                            if (prev.id == item.id) prev.copy(userDataFavorite = nextFav) else prev
+                            if (sameServer && prev.id == item.id) prev.copy(userDataFavorite = nextFav) else prev
                         },
                         itemFavoriteOverrides = nextMap,
-                        currentItemFavoriteOverride = if (item.id == cur.currentItem?.id) {
+                        currentItemFavoriteOverride = if (sameItem) {
                             nextFav
                         } else {
                             cur.currentItemFavoriteOverride
@@ -87,11 +86,11 @@ internal class DetailsActionHandler(
                     )
                 }
                 if (isActive) onLoadFavorites()
-                if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
+                if (sameServer && shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
                     emitDetailsNotice(if (nextFav) "已加入收藏" else "已取消收藏")
                 }
             } else {
-                if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
+                if (sameServer && shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
                     emitDetailsNotice("收藏失败")
                 }
             }
@@ -109,8 +108,10 @@ internal class DetailsActionHandler(
     fun toggleItemPlayed(item: LibraryItem, onResult: (Boolean) -> Unit = {}) {
         val server = detailServer() ?: return
         val nextPlayed = !item.userDataPlayed
+        val epoch = currentEpoch()
+        val isSeries = item.type == ItemType.SERIES
+        val originalEpisodes = if (isSeries) readState().episodes else emptyList()
         scope.launch {
-            val epoch = currentEpoch()
             val ok = runCatching { serverRepository().setPlayed(server, item.id, nextPlayed) }.getOrDefault(false)
             if (epoch != currentEpoch()) return@launch
             if (ok) {
@@ -118,20 +119,21 @@ internal class DetailsActionHandler(
                     userDataPlayed = nextPlayed,
                     playbackPositionTicks = if (nextPlayed) null else item.playbackPositionTicks,
                 )
-                val isSeries = item.type == ItemType.SERIES
                 val dao = playbackPositionDao()
                 if (isSeries) {
-                    readState().episodes.forEach { ep ->
+                    originalEpisodes.forEach { ep ->
                         runCatching { dao.delete(server.id, ep.id) }
                     }
                 } else {
                     runCatching { dao.delete(server.id, item.id) }
                 }
                 if (epoch != currentEpoch()) return@launch
+                val sameServer = detailServer()?.id == server.id
+                val sameSeries = isSeries && sameServer && readState().currentItem?.id == item.id
                 updateState { cur ->
                     val isActive = server.id == cur.activeServer?.id
                     cur.copy(
-                        currentItem = if (cur.currentItem?.id == item.id) updated else cur.currentItem,
+                        currentItem = if (sameServer && cur.currentItem?.id == item.id) updated else cur.currentItem,
                         libraryViewItems = if (isActive) cur.libraryViewItems?.map {
                             if (it.id == item.id) it.copy(userDataPlayed = nextPlayed, playbackPositionTicks = updated.playbackPositionTicks) else it
                         } else cur.libraryViewItems,
@@ -143,7 +145,8 @@ internal class DetailsActionHandler(
                         } else cur.librarySections,
                         favorites = if (isActive) cur.favorites.map { if (it.id == item.id) updated else it } else cur.favorites,
                         episodes = when {
-                            isSeries -> cur.episodes.map {
+                            !sameServer || (isSeries && !sameSeries) -> cur.episodes
+                            sameSeries -> cur.episodes.map {
                                 it.copy(
                                     userDataPlayed = nextPlayed,
                                     playbackPositionTicks = if (nextPlayed) null else it.playbackPositionTicks,
@@ -152,7 +155,7 @@ internal class DetailsActionHandler(
                             else -> cur.episodes.map { if (it.id == item.id) updated else it }
                         },
                         detailsPreviewEpisode = cur.detailsPreviewEpisode?.let { prev ->
-                            if (prev.id == item.id || isSeries) {
+                            if (sameServer && (prev.id == item.id || sameSeries)) {
                                 prev.copy(
                                     userDataPlayed = nextPlayed,
                                     playbackPositionTicks = if (nextPlayed) null else prev.playbackPositionTicks,
@@ -161,17 +164,17 @@ internal class DetailsActionHandler(
                         },
                     )
                 }
-                if (isSeries) {
+                if (sameSeries) {
                     onReloadSelectedSeason(item.id)
                 }
                 if (server.id == readState().activeServer?.id) {
                     onRefreshResumeFromServer(server)
                 }
-                if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
+                if (detailServer()?.id == server.id && shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
                     emitDetailsNotice(if (nextPlayed) "已标为已看" else "已标为未看")
                 }
             } else {
-                if (shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
+                if (detailServer()?.id == server.id && shouldEmitDetailsNoticeForItem(item, readState().currentItem)) {
                     emitDetailsNotice("状态更新失败")
                 }
             }

@@ -246,4 +246,48 @@ class GithubReleaseUpdaterTest {
         assertNull(GithubReleaseUpdater.selectApkAsset(tvOnly, listOf("arm64-v8a"), flavorTag = "mobile"))
         assertNull(GithubReleaseUpdater.selectApkAsset(mobileOnly, listOf("arm64-v8a"), flavorTag = "tv"))
     }
+
+    @Test
+    fun pruneStaleApksCleansExpiredDownloadsAndInstallRegistryRemovesFailedSessions() {
+        val root = java.nio.file.Files.createTempDirectory("update_prune_test").toFile()
+        try {
+            val ctx = object : android.content.ContextWrapper(null) {
+                override fun getCacheDir(): java.io.File = root
+            }
+            val updateDir = java.io.File(root, "update").apply { mkdirs() }
+            val nowMs = 10_000_000_000L
+            val staleApk = java.io.File(updateDir, "cineark-v0.1.0.apk").apply {
+                writeText("old")
+                setLastModified(nowMs - 25L * 3_600_000L)
+            }
+            val staleTmp = java.io.File(updateDir, "cineark-v0.2.0-123.apk.tmp").apply {
+                writeText("tmp")
+                setLastModified(nowMs - 20L * 60_000L)
+            }
+            val freshApk = java.io.File(updateDir, "cineark-v0.3.0.apk").apply {
+                writeText("new")
+                setLastModified(nowMs - 60_000L)
+            }
+
+            UpdateCoordinator.pruneStaleApks(ctx, nowMs = nowMs)
+            assertFalse("超过 24 小时的历史安装包应被自动清理", staleApk.exists())
+            assertFalse("残留的临时下载文件应被自动清理", staleTmp.exists())
+            assertTrue("刚下载完成的安装包应保留供用户安装", freshApk.exists())
+
+            val received = mutableListOf<app.cineark.tv.core.data.update.InstallResult>()
+            app.cineark.tv.core.data.update.InstallSessionRegistry.put(
+                99,
+                object : app.cineark.tv.core.data.update.SessionCallback {
+                    override fun onResult(result: app.cineark.tv.core.data.update.InstallResult) {
+                        received += result
+                    }
+                },
+            )
+            app.cineark.tv.core.data.update.InstallSessionRegistry.fail(99, "boom")
+            assertEquals(1, received.size)
+            assertNull("失败回执后应移除会话防止内存泄漏", app.cineark.tv.core.data.update.InstallSessionRegistry.get(99))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

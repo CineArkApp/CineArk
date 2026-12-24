@@ -201,4 +201,28 @@ class DanmakuEcsTest {
         ctx.update(positionMs = 5100L, deltaTimeMs = 100L, canvasWidth = 1920, canvasHeight = 1080)
         assertTrue("超过原始 durationMs 的固定弹幕应回收", ctx.pendingDrawOps.isEmpty())
     }
+
+    @Test
+    fun requestResyncRefreshesPausedFrameImmediatelyOnOffsetShift() {
+        val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f))
+        ctx.loadDanmaku(
+            listOf(
+                dm("早段弹幕", timeMs = 8_000L, durMs = 2_000L, mode = DanmakuMode.TOP),
+                dm("晚段弹幕", timeMs = 12_000L, durMs = 2_000L, mode = DanmakuMode.TOP),
+            ),
+        )
+        // 视频停在 10s，offset=0：两者均不在 [timeMs, timeMs+durMs] 窗内？注意早段 8s..10s 刚好在边界可见
+        ctx.update(positionMs = 10_500L, deltaTimeMs = 0L, canvasWidth = 1920, canvasHeight = 1080)
+        assertTrue(ctx.pendingDrawOps.isEmpty())
+
+        // 模拟用户调时间轴偏移 +2000ms（延后 2s -> effectivePos = 8_500ms）并触发重同步
+        ctx.requestResync()
+        ctx.update(positionMs = 8_500L, deltaTimeMs = 0L, canvasWidth = 1920, canvasHeight = 1080)
+        assertEquals(listOf("早段弹幕"), ctx.pendingDrawOps.map { it.text })
+
+        // 再模拟用户调时间轴偏移 -2000ms（提前 2s -> effectivePos = 12_500ms）
+        ctx.requestResync()
+        ctx.update(positionMs = 12_500L, deltaTimeMs = 0L, canvasWidth = 1920, canvasHeight = 1080)
+        assertEquals(listOf("晚段弹幕"), ctx.pendingDrawOps.map { it.text })
+    }
 }

@@ -26,6 +26,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -52,7 +53,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var accountEpoch = 0L
 
     private inline fun updateUiState(transform: (MainUiState) -> MainUiState) {
-        _uiState.value = transform(_uiState.value)
+        _uiState.update(transform)
     }
 
     private val libraryBrowseCoordinator = LibraryBrowseCoordinator(
@@ -530,7 +531,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 播放跨服务器候选版本。 */
     fun playCrossServerCandidate(candidate: CrossServerVersionCandidate) {
-        detailsNavigationCoordinator.setDetailServer(candidate.server)
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
+        playbackSessionCoordinator.cancelPrefetch()
+        detailsNavigationCoordinator.beginCandidatePlayback(candidate.server, candidate.item)
         playbackSessionCoordinator.playOnServer(candidate.server, candidate.item, candidate.version)
     }
 
@@ -603,7 +606,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun onActivityStop() = playbackSessionCoordinator.onActivityStop()
 
     /** 退出播放页时保存进度并释放 ExoPlayer，避免后台继续出声。 */
-    fun stopPlayback() = playbackSessionCoordinator.stopPlayback()
+    fun stopPlayback() {
+        playbackSessionCoordinator.stopPlayback()
+        detailsNavigationCoordinator.finishCandidatePlayback()
+    }
 
     override fun onCleared() {
         super.onCleared()

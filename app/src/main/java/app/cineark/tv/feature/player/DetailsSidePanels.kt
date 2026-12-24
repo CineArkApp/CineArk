@@ -101,6 +101,11 @@ internal fun OverviewReaderOverlay(
             Modifier
                 .fillMaxSize()
                 .background(CineArkScrimHeavy)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                )
                 .horizontalDisplayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
@@ -138,6 +143,11 @@ internal fun OverviewReaderOverlay(
         Modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .padding(horizontal = if (profile.isTv) 112.dp else 56.dp, vertical = if (profile.isTv) 76.dp else 48.dp),
     ) {
         Row(
@@ -152,12 +162,21 @@ internal fun OverviewReaderOverlay(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = ArkTextPrimary,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (!profile.isTv) {
+                        ArkCompactBackButton(onClick = onDismiss)
+                    }
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.headlineLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = ArkTextPrimary,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
                 Text(
                     text = overview,
                     style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
@@ -196,6 +215,11 @@ private fun DetailsSidePanelShell(
             .clip(DetailsSidePanelShape)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, DetailsSidePanelShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
             .onPreviewKeyEvent { ev ->
                 ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft
             }
@@ -356,6 +380,7 @@ internal fun DetailsCrossServerListContent(
     candidates: List<CrossServerVersionCandidate>,
     isSearching: Boolean,
     serverCount: Int,
+    warning: String?,
     firstFocus: FocusRequester?,
     onSelect: (CrossServerVersionCandidate) -> Unit,
 ) {
@@ -366,9 +391,13 @@ internal fun DetailsCrossServerListContent(
         }
     }
     Spacer(Modifier.height(4.dp))
+    if (warning != null && candidates.isNotEmpty()) {
+        Text(warning, style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
+    }
     if (candidates.isEmpty()) {
         val emptyText = when {
             isSearching -> "搜索中…"
+            warning != null -> warning
             serverCount == 0 -> "无可搜索服务器"
             serverCount == 1 -> "未找到其它版本"
             else -> "无结果"
@@ -414,6 +443,7 @@ internal fun DetailsCrossServerVersionPanel(
     candidates: List<CrossServerVersionCandidate>,
     isSearching: Boolean,
     serverCount: Int,
+    warning: String?,
     onSelect: (CrossServerVersionCandidate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -425,6 +455,7 @@ internal fun DetailsCrossServerVersionPanel(
             candidates = candidates,
             isSearching = isSearching,
             serverCount = serverCount,
+            warning = warning,
             firstFocus = firstFocus,
             onSelect = onSelect,
         )

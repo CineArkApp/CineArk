@@ -16,6 +16,9 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.app.MainActivity.NavState
 import app.cineark.tv.app.MainActivity.Route
+import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
+import app.cineark.tv.feature.danmaku.DanmakuCandidateEpisode
+import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
@@ -139,6 +142,57 @@ class InteractionRegressionTest {
             compose.waitUntil(4000) { !exists(hasText(title)) }
         }
         assertEquals(1, searches)
+    }
+
+    @Test
+    fun danmakuToggleDelayAndEmptyEpisodeRespectCurrentSelection() {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val json = if (chain.request().url.queryParameter("episodenums") == "1") {
+                """{"danmakuInfo":[{"text":"first","time":0,"mode":1}]}"""
+            } else """{"danmakuInfo":[]}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(json.toResponseBody()).build()
+        }.build()
+        val graph = (context.applicationContext as CineArkApplication).graph
+        val ctrl = compose.runOnIdle { PlayerController(context, DanmakuRepository(client), graph.introRepository) }
+        val one = DanmakuCandidateEpisode("1", "第一集", 1)
+        val two = DanmakuCandidateEpisode("2", "第二集", 2)
+        val anime = DanmakuCandidateAnime("a", "测试", "自定义", "https://test.invalid", false, episodes = listOf(one, two))
+        var loads = 0
+        try {
+            compose.runOnIdle {
+                ctrl.configureInitialDanmaku(false) {
+                    loads++
+                    ctrl.selectDanmakuCandidateEpisode(anime, one, 60_000L)
+                }
+                assertEquals(0, loads)
+                ctrl.setDanmakuEnabled(true)
+                ctrl.setDanmakuEnabled(false)
+            }
+            compose.waitUntil(5000) { !ctrl.danmakuState.loading }
+            compose.runOnIdle {
+                assertEquals(1, ctrl.danmakuState.count)
+                assertTrue(ctrl.drawOps.isEmpty())
+                ctrl.setDanmakuEnabled(true)
+                assertEquals(1, loads)
+                assertEquals("first", ctrl.drawOps.single().text)
+                ctrl.setDanmakuOffsetMs(2_000L)
+                ctrl.onFrame(1_999L, 0L, 1280, 720)
+                assertTrue(ctrl.drawOps.isEmpty())
+                ctrl.onFrame(2_000L, 1L, 1280, 720)
+                assertEquals("first", ctrl.drawOps.single().text)
+                ctrl.selectDanmakuCandidateEpisode(anime, two, 60_000L)
+                assertTrue(ctrl.drawOps.isEmpty())
+            }
+            compose.waitUntil(5000) { !ctrl.danmakuState.loading }
+            compose.runOnIdle {
+                assertEquals(0, ctrl.danmakuState.count)
+                ctrl.onFrame(2_100L, 100L, 1280, 720)
+                assertTrue(ctrl.drawOps.isEmpty())
+            }
+        } finally {
+            compose.runOnIdle { ctrl.release() }
+        }
     }
 
     @Test
@@ -422,7 +476,7 @@ class InteractionRegressionTest {
                                     onSubRouteChange = {},
                                     session = PlayerSession(item = richEp),
                                     controller = controller,
-                                    settings = graph.settingsStore.state.value,
+                                    settings = graph.settingsStore.state.collectAsState().value,
                                     settingsStore = graph.settingsStore,
                                     isLandscape = isLandscape,
                                     aspectMode = PlayerAspectMode.FIT,

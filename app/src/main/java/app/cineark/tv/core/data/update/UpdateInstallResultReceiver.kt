@@ -56,11 +56,13 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
         }
 
         val launched = try {
-            if (installIntent != null) {
+            if (installIntent == null) {
+                InstallerLaunchResult.BLOCKED
+            } else {
                 installIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(installIntent)
+                InstallerLaunchResult.LAUNCHED
             }
-            InstallerLaunchResult.LAUNCHED
         } catch (e: ActivityNotFoundException) {
             InstallerLaunchResult.BLOCKED
         } catch (e: SecurityException) {

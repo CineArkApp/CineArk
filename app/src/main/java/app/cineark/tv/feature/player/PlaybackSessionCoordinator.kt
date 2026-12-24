@@ -107,7 +107,7 @@ internal class PlaybackSessionCoordinator(
         preferredAudio: MediaAudioTrack? = null,
     ) {
         autoNextSuppressedItemId = null
-        _currentSession.value = PlayerSession(item = item, activeVersionId = version?.id)
+        _currentSession.value = PlayerSession(item = item, activeVersionId = version?.id, server = server)
         playbackJob?.cancel()
         playbackJob = scope.launch {
             startPlayback(server, item, version, preferredAudio = preferredAudio)
@@ -127,10 +127,10 @@ internal class PlaybackSessionCoordinator(
     /** 播放页内切换视频版本，保留当前播放进度无感重载。 */
     fun switchPlaybackVersion(version: MediaVersion) {
         val item = _currentSession.value?.item ?: return
-        val server = detailServer() ?: return
+        val server = _currentSession.value?.server ?: detailServer() ?: return
         val curPos = _controller.value?.player?.currentPosition?.coerceAtLeast(0L) ?: 0L
         autoNextSuppressedItemId = null
-        _currentSession.value = PlayerSession(item = item, activeVersionId = version.id)
+        _currentSession.value = PlayerSession(item = item, activeVersionId = version.id, server = server)
         playbackJob?.cancel()
         playbackJob = scope.launch {
             startPlayback(server, item, version, overrideResumeMs = curPos)
@@ -140,14 +140,34 @@ internal class PlaybackSessionCoordinator(
     /** 播放失败时一键重试（可选强制 FFmpeg 音频软解）。 */
     fun retryPlayback(preferFfmpeg: Boolean = false) {
         if (preferFfmpeg) onEnableFfmpegAudioDecode()
+        val session = _currentSession.value
         val ctrl = _controller.value
-        if (ctrl != null) {
+        if (ctrl != null && session?.setupError == null) {
             ctrl.retryLast(forceFfmpeg = preferFfmpeg)
             return
         }
-        val session = _currentSession.value ?: return
+        if (session == null) return
+        if (ctrl != null) {
+            _controller.value = null
+            runCatching { ctrl.release() }
+        }
         val ver = session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
-        play(session.item, ver)
+        val targetServer = session.server ?: detailServer()
+        if (targetServer != null) {
+            playOnServer(targetServer, session.item, ver)
+        } else {
+            play(session.item, ver)
+        }
+    }
+
+    private fun failPlaybackSetup(msg: String) {
+        val staleCtrl = _controller.value
+        if (staleCtrl != null) {
+            _controller.value = null
+            runCatching { staleCtrl.release() }
+        }
+        _currentSession.value = _currentSession.value?.copy(setupError = msg)
+        updateState { it.copy(loading = false, error = msg) }
     }
 
     /** 用户在结尾倒计时卡片点击「取消」后，抑制当前集的自动连播。 */
@@ -356,10 +376,12 @@ internal class PlaybackSessionCoordinator(
                         candidate
                     } else {
                         val seasons = runCatching { repo.seasons(server, rawItem.id) }.getOrDefault(emptyList())
+                        currentCoroutineContext().ensureActive()
                         val firstSeason = seasons.firstOrNull()
                         val eps = if (firstSeason != null) {
                             runCatching { repo.episodes(server, firstSeason.id, rawItem.id) }.getOrDefault(emptyList())
                         } else emptyList()
+                        currentCoroutineContext().ensureActive()
                         if (seasons.isNotEmpty()) {
                             updateState {
                                 it.copy(
@@ -371,15 +393,16 @@ internal class PlaybackSessionCoordinator(
                         }
                         resolveCurrentWatchingEpisode(eps, rawItem, readState().lastPlayedEpisodeId)
                             ?: run {
-                                updateState { it.copy(loading = false, error = "无可播分集") }
+                                failPlaybackSetup("无可播分集")
                                 return
                             }
                     }
                 }
                 ItemType.SEASON -> {
                     val eps = runCatching { repo.episodes(server, rawItem.id, rawItem.seriesId) }.getOrDefault(emptyList())
+                    currentCoroutineContext().ensureActive()
                     eps.firstOrNull { !it.userDataPlayed } ?: eps.firstOrNull() ?: run {
-                        updateState { it.copy(loading = false, error = "本季无可播分集") }
+                        failPlaybackSetup("本季无可播分集")
                         return
                     }
                 }
@@ -391,6 +414,7 @@ internal class PlaybackSessionCoordinator(
             ) {
                 runCatching { repo.itemDetail(server, resolvedItem.id) }.getOrNull() ?: resolvedItem
             } else resolvedItem
+            currentCoroutineContext().ensureActive()
             if (item.type == ItemType.EPISODE) {
                 updateState { cur ->
                     val sameSeries = cur.currentItem?.id == item.seriesId ||
@@ -562,7 +586,6 @@ internal class PlaybackSessionCoordinator(
             val autoSkip = s.introSkipBehavior == "自动跳过"
             ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
             ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
-            ctrl.setDanmakuEnabled(s.danmakuEnabled && s.danmakuAutoEnable)
             ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
             val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
                 item = item,
@@ -578,7 +601,7 @@ internal class PlaybackSessionCoordinator(
                 danmakuOriginalTitle = initialDanmakuOrigTitle,
                 danmakuSeasonName = initialDanmakuSeasonName,
             )
-            if (s.danmakuEnabled && s.danmakuAutoEnable) {
+            ctrl.configureInitialDanmaku(s.danmakuEnabled && s.danmakuAutoEnable) {
                 loadDanmakuForController(
                     server = server,
                     ctrl = ctrl,
@@ -607,10 +630,10 @@ internal class PlaybackSessionCoordinator(
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
+            currentCoroutineContext().ensureActive()
             val msg = "${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "加载播放源失败"}"
             android.util.Log.e("CineArkPlayer", "startPlayback failed: $msg", t)
-            _currentSession.value = _currentSession.value?.copy(setupError = msg)
-            updateState { it.copy(loading = false, error = msg) }
+            failPlaybackSetup(msg)
         }
     }
 
@@ -696,7 +719,8 @@ internal class PlaybackSessionCoordinator(
         if (item.type == ItemType.EPISODE && initialOriginalTitle == null && !item.seriesId.isNullOrBlank()) {
             scope.launch {
                 val seriesDetail = runCatching { serverRepository().itemDetail(server, item.seriesId) }.getOrNull()
-                if (playbackEpoch != currentEpoch()) return@launch
+                currentCoroutineContext().ensureActive()
+                if (playbackEpoch != currentEpoch() || _controller.value !== ctrl) return@launch
                 val resolvedOrig = seriesDetail?.originalTitle?.takeIf { it.isNotBlank() }
                 val resolvedSeason = initialSeasonName
                     ?: resolveDanmakuMeta(item, seriesDetail ?: readState().currentItem, readState().seasons).second
@@ -709,6 +733,8 @@ internal class PlaybackSessionCoordinator(
                         )
                     }
                 }
+                // 等待剧集资料期间，用户可能已手动选集或重新搜索。
+                if (ctrl.danmakuState != DanmakuLoadState()) return@launch
                 ctrl.loadDanmaku(
                     animeName = queryName,
                     episode = ep,

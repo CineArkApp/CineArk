@@ -54,7 +54,7 @@ internal class CrossServerAndSearchCoordinator(
         if (runningQuery == q && searchJob?.isActive == true) return
         cancelSearch()
         val state = readState()
-        if (state.lastSearchQuery == q && state.searchError == null &&
+        if (state.lastSearchQuery == q && state.searchError == null && state.failedSearchServers.isEmpty() &&
             (state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty())
         ) return
         pendingSearch = scope.launch {
@@ -89,7 +89,7 @@ internal class CrossServerAndSearchCoordinator(
             val removedActive = cur.activeServer?.id == serverId
             val nextServerResults = when {
                 removedActive -> emptyList()
-                hadRemovedGroup -> nextGroups.flatMap { it.items }.distinctBy { it.id }
+                hadRemovedGroup -> nextGroups.flatMap { it.items }
                 else -> cur.serverSearchResults
             }
             val nextVersions = cur.crossServerVersions.filterNot { it.server.id == serverId }
@@ -98,6 +98,8 @@ internal class CrossServerAndSearchCoordinator(
             cur.copy(
                 searchLoading = false,
                 searchError = if (clearedInFlight || hadRemovedGroup) null else cur.searchError,
+                failedSearchServers = cur.failedSearchServers - serverId,
+                failedVersionServers = cur.failedVersionServers - serverId,
                 lastSearchQuery = if (clearedInFlight || (hadRemovedGroup && noResultsLeft)) "" else cur.lastSearchQuery,
                 serverSearchResults = nextServerResults,
                 crossServerSearchGroups = nextGroups,
@@ -116,6 +118,7 @@ internal class CrossServerAndSearchCoordinator(
             it.copy(
                 searchLoading = false,
                 searchError = null,
+                failedSearchServers = emptyList(),
                 lastSearchQuery = "",
                 serverSearchResults = emptyList(),
                 crossServerSearchGroups = emptyList(),
@@ -147,11 +150,13 @@ internal class CrossServerAndSearchCoordinator(
             var libraryPublished = !useLibrarySearch
             var tmdbPublished = !useTmdbSearch
             var libraryError: String? = null
+            val failures = mutableListOf<String>()
             var tmdbError: String? = null
             updateState { cur ->
                 cur.copy(
                     searchLoading = true,
                     searchError = null,
+                    failedSearchServers = emptyList(),
                     serverSearchResults = if (useLibrarySearch) cur.serverSearchResults else emptyList(),
                     crossServerSearchGroups = if (useLibrarySearch && crossServer) cur.crossServerSearchGroups else emptyList(),
                     searchResults = if (useTmdbSearch) cur.searchResults else emptyList(),
@@ -171,19 +176,16 @@ internal class CrossServerAndSearchCoordinator(
                     }
                     val results = MutableList<CrossServerSearchGroup?>(targets.size) { null }
                     var published = false
-                    var succeededServers = 0
-                    var failedServers = 0
                     var firstError: String? = null
                     targets.forEachConcurrentResult(3, request = { srv ->
                         fetchServerSearch { serverRepository().search(srv, q, 30) }
                     }) { index, res ->
                         when (res) {
                             is SearchFetchResult.Success -> {
-                                succeededServers++
                                 if (res.items.isNotEmpty()) {
                                     results[index] = CrossServerSearchGroup(targets[index], res.items)
                                     val groups = results.filterNotNull()
-                                    val merged = groups.flatMap { it.items }.distinctBy { it.id }
+                                    val merged = groups.flatMap { it.items }
                                     synchronized(publishLock) {
                                         if (branchScope.isActive && epoch == currentEpoch()) {
                                             libraryPublished = true
@@ -201,13 +203,13 @@ internal class CrossServerAndSearchCoordinator(
                                 }
                             }
                             is SearchFetchResult.Failure -> {
-                                failedServers++
+                                failures += targets[index].id
                                 if (firstError == null) firstError = res.message
                             }
                         }
                     }
                     ensureActive()
-                    if (targets.isNotEmpty() && succeededServers == 0 && failedServers == targets.size) {
+                    if (targets.isNotEmpty() && failures.size == targets.size) {
                         libraryError = firstError ?: "媒体服务器暂不可用，请稍后重试"
                     }
                     if (!published) {
@@ -266,6 +268,7 @@ internal class CrossServerAndSearchCoordinator(
                 cur.copy(
                     searchLoading = false,
                     searchError = finalError,
+                    failedSearchServers = failures.toList(),
                     lastSearchQuery = q,
                 )
             }
@@ -289,6 +292,7 @@ internal class CrossServerAndSearchCoordinator(
                     crossServerVersions = emptyList(),
                     crossServerSearching = false,
                     crossServerServerCount = 0,
+                    failedVersionServers = emptyList(),
                 )
             }
             return
@@ -299,6 +303,7 @@ internal class CrossServerAndSearchCoordinator(
                 crossServerVersions = emptyList(),
                 crossServerSearching = true,
                 crossServerServerCount = targets.size,
+                failedVersionServers = emptyList(),
             )
         }
         crossServerVersionJob = scope.launch {
@@ -343,7 +348,8 @@ internal class CrossServerAndSearchCoordinator(
                     candidates = candidates,
                 ) ?: return emptyList()
 
-                val resolvedPlayable = if (isEpisode && matchedTop.type == ItemType.SERIES) {
+                val resolvedPlayable = if (isEpisode) {
+                    if (matchedTop.type != ItemType.SERIES) return emptyList()
                     resolveRemoteEpisode(srv, matchedTop.id, item!!.parentIndexNumber, item.indexNumber)
                         ?: return emptyList()
                 } else matchedTop
@@ -351,21 +357,36 @@ internal class CrossServerAndSearchCoordinator(
                 val full = runCatching {
                     repo.itemDetail(srv, resolvedPlayable.id)
                 }.getOrNull() ?: resolvedPlayable
+                if (full.id != resolvedPlayable.id) return emptyList()
+                if (isEpisode && (full.type != ItemType.EPISODE ||
+                        full.indexNumber?.let { it != item?.indexNumber } == true ||
+                        full.parentIndexNumber?.let { it != item?.parentIndexNumber } == true ||
+                        full.seriesId?.let { it != matchedTop.id } == true ||
+                        (full.seasonId != null && resolvedPlayable.seasonId != null && full.seasonId != resolvedPlayable.seasonId))
+                ) return emptyList()
 
                 return buildCrossServerCandidates(srv, full, labelPrefix = if (isLocalServer) "本服 · " else "")
             }
             val results = MutableList<List<CrossServerVersionCandidate>>(targets.size) { emptyList() }
-            fun stillCurrent() = epoch == currentEpoch() && readState().currentItem?.id == item?.id
+            val failed = mutableListOf<String>()
+            fun stillCurrent() = epoch == currentEpoch() && readState().let {
+                it.currentItem?.id == item?.id && it.detailServer?.id == snapshot.detailServer?.id
+            }
             targets.forEachConcurrentResult(3, request = { target ->
-                serverResults { queryVersions(target) }
-            }) { index, candidates ->
-                if (stillCurrent() && candidates.isNotEmpty()) {
-                    results[index] = candidates
-                    updateState { it.copy(crossServerVersions = results.flatten()) }
+                fetchServerSearch { queryVersions(target) }
+            }) { index, result ->
+                when (result) {
+                    is SearchFetchResult.Failure -> failed += targets[index].first.id
+                    is SearchFetchResult.Success -> if (stillCurrent() && result.items.isNotEmpty()) {
+                        results[index] = result.items
+                        updateState { it.copy(crossServerVersions = results.flatten()) }
+                    }
                 }
             }
             ensureActive()
-            if (stillCurrent()) updateState { it.copy(crossServerSearching = false) }
+            if (stillCurrent()) updateState {
+                it.copy(crossServerSearching = false, failedVersionServers = failed.toList())
+            }
         }
     }
 
@@ -379,27 +400,24 @@ internal class CrossServerAndSearchCoordinator(
         SearchFetchResult.Failure(e.message?.takeIf { it.isNotBlank() } ?: "服务器连接失败，请稍后重试")
     }
 
-    private suspend fun <T> serverResults(request: suspend () -> List<T>): List<T> = try {
-        withTimeoutOrNull(serverTimeoutMs) { request() }.orEmpty()
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (_: Exception) {
-        emptyList()
-    }
-
     private suspend fun resolveRemoteEpisode(
         server: MediaServer,
         seriesId: String,
         seasonNumber: Int?,
         episodeNumber: Int?,
     ): LibraryItem? {
+        // 跨服换源必须能确定同一集，不能用列表第一项代替缺失的季或集。
+        if (seasonNumber == null || episodeNumber == null) return null
         val repo = serverRepository()
-        val seasons = runCatching { repo.seasons(server, seriesId) }.getOrDefault(emptyList())
-        if (seasons.isEmpty()) return null
-        val targetSeason = seasonNumber?.let { sn ->
-            seasons.firstOrNull { it.indexNumber == sn || it.parentIndexNumber == sn }
-        } ?: seasons.first()
-        val eps = runCatching { repo.episodes(server, targetSeason.id, seriesId) }.getOrDefault(emptyList())
-        return episodeNumber?.let { en -> eps.firstOrNull { it.indexNumber == en } } ?: eps.firstOrNull()
+        val targetSeason = repo.seasons(server, seriesId).firstOrNull {
+            (it.indexNumber ?: it.parentIndexNumber) == seasonNumber &&
+                (it.seriesId == null || it.seriesId == seriesId)
+        } ?: return null
+        return repo.episodes(server, targetSeason.id, seriesId).firstOrNull {
+            it.type == ItemType.EPISODE && it.indexNumber == episodeNumber &&
+                (it.parentIndexNumber == null || it.parentIndexNumber == seasonNumber) &&
+                (it.seasonId == null || it.seasonId == targetSeason.id) &&
+                (it.seriesId == null || it.seriesId == seriesId)
+        }
     }
 }

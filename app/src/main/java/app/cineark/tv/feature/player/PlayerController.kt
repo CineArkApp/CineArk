@@ -331,6 +331,9 @@ data class DanmakuLoadState(
     val count: Int = 0,
     val query: String = "",
     val message: String? = null,
+    val matchedTitle: String? = null,
+    val matchedEpisodeTitle: String? = null,
+    val sourceLabel: String? = null,
 )
 
 /**
@@ -372,6 +375,16 @@ class PlayerController(
         private set
     var danmakuState by mutableStateOf(DanmakuLoadState())
         private set
+    private var danmakuOffsetMsState by mutableLongStateOf(0L)
+    val danmakuOffsetMs: Long get() = danmakuOffsetMsState
+    var danmakuSearchLoading by mutableStateOf(false)
+        private set
+    var danmakuSearchQuery by mutableStateOf("")
+        private set
+    var danmakuSearchError by mutableStateOf<String?>(null)
+        private set
+    var danmakuCandidates by mutableStateOf<List<app.cineark.tv.feature.danmaku.DanmakuCandidateAnime>>(emptyList())
+        private set
     var assHandler by mutableStateOf<AssHandler?>(null)
         private set
     var isAssActive by mutableStateOf(false)
@@ -391,6 +404,7 @@ class PlayerController(
         positionDao?.upsert(entity)
     }
     private var danmakuJob: Job? = null
+    private var danmakuSearchJob: Job? = null
     private val danmakuContext = DanmakuContext(
         DanmakuConfig(fontSize = 42f, scrollSpeed = 226f, speedMultiplier = 1.0f),
     )
@@ -414,13 +428,15 @@ class PlayerController(
         private set
     var activeIntroSegment by mutableStateOf<IntroSegment?>(null)
         private set
-    private var danmakuEnabled = true
+    private var danmakuEnabledState by mutableStateOf(true)
+    private var initialDanmakuLoad: (() -> Unit)? = null
     private var skipIntroEnabled = true
     private var skipOutroEnabled = false
     private var pendingSubtitlePolicy: Boolean? = null
     private var preferredSubtitleVersion: String = "自动"
     private var pendingPreferredAudio: PreferredAudioSpec? = null
     private var pendingRestoreSubtitleTrackIndex: Int? = null
+    private var pendingRestoreSubtitlesDisabled: Boolean = false
     private var pendingRestoreAudioTrackIndex: Int? = null
     private var resumeItemId: String? = null
     private var resumeServerId: String? = null
@@ -536,6 +552,7 @@ class PlayerController(
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
         pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
         pendingRestoreAudioTrackIndex = null
         progressPersister.resetSession()
         prepareInternal(
@@ -553,11 +570,13 @@ class PlayerController(
         val curSrc = lastSource ?: return
         val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
         val wasPlaying = player?.playWhenReady ?: true
-        val prevSubTrack = selectedSubtitleTrackIndex()
+        val prevSubDisabled = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+        val prevSubTrack = if (prevSubDisabled) null else selectedSubtitleTrackIndex()
         val prevAudioTrack = selectedAudioTrackIndex()
         player?.release()
         player = null
         retriedWithFfmpegFallback = false
+        pendingRestoreSubtitlesDisabled = prevSubDisabled
         pendingRestoreSubtitleTrackIndex = prevSubTrack
         pendingRestoreAudioTrackIndex = prevAudioTrack
         prepareInternal(
@@ -1282,6 +1301,7 @@ class PlayerController(
     /** 字幕开关（在 prepare 后调用；若轨道未就绪则延到轨道/帧回调再应用）。 */
     fun setSubtitleEnabled(enabled: Boolean) {
         pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = enabled
         applySubtitlePolicy()
     }
@@ -1289,6 +1309,7 @@ class PlayerController(
     /** 字幕开关 + 首选字幕版本策略（在 prepare 后调用；支持外挂与内封字幕混合匹配）。 */
     fun setSubtitlePolicy(enabled: Boolean, preferredVersion: String) {
         pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
         preferredSubtitleVersion = preferredVersion
         pendingSubtitlePolicy = enabled && preferredVersion.trim() != "关闭"
         applySubtitlePolicy()
@@ -1338,6 +1359,7 @@ class PlayerController(
         val p = player ?: return
         val target = flattenedTextTracks().getOrNull(index) ?: return
         pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = null
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -1351,6 +1373,7 @@ class PlayerController(
     fun disableSubtitles() {
         val p = player ?: return
         pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = null
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -1399,12 +1422,18 @@ class PlayerController(
     }
 
     private fun applyPendingTrackRestores() {
-        pendingRestoreSubtitleTrackIndex?.let { idx ->
-            val tracks = flattenedTextTracks()
-            when (resolvePendingTrackRestore(idx, tracks.size, playbackReadySeen)) {
-                TrackRestoreDecision.APPLY -> selectSubtitleTrack(idx)
-                TrackRestoreDecision.DROP_OUT_OF_RANGE -> pendingRestoreSubtitleTrackIndex = null
-                TrackRestoreDecision.WAIT_FOR_TRACKS, TrackRestoreDecision.NONE -> Unit
+        if (pendingRestoreSubtitlesDisabled) {
+            if (player != null) {
+                disableSubtitles()
+            }
+        } else {
+            pendingRestoreSubtitleTrackIndex?.let { idx ->
+                val tracks = flattenedTextTracks()
+                when (resolvePendingTrackRestore(idx, tracks.size, playbackReadySeen)) {
+                    TrackRestoreDecision.APPLY -> selectSubtitleTrack(idx)
+                    TrackRestoreDecision.DROP_OUT_OF_RANGE -> pendingRestoreSubtitleTrackIndex = null
+                    TrackRestoreDecision.WAIT_FOR_TRACKS, TrackRestoreDecision.NONE -> Unit
+                }
             }
         }
         pendingRestoreAudioTrackIndex?.let { idx ->
@@ -1449,10 +1478,12 @@ class PlayerController(
             forcePcmAudioForSpeed = true
             val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
             val wasPlaying = player?.playWhenReady ?: true
-            val prevSubTrack = selectedSubtitleTrackIndex()
+            val prevSubDisabled = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+            val prevSubTrack = if (prevSubDisabled) null else selectedSubtitleTrackIndex()
             val prevAudioTrack = selectedAudioTrackIndex()
             player?.release()
             player = null
+            pendingRestoreSubtitlesDisabled = prevSubDisabled
             pendingRestoreSubtitleTrackIndex = prevSubTrack
             pendingRestoreAudioTrackIndex = prevAudioTrack
             prepareInternal(
@@ -1507,7 +1538,7 @@ class PlayerController(
         override fun run() {
             val p = player
             val playing = p?.isPlaying == true
-            val activeDanmaku = danmakuEnabled && danmakuContext.hasDanmaku
+            val activeDanmaku = danmakuEnabledState && danmakuContext.hasDanmaku
             if (p != null) {
                 val pos = p.currentPosition
                 val delta = (pos - lastPosMs).coerceAtLeast(0)
@@ -1546,6 +1577,7 @@ class PlayerController(
             }
             val hasPending = pendingSubtitlePolicy != null ||
                 pendingPreferredAudio != null ||
+                pendingRestoreSubtitlesDisabled ||
                 pendingRestoreSubtitleTrackIndex != null ||
                 pendingRestoreAudioTrackIndex != null
             val nextDelay = computePlayerTickIntervalMs(
@@ -1560,13 +1592,8 @@ class PlayerController(
 
     /** 播放器帧回调：驱动弹幕布局 与 intro 跳过。 */
     fun onFrame(positionMs: Long, deltaMs: Long, width: Int, height: Int) {
-        if (danmakuEnabled && danmakuContext.hasDanmaku) {
-            danmakuContext.update(positionMs, deltaMs, width, height)
-            danmakuPositionMs = positionMs
-            drawOps = danmakuContext.pendingDrawOps
-        } else if (drawOps.isNotEmpty()) {
-            drawOps = emptyList()
-        }
+        danmakuPositionMs = positionMs
+        renderDanmaku(positionMs, deltaMs, width, height)
         val im = introMap
         val inSeg = im?.segments?.firstOrNull { seg ->
             positionMs >= seg.startMs && positionMs < seg.endMs
@@ -1582,6 +1609,28 @@ class PlayerController(
                 player?.seekTo(inSeg.endMs)
             }
         }
+    }
+
+    private fun renderDanmaku(
+        positionMs: Long = player?.currentPosition?.coerceAtLeast(0L) ?: danmakuPositionMs,
+        deltaMs: Long = 0L,
+        width: Int = canvasWidth,
+        height: Int = canvasHeight,
+    ) {
+        // 延后期间不能把第 0 秒弹幕停在屏幕上。异步加载完成时也要尊重当前开关。
+        if (!danmakuEnabledState || !danmakuContext.hasDanmaku || positionMs < danmakuOffsetMs) {
+            if (drawOps.isNotEmpty()) drawOps = emptyList()
+            return
+        }
+        val effectivePosMs = computeDanmakuEffectivePositionMs(positionMs, danmakuOffsetMs)
+        danmakuContext.update(effectivePosMs, deltaMs, width, height)
+        drawOps = danmakuContext.pendingDrawOps
+    }
+
+    private fun replaceDanmaku(timeline: DanmakuTimeline) {
+        danmakuContext.replace(timeline)
+        renderDanmaku()
+        if (player != null && danmakuContext.hasDanmaku) startTicker()
     }
 
     fun loadDanmaku(
@@ -1601,7 +1650,11 @@ class PlayerController(
         seasonName: String? = null,
     ) {
         val q = animeName.trim()
+        initialDanmakuLoad = null
+        if (forceRefresh) setDanmakuEnabled(true)
+        danmakuJob?.cancel()
         if (q.isBlank()) {
+            replaceDanmaku(DanmakuTimeline(emptyList()))
             danmakuState = DanmakuLoadState(loading = false, count = 0, query = "", message = "缺少剧名")
             return
         }
@@ -1609,7 +1662,6 @@ class PlayerController(
             lastSource?.externalSubtitles.orEmpty().filter(::isExternalDanmakuTrack).map { it.url }
         }
         val localDir = java.io.File(context.getExternalFilesDir(null) ?: context.filesDir, "danmaku")
-        danmakuJob?.cancel()
         danmakuState = DanmakuLoadState(
             loading = true,
             count = danmakuState.count,
@@ -1642,9 +1694,8 @@ class PlayerController(
                 }
                 loaded to DanmakuTimeline(loaded.items)
             }
+            replaceDanmaku(timeline)
             if (timeline.items.isNotEmpty()) {
-                danmakuContext.replace(timeline)
-                if (player != null) startTicker()
                 val detailSuffix = listOfNotNull(
                     ep.sourceLabel?.takeIf { it.isNotBlank() },
                     ep.matchedTitle?.takeIf { it.isNotBlank() && !it.equals(q, ignoreCase = true) },
@@ -1658,6 +1709,9 @@ class PlayerController(
                     } else {
                         "已加载 ${timeline.items.size} 条弹幕"
                     },
+                    matchedTitle = ep.matchedTitle,
+                    matchedEpisodeTitle = ep.matchedEpisodeTitle,
+                    sourceLabel = ep.sourceLabel,
                 )
             } else {
                 danmakuState = DanmakuLoadState(
@@ -1670,24 +1724,143 @@ class PlayerController(
         }
     }
 
+    /** 设置弹幕时间轴偏移（ms）：正值表示弹幕延后，负值表示弹幕提前；暂停态也可即时重绘预览。 */
+    fun setDanmakuOffsetMs(offsetMs: Long) {
+        val clamped = clampDanmakuOffsetMs(offsetMs)
+        if (clamped == danmakuOffsetMsState) return
+        danmakuOffsetMsState = clamped
+        danmakuContext.requestResync()
+        renderDanmaku()
+    }
+
+    fun adjustDanmakuOffsetMs(deltaMs: Long) {
+        setDanmakuOffsetMs(danmakuOffsetMsState + deltaMs)
+    }
+
+    /** 手动搜片：查询候选作品及各集列表供用户自由选择。 */
+    fun searchDanmakuCandidates(
+        keyword: String,
+        sourceSetting: String = AppSettingsStore.DEFAULT_DANMAKU_SOURCES,
+        customBaseUrl: String = "",
+        episodeHint: Int = 1,
+    ) {
+        val q = keyword.trim()
+        danmakuSearchJob?.cancel()
+        danmakuSearchQuery = q
+        if (q.isEmpty()) {
+            danmakuSearchLoading = false
+            danmakuCandidates = emptyList()
+            danmakuSearchError = "请输入片名关键词"
+            return
+        }
+        danmakuSearchLoading = true
+        danmakuSearchError = null
+        danmakuSearchJob = scope.launch {
+            val list = withContext(Dispatchers.Default) {
+                runCatching {
+                    danmakuRepo.searchCandidates(
+                        keyword = q,
+                        sourceSetting = sourceSetting,
+                        customBaseUrl = customBaseUrl,
+                        episodeHint = episodeHint,
+                    )
+                }.getOrElse {
+                    android.util.Log.w("CineArkPlayer", "Manual danmaku search failed for $q", it)
+                    emptyList()
+                }
+            }
+            danmakuCandidates = list
+            danmakuSearchLoading = false
+            danmakuSearchError = if (list.isEmpty()) "未找到与「$q」相关的弹幕作品" else null
+        }
+    }
+
+    /** 加载用户手动选定的候选作品与集数弹幕，并归零时间偏移。 */
+    fun selectDanmakuCandidateEpisode(
+        candidate: app.cineark.tv.feature.danmaku.DanmakuCandidateAnime,
+        episode: app.cineark.tv.feature.danmaku.DanmakuCandidateEpisode,
+        durationMs: Long,
+    ) {
+        initialDanmakuLoad = null
+        danmakuJob?.cancel()
+        danmakuContext.clear()
+        drawOps = emptyList()
+        danmakuOffsetMsState = 0L
+        danmakuEnabledState = true
+        danmakuState = DanmakuLoadState(
+            loading = true,
+            query = candidate.animeTitle,
+            message = "加载「${candidate.animeTitle} · ${episode.episodeTitle}」…",
+        )
+        danmakuJob = scope.launch {
+            val timeline = withContext(Dispatchers.Default) {
+                val loaded = runCatching {
+                    danmakuRepo.fetchCandidateEpisode(
+                        candidate = candidate,
+                        episode = episode,
+                        durationMs = durationMs,
+                    )
+                }.getOrElse {
+                    android.util.Log.w("CineArkPlayer", "Manual danmaku fetch failed", it)
+                    app.cineark.tv.feature.danmaku.DanmakuEpisode(candidate.animeId, episode.episodeNumber ?: 1, emptyList())
+                }
+                DanmakuTimeline(loaded.items)
+            }
+            replaceDanmaku(timeline)
+            if (timeline.items.isNotEmpty()) {
+                danmakuState = DanmakuLoadState(
+                    loading = false,
+                    count = timeline.items.size,
+                    query = candidate.animeTitle,
+                    message = "已加载 ${timeline.items.size} 条弹幕（${candidate.sourceLabel} · ${candidate.animeTitle}）",
+                    matchedTitle = candidate.animeTitle,
+                    matchedEpisodeTitle = episode.episodeTitle,
+                    sourceLabel = candidate.sourceLabel,
+                )
+            } else {
+                danmakuState = DanmakuLoadState(
+                    loading = false,
+                    count = 0,
+                    query = candidate.animeTitle,
+                    message = "「${candidate.animeTitle} · ${episode.episodeTitle}」暂无弹幕",
+                    matchedTitle = candidate.animeTitle,
+                    matchedEpisodeTitle = episode.episodeTitle,
+                    sourceLabel = candidate.sourceLabel,
+                )
+            }
+        }
+    }
+
+    internal fun configureInitialDanmaku(enabled: Boolean, load: () -> Unit) {
+        initialDanmakuLoad = load
+        setDanmakuEnabled(enabled)
+    }
+
     fun setDanmakuEnabled(enabled: Boolean) {
-        danmakuEnabled = enabled
+        danmakuEnabledState = enabled
         if (!enabled) drawOps = emptyList()
         else {
-            lastPosMs = danmakuPositionMs
+            val load = initialDanmakuLoad
+            initialDanmakuLoad = null
+            load?.invoke()
+            renderDanmaku()
             if (player != null) startTicker()
         }
     }
 
     /** 弹幕当前开关状态（OSD 弹幕面板 Switch 用）。 */
-    fun isDanmakuEnabled(): Boolean = danmakuEnabled
+    fun isDanmakuEnabled(): Boolean = danmakuEnabledState
 
     fun release() {
+        initialDanmakuLoad = null
+        danmakuSearchJob?.cancel()
+        danmakuJob?.cancel()
         scope.cancel()
         drawOps = emptyList()
         introSegments = emptyList()
         activeIntroSegment = null
         pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
         pendingRestoreAudioTrackIndex = null
         pendingSubtitlePolicy = null
         pendingPreferredAudio = null

@@ -618,4 +618,26 @@ class PlayerUiLogicTest {
         assertEquals("Sound Hashira Tengen Uzui", merged.originalTitle)
         assertEquals("游郭篇", merged.seasonName)
     }
+
+    @Test
+    fun danmakuOffsetCalculationClampingAndFormatting() {
+        // +2s 表示弹幕延后 2s（视频到 12s 时才显示原 10s 的弹幕）
+        assertEquals(10_000L, computeDanmakuEffectivePositionMs(videoPositionMs = 12_000L, offsetMs = +2_000L))
+        // -2s 表示弹幕提前 2s（视频到 8s 时即显示原 10s 的弹幕）
+        assertEquals(10_000L, computeDanmakuEffectivePositionMs(videoPositionMs = 8_000L, offsetMs = -2_000L))
+        // 不会产生负数时间轴位置
+        assertEquals(0L, computeDanmakuEffectivePositionMs(videoPositionMs = 1_000L, offsetMs = +5_000L))
+
+        // 限幅在 [-300s, +300s]
+        assertEquals(DANMAKU_OFFSET_MAX_MS, clampDanmakuOffsetMs(999_999L))
+        assertEquals(DANMAKU_OFFSET_MIN_MS, clampDanmakuOffsetMs(-999_999L))
+
+        // 格式化展示
+        assertEquals("0.0s", formatDanmakuOffsetShort(0L))
+        assertEquals("+1.5s", formatDanmakuOffsetShort(1_500L))
+        assertEquals("-2.0s", formatDanmakuOffsetShort(-2_000L))
+        assertEquals("0.0s（同步）", formatDanmakuOffsetLabel(0L))
+        assertEquals("+1.5s（延后）", formatDanmakuOffsetLabel(1_500L))
+        assertEquals("-2.0s（提前）", formatDanmakuOffsetLabel(-2_000L))
+    }
 }

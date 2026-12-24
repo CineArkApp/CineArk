@@ -239,7 +239,7 @@ class DetailsSnapshotStackTest {
             libraryViews = listOf(freshView),
             librarySections = listOf(HomeLibrarySection(freshView, listOf(sampleItem("sec-1")))),
             homeCharts = listOf(freshChart),
-            itemFavoriteOverrides = mapOf("new-fav" to true),
+            itemFavoriteOverrides = mapOf((serverA.id to "new-fav") to true),
             currentItem = sampleItem("nested-movie"),
             metadata = AggregatedMetadata(title = "二级详情"),
             crossServerVersions = listOf(
@@ -288,7 +288,7 @@ class DetailsSnapshotStackTest {
         assertEquals(listOf(freshView), restored.libraryViews)
         assertEquals(1, restored.librarySections.size)
         assertEquals(listOf(freshChart), restored.homeCharts)
-        assertEquals(mapOf("new-fav" to true), restored.itemFavoriteOverrides)
+        assertEquals(mapOf((serverA.id to "new-fav") to true), restored.itemFavoriteOverrides)
     }
 
     @Test
@@ -301,6 +301,43 @@ class DetailsSnapshotStackTest {
 
         assertNull(stack.popDetail())
         assertNull(stack.popPerson())
+    }
+
+    @Test
+    fun candidatePlaybackRestoresOriginalServerAndSeasonWithoutPoppingNestedDetails() {
+        val original = sampleItem("same", ItemType.SERIES)
+        val ep = sampleItem("same-ep", ItemType.EPISODE, original.id)
+        var state = MainUiState(activeServer = serverA, currentItem = sampleItem("parent"))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val coordinator = DetailsNavigationCoordinator(
+            serverRepository = { error("unused") }, metadataRepository = { error("unused") },
+            playbackPositionDao = { error("unused") }, externalVideoProvider = { error("unused") },
+            settingsState = { AppSettingsStore.Settings() }, scope = scope,
+            readState = { state }, updateState = { state = it(state) }, currentEpoch = { 1L },
+            currentSessionItemSeriesId = { null }, onLoadFavorites = {},
+            onRefreshResumeFromServer = {}, onSchedulePrefetch = { _, _ -> },
+        )
+        try {
+            coordinator.pushDetailSnapshot()
+            coordinator.prepareItem(serverB, original)
+            state = state.copy(episodes = listOf(ep), selectedSeasonId = "B-season", loading = false)
+            coordinator.beginCandidatePlayback(serverA, original.copy(name = "A 版本"))
+            assertEquals(serverA, coordinator.detailServer())
+            assertTrue(state.episodes.isEmpty())
+            assertNull(state.selectedSeasonId)
+            state = state.copy(episodes = listOf(ep.copy(name = "A 集")), selectedSeasonId = "A-season")
+            coordinator.finishCandidatePlayback()
+            coordinator.finishCandidatePlayback()
+            assertEquals(serverB, coordinator.detailServer())
+            assertEquals(original, state.currentItem)
+            assertEquals(listOf(ep), state.episodes)
+            assertEquals("B-season", state.selectedSeasonId)
+            assertTrue(coordinator.popDetailSnapshot())
+            assertEquals("parent", state.currentItem?.id)
+            assertEquals(serverA, coordinator.detailServer())
+        } finally {
+            scope.cancel()
+        }
     }
 
     @Test

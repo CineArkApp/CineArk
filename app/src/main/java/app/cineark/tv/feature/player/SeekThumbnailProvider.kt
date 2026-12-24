@@ -277,11 +277,15 @@ class SeekThumbnailSession internal constructor(
             size > MAX_CACHED_TILES
     }
 
+    private data class LoadedBif(
+        val index: BifIndex,
+        val fromCache: Boolean,
+    )
+
     private val bifMutex = Mutex()
     private var bifFailedAt: Long? = null
     private val bifKey = "bif_v2|${server.cacheScope()}|${item.id.length}:${item.id}|${mediaSourceId.orEmpty()}|w320"
-    @Volatile private var bifIndex: BifIndex? = null
-    @Volatile private var bifLoadedFromCache: Boolean = false
+    @Volatile private var loadedBif: LoadedBif? = null
 
     private val chapterCache = BoundedLruMap<Int, ImageBitmap>(12)
     private val chapterRetryAt = BoundedLruMap<Int, Long>(64)
@@ -416,13 +420,12 @@ class SeekThumbnailSession internal constructor(
     }
 
     private suspend fun loadBifFrame(positionMs: Long): ImageBitmap? {
-        val loaded = bifIndex?.let { it to bifLoadedFromCache } ?: bifMutex.withLock {
+        val loaded = loadedBif ?: bifMutex.withLock {
             if (released) return null
-            bifIndex?.let { it to bifLoadedFromCache } ?: loadBifIndex(skipCache = false)?.also { (parsed, fromCache) ->
+            loadedBif ?: loadBifIndex(skipCache = false)?.also { entry ->
                 synchronized(tileLock) {
                     if (released) return null
-                    bifIndex = parsed
-                    bifLoadedFromCache = fromCache
+                    loadedBif = entry
                 }
             }
         } ?: return null
@@ -439,18 +442,16 @@ class SeekThumbnailSession internal constructor(
                 // 磁盘缓存中的 BIF 帧损坏：清理坏缓存并在当前会话立即重拉一次自愈。
                 val refreshed = bifMutex.withLock {
                     if (released) return null
-                    if (bifIndex === idx) {
+                    if (loadedBif?.index === idx) {
                         bifCache?.remove(bifKey)
-                        bifIndex = null
-                        bifLoadedFromCache = false
+                        loadedBif = null
                     }
-                    bifIndex ?: loadBifIndex(skipCache = true)?.first?.also { parsed ->
+                    loadedBif?.index ?: loadBifIndex(skipCache = true)?.also { entry ->
                         synchronized(tileLock) {
                             if (released) return null
-                            bifIndex = parsed
-                            bifLoadedFromCache = false
+                            loadedBif = entry
                         }
-                    }
+                    }?.index
                 } ?: return null
                 return when (val retryDecoded = decodeBifFrameAt(refreshed, positionMs)) {
                     is BifFrameDecodeResult.Ok -> retryDecoded.bitmap
@@ -473,7 +474,7 @@ class SeekThumbnailSession internal constructor(
     private fun isSampleFrameCorrupt(idx: BifIndex): Boolean =
         decodeBifFrameAt(idx, 0L) == BifFrameDecodeResult.Corrupt
 
-    private suspend fun loadBifIndex(skipCache: Boolean = false): Pair<BifIndex, Boolean>? {
+    private suspend fun loadBifIndex(skipCache: Boolean = false): LoadedBif? {
         val now = bifClockMs()
         if (!skipCache) {
             bifFailedAt?.let { if (now - it in 0L until BIF_RETRY_MS) return null }
@@ -485,7 +486,7 @@ class SeekThumbnailSession internal constructor(
             bifCache?.get(cacheKey, MAX_BIF_BYTES)?.let { bytes ->
                 val parsed = BifIndex.parse(bytes)
                 if (parsed != null && !isSampleFrameCorrupt(parsed)) {
-                    return parsed to true
+                    return LoadedBif(parsed, fromCache = true)
                 }
                 bifCache.remove(cacheKey)
             }
@@ -512,7 +513,7 @@ class SeekThumbnailSession internal constructor(
                     if (parsed != null && !isSampleFrameCorrupt(parsed)) {
                         bifCache?.put(cacheKey, res.bytes, CachePolicy.BIF_TTL_MS)
                         bifNegativeCache.remove(cacheKey)
-                        return parsed to false
+                        return LoadedBif(parsed, fromCache = false)
                     }
                     allMissing = false
                 }
@@ -602,8 +603,7 @@ class SeekThumbnailSession internal constructor(
             inFlightTiles.values.forEach { it.deferred.complete(null) }
             inFlightTiles.clear()
         }
-        bifIndex = null
-        bifLoadedFromCache = false
+        loadedBif = null
         chapterCache.clear()
         chapterRetryAt.clear()
     }

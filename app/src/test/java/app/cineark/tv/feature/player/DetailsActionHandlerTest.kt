@@ -122,6 +122,22 @@ class DetailsActionHandlerTest {
     }
 
     @Test
+    fun favoriteLookupUsesDetailServerForMoviesAndEpisodes() {
+        val item = LibraryItem("same", "影片", ItemType.MOVIE)
+        val ep = LibraryItem("ep", "单集", ItemType.EPISODE)
+        val remote = MainUiState(
+            activeServer = serverA, detailServer = serverB, currentItem = item,
+            favorites = listOf(item, ep),
+            itemFavoriteOverrides = mapOf((serverA.id to item.id) to true, (serverA.id to ep.id) to true),
+        )
+        assertFalse(remote.isDetailFavorite(item))
+        assertFalse(remote.isDetailFavorite(ep))
+        assertTrue(remote.copy(detailServer = serverA).isDetailFavorite(item))
+        assertTrue(remote.copy(detailServer = serverA).isDetailFavorite(ep))
+        assertTrue(remote.isDetailFavorite(ep.copy(userDataFavorite = true)))
+    }
+
+    @Test
     fun crossServerSameIdFavoriteAndPlayedDoNotMutateHomeListOrTriggerHomeRefresh() {
         val requestedHosts = CopyOnWriteArrayList<String>()
         val http = mockHttp { req ->
@@ -154,6 +170,8 @@ class DetailsActionHandlerTest {
         var state = MainUiState(
             activeServer = serverA,
             items = listOf(homeItem),
+            detailServer = serverB,
+            itemFavoriteOverrides = mapOf((serverA.id to homeItem.id) to true),
             currentItem = remoteItem,
             currentItemFavoriteOverride = false,
         )
@@ -187,6 +205,7 @@ class DetailsActionHandlerTest {
             val afterFav = synchronized(stateLock) { state }
             assertEquals(true, afterFav.currentItem?.userDataFavorite)
             assertEquals(true, afterFav.currentItemFavoriteOverride)
+            assertEquals(true, afterFav.itemFavoriteOverrides[serverB.id to remoteItem.id])
             assertFalse("跨服收藏不应修改主服 items 列表", afterFav.items.single().userDataFavorite)
             assertEquals("跨服收藏不应触发主服收藏刷新", 0, loadFavoritesCount.get())
             assertEquals(listOf("onResult:true:notice=已加入收藏"), favEvents)
@@ -266,7 +285,7 @@ class DetailsActionHandlerTest {
             runBlocking { withTimeout(5_000) { favOkJob.join() } }
             assertEquals(listOf("loadFavorites", "favResult:true:已加入收藏"), events)
             assertTrue(synchronized(stateLock) { state.items.single().userDataFavorite })
-            assertEquals(true, synchronized(stateLock) { state.itemFavoriteOverrides["m1"] })
+            assertEquals(true, synchronized(stateLock) { state.itemFavoriteOverrides[serverA.id to "m1"] })
 
             // 2) 收藏失败：不刷新收藏、发失败提示并回调 onResult(false)
             events.clear()

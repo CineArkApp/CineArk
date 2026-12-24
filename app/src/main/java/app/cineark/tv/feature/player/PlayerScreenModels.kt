@@ -65,7 +65,31 @@ internal enum class OsdPanel(val tabLabel: String) {
     PLAYBACK("设置"),
 }
 
-internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS }
+internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS, DANMAKU_PICKER }
+
+internal const val DANMAKU_OFFSET_MIN_MS = -300_000L
+internal const val DANMAKU_OFFSET_MAX_MS = 300_000L
+internal const val DANMAKU_OFFSET_FINE_STEP_MS = 500L
+internal const val DANMAKU_OFFSET_COARSE_STEP_MS = 5_000L
+
+internal fun clampDanmakuOffsetMs(offsetMs: Long): Long =
+    offsetMs.coerceIn(DANMAKU_OFFSET_MIN_MS, DANMAKU_OFFSET_MAX_MS)
+
+/** 根据弹幕时间偏移计算弹幕时间轴的有效查询时刻：+offset 表示弹幕延后，-offset 表示弹幕提前。 */
+internal fun computeDanmakuEffectivePositionMs(videoPositionMs: Long, offsetMs: Long): Long =
+    (videoPositionMs - offsetMs).coerceAtLeast(0L)
+
+internal fun formatDanmakuOffsetShort(offsetMs: Long): String {
+    if (offsetMs == 0L) return "0.0s"
+    val sec = offsetMs / 1000.0
+    return if (offsetMs > 0L) "+%.1fs".format(sec) else "%.1fs".format(sec)
+}
+
+internal fun formatDanmakuOffsetLabel(offsetMs: Long): String = when {
+    offsetMs == 0L -> "0.0s（同步）"
+    offsetMs > 0L -> "${formatDanmakuOffsetShort(offsetMs)}（延后）"
+    else -> "${formatDanmakuOffsetShort(offsetMs)}（提前）"
+}
 
 internal enum class OsdPillTarget { SKIP_INTRO, EPISODES, SUBTITLE, AUDIO, DANMAKU, VERSION, SPEED, SETTINGS }
 

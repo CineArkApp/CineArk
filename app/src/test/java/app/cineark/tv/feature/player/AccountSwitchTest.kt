@@ -50,6 +50,47 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class AccountSwitchTest {
     @Test
+    fun cancellingSeasonLoadCannotFailTheNextPlaybackSession() = runBlocking {
+        val dir = Files.createTempDirectory("cancel_playback").toFile()
+        val started = CountDownLatch(1)
+        val gate = CountDownLatch(1)
+        val http = mockHttp {
+            started.countDown()
+            gate.await(8, TimeUnit.SECONDS)
+            200 to """{"Items":[]}"""
+        }
+        val repo = ServerRepository(InMemoryServerDao(), http)
+        val server = MediaServer("s", "JF", "https://jf.test", ServerType.JELLYFIN, "token", "u")
+        var state = MainUiState(activeServer = server)
+        val playback = PlaybackSessionCoordinator(
+            appContext = testApp(dir), httpClient = { http }, serverRepository = { repo },
+            danmakuRepository = { error("unused") }, introRepository = { error("unused") },
+            playbackPositionDao = { error("unused") }, introManualMarkDao = { error("unused") },
+            settingsState = { AppSettingsStore.Settings() }, onEnableFfmpegAudioDecode = {},
+            scope = this, readState = { state }, updateState = { state = it(state) },
+            currentEpoch = { 1L }, detailServer = { server }, onEnsureEpisodesLoaded = { _, _ -> },
+            onRefreshResumeFromServer = {}, onRefreshSeriesEpisodesAfterPlayback = { _, _ -> },
+        )
+        try {
+            playback.play(LibraryItem("old", "Old", ItemType.SEASON, seriesId = "show"))
+            kotlinx.coroutines.withTimeout(4000L) {
+                while (started.count != 0L) delay(5)
+            }
+            val oldJob = coroutineContext.job.children.first()
+            playback.play(LibraryItem("next", "Next", ItemType.SEASON, seriesId = "show"))
+            oldJob.join()
+            assertEquals("next", playback.currentSession.value?.item?.id)
+            assertNull(playback.currentSession.value?.setupError)
+            assertNull(state.error)
+        } finally {
+            playback.stopPlayback()
+            gate.countDown()
+            coroutineContext.job.children.toList().joinAll()
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun homeStartsThirdSectionWhileFirstIsStillPending() = runBlocking {
         val dir = Files.createTempDirectory("home_window").toFile()
         val gate = CountDownLatch(1)
@@ -150,6 +191,67 @@ class AccountSwitchTest {
     }
 
     @Test
+    fun remoteVersionRequiresMatchingSeasonAndEpisodeAndReportsUnavailableServers() = runBlocking {
+        val names = listOf("local", "missingseason", "missingepisode", "wrongseason", "wrongtype", "offline", "exact")
+        val servers = names.map { MediaServer(it, it, "https://$it.test", ServerType.JELLYFIN, "token", "u") }
+        val episode = LibraryItem("local-ep", "八", ItemType.EPISODE, seriesName = "剧集",
+            seriesId = "show", parentIndexNumber = 2, indexNumber = 8)
+        var state = MainUiState(activeServer = servers.first(), servers = servers, currentItem = episode)
+        val http = mockHttp { req ->
+            val host = req.url.host.substringBefore('.')
+            val season = if (host == "missingseason") 1 else 2
+            val number = if (host == "missingepisode") 1 else 8
+            val parent = if (host == "wrongseason") 1 else season
+            val ep = """{"Id":"ep","Name":"八","Type":"Episode","SeriesId":"show","SeasonId":"season","IndexNumber":$number,"ParentIndexNumber":$parent}"""
+            when {
+                host == "offline" -> 503 to "offline"
+                host == "wrongtype" -> 200 to """{"Items":[{"Id":"bad","Name":"剧集","Type":"Movie"}]}"""
+                req.url.queryParameter("SearchTerm") != null ->
+                    200 to """{"Items":[{"Id":"show","Name":"剧集","Type":"Series"}]}"""
+                req.url.encodedPath.endsWith("/Seasons") ->
+                    200 to """{"Items":[{"Id":"season","Name":"季","Type":"Season","IndexNumber":$season}]}"""
+                req.url.encodedPath.endsWith("/Episodes") -> 200 to """{"Items":[$ep]}"""
+                else -> 200 to ep
+            }
+        }
+        val coordinator = searchCoordinator(http, 3000L, this, { state }) { state = it }
+        coordinator.searchCrossServerVersions(servers.first())
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(listOf("exact"), state.crossServerVersions.map { it.server.id })
+        assertEquals(8, state.crossServerVersions.single().item.indexNumber)
+        assertEquals(listOf("offline"), state.failedVersionServers)
+        state = state.copy(currentItem = episode.copy(indexNumber = null))
+        coordinator.searchCrossServerVersions(servers.first())
+        coroutineContext.job.children.toList().joinAll()
+        assertTrue(state.crossServerVersions.isEmpty())
+    }
+
+    @Test
+    fun partialSearchRetainsIdenticalIdsAndClearsWarningOnRetry() = runBlocking {
+        val servers = listOf("a", "b", "slow").map {
+            MediaServer(it, it, "https://$it.test", ServerType.JELLYFIN, "token", "u")
+        }
+        var state = MainUiState(activeServer = servers.first(), servers = servers)
+        val http = mockHttp { req ->
+            if (req.url.host == "slow.test" && req.url.queryParameter("SearchTerm") == "first") {
+                400 to "bad request"
+            } else 200 to """{"Items":[{"Id":"shared","Name":"Movie","Type":"Movie"}]}"""
+        }
+        val coordinator = searchCoordinator(http, 3000L, this, { state }) { state = it }
+        coordinator.search("first")
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(listOf("a", "b"), state.crossServerSearchGroups.map { it.server.id })
+        assertEquals(2, state.serverSearchResults.size)
+        assertEquals(listOf("slow"), state.failedSearchServers)
+        assertTrue(state.searchWarning(state.failedSearchServers)!!.contains("slow"))
+        assertNull(state.searchError)
+        coordinator.search("second")
+        coroutineContext.job.children.toList().joinAll()
+        assertEquals(3, state.crossServerSearchGroups.size)
+        assertTrue(state.failedSearchServers.isEmpty())
+    }
+
+    @Test
     fun crossServerVersionsShowRemoteMatchBeforeLocalAndExcludeCurrentItem() = runBlocking {
         val local = MediaServer("local", "Local", "https://local.test", ServerType.JELLYFIN, "tok", "u")
         val remote = local.copy(id = "remote", baseUrl = "https://remote.test")
@@ -228,6 +330,7 @@ class AccountSwitchTest {
             kotlinx.coroutines.withTimeout(3000L) { jobs.joinAll() }
             assertFalse(state.searchLoading)
             assertEquals("s3.test", state.serverSearchResults.single().id)
+            assertEquals(setOf("s0", "s1", "s2"), state.failedSearchServers.toSet())
         } finally {
             gate.countDown()
         }
@@ -301,7 +404,7 @@ class AccountSwitchTest {
         val initial = MainUiState(
             servers = listOf(a, b), activeServer = a, currentItem = old, items = listOf(old),
             favorites = listOf(old), libraryViewItems = listOf(old), resumeItems = listOf(old),
-            heroItems = listOf(old), serverSearchResults = listOf(old), itemFavoriteOverrides = mapOf("42" to true),
+            heroItems = listOf(old), serverSearchResults = listOf(old), itemFavoriteOverrides = mapOf((a.id to "42") to true),
             updateStatus = "ok",
         )
         for (target in listOf(b, null)) {
@@ -1450,9 +1553,83 @@ class AccountSwitchTest {
             }
             val partialState = synchronized(stateLock) { uiState }
             assertNull(partialState.searchError)
+            assertEquals(listOf("s1"), partialState.failedSearchServers)
             assertEquals(listOf("ok-2"), partialState.serverSearchResults.map { it.id })
         } finally {
             scope.cancel()
         }
+    }
+
+    @Test
+    fun libraryAllTypeFilterClearsInitialDashboardTypeRestriction() = runBlocking {
+        val tempDir = Files.createTempDirectory("lib_all_type_clear").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val server = MediaServer("srv-all", "All", "https://all.test", ServerType.JELLYFIN, "tok", "u1")
+            val stateLock = Any()
+            var uiState = MainUiState(activeServer = server)
+            val seenTypes = java.util.Collections.synchronizedList(mutableListOf<String?>())
+            val repo = ServerRepository(
+                dao = InMemoryServerDao(),
+                http = mockHttp { req ->
+                    val inc = req.url.queryParameter("IncludeItemTypes")
+                    seenTypes += inc
+                    when (inc) {
+                        "Movie" -> 200 to """{"TotalRecordCount":1,"Items":[{"Id":"m-only","Name":"MovieOnly","Type":"Movie"}]}"""
+                        "Movie,Series" -> 200 to """{"TotalRecordCount":2,"Items":[{"Id":"m-only","Name":"MovieOnly","Type":"Movie"},{"Id":"s-also","Name":"SeriesAlso","Type":"Series"}]}"""
+                        else -> 200 to """{"TotalRecordCount":0,"Items":[]}"""
+                    }
+                },
+            )
+            val browser = LibraryBrowseCoordinator(
+                appContext = testApp(tempDir),
+                serverRepository = repo,
+                settingsState = { AppSettingsStore.Settings() },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+                reportError = { _, e -> e.message.orEmpty() },
+            )
+
+            // 从首页“电影 → 查看全部”进入媒体库（view = null, typeFilter = MOVIE）
+            browser.openLibraryView(null, ItemType.MOVIE)
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.loading || uiState.libraryViewItems.isNullOrEmpty() }) delay(10)
+            }
+            assertEquals(listOf("m-only"), synchronized(stateLock) { uiState.libraryViewItems?.map { it.id } })
+
+            // 在筛选栏切换为“全部类型”（typeOverride = null）应解除 MOVIE 限制，请求 Movie,Series
+            browser.reloadLibraryWithOptions("DateCreated", descending = true, collapseBoxSetItems = false, filters = null, typeOverride = null)
+            kotlinx.coroutines.withTimeout(3000L) {
+                while (synchronized(stateLock) { uiState.loading || (uiState.libraryViewItems?.size ?: 0) < 2 }) delay(10)
+            }
+            assertEquals(listOf("m-only", "s-also"), synchronized(stateLock) { uiState.libraryViewItems?.map { it.id } })
+            assertEquals(listOf("Movie", "Movie,Series"), seenTypes.toList())
+
+            // 再次以 MOVIE 打开时不得被刚才的 Movie,Series 缓存污染
+            browser.openLibraryView(null, ItemType.MOVIE)
+            assertEquals(listOf("m-only"), synchronized(stateLock) { uiState.libraryViewItems?.map { it.id } })
+        } finally {
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun navStateFallsBackToAddAccountWhenNoServersRemain() {
+        val whoState = app.cineark.tv.app.MainActivity.NavState(
+            current = app.cineark.tv.app.MainActivity.Route.WhoIsWatching,
+        )
+        val popped = whoState.pop(hasServers = false, hasCurrentItem = false)
+        assertEquals(app.cineark.tv.app.MainActivity.Route.AddAccount, popped.active(hasServers = false))
+
+        val loginState = app.cineark.tv.app.MainActivity.NavState(
+            current = app.cineark.tv.app.MainActivity.Route.Login,
+        )
+        assertEquals(
+            app.cineark.tv.app.MainActivity.Route.AddAccount,
+            loginState.pop(hasServers = false, hasCurrentItem = false).active(hasServers = false),
+        )
     }
 }

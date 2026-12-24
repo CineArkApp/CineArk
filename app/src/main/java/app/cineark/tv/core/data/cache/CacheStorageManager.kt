@@ -3,6 +3,7 @@ package app.cineark.tv.core.data.cache
 import android.content.Context
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.data.home.HomeChartsRepository
+import app.cineark.tv.feature.update.UpdateCoordinator
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import kotlinx.coroutines.Dispatchers
@@ -55,10 +56,11 @@ object CacheStorageManager {
         val chartsBytes = if (chartsFile.isFile) chartsFile.length() else 0L
         val libraryBytes = LibraryCache.totalBytes(ctx)
         val danmakuBytes = danmakuCache.totalBytes()
+        val updateBytes = dirSizeBytes(File(ctx.cacheDir, "update"))
         val imageBytes = dirSizeBytes(File(ctx.cacheDir, COIL_CACHE_DIR))
         val thumbBytes = bifCache.totalBytes()
         CacheSizeBreakdown(
-            dataBytes = dbBytes + chartsBytes + libraryBytes + danmakuBytes,
+            dataBytes = dbBytes + chartsBytes + libraryBytes + danmakuBytes + updateBytes,
             imageBytes = imageBytes,
             thumbnailBytes = thumbBytes,
         )
@@ -76,6 +78,7 @@ object CacheStorageManager {
         runCatching { danmakuCache.prune() }
         runCatching { bifCache.prune() }
         runCatching { LibraryCache.prune(ctx, validServerIds, nowMs = nowMs) }
+        runCatching { UpdateCoordinator.pruneStaleApks(ctx, nowMs = nowMs) }
         Unit
     }
 
@@ -92,6 +95,7 @@ object CacheStorageManager {
         runCatching { LibraryCache.clearAll(ctx) }
         runCatching { danmakuCache.clear() }
         runCatching { bifCache.clear() }
+        runCatching { UpdateCoordinator.onUpdated(ctx) }
         runCatching {
             val loader = SingletonImageLoader.get(ctx)
             loader.memoryCache?.clear()

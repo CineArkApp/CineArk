@@ -144,7 +144,7 @@ fun PlayerScreen(
     var exitHintTick by remember { mutableIntStateOf(0) }
 
     val isPaused = controller != null && !controller.playWhenReady && controller.playerError == null
-    val hasError = controller?.playerError != null
+    val hasError = controller?.playerError != null || session?.setupError != null
     val hasModalOverlay = panel != null || episodeDrawerVisible || hasError
 
     val nextEpisode = remember(episodes, session?.item?.id) {
@@ -238,8 +238,8 @@ fun PlayerScreen(
     }
 
     var osdHideTick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(osdVisible, osdHideTick, isPaused, hasModalOverlay) {
-        if (osdVisible && !isPaused && !hasModalOverlay) {
+    LaunchedEffect(osdVisible, osdHideTick, isPaused, hasModalOverlay, isTouchScrubbing) {
+        if (osdVisible && !isPaused && !hasModalOverlay && !isTouchScrubbing) {
             delay(5000)
             osdVisible = false
         }
@@ -248,6 +248,7 @@ fun PlayerScreen(
     val openPanel: (OsdPanel, PlaybackSubPanel?, Boolean, OsdPillTarget?) -> Unit = { target, sub, fromOsd, restorePill ->
         osdVisible = false
         episodeDrawerVisible = false
+        isTouchScrubbing = false
         seekPreviewMs = null
         seekOriginMs = null
         doubleBackGuard.reset()
@@ -257,7 +258,7 @@ fun PlayerScreen(
         } else if (!fromOsd) {
             osdRestoreFocusTarget = null
         }
-        panelOpenedDirectlyToSub = fromOsd && sub != null
+        panelOpenedDirectlyToSub = (fromOsd || isMobileTouch) && sub != null
         panel = target
         panelSubRoute = sub
     }
@@ -385,6 +386,7 @@ fun PlayerScreen(
                 doubleBackGuard.reset()
             }
             PlayerBackAction.CANCEL_SEEK_PREVIEW -> {
+                isTouchScrubbing = false
                 seekPreviewMs = null
                 seekOriginMs = null
                 consecutiveSeekCount = 0
@@ -1143,7 +1145,7 @@ fun PlayerScreen(
                         subRoute = panelSubRoute,
                         onSubRouteChange = { next ->
                             panelSubRoute = next
-                            if (next == null) panelOpenedDirectlyToSub = false
+                            panelOpenedDirectlyToSub = next != null
                         },
                         session = session,
                         controller = controller,

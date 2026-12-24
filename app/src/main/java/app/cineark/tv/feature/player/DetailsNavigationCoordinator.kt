@@ -24,7 +24,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
- * 详情页与演职员页协调入口：独占维护 `detailJob`、`personJob` 与 `currentDetailServer`，
+ * 详情页与演职员页协调入口：维护详情、演职员任务与详情所属服务器，
  * 负责任务取消顺序、详情/人物/搜索命中/榜单/外部视频加载及子组件接线；
  * 导航快照栈、季集加载与用户操作分别由 `DetailsSnapshotStack`、`DetailsEpisodeLoader` 与 `DetailsActionHandler` 独占维护。
  * 跨领域任务取消顺序（搜索/跨服/预取）继续由 `MainViewModel` 门面编排。
@@ -46,7 +46,7 @@ internal class DetailsNavigationCoordinator(
 ) {
     private var detailJob: Job? = null
     private var personJob: Job? = null
-    private var currentDetailServer: MediaServer? = null
+    private val playbackReturn = DetailsSnapshotStack()
     private val snapshotStack = DetailsSnapshotStack()
     private val episodeLoader = DetailsEpisodeLoader(
         serverRepository = serverRepository,
@@ -71,26 +71,39 @@ internal class DetailsNavigationCoordinator(
         onReloadSelectedSeason = episodeLoader::reloadSelectedSeason,
     )
 
-    fun detailServer(): MediaServer? = currentDetailServer ?: readState().activeServer
+    fun detailServer(): MediaServer? = readState().let { it.detailServer ?: it.activeServer }
 
-    fun setDetailServer(server: MediaServer?) {
-        if (detailServer() != server) episodeLoader.cancelEpisodes()
-        currentDetailServer = server
+    /** 其他版本使用独立的季集上下文，退出播放时不消耗详情页的导航栈。 */
+    fun beginCandidatePlayback(server: MediaServer, item: LibraryItem) {
+        cancelPendingDetailLoad()
+        val previous = readState()
+        prepareItem(server, item)
+        playbackReturn.pushDetail(previous, previous.detailServer)
+    }
+
+    fun finishCandidatePlayback() {
+        val previous = playbackReturn.popDetail() ?: return
+        cancelPendingDetailLoad()
+        updateState { DetailsSnapshotStack.restoreDetailState(it, previous) }
     }
 
     fun onAccountSwitched() {
         clearNavigationSnapshots()
-        currentDetailServer = null
+        updateState { it.copy(detailServer = null) }
     }
 
     /** 移除非当前账号时，清理指向该账号的详情/演职员状态与快照栈，避免残留隐私数据。 */
     fun onServerRemoved(serverId: String) {
         snapshotStack.removeServerSnapshots(serverId)
-        if (currentDetailServer?.id == serverId) {
+        playbackReturn.removeServerSnapshots(serverId)
+        updateState { cur ->
+            cur.copy(itemFavoriteOverrides = cur.itemFavoriteOverrides.filterKeys { it.first != serverId })
+        }
+        if (readState().detailServer?.id == serverId) {
             cancelPendingDetailLoad()
-            currentDetailServer = null
             updateState { cur ->
                 cur.copy(
+                    detailServer = null,
                     currentItem = null,
                     currentItemFavoriteOverride = null,
                     metadata = null,
@@ -105,6 +118,7 @@ internal class DetailsNavigationCoordinator(
                     crossServerVersions = cur.crossServerVersions.filterNot { it.server.id == serverId },
                     crossServerSearching = false,
                     crossServerServerCount = 0,
+                    failedVersionServers = emptyList(),
                     loading = false,
                 )
             }
@@ -119,14 +133,15 @@ internal class DetailsNavigationCoordinator(
 
     /** 压入当前详情页快照（从详情跳转相似影片/演员作品前调用）。 */
     fun pushDetailSnapshot() {
-        snapshotStack.pushDetail(readState(), currentDetailServer)
+        val state = readState()
+        snapshotStack.pushDetail(state, state.detailServer)
     }
 
     /** 弹出并恢复上一级详情页快照；栈空返回 false。 */
     fun popDetailSnapshot(): Boolean {
         cancelPendingDetailLoad()
         val snap = snapshotStack.popDetail() ?: return false
-        currentDetailServer = snap.detailServer
+        playbackReturn.clear()
         updateState { DetailsSnapshotStack.restoreDetailState(it, snap) }
         return true
     }
@@ -149,6 +164,7 @@ internal class DetailsNavigationCoordinator(
         cancelPendingDetailLoad()
         personJob?.cancel()
         snapshotStack.clear()
+        playbackReturn.clear()
     }
 
     /** 取消进行中的详情加载任务（从详情返回上一页时防旧请求回写覆盖，同时复位 loading 防止泄漏到其他页面）。 */
@@ -179,9 +195,10 @@ internal class DetailsNavigationCoordinator(
 
     /** 详情页和深链共用目标切换，避免将上一个条目的季集或版本带入新播放。 */
     fun prepareItem(server: MediaServer?, item: LibraryItem) {
-        currentDetailServer = server
+        playbackReturn.clear()
         updateState {
             it.copy(
+                detailServer = server,
                 currentItem = item,
                 currentItemFavoriteOverride = null,
                 metadata = null,
@@ -196,6 +213,7 @@ internal class DetailsNavigationCoordinator(
                 crossServerVersions = emptyList(),
                 crossServerSearching = false,
                 crossServerServerCount = 0,
+                failedVersionServers = emptyList(),
                 loading = true,
                 error = null,
             )
@@ -469,12 +487,13 @@ internal class DetailsNavigationCoordinator(
     /** 从搜索命中加载聚合元数据（调用前由门面取消搜索/详情/预取任务）。 */
     fun loadSearchHit(hit: TmdbProvider.SearchHit) {
         val epoch = currentEpoch()
-        currentDetailServer = readState().activeServer
+        playbackReturn.clear()
         detailJob = scope.launch {
             // 搜索结果无服务器流：清 currentItem，避免详情页误用上一个库条目的播放目标。
             updateState {
                 it.copy(
                     metadata = null,
+                    detailServer = it.activeServer,
                     currentItem = null,
                     currentItemFavoriteOverride = null,
                     similarItems = emptyList(),
@@ -560,7 +579,7 @@ internal class DetailsNavigationCoordinator(
         val snapshot = readState()
         val active = snapshot.activeServer
         val epoch = currentEpoch()
-        currentDetailServer = active
+        playbackReturn.clear()
         val initialMd = AggregatedMetadata(
             title = work.title,
             year = work.year,
@@ -579,6 +598,7 @@ internal class DetailsNavigationCoordinator(
         updateState {
             it.copy(
                 currentItem = null,
+                detailServer = active,
                 currentItemFavoriteOverride = null,
                 metadata = initialMd,
                 similarItems = emptyList(),
@@ -592,6 +612,7 @@ internal class DetailsNavigationCoordinator(
                 crossServerVersions = emptyList(),
                 crossServerSearching = false,
                 crossServerServerCount = 0,
+                failedVersionServers = emptyList(),
                 loading = true,
                 error = null,
             )
@@ -654,7 +675,6 @@ internal class DetailsNavigationCoordinator(
                 if (epoch != currentEpoch()) return@coroutineScope
                 if (matchedPair != null) {
                     val (matchedSrv, fullItem) = matchedPair
-                    currentDetailServer = matchedSrv
                     val favOverride = if (matchedSrv.id != active?.id) fullItem.userDataFavorite else null
                     val similar = repo.similarItemsWithFallback(
                         server = matchedSrv,
@@ -669,6 +689,7 @@ internal class DetailsNavigationCoordinator(
                     updateState {
                         it.copy(
                             currentItem = fullItem,
+                            detailServer = matchedSrv,
                             currentItemFavoriteOverride = favOverride,
                             similarItems = similar,
                         )

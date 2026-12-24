@@ -246,10 +246,11 @@ class MainActivity : ComponentActivity() {
                     if (qrLoginStartSeq.get() != seq) return@start
                     // 手机已填好：直接按 Jellyfin 登录（与手动表单同链路），成功进首页。
                     val type = app.cineark.tv.core.auth.store.db.ServerType.JELLYFIN
+                    val normalizedUrl = app.cineark.tv.feature.server.ServerRepository.normalizeRouteUrl(result.serverUrl)
                     val srv = app.cineark.tv.feature.server.MediaServer(
                         id = "srv-${System.currentTimeMillis()}",
-                        name = result.serverName.ifBlank { result.serverUrl },
-                        baseUrl = result.serverUrl.trimEnd('/'),
+                        name = result.serverName.ifBlank { normalizedUrl },
+                        baseUrl = normalizedUrl,
                         type = type,
                     )
                     vm.loginServer(srv, result.username, result.password) {
@@ -351,6 +352,16 @@ class MainActivity : ComponentActivity() {
                         dashboardTab = tab
                         if (tab == DashboardTab.FAVORITES) vm.loadFavorites()
                         resetTo(configuredStartRoute)
+                    } else if (state.serversLoaded && !hasServers) {
+                        val cur = navState.current
+                        val allowWithoutServers = cur == null ||
+                            cur == Route.AddAccount ||
+                            cur == Route.Login ||
+                            cur == Route.ServerPicker ||
+                            cur == Route.Settings
+                        if (!allowWithoutServers) {
+                            resetTo(Route.AddAccount, resetScroll = true)
+                        }
                     }
                 }
                 // 遥控器返回键逐级回退，避免在子页面直接退出到桌面。
@@ -817,7 +828,9 @@ class MainActivity : ComponentActivity() {
                             },
                             onRestoreBackup = {
                                 vm.restoreBackup {
-                                    resetTo(Route.Dashboard)
+                                    if (vm.uiState.value.servers.isNotEmpty()) {
+                                        resetTo(Route.Dashboard)
+                                    }
                                 }
                             },
                             onConfirmRestoreData = { data ->
@@ -825,7 +838,9 @@ class MainActivity : ComponentActivity() {
                                     data = data,
                                     sourceLabel = resolveBackupRestoreSourceLabel(uiProfile),
                                 ) {
-                                    resetTo(Route.Dashboard)
+                                    if (vm.uiState.value.servers.isNotEmpty()) {
+                                        resetTo(Route.Dashboard)
+                                    }
                                 }
                             },
                             localBackupExists = localBackupExists,
@@ -1023,11 +1038,12 @@ class MainActivity : ComponentActivity() {
                 return NavState(current = backStack.last(), backStack = backStack.dropLast(1))
             }
             val fallback = when (active(hasServers)) {
-                Route.Player -> if (hasCurrentItem) Route.Details else Route.Dashboard
-                Route.Login -> Route.ServerPicker
+                Route.Player -> if (hasCurrentItem) Route.Details else if (hasServers) Route.Dashboard else Route.AddAccount
+                Route.Login -> if (hasServers) Route.ServerPicker else Route.AddAccount
                 Route.AddAccount -> if (hasServers) Route.WhoIsWatching else Route.AddAccount
                 Route.Details, Route.PersonDetails, Route.Search, Route.Library,
-                Route.Settings, Route.ServerPicker, Route.WhoIsWatching, Route.Dashboard -> Route.Dashboard
+                Route.Settings, Route.ServerPicker, Route.WhoIsWatching, Route.Dashboard ->
+                    if (hasServers) Route.Dashboard else Route.AddAccount
             }
             return NavState(current = fallback, backStack = emptyList())
         }

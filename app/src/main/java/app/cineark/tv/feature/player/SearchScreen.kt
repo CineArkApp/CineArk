@@ -273,6 +273,18 @@ fun SearchScreen(
             val trimmedQuery = query.trim()
             val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
             val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
+            if (trimmedQuery.isNotEmpty() && !isSearchingCurrent && state.searchError == null) {
+                state.searchWarning(state.failedSearchServers)?.let { warning ->
+                    Text(
+                        warning,
+                        modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArkAccentGold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
             when {
                 trimmedQuery.isEmpty() -> SearchEmptyState(bottomPadding = if (showMobileBottomDock) 94.dp + navBarBottom else 0.dp)
                 state.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -299,7 +311,7 @@ fun SearchScreen(
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            "无匹配结果",
+                            if (state.failedSearchServers.isEmpty()) "无匹配结果" else "已响应的服务器中无匹配结果",
                             style = MaterialTheme.typography.bodyLarge,
                             color = ArkHintGrey,
                         )

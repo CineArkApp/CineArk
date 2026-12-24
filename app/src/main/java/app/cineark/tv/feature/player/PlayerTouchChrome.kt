@@ -36,6 +36,9 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -60,6 +63,7 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay10
 import androidx.compose.material.icons.rounded.ScreenRotation
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
@@ -68,6 +72,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -83,16 +88,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.core.ui.theme.ArkAccentGold
@@ -209,6 +218,7 @@ internal fun PlayerTouchGestureLayer(
     var activeHud by remember { mutableStateOf<TouchGestureHud?>(null) }
     var transientHudTick by remember { mutableIntStateOf(0) }
     var speedBoostActive by remember { mutableStateOf(false) }
+    var seekDragActive by remember { mutableStateOf(false) }
 
     val curLocked by rememberUpdatedState(screenLocked)
     val curPlaying by rememberUpdatedState(isPlaying)
@@ -223,6 +233,19 @@ internal fun PlayerTouchGestureLayer(
     val curSeekPreview by rememberUpdatedState(onTouchSeekPreview)
     val curSeekCommit by rememberUpdatedState(onTouchSeekCommit)
     val curSeekCancel by rememberUpdatedState(onTouchSeekCancel)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (speedBoostActive) {
+                speedBoostActive = false
+                curEndBoost()
+            }
+            if (seekDragActive) {
+                seekDragActive = false
+                curSeekCancel()
+            }
+        }
+    }
 
     LaunchedEffect(transientHudTick) {
         if (activeHud is TouchGestureHud.QuickLabel) {
@@ -327,6 +350,7 @@ internal fun PlayerTouchGestureLayer(
                                     originMs = curPosProvider().coerceAtLeast(0L)
                                     durationMs = curDurProvider().coerceAtLeast(0L)
                                     latestSeekMs = originMs
+                                    seekDragActive = true
                                 }
                                 TouchDragAxis.BRIGHTNESS -> {
                                     startLevel = windowChrome.getBrightness()
@@ -367,7 +391,10 @@ internal fun PlayerTouchGestureLayer(
                     },
                     onDragEnd = {
                         when (axis) {
-                            TouchDragAxis.SEEK -> curSeekCommit(latestSeekMs)
+                            TouchDragAxis.SEEK -> {
+                                seekDragActive = false
+                                curSeekCommit(latestSeekMs)
+                            }
                             TouchDragAxis.BRIGHTNESS, TouchDragAxis.VOLUME -> {
                                 if (activeHud is TouchGestureHud.Level) activeHud = null
                             }
@@ -377,7 +404,10 @@ internal fun PlayerTouchGestureLayer(
                     },
                     onDragCancel = {
                         when (axis) {
-                            TouchDragAxis.SEEK -> curSeekCancel()
+                            TouchDragAxis.SEEK -> {
+                                seekDragActive = false
+                                curSeekCancel()
+                            }
                             TouchDragAxis.BRIGHTNESS, TouchDragAxis.VOLUME -> {
                                 if (activeHud is TouchGestureHud.Level) activeHud = null
                             }
@@ -615,6 +645,20 @@ internal fun MobilePlayerOsdOverlay(
     val bufferedPos = timeSnapshot.third
     val remainMs = (duration - displayPos).coerceAtLeast(0L)
     val outerHPad = if (isLandscape) 18.dp else 12.dp
+
+    val curDuration by rememberUpdatedState(duration)
+    val curPlayer by rememberUpdatedState(player)
+    val curOnUserInteraction by rememberUpdatedState(onUserInteraction)
+    val curOnScrubStateChange by rememberUpdatedState(onScrubStateChange)
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (scrubbingPosMs != null) {
+                scrubbingPosMs = null
+                curOnScrubStateChange(false)
+            }
+        }
+    }
 
     val badges = remember(stats, session.item) {
         buildList {
@@ -927,46 +971,49 @@ internal fun MobilePlayerOsdOverlay(
                                 .weight(1f)
                                 .height(36.dp)
                                 .onSizeChanged { trackWidthPx = it.width.toFloat() }
-                                .pointerInput(duration) {
+                                .pointerInput(Unit) {
                                     detectTapGestures { offset ->
-                                        if (duration > 0L) {
-                                            val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, duration)
-                                            player?.seekTo(target)
-                                            onUserInteraction()
+                                        val dur = curDuration
+                                        if (dur > 0L) {
+                                            val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, dur)
+                                            curPlayer?.seekTo(target)
+                                            curOnUserInteraction()
                                         }
                                     }
                                 }
-                                .pointerInput(duration) {
+                                .pointerInput(Unit) {
                                     detectHorizontalDragGestures(
                                         onDragStart = { offset ->
-                                            if (duration > 0L) {
-                                                onScrubStateChange(true)
-                                                val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, duration)
+                                            val dur = curDuration
+                                            if (dur > 0L) {
+                                                curOnScrubStateChange(true)
+                                                val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, dur)
                                                 scrubLastPosMs = target
                                                 scrubbingPosMs = target
-                                                onUserInteraction()
+                                                curOnUserInteraction()
                                             }
                                         },
                                         onHorizontalDrag = { change, _ ->
-                                            if (duration > 0L) {
+                                            val dur = curDuration
+                                            if (dur > 0L) {
                                                 change.consume()
-                                                val target = resolveTouchScrubTargetMs(change.position.x, trackWidthPx, duration)
+                                                val target = resolveTouchScrubTargetMs(change.position.x, trackWidthPx, dur)
                                                 scrubLastPosMs = target
                                                 scrubbingPosMs = target
-                                                onUserInteraction()
+                                                curOnUserInteraction()
                                             }
                                         },
                                         onDragEnd = {
                                             if (scrubbingPosMs != null) {
-                                                player?.seekTo(scrubLastPosMs)
+                                                curPlayer?.seekTo(scrubLastPosMs)
                                                 scrubbingPosMs = null
-                                                onScrubStateChange(false)
-                                                onUserInteraction()
+                                                curOnScrubStateChange(false)
+                                                curOnUserInteraction()
                                             }
                                         },
                                         onDragCancel = {
                                             scrubbingPosMs = null
-                                            onScrubStateChange(false)
+                                            curOnScrubStateChange(false)
                                         },
                                     )
                                 },
@@ -1259,7 +1306,7 @@ internal fun MobilePlayerSheetPanel(
     val tracksRev = controller.tracksRevision
     val currentSpeed = controller.playbackSpeed
     val dmState = controller.danmakuState
-    var danmakuOn by remember(controller) { mutableStateOf(controller.isDanmakuEnabled()) }
+    val danmakuOn = controller.isDanmakuEnabled()
     val scrollState = rememberScrollState()
 
     LaunchedEffect(selectedTab, subRoute) {
@@ -1545,6 +1592,196 @@ internal fun MobilePlayerSheetPanel(
                     MobileSheetBackRow(onClick = { onSubRouteChange(null) })
                 }
 
+                subRoute == PlaybackSubPanel.DANMAKU_PICKER -> {
+                    val defaultQuery = session.item.seriesName?.takeIf { it.isNotBlank() } ?: session.item.name
+                    val epNum = session.item.indexNumber ?: 1
+                    val durMs = (session.item.runTicks ?: 0L) / 10_000L
+                    val isLocalOnly = AppSettingsStore.parseDanmakuSources(settings.danmakuSource)
+                        .none { it == "弹弹play" || it == "自定义" }
+                    var queryInput by remember(session.item.id) {
+                        mutableStateOf(controller.danmakuSearchQuery.ifBlank { defaultQuery })
+                    }
+                    var pickedAnime by remember(session.item.id, subRoute) {
+                        mutableStateOf<DanmakuCandidateAnime?>(null)
+                    }
+                    val keyboard = LocalSoftwareKeyboardController.current
+
+                    LaunchedEffect(session.item.id, subRoute) {
+                        if (!isLocalOnly && controller.danmakuCandidates.isEmpty() && !controller.danmakuSearchLoading && queryInput.isNotBlank()) {
+                            controller.searchDanmakuCandidates(
+                                keyword = queryInput,
+                                sourceSetting = settings.danmakuSource,
+                                customBaseUrl = settings.danmakuCustomUrl,
+                                episodeHint = epNum,
+                            )
+                        }
+                    }
+
+                    val triggerSearch: () -> Unit = {
+                        keyboard?.hide()
+                        pickedAnime = null
+                        controller.searchDanmakuCandidates(
+                            keyword = queryInput,
+                            sourceSetting = settings.danmakuSource,
+                            customBaseUrl = settings.danmakuCustomUrl,
+                            episodeHint = epNum,
+                        )
+                    }
+
+                    val activeAnime = pickedAnime
+                    if (activeAnime == null) {
+                        MobileSheetSectionLabel("手动搜片 / 选集")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                                    .clip(MobileSheetRowShape)
+                                    .background(Color.Black.copy(alpha = 0.28f))
+                                    .border(1.dp, CineArkGlassBorder.copy(alpha = 0.6f), MobileSheetRowShape)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = ArkTextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                BasicTextField(
+                                    value = queryInput,
+                                    onValueChange = { queryInput = it },
+                                    singleLine = true,
+                                    cursorBrush = SolidColor(CineArkGoldLight),
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.sp,
+                                        color = Color.White,
+                                    ),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(
+                                        onSearch = { triggerSearch() },
+                                        onDone = { triggerSearch() },
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(44.dp)
+                                    .clip(MobileSheetRowShape)
+                                    .background(ArkFocusBg)
+                                    .arkInteractive(onClick = triggerSearch)
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = if (controller.danmakuSearchLoading) "…" else "搜索",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = ArkFocusText,
+                                )
+                            }
+                        }
+                        MobileSheetActionRow(
+                            icon = Icons.Rounded.Refresh,
+                            title = "按当前影片重新自动匹配",
+                            trailingText = defaultQuery,
+                            accent = CineArkGoldLight,
+                            onClick = {
+                                controller.loadDanmaku(
+                                    animeName = defaultQuery,
+                                    episode = epNum,
+                                    durationMs = durMs,
+                                    sourceSetting = settings.danmakuSource,
+                                    customBaseUrl = settings.danmakuCustomUrl,
+                                    seasonNumber = session.item.parentIndexNumber,
+                                    forceRefresh = true,
+                                    releaseYear = session.item.year,
+                                    isMovie = when (session.item.type) {
+                                        app.cineark.tv.feature.server.ItemType.MOVIE -> true
+                                        app.cineark.tv.feature.server.ItemType.EPISODE -> false
+                                        else -> null
+                                    },
+                                    originalTitle = session.danmakuOriginalTitle
+                                        ?: session.item.originalTitle?.takeIf { session.item.type == app.cineark.tv.feature.server.ItemType.MOVIE },
+                                    seasonName = session.danmakuSeasonName ?: session.item.seasonName,
+                                )
+                                onSubRouteChange(null)
+                            },
+                        )
+
+                        when {
+                            isLocalOnly -> Text(
+                                text = "当前仅启用「仅本地」源，请在设置中勾选自定义或弹弹play 后搜片",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CineArkWarning,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            controller.danmakuSearchLoading -> Text(
+                                text = "正在搜索「$queryInput」…",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CineArkInfoSoft,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            controller.danmakuCandidates.isEmpty() -> Text(
+                                text = controller.danmakuSearchError ?: "输入片名关键词后点击搜索",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ArkTextSecondary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            else -> controller.danmakuCandidates.forEach { anime ->
+                                val isCurrent = anime.animeTitle == dmState.matchedTitle
+                                val meta = listOfNotNull(
+                                    anime.sourceLabel,
+                                    anime.typeLabel,
+                                    "共 ${anime.episodes.size} 集",
+                                ).joinToString(" · ")
+                                MobileSheetOptionRow(
+                                    title = anime.animeTitle,
+                                    subtitle = meta,
+                                    selected = isCurrent,
+                                    onClick = {
+                                        if (anime.episodes.size == 1) {
+                                            controller.selectDanmakuCandidateEpisode(anime, anime.episodes[0], durMs)
+                                            onSubRouteChange(null)
+                                        } else if (anime.episodes.isNotEmpty()) {
+                                            pickedAnime = anime
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                        MobileSheetBackRow(onClick = { onSubRouteChange(null) })
+                    } else {
+                        MobileSheetSectionLabel("${activeAnime.animeTitle} · 选集")
+                        activeAnime.episodes.forEach { ep ->
+                            val isCurrentEp = activeAnime.animeTitle == dmState.matchedTitle &&
+                                ep.episodeTitle == dmState.matchedEpisodeTitle
+                            val sub = when {
+                                isCurrentEp -> "当前弹幕"
+                                ep.episodeNumber == epNum -> "推荐 · 对应当前第 $epNum 集"
+                                else -> null
+                            }
+                            MobileSheetOptionRow(
+                                title = ep.episodeTitle,
+                                subtitle = sub,
+                                selected = isCurrentEp,
+                                onClick = {
+                                    controller.selectDanmakuCandidateEpisode(activeAnime, ep, durMs)
+                                    pickedAnime = null
+                                    onSubRouteChange(null)
+                                },
+                            )
+                        }
+                        MobileSheetBackRow(onClick = { pickedAnime = null })
+                    }
+                }
+
                 else -> {
                     val (dmSub, dmWarn) = formatDanmakuTileStatus(dmState.loading, dmState.count, dmState.message)
                     MobileSheetSectionLabel("详情与播放")
@@ -1606,41 +1843,25 @@ internal fun MobilePlayerSheetPanel(
                         trailingText = if (danmakuOn) "已开启" else "已关闭",
                         accent = if (danmakuOn) CineArkGoldLight else ArkTextSecondary,
                         onClick = {
-                            danmakuOn = !danmakuOn
-                            controller.setDanmakuEnabled(danmakuOn)
-                            settingsStore?.setDanmakuEnabled(danmakuOn)
+                            controller.setDanmakuEnabled(!danmakuOn)
+                            settingsStore?.setDanmakuEnabled(!danmakuOn)
                         },
                     )
                     MobileSheetActionRow(
-                        icon = Icons.Rounded.Refresh,
-                        title = if (dmState.loading) "搜索中…" else "重新搜索",
+                        icon = Icons.Rounded.Search,
+                        title = if (dmState.loading) "搜索中…" else "搜片 / 选集",
                         trailingText = dmSub,
                         accent = if (dmWarn) CineArkWarning else CineArkSuccessSoft,
+                        showChevron = true,
                         onClick = {
-                            val queryTitle = session.item.seriesName?.takeIf { it.isNotBlank() } ?: session.item.name
-                            val epNum = session.item.indexNumber ?: 1
-                            val durMs = (session.item.runTicks ?: 0L) / 10_000L
-                            controller.setDanmakuEnabled(true)
-                            danmakuOn = true
-                            controller.loadDanmaku(
-                                animeName = queryTitle,
-                                episode = epNum,
-                                durationMs = durMs,
-                                sourceSetting = settings.danmakuSource,
-                                customBaseUrl = settings.danmakuCustomUrl,
-                                seasonNumber = session.item.parentIndexNumber,
-                                forceRefresh = true,
-                                releaseYear = session.item.year,
-                                isMovie = when (session.item.type) {
-                                    app.cineark.tv.feature.server.ItemType.MOVIE -> true
-                                    app.cineark.tv.feature.server.ItemType.EPISODE -> false
-                                    else -> null
-                                },
-                                originalTitle = session.danmakuOriginalTitle
-                                    ?: session.item.originalTitle?.takeIf { session.item.type == app.cineark.tv.feature.server.ItemType.MOVIE },
-                                seasonName = session.danmakuSeasonName ?: session.item.seasonName,
-                            )
+                            onTabChange(OsdPanel.PLAYBACK)
+                            onSubRouteChange(PlaybackSubPanel.DANMAKU_PICKER)
                         },
+                    )
+                    MobileDanmakuOffsetRow(
+                        offsetMs = controller.danmakuOffsetMs,
+                        onAdjust = { delta -> controller.adjustDanmakuOffsetMs(delta) },
+                        onReset = { controller.setDanmakuOffsetMs(0L) },
                     )
                     val curOpacityLabel = "${(settings.danmakuOpacity.coerceIn(0.2f, 1.0f) * 100).toInt()}%"
                     MobileSheetSegmentedRow(
@@ -1978,6 +2199,74 @@ private fun MobileSheetSegmentedRow(
                     color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.78f),
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MobileDanmakuOffsetRow(
+    offsetMs: Long,
+    onAdjust: (Long) -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MobileSheetRowShape)
+            .background(Color.Black.copy(alpha = 0.24f))
+            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "时间偏移",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                fontWeight = FontWeight.Medium,
+                color = CineArkOnDark.copy(alpha = 0.88f),
+            )
+            Text(
+                text = formatDanmakuOffsetLabel(offsetMs),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = if (offsetMs == 0L) ArkTextSecondary else CineArkGoldLight,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val steps = listOf(
+                "-5s" to { onAdjust(-DANMAKU_OFFSET_COARSE_STEP_MS) },
+                "-0.5s" to { onAdjust(-DANMAKU_OFFSET_FINE_STEP_MS) },
+                "归零" to onReset,
+                "+0.5s" to { onAdjust(+DANMAKU_OFFSET_FINE_STEP_MS) },
+                "+5s" to { onAdjust(+DANMAKU_OFFSET_COARSE_STEP_MS) },
+            )
+            steps.forEach { (label, action) ->
+                val isResetActive = label == "归零" && offsetMs != 0L
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(MobileSheetTabShape)
+                        .background(if (isResetActive) ArkFocusBg else Color.White.copy(alpha = 0.08f))
+                        .arkInteractive(onClick = action),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (isResetActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isResetActive) ArkFocusText else Color.White,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

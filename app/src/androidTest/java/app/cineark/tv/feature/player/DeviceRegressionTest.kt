@@ -365,6 +365,59 @@ class DeviceRegressionTest {
     }
 
     @Test
+    fun stoppingAnotherServersVersionRoutesFavoriteBackToOriginalAccount() {
+        val audio = buildSilentWav(10)
+        val favorites = java.util.concurrent.CopyOnWriteArrayList<String>()
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val path = request.requestUrl?.encodedPath.orEmpty()
+                    return when {
+                        "/FavoriteItems/" in path -> {
+                            favorites += "${request.method} $path"
+                            MockResponse().setResponseCode(204)
+                        }
+                        "/Videos/" in path -> wavMockResponse(audio)
+                        "/PlaybackInfo" in path -> MockResponse().setResponseCode(404)
+                        "/Sessions/" in path -> MockResponse().setResponseCode(204)
+                        path.endsWith("/Items/shared") -> MockResponse().setBody(
+                            """{"Id":"shared","Name":"Movie","Type":"Movie","RunTimeTicks":100000000,"MediaSources":[{"Id":"src","Container":"wav"}]}""",
+                        )
+                        else -> MockResponse().setBody("""{"Items":[]}""")
+                    }
+                }
+            }
+            server.start(java.net.InetAddress.getByName("127.0.0.1"), 0)
+            fun account(user: String) = MediaServer(
+                id = UUID.randomUUID().toString(), name = user, userId = user, type = ServerType.JELLYFIN,
+                baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test-$user",
+            )
+            val original = account("original")
+            val other = account("other")
+            val item = LibraryItem("shared", "Movie", ItemType.MOVIE)
+            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+            try {
+                compose.runOnIdle {
+                    vm.openItemOnServer(original, item)
+                    vm.playCrossServerCandidate(buildCrossServerCandidates(other, item).single())
+                }
+                compose.waitUntil(10_000) { vm.controller.value?.player != null }
+                assertEquals(other, vm.currentSession.value?.server)
+                compose.runOnIdle {
+                    vm.stopPlayback()
+                    assertEquals(original, vm.uiState.value.detailServer)
+                    vm.toggleFavorite()
+                }
+                compose.waitUntil(5000) { vm.uiState.value.isDetailFavorite(item) }
+                assertEquals(listOf("POST /Users/original/FavoriteItems/shared"), favorites)
+            } finally {
+                compose.runOnIdle { vm.stopPlayback() }
+            }
+        }
+    }
+
+    @Test
     fun sameServerRefreshInvalidatesOldHomeWithoutStoppingPlayback() {
         val firstHomeStarted = CountDownLatch(1)
         val releaseFirstHome = CountDownLatch(1)
@@ -553,12 +606,19 @@ class DeviceRegressionTest {
                 }
                 compose.waitUntil(5000) { vm.uiState.value.episodes.size == 2 }
                 compose.runOnIdle { vm.play(vm.uiState.value.episodes.first()) }
-                compose.waitUntil(10_000) { vm.currentSession.value?.server == srv }
-                val first = vm.controller.value!!
+                // 会话在选源前就记录了服务器，控制器需等到播放源解析完成才会发布。
+                compose.waitUntil(10_000) {
+                    vm.currentSession.value?.server == srv && vm.controller.value?.player != null
+                }
+                val first = requireNotNull(vm.controller.value)
                 compose.runOnIdle { vm.openServer(srv) }
                 compose.waitUntil(15_000) { first.playbackEnded || vm.controller.value !== first }
                 compose.runOnIdle { assertEquals("ep2", vm.currentSession.value?.item?.id) }
-                compose.waitUntil(10_000) { vm.controller.value !== first && vm.currentSession.value?.server == srv }
+                compose.waitUntil(10_000) {
+                    val next = vm.controller.value
+                    next !== first && next?.player != null && vm.currentSession.value?.server == srv
+                }
+                assertEquals("ep2", vm.currentSession.value?.item?.id)
             } finally {
                 compose.runOnIdle { vm.stopPlayback() }
                 File(context.filesDir, "home_cache/${srv.id}.json").delete()

@@ -16,6 +16,7 @@ import okhttp3.Request
 import java.io.File
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 更新协调器：权限检查 → 流式下载（带进度与 SHA-256 校验）→ 原子落盘 → FileProvider 触发安装。
@@ -76,37 +77,46 @@ object UpdateCoordinator {
             .build()
         val digest = MessageDigest.getInstance("SHA-256")
         val context = currentCoroutineContext()
+        val cancelled = AtomicBoolean(false)
         val tmp = File.createTempFile("cineark-$safeTag-", ".apk.tmp", dir)
         try {
             client.execute(req) { resp ->
+                if (cancelled.get()) return@execute
                 check(resp.isSuccessful) { "下载失败 HTTP ${resp.code}" }
                 val body = resp.body ?: error("安装包响应为空")
                 val totalBytes = if (body.contentLength() > 0L) body.contentLength() else release.size
                 var copied = 0L
                 var lastPct = -2
                 body.byteStream().use { input ->
+                    if (cancelled.get()) return@execute
                     context.ensureActive()
                     tmp.outputStream().use { output ->
-                        val buf = ByteArray(16 * 1024)
-                        while (true) {
-                            context.ensureActive()
-                            val read = input.read(buf)
-                            if (read <= 0) break
-                            output.write(buf, 0, read)
-                            digest.update(buf, 0, read)
-                            copied += read
-                            if (totalBytes > 0L && onProgress != null) {
-                                val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
-                                if (pct >= lastPct + 2 || pct == 100) {
-                                    lastPct = pct
-                                    onProgress(pct)
+                        try {
+                            val buf = ByteArray(16 * 1024)
+                            while (true) {
+                                if (cancelled.get()) return@execute
+                                context.ensureActive()
+                                val read = input.read(buf)
+                                if (read <= 0) break
+                                output.write(buf, 0, read)
+                                digest.update(buf, 0, read)
+                                copied += read
+                                if (totalBytes > 0L && onProgress != null) {
+                                    val pct = ((copied * 100L) / totalBytes).toInt().coerceIn(0, 100)
+                                    if (pct >= lastPct + 2 || pct == 100) {
+                                        lastPct = pct
+                                        onProgress(pct)
+                                    }
                                 }
                             }
+                            output.flush()
+                        } finally {
+                            if (cancelled.get()) runCatching { tmp.delete() }
                         }
-                        output.flush()
                     }
                 }
             }
+            context.ensureActive()
             val actualSha = digest.digest().joinToString("") { "%02x".format(it) }
             check(actualSha.equals(expectedSha, ignoreCase = true)) { "安装包校验失败" }
             if (target.exists()) target.delete()
@@ -119,7 +129,8 @@ object UpdateCoordinator {
             }
             return target
         } catch (t: Throwable) {
-            if (tmp.exists()) tmp.delete()
+            cancelled.set(true)
+            runCatching { tmp.delete() }
             throw t
         }
     }
@@ -139,6 +150,25 @@ object UpdateCoordinator {
             if (file.isFile && file.name.startsWith("cineark-") &&
                 (file.name.endsWith(".apk") || file.name.endsWith(".apk.tmp"))
             ) file.delete()
+        }
+    }
+
+    /** 清理残留的临时下载文件与已过期的历史安装包（避免 ACTION_VIEW 安装后安装包永久占用缓存）。 */
+    fun pruneStaleApks(
+        ctx: Context,
+        maxAgeMs: Long = 24L * 60 * 60 * 1000L,
+        nowMs: Long = System.currentTimeMillis(),
+    ) {
+        val dir = File(ctx.cacheDir, "update")
+        if (!dir.isDirectory) return
+        val cutoff = nowMs - maxAgeMs
+        dir.listFiles()?.forEach { file ->
+            if (!file.isFile || !file.name.startsWith("cineark-")) return@forEach
+            val isStaleTmp = file.name.endsWith(".apk.tmp") && file.lastModified() < nowMs - 10L * 60 * 1000L
+            val isExpiredApk = file.name.endsWith(".apk") && file.lastModified() < cutoff
+            if (isStaleTmp || isExpiredApk) {
+                runCatching { file.delete() }
+            }
         }
     }
 }

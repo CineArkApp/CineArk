@@ -153,11 +153,13 @@ internal class LibraryBrowseCoordinator(
     ) {
         val server = readState().activeServer ?: return
         val parentId = view?.id
-        val types = when {
-            view != null -> resolveLibraryViewTypes(view.collectionType)
-            typeFilter != null -> listOf(typeFilter)
-            else -> listOf(ItemType.MOVIE, ItemType.SERIES)
+        val baseTypes = if (view != null) {
+            resolveLibraryViewTypes(view.collectionType)
+        } else {
+            listOf(ItemType.MOVIE, ItemType.SERIES)
         }
+        val initialTypeOverride = if (view == null) typeFilter else null
+        val types = initialTypeOverride?.let { listOf(it) } ?: baseTypes
         val (defaultSort, defaultDesc) = LibrarySortBy.fromSetting(settingsState().libraryDefaultSort)
         val sortByApi = defaultSort.apiValue
         val sortOrderApi = if (defaultDesc) "Descending" else "Ascending"
@@ -168,8 +170,8 @@ internal class LibraryBrowseCoordinator(
         val cacheKey = buildCacheKey(server.cacheScope(), cacheId, sortByApi, sortOrderApi, collapseBoxSet = false, filters = null)
         val epoch = currentEpoch()
         activeLibraryParentId = parentId
-        activeLibraryTypes = types
-        activeLibraryTypeOverride = null
+        activeLibraryTypes = baseTypes
+        activeLibraryTypeOverride = initialTypeOverride
         activeLibraryCacheViewId = cacheId
         activeLibrarySortBy = sortByApi
         activeLibrarySortOrder = sortOrderApi
@@ -180,7 +182,7 @@ internal class LibraryBrowseCoordinator(
         libraryPageJob?.cancel()
         libraryReloadJob?.cancel()
         if (freshEntry != null) {
-            freshEntry.effectiveTypes?.let { activeLibraryTypes = it }
+            if (view != null) freshEntry.effectiveTypes?.let { activeLibraryTypes = it }
             val freshHit = freshEntry.page
             updateState {
                 it.copy(
@@ -203,7 +205,7 @@ internal class LibraryBrowseCoordinator(
             if (epoch != currentEpoch() ||
                 readState().activeServer?.id != server.id ||
                 activeLibraryCacheViewId != cacheId ||
-                activeLibraryTypeOverride != null ||
+                activeLibraryTypeOverride != initialTypeOverride ||
                 activeLibrarySortBy != sortByApi ||
                 activeLibrarySortOrder != sortOrderApi ||
                 activeLibraryCollapseBoxSet ||
@@ -271,7 +273,7 @@ internal class LibraryBrowseCoordinator(
                     if (epoch != currentEpoch() ||
                         readState().activeServer?.id != server.id ||
                         activeLibraryCacheViewId != cacheId ||
-                        activeLibraryTypeOverride != null ||
+                        activeLibraryTypeOverride != initialTypeOverride ||
                         activeLibrarySortBy != sortByApi ||
                         activeLibrarySortOrder != sortOrderApi ||
                         activeLibraryCollapseBoxSet ||
@@ -279,9 +281,9 @@ internal class LibraryBrowseCoordinator(
                     ) {
                         return@onSuccess
                     }
-                    activeLibraryTypes = effectiveTypes
+                    if (view != null) activeLibraryTypes = effectiveTypes
                     val stamp = clockMs()
-                    val cachedEntry = CachedLibraryPage(page, stamp, effectiveTypes)
+                    val cachedEntry = CachedLibraryPage(page, stamp, if (view != null) effectiveTypes else null)
                     viewMemoryCache[cacheKey] = cachedEntry
                     val typeKey = effectiveTypes.joinToString("_") { it.name }
                     viewMemoryCache[buildCacheKey(server.cacheScope(), "$cacheId:$typeKey", sortByApi, sortOrderApi, false, null)] =
@@ -306,7 +308,7 @@ internal class LibraryBrowseCoordinator(
                     if (epoch != currentEpoch() ||
                         readState().activeServer?.id != server.id ||
                         activeLibraryCacheViewId != cacheId ||
-                        activeLibraryTypeOverride != null ||
+                        activeLibraryTypeOverride != initialTypeOverride ||
                         activeLibrarySortBy != sortByApi ||
                         activeLibrarySortOrder != sortOrderApi ||
                         activeLibraryCollapseBoxSet ||
@@ -399,12 +401,14 @@ internal class LibraryBrowseCoordinator(
                     return@onSuccess
                 }
                 val stamp = clockMs()
-                val cachedEntry = CachedLibraryPage(page, stamp, if (typeOverride == null) types else null)
+                val cachedEntry = CachedLibraryPage(page, stamp, if (typeOverride == null && parentId != null) types else null)
                 if (cacheKey != null) {
                     viewMemoryCache[cacheKey] = cachedEntry
                 }
-                if (cacheId != null && typeOverride == null && !collapseBoxSetItems && filters.isNullOrBlank()) {
-                    viewMemoryCache[buildCacheKey(server.cacheScope(), cacheId, sortBy, sortOrder, false, null)] = cachedEntry
+                val canUpdateBaseKey = cacheId != null && !collapseBoxSetItems && filters.isNullOrBlank() &&
+                    ((parentId != null && typeOverride == null) || cacheId == "all_$typeKey")
+                if (canUpdateBaseKey) {
+                    viewMemoryCache[buildCacheKey(server.cacheScope(), cacheId!!, sortBy, sortOrder, false, null)] = cachedEntry
                 }
                 updateState {
                     it.copy(
@@ -487,11 +491,13 @@ internal class LibraryBrowseCoordinator(
                 if (cacheId != null) {
                     val mergedPage = LibraryPage(merged, total)
                     val stamp = clockMs()
-                    val cachedEntry = CachedLibraryPage(mergedPage, stamp, if (typeOverride == null) types else null)
+                    val cachedEntry = CachedLibraryPage(mergedPage, stamp, if (typeOverride == null && parentId != null) types else null)
                     val typeKey = types.joinToString("_") { it.name }
                     viewMemoryCache[buildCacheKey(server.cacheScope(), "$cacheId:$typeKey", sortBy, sortOrder, collapseBoxSet, filters)] =
                         cachedEntry
-                    if (typeOverride == null && !collapseBoxSet && filters.isNullOrBlank()) {
+                    val canUpdateBaseKey = !collapseBoxSet && filters.isNullOrBlank() &&
+                        ((parentId != null && typeOverride == null) || cacheId == "all_$typeKey")
+                    if (canUpdateBaseKey) {
                         viewMemoryCache[buildCacheKey(server.cacheScope(), cacheId, sortBy, sortOrder, false, null)] =
                             cachedEntry
                     }

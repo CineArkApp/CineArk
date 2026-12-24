@@ -22,11 +22,11 @@ object InstallSessionRegistry {
 
     /** 投递可恢复的失败回执。 */
     fun fail(sessionId: Int, message: String) {
-        sessions[sessionId]?.onResult(InstallResult.Failure(message))
+        sessions.remove(sessionId)?.onResult(InstallResult.Failure(message))
     }
 
     /** 投递不可恢复的失败回执。 */
     fun failFatal(sessionId: Int, message: String) {
-        sessions[sessionId]?.onResult(InstallResult.Failure(message, fatal = true))
+        sessions.remove(sessionId)?.onResult(InstallResult.Failure(message, fatal = true))
     }
 }

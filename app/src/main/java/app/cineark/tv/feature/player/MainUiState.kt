@@ -51,16 +51,18 @@ data class MainUiState(
     val servers: List<MediaServer> = emptyList(),
     val serversLoaded: Boolean = false,
     val activeServer: MediaServer? = null,
+    val detailServer: MediaServer? = null,
     val items: List<LibraryItem> = emptyList(),
     val currentItem: LibraryItem? = null,
     val currentItemFavoriteOverride: Boolean? = null,
-    val itemFavoriteOverrides: Map<String, Boolean> = emptyMap(),
+    val itemFavoriteOverrides: Map<Pair<String, String>, Boolean> = emptyMap(),
     val metadata: AggregatedMetadata? = null,
     val loading: Boolean = false,
     val loginLoading: Boolean = false,
     val loginError: String? = null,
     val searchLoading: Boolean = false,
     val searchError: String? = null,
+    val failedSearchServers: List<String> = emptyList(),
     val lastSearchQuery: String = "",
     val error: String? = null,
     val searchResults: List<app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit> = emptyList(),
@@ -94,11 +96,30 @@ data class MainUiState(
     val crossServerVersions: List<CrossServerVersionCandidate> = emptyList(),
     val crossServerSearching: Boolean = false,
     val crossServerServerCount: Int = 0,
+    val failedVersionServers: List<String> = emptyList(),
     val personDetails: PersonDetailsState? = null,
     val avatarCatalog: List<app.cineark.tv.core.auth.model.AccountLibraryIcon> = emptyList(),
     val avatarCatalogLoading: Boolean = false,
     val avatarCatalogError: String? = null,
 )
+
+/** 详情页与菜单共用同一判定。首页收藏列表只属于当前账号。 */
+internal fun MainUiState.isDetailFavorite(
+    item: LibraryItem,
+    serverId: String? = (detailServer ?: activeServer)?.id,
+): Boolean {
+    if (serverId != null) itemFavoriteOverrides[serverId to item.id]?.let { return it }
+    if (item.id == currentItem?.id) currentItemFavoriteOverride?.let { return it }
+    return item.userDataFavorite || (serverId == activeServer?.id && favorites.any { it.id == item.id })
+}
+
+internal fun MainUiState.searchWarning(failedIds: List<String>): String? {
+    if (failedIds.isEmpty()) return null
+    val names = servers.filter { it.id in failedIds }.map { it.name }.filter { it.isNotBlank() }
+    val failed = if (names.size == failedIds.size && names.size <= 2) names.joinToString("、")
+        else "${failedIds.size} 个服务器"
+    return "$failed 搜索失败，可重新搜索"
+}
 
 /** 切换时只继承与账号无关的设置和公共榜单，避免无缓存或离线时显示上一账号的媒体。 */
 internal fun MainUiState.forAccount(server: MediaServer?) = MainUiState(

@@ -16,11 +16,15 @@ import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.server.ServerRepository
 import app.cineark.tv.feature.update.GithubReleaseUpdater
 import app.cineark.tv.feature.update.UpdateCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /**
@@ -169,24 +173,31 @@ internal class AppMaintenanceCoordinator(
         sourceLabel: String = "手机扫码上传",
         onSuccess: () -> Unit = {},
     ): Result<BackupManager.BackupResult> {
-        return runCatching {
-            val res = BackupManager.applyRestoreData(
-                ctx = appContext,
-                dao = serverAccountDao(),
-                data = data,
-                sourceLabel = sourceLabel,
-            )
-            onRestored(res)
-            onSuccess()
-            res
-        }.onFailure { e ->
-            updateState {
-                it.copy(
-                    backupStatus = "恢复失败：${e.message}",
-                    error = e.message,
+        return scope.async {
+            try {
+                val res = BackupManager.applyRestoreData(
+                    ctx = appContext,
+                    dao = serverAccountDao(),
+                    data = data,
+                    sourceLabel = sourceLabel,
                 )
+                withContext(NonCancellable) {
+                    onRestored(res)
+                }
+                onSuccess()
+                Result.success(res)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                updateState {
+                    it.copy(
+                        backupStatus = "恢复失败：${e.message}",
+                        error = e.message,
+                    )
+                }
+                Result.failure(e)
             }
-        }
+        }.await()
     }
 
     /** 从本地备份文件恢复账号与设置（数据恢复后由门面刷新内存态与首页）。 */

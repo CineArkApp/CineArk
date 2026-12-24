@@ -36,3 +36,21 @@ data class DanmakuEpisode(
     val matchedEpisodeTitle: String? = null,
     val sourceLabel: String? = null,
 )
+
+/** 手动搜片返回的单集候选。 */
+data class DanmakuCandidateEpisode(
+    val episodeId: String,
+    val episodeTitle: String,
+    val episodeNumber: Int? = null,
+)
+
+/** 手动搜片返回的候选作品（统一封装 v2 剧集列表与 v3 兼容源）。 */
+data class DanmakuCandidateAnime(
+    val animeId: String,
+    val animeTitle: String,
+    val sourceLabel: String,
+    val apiRoot: String,
+    val useV2: Boolean,
+    val typeLabel: String? = null,
+    val episodes: List<DanmakuCandidateEpisode>,
+)

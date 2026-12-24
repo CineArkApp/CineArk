@@ -58,12 +58,18 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
     private var previousConfig: DanmakuConfig? = null
     private var previousWidth = 0
     private var previousHeight = 0
+    private var forceResync = false
     private var laneX = FloatArray(0)
 
     var pendingDrawOps: List<DrawOp> = emptyList()
         private set
 
     val hasDanmaku: Boolean get() = timeline.items.isNotEmpty()
+
+    /** 通知下一帧按目标时间戳重新计算在屏弹幕（用于时间轴偏移校准后的即时刷新）。 */
+    fun requestResync() {
+        forceResync = true
+    }
 
     fun loadDanmaku(items: List<Danmaku>) {
         if (items.isNotEmpty()) replace(DanmakuTimeline(timeline.items + items))
@@ -74,6 +80,7 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         active.clear()
         previousConfig = null
         next = 0
+        forceResync = false
         pendingDrawOps = emptyList()
     }
 
@@ -85,7 +92,7 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         if (items.isEmpty()) return
         val resized = canvasWidth != previousWidth || canvasHeight != previousHeight
         val changed = cfg != previousConfig || resized
-        if (!changed && positionMs == previousMs) return
+        if (!changed && !forceResync && positionMs == previousMs) return
         if (cfg.speedMultiplier > 0f) {
             updateAdaptive(cfg, items, positionMs, canvasWidth, canvasHeight, changed)
         } else {
@@ -107,7 +114,8 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         canvasHeight: Int,
         changed: Boolean,
     ) {
-        val seek = positionMs < previousMs || positionMs - previousMs > 1000L
+        val seek = forceResync || positionMs < previousMs || positionMs - previousMs > 1000L
+        forceResync = false
         val safeW = canvasWidth.coerceAtLeast(320)
         val safeH = canvasHeight.coerceAtLeast(360)
         val renderFontSize = cfg.fontSize * (safeH / 1080f).coerceIn(0.6f, 2.5f)
@@ -212,7 +220,8 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         canvasHeight: Int,
         changed: Boolean,
     ) {
-        val seek = positionMs < previousMs || positionMs - previousMs > 1000L
+        val seek = forceResync || positionMs < previousMs || positionMs - previousMs > 1000L
+        forceResync = false
         val laneHeight = cfg.fontSize * cfg.laneHeight
         val lanes = (canvasHeight / laneHeight).toInt().coerceAtMost(cfg.maxLanes).coerceAtLeast(1)
         if (changed || seek) {

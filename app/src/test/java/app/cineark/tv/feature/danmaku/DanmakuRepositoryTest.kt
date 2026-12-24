@@ -13,6 +13,8 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
@@ -1257,5 +1259,384 @@ class DanmakuRepositoryTest {
                 originalTitle = "進撃の巨人",
             ) < DanmakuRepository.MIN_ANIME_MATCH_SCORE,
         )
+    }
+
+    @Test
+    fun manualSearchCandidatesAndFetchCandidateEpisodeWorksForV2V3AndLocalOnly() = runBlocking {
+        val hitUrls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var customHasData = true
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            hitUrls += u
+            when {
+                u.startsWith("https://custom.pick.test/api/v2/search/episodes") && customHasData ->
+                    200 to """
+                        {"animes":[
+                          {"animeId":20,"animeTitle":"鬼灭之刃 剧场版 无限列车","type":"movie","typeDescription":"剧场版","episodes":[
+                            {"episodeId":2001,"episodeTitle":"正片"}
+                          ]},
+                          {"animeId":10,"animeTitle":"鬼灭之刃 游郭篇","type":"tvseries","typeDescription":"TV动画","episodes":[
+                            {"episodeId":1001,"episodeTitle":"第1话 音柱"},
+                            {"episodeId":1002,"episodeTitle":"第2话 潜入"}
+                          ]}
+                        ]}
+                    """.trimIndent()
+                u.startsWith("https://custom.pick.test/api/v2/comment/1002") ->
+                    200 to """{"count":1,"comments":[{"cid":2,"p":"5.5,1,16777215,u","m":"手动选中第2话"}]}"""
+                u.startsWith("https://api.dandanplay.net/api/v3/search/animetitle") ->
+                    200 to """{"animas":[{"anid":"v3a","animeName":"测试老番","episodeCount":3}]}"""
+                u.startsWith("https://api.dandanplay.net/api/v3/danmuInfo") ->
+                    200 to """{"danmakuInfo":[{"mid":"v3m","text":"v3手动选中弹幕","time":2000}]}"""
+                else -> 404 to "{}"
+            }
+        }
+        val repo = DanmakuRepository(http)
+
+        // 1. 仅本地源下手动搜片不发网络请求
+        val localCandidates = repo.searchCandidates("鬼灭之刃", sourceSetting = "仅本地", customBaseUrl = "https://custom.pick.test")
+        assertTrue(localCandidates.isEmpty())
+        assertTrue(hitUrls.isEmpty())
+
+        // 2. 自定义源 v2 搜片：保留所有候选（不做自动匹配门槛截断），并解析类型与集号
+        val candidates = repo.searchCandidates(
+            keyword = "鬼灭之刃",
+            sourceSetting = "弹弹play,自定义",
+            customBaseUrl = "https://custom.pick.test",
+            episodeHint = 2,
+        )
+        assertEquals(2, candidates.size)
+        assertTrue(candidates.all { it.sourceLabel == "自定义" && it.useV2 })
+        val arc = candidates.first { it.animeTitle == "鬼灭之刃 游郭篇" }
+        assertEquals("TV动画", arc.typeLabel)
+        assertEquals(listOf(1, 2), arc.episodes.map { it.episodeNumber })
+
+        // 直拉用户选定的第 2 话
+        val fetchedV2 = repo.fetchCandidateEpisode(arc, arc.episodes[1], durationMs = 1_400_000L)
+        assertEquals(listOf("手动选中第2话"), fetchedV2.items.map { it.text })
+        assertEquals("鬼灭之刃 游郭篇", fetchedV2.matchedTitle)
+        assertEquals("第2话 潜入", fetchedV2.matchedEpisodeTitle)
+        assertEquals("自定义", fetchedV2.sourceLabel)
+        assertEquals(2, fetchedV2.episode)
+
+        // 3. 自定义源无命中时回退官方弹弹play（v3 兼容生成集列表并支持按集直拉）
+        customHasData = false
+        val v3Candidates = repo.searchCandidates(
+            keyword = "测试老番",
+            sourceSetting = "弹弹play,自定义",
+            customBaseUrl = "https://custom.pick.test",
+        )
+        assertEquals(1, v3Candidates.size)
+        assertEquals("弹弹play", v3Candidates[0].sourceLabel)
+        assertEquals(false, v3Candidates[0].useV2)
+        assertEquals(3, v3Candidates[0].episodes.size)
+
+        val fetchedV3 = repo.fetchCandidateEpisode(v3Candidates[0], v3Candidates[0].episodes[2], durationMs = 1_400_000L)
+        assertEquals(listOf("v3手动选中弹幕"), fetchedV3.items.map { it.text })
+        assertEquals(3, fetchedV3.episode)
+        assertEquals("弹弹play", fetchedV3.sourceLabel)
+    }
+
+    @Test
+    fun scoreDanmakuTitleRejectsSequelsAndFinalSeasonWhenSeasonNumberMissing() {
+        // D1: 电影或剧集未提供 seasonNumber 时，不得错配续集/第 2 季/最终季
+        assertTrue(
+            "电影第一部不得错配续集电影",
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "流浪地球",
+                candidateTitle = "流浪地球2",
+                seasonNumber = null,
+                releaseYear = 2019,
+                candidateType = "movie",
+                isMovie = true,
+                candidateEpisodeCount = 1,
+            ) < DanmakuRepository.MIN_ANIME_MATCH_SCORE,
+        )
+        assertTrue(
+            "无 seasonNumber 的剧集不得错配第二季",
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "庆余年",
+                candidateTitle = "庆余年第二季",
+                seasonNumber = null,
+                candidateType = "tvseries",
+                isMovie = false,
+            ) < DanmakuRepository.MIN_ANIME_MATCH_SCORE,
+        )
+        assertTrue(
+            "无 seasonNumber 的剧集不得错配最终季",
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "进击的巨人",
+                candidateTitle = "进击的巨人 最终季",
+                seasonNumber = null,
+                candidateType = "tvseries",
+                isMovie = false,
+            ) < DanmakuRepository.MIN_ANIME_MATCH_SCORE,
+        )
+        // 续集本身作为查询词时应正常匹配自身并拒绝首部
+        assertTrue(
+            "续集电影应正常匹配自身",
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "沙丘2",
+                candidateTitle = "沙丘2 (2024)",
+                seasonNumber = null,
+                releaseYear = 2024,
+                candidateType = "movie",
+                isMovie = true,
+                candidateEpisodeCount = 1,
+            ) >= DanmakuRepository.MIN_ANIME_MATCH_SCORE,
+        )
+        assertTrue(
+            "续集电影不得错配无数字首部",
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "沙丘2",
+                candidateTitle = "沙丘",
+                seasonNumber = null,
+                candidateType = "movie",
+                isMovie = true,
+                candidateEpisodeCount = 1,
+            ) < DanmakuRepository.MIN_ANIME_MATCH_SCORE,
+        )
+    }
+
+    @Test
+    fun seasonZeroMatchesStandaloneOvaAndRejectsRegularTvEpisodes() = runBlocking {
+        // D2: seasonNumber == 0 应匹配独立 OVA/特别篇条目下的常规编号剧集，并排除 PV 预告和普通 TV 正片
+        val ovaRepo = DanmakuRepository(
+            http = mockHttp { req ->
+                val u = req.url.toString()
+                when {
+                    u.contains("/api/v2/search/episodes") -> 200 to """
+                        {"animes":[
+                          {"animeId":1,"animeTitle":"进击的巨人","type":"tvseries","episodes":[
+                            {"episodeId":101,"episodeTitle":"第1话 致两千年后的你"}
+                          ]},
+                          {"animeId":10,"animeTitle":"进击的巨人 OAD","type":"ova","episodes":[
+                            {"episodeId":1000,"episodeTitle":"PV 预告"},
+                            {"episodeId":1001,"episodeTitle":"第1话 伊尔泽的笔记"}
+                          ]}
+                        ]}
+                    """.trimIndent()
+                    u.contains("/api/v2/comment/1001") ->
+                        200 to """{"count":1,"comments":[{"cid":1,"p":"3.0,1,16777215,u","m":"OAD弹幕"}]}"""
+                    else -> 404 to "{}"
+                }
+            },
+        )
+        val hit = ovaRepo.fetchForTitle(
+            keyword = "进击的巨人",
+            episode = 1,
+            durationMs = 1_400_000L,
+            sourceSetting = "自定义",
+            customBaseUrl = "https://dm.test",
+            seasonNumber = 0,
+            isMovie = false,
+        )
+        assertEquals(listOf("OAD弹幕"), hit.items.map { it.text })
+        assertEquals("进击的巨人 OAD", hit.matchedTitle)
+        assertEquals("第1话 伊尔泽的笔记", hit.matchedEpisodeTitle)
+
+        // 普通 TV 条目无特别篇时，seasonNumber == 0 不得误拉正片第 1 话
+        val tvOnlyPick = DanmakuRepository.pickDandanV2Episode(
+            episodes = listOf(DanmakuRepository.DandanV2Episode("101", "第1话 致两千年后的你")),
+            episode = 1,
+            seasonNumber = 0,
+            isMovie = false,
+            isStandaloneSpecialAnime = false,
+        )
+        assertNull("普通 TV 条目在 seasonNumber=0 下不得误选正片", tvOnlyPick)
+    }
+
+    @Test
+    fun pickDandanV2EpisodeAllowsDigitPrefixedMoviesAndAvoidsFalsePositiveSpecialFilter() {
+        // D3a: 数字开头的单集电影（007 / 12 Angry Men / 300）应命中 episode=1，不命中 episode=2
+        for (title in listOf("007：大破天幕杀机", "12 Angry Men", "300", "28 Days Later")) {
+            val eps = listOf(DanmakuRepository.DandanV2Episode("m1", title))
+            val picked1 = DanmakuRepository.pickDandanV2Episode(eps, episode = 1, isMovie = true)
+            assertEquals("数字开头电影应命中第 1 集：$title", "m1", picked1?.episodeId)
+            assertNull(
+                "单集电影不得命中第 2 集：$title",
+                DanmakuRepository.pickDandanV2Episode(eps, episode = 2, isMovie = true),
+            )
+        }
+        assertNull(
+            "带显式非 1 集号的条目仍应被电影第 1 集拒绝",
+            DanmakuRepository.pickDandanV2Episode(
+                listOf(DanmakuRepository.DandanV2Episode("e5", "第5话 某正片")),
+                episode = 1,
+                isMovie = true,
+            ),
+        )
+
+        // D3b: 含 5cm / Menu / 预告函 / 幕后黑手 / Special Episode 等正常标题不得被误判为花絮或特别篇
+        for (normalTitle in listOf(
+            "秒速5cm",
+            "The Menu",
+            "第10话 怪盗基德的预告函",
+            "第5话 幕后黑手",
+            "S01E03 A Very Special Episode",
+        )) {
+            assertFalse("正常标题不应被误过滤为特别篇/预告：$normalTitle", DanmakuRepository.isSpecialOrExtraEpisode(normalTitle))
+        }
+        assertEquals(
+            "m5cm",
+            DanmakuRepository.pickDandanV2Episode(
+                listOf(DanmakuRepository.DandanV2Episode("m5cm", "秒速5cm")),
+                episode = 1,
+                isMovie = true,
+            )?.episodeId,
+        )
+        assertEquals(
+            "ep10",
+            DanmakuRepository.pickDandanV2Episode(
+                listOf(
+                    DanmakuRepository.DandanV2Episode("pv1", "PV1 预告"),
+                    DanmakuRepository.DandanV2Episode("ep10", "第10话 怪盗基德的预告函"),
+                ),
+                episode = 10,
+                isMovie = false,
+            )?.episodeId,
+        )
+
+        // 真正的特别篇/预告/菜单仍应被过滤
+        for (extraTitle in listOf("SP1 番外", "PV1 预告", "第10话 预告", "幕后花絮", "BD Menu", "Special 1", "[Bonus] 映像特典")) {
+            assertTrue("特别篇/预告/特典应继续被过滤：$extraTitle", DanmakuRepository.isSpecialOrExtraEpisode(extraTitle))
+        }
+    }
+
+    @Test
+    fun findLocalXmlFilesHandlesUnicodeCaseFoldingAndRejectsWrongShowOrSequel() {
+        // D4: Unicode 大小写长度变化（İstanbul -> i\u0307stanbul）不得越界崩溃，且拒绝同词根串片与续集误配
+        val dmDir = java.nio.file.Files.createTempDirectory("danmaku-local-d4").toFile()
+        try {
+            java.io.File(dmDir, "İstanbul_foo.xml").writeText("<i/>")
+            java.io.File(dmDir, "İstanbul_1.xml").writeText("<i/>")
+            java.io.File(dmDir, "进击的巨人_1.xml").writeText("<i/>")
+            java.io.File(dmDir, "三体前传_S01E01.xml").writeText("<i/>")
+            java.io.File(dmDir, "三体 前传 S01E01.xml").writeText("<i/>")
+            java.io.File(dmDir, "流浪地球2.xml").writeText("<i/>")
+            java.io.File(dmDir, "流浪地球2_第1集.xml").writeText("<i/>")
+            java.io.File(dmDir, "流浪地球 2 第1集.xml").writeText("<i/>")
+            java.io.File(dmDir, "[字幕组]三体_S01E01.xml").writeText("<i/>")
+            java.io.File(dmDir, "三体 - 01 [1080p].xml").writeText("<i/>")
+            java.io.File(dmDir, "三体第2季第5集.xml").writeText("<i/>")
+
+            assertTrue(
+                "Unicode 大小写展开文件名不得越界也不得误配",
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "foo", episode = 1).isEmpty(),
+            )
+            assertEquals(
+                setOf("İstanbul_1.xml"),
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "İstanbul", episode = 1).map { it.name }.toSet(),
+            )
+            assertTrue(
+                "前缀不匹配的同词根剧名不得串片",
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "巨人", episode = 1).isEmpty(),
+            )
+            assertEquals(
+                setOf("[字幕组]三体_S01E01.xml", "三体 - 01 [1080p].xml"),
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "三体", episode = 1, seasonNumber = 1)
+                    .map { it.name }.toSet(),
+            )
+            assertEquals(
+                setOf("三体第2季第5集.xml"),
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "三体", episode = 5, seasonNumber = 2)
+                    .map { it.name }.toSet(),
+            )
+            assertTrue(
+                "不得将续集电影/剧集文件误配给第一部",
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "流浪地球", episode = 1).isEmpty(),
+            )
+            assertTrue(
+                "不得将无分隔符续集数字误认成第 2 集",
+                DanmakuRepository.findLocalXmlFiles(null, dmDir, null, "流浪地球", episode = 2).isEmpty(),
+            )
+        } finally {
+            dmDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun transientFailureInHigherPrioritySourceDoesNotPoisonDiskCache() = runBlocking {
+        // D5: 高优先级自定义源 503 降级到弹弹play 时，本次播放返回降级结果但不写入磁盘缓存；恢复后立即命中自定义源并缓存
+        val cacheDir = java.nio.file.Files.createTempDirectory("danmaku-cache-d5").toFile()
+        var now = 1_700_000_000_000L
+        val diskCache = app.cineark.tv.core.data.cache.DiskLruFileCache(
+            dir = cacheDir,
+            maxBytes = 1024L * 1024L,
+            fileExt = "dm",
+            clockMs = { now },
+        )
+        try {
+            var customHealthy = false
+            val customHits = AtomicInteger(0)
+            val dandanHits = AtomicInteger(0)
+            val http = mockHttp { req ->
+                val u = req.url.toString()
+                when {
+                    u.startsWith("https://custom.dm.test/") -> {
+                        customHits.incrementAndGet()
+                        if (!customHealthy) {
+                            503 to """{"error":"unavailable"}"""
+                        } else if (u.contains("/api/v2/search/episodes")) {
+                            200 to """{"animes":[{"animeId":1,"animeTitle":"缓存测试番","type":"tvseries","episodes":[{"episodeId":101,"episodeTitle":"第1话"}]}]}"""
+                        } else if (u.contains("/api/v2/comment/101")) {
+                            200 to """{"count":1,"comments":[{"cid":1,"p":"1.0,1,16777215,u","m":"自定义主源弹幕"}]}"""
+                        } else {
+                            404 to "{}"
+                        }
+                    }
+                    u.startsWith("https://api.dandanplay.net/api/v3/search/animetitle") -> {
+                        dandanHits.incrementAndGet()
+                        200 to """{"animas":[{"anid":"d1","animeName":"缓存测试番","episodeCount":12}]}"""
+                    }
+                    u.startsWith("https://api.dandanplay.net/api/v3/danmuInfo") -> {
+                        200 to """{"danmakuInfo":[{"mid":"m1","text":"官方回退弹幕","time":1000}]}"""
+                    }
+                    else -> 404 to "{}"
+                }
+            }
+            val repo = DanmakuRepository(http = http, diskCache = diskCache, clockMs = { now })
+
+            // 1. 自定义源 503，降级返回官方弹弹play，但不得污染磁盘缓存
+            val degraded = repo.fetchForTitle(
+                keyword = "缓存测试番",
+                episode = 1,
+                durationMs = 1_400_000L,
+                sourceSetting = "弹弹play,自定义",
+                customBaseUrl = "https://custom.dm.test",
+            )
+            assertEquals(listOf("官方回退弹幕"), degraded.items.map { it.text })
+            assertEquals("弹弹play", degraded.sourceLabel)
+            assertEquals("高优先级源瞬态故障后的降级结果不得写入磁盘缓存", 0L, diskCache.totalBytes())
+
+            // 2. 自定义源恢复后，无需 forceRefresh 即刻切换到自定义源并写入磁盘缓存（推进时钟避开退避窗口）
+            customHealthy = true
+            now += 60_000L
+            val recovered = repo.fetchForTitle(
+                keyword = "缓存测试番",
+                episode = 1,
+                durationMs = 1_400_000L,
+                sourceSetting = "弹弹play,自定义",
+                customBaseUrl = "https://custom.dm.test",
+            )
+            assertEquals(listOf("自定义主源弹幕"), recovered.items.map { it.text })
+            assertEquals("自定义", recovered.sourceLabel)
+            assertTrue("主源正常命中后应写入磁盘缓存", diskCache.totalBytes() > 0L)
+
+            // 3. 再次请求应直接命中磁盘缓存，不再发起网络请求
+            val hitsBeforeCacheRead = customHits.get() + dandanHits.get()
+            customHealthy = false
+            val cached = repo.fetchForTitle(
+                keyword = "缓存测试番",
+                episode = 1,
+                durationMs = 1_400_000L,
+                sourceSetting = "弹弹play,自定义",
+                customBaseUrl = "https://custom.dm.test",
+            )
+            assertEquals(listOf("自定义主源弹幕"), cached.items.map { it.text })
+            assertEquals("自定义", cached.sourceLabel)
+            assertEquals(hitsBeforeCacheRead, customHits.get() + dandanHits.get())
+        } finally {
+            cacheDir.deleteRecursively()
+        }
     }
 }

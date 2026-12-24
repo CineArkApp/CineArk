@@ -31,6 +31,9 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
@@ -40,6 +43,7 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material3.Icon
@@ -62,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -69,13 +74,16 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
@@ -246,7 +254,7 @@ internal fun PlayerBentoOsdPanel(
     val tracksRev = controller.tracksRevision
     val currentSpeed = controller.playbackSpeed
     val dmState = controller.danmakuState
-    var danmakuOn by remember(controller) { mutableStateOf(controller.isDanmakuEnabled()) }
+    val danmakuOn = controller.isDanmakuEnabled()
 
     val tabFocusMap = remember { OsdPanel.entries.associateWith { FocusRequester() } }
     val firstContentFocus = remember { FocusRequester() }
@@ -401,10 +409,262 @@ internal fun PlayerBentoOsdPanel(
         Spacer(Modifier.height(12.dp))
 
         when {
+            activeTab == OsdPanel.DANMAKU && subRoute == PlaybackSubPanel.DANMAKU_PICKER -> {
+                val defaultQuery = session.item.seriesName?.takeIf { it.isNotBlank() } ?: session.item.name
+                val epNum = session.item.indexNumber ?: 1
+                val durMs = (session.item.runTicks ?: 0L) / 10_000L
+                val isLocalOnly = AppSettingsStore.parseDanmakuSources(settings.danmakuSource)
+                    .none { it == "弹弹play" || it == "自定义" }
+                var queryInput by remember(session.item.id) {
+                    mutableStateOf(controller.danmakuSearchQuery.ifBlank { defaultQuery })
+                }
+                var pickedAnime by remember(session.item.id, subRoute) {
+                    mutableStateOf<DanmakuCandidateAnime?>(null)
+                }
+                val pickerScrollState = rememberScrollState()
+                val keyboard = LocalSoftwareKeyboardController.current
+
+                LaunchedEffect(session.item.id, subRoute) {
+                    if (!isLocalOnly && controller.danmakuCandidates.isEmpty() && !controller.danmakuSearchLoading && queryInput.isNotBlank()) {
+                        controller.searchDanmakuCandidates(
+                            keyword = queryInput,
+                            sourceSetting = settings.danmakuSource,
+                            customBaseUrl = settings.danmakuCustomUrl,
+                            episodeHint = epNum,
+                        )
+                    }
+                }
+                LaunchedEffect(pickedAnime) {
+                    pickerScrollState.scrollTo(0)
+                    if (profile.isTv) {
+                        delay(32)
+                        runCatching { firstContentFocus.requestFocus() }
+                    }
+                }
+
+                val triggerSearch: () -> Unit = {
+                    keyboard?.hide()
+                    pickedAnime = null
+                    controller.searchDanmakuCandidates(
+                        keyword = queryInput,
+                        sourceSetting = settings.danmakuSource,
+                        customBaseUrl = settings.danmakuCustomUrl,
+                        episodeHint = epNum,
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val activeAnime = pickedAnime
+                    if (activeAnime == null) {
+                        // 搜索输入行（两段式 TV 输入框 + 搜索按钮）
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            BentoDanmakuSearchField(
+                                value = queryInput,
+                                onValueChange = { queryInput = it },
+                                onSubmit = triggerSearch,
+                                focusRequester = firstContentFocus,
+                                onMoveUp = focusTab,
+                                modifier = Modifier.weight(1f),
+                            )
+                            BentoTileContainer(
+                                active = false,
+                                onMoveUp = focusTab,
+                                onClick = triggerSearch,
+                                modifier = Modifier.height(42.dp),
+                            ) { _ ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxHeight()
+                                        .padding(horizontal = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = if (controller.danmakuSearchLoading) "…" else "搜索",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = CineArkGoldLight,
+                                    )
+                                }
+                            }
+                        }
+
+                        // 快捷大步偏移 + 自动重搜行
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            BentoMiniPillButton(
+                                label = "-5s",
+                                onClick = { controller.adjustDanmakuOffsetMs(-DANMAKU_OFFSET_COARSE_STEP_MS) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            BentoMiniPillButton(
+                                label = if (controller.danmakuOffsetMs == 0L) "0.0s" else formatDanmakuOffsetShort(controller.danmakuOffsetMs),
+                                highlighted = controller.danmakuOffsetMs != 0L,
+                                onClick = { controller.setDanmakuOffsetMs(0L) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            BentoMiniPillButton(
+                                label = "+5s",
+                                onClick = { controller.adjustDanmakuOffsetMs(+DANMAKU_OFFSET_COARSE_STEP_MS) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            BentoMiniPillButton(
+                                label = "自动重搜",
+                                onClick = {
+                                    controller.loadDanmaku(
+                                        animeName = defaultQuery,
+                                        episode = epNum,
+                                        durationMs = durMs,
+                                        sourceSetting = settings.danmakuSource,
+                                        customBaseUrl = settings.danmakuCustomUrl,
+                                        seasonNumber = session.item.parentIndexNumber,
+                                        forceRefresh = true,
+                                        releaseYear = session.item.year,
+                                        isMovie = when (session.item.type) {
+                                            app.cineark.tv.feature.server.ItemType.MOVIE -> true
+                                            app.cineark.tv.feature.server.ItemType.EPISODE -> false
+                                            else -> null
+                                        },
+                                        originalTitle = session.danmakuOriginalTitle
+                                            ?: session.item.originalTitle?.takeIf { session.item.type == app.cineark.tv.feature.server.ItemType.MOVIE },
+                                        seasonName = session.danmakuSeasonName ?: session.item.seasonName,
+                                    )
+                                    onSubRouteChange(null)
+                                },
+                                modifier = Modifier.weight(1.25f),
+                            )
+                        }
+
+                        // 候选作品列表
+                        when {
+                            isLocalOnly -> Text(
+                                text = "当前仅启用「仅本地」源，请在设置中勾选自定义或弹弹play 后搜片",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CineArkWarning,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            controller.danmakuSearchLoading -> Text(
+                                text = "正在搜索「$queryInput」…",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CineArkInfoSoft,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            controller.danmakuCandidates.isEmpty() -> Text(
+                                text = controller.danmakuSearchError ?: "输入片名关键词后按确定搜索",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ArkTextSecondary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            else -> Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 190.dp)
+                                    .verticalScroll(pickerScrollState)
+                                    .padding(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                controller.danmakuCandidates.forEach { anime ->
+                                    val isCurrent = anime.animeTitle == dmState.matchedTitle
+                                    BentoListCard(
+                                        title = anime.animeTitle,
+                                        subtitle = "${anime.sourceLabel} · 共 ${anime.episodes.size} 集",
+                                        badges = listOfNotNull(anime.typeLabel),
+                                        badgeRight = if (anime.episodes.size <= 1) "直选" else "选集",
+                                        selected = isCurrent,
+                                        useSapphireActive = isCurrent,
+                                        onClick = {
+                                            if (anime.episodes.size == 1) {
+                                                controller.selectDanmakuCandidateEpisode(anime, anime.episodes[0], durMs)
+                                                onSubRouteChange(null)
+                                            } else if (anime.episodes.isNotEmpty()) {
+                                                pickedAnime = anime
+                                            }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+
+                        BentoBackTile(
+                            label = if (!profile.isTv) "返回" else "← 返回弹幕",
+                            onClick = { onSubRouteChange(null) },
+                        )
+                    } else {
+                        // 阶段 B：选定作品后选择具体集数
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(BentoCardShape14)
+                                .background(CineArkBg.copy(alpha = 0.20f))
+                                .border(1.dp, CineArkGlassBorder, BentoCardShape14)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = activeAnime.animeTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "${activeAnime.sourceLabel} · 共 ${activeAnime.episodes.size} 集 · 请选择对应集数",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CineArkInfoSoft,
+                                maxLines = 1,
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 220.dp)
+                                .verticalScroll(pickerScrollState)
+                                .padding(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            activeAnime.episodes.forEachIndexed { idx, ep ->
+                                val isCurrentEp = activeAnime.animeTitle == dmState.matchedTitle &&
+                                    ep.episodeTitle == dmState.matchedEpisodeTitle
+                                val isHintEp = ep.episodeNumber == epNum
+                                BentoListCard(
+                                    title = ep.episodeTitle,
+                                    badgeRight = when {
+                                        isCurrentEp -> "当前"
+                                        isHintEp -> "本集"
+                                        else -> null
+                                    },
+                                    selected = isCurrentEp,
+                                    useSapphireActive = isCurrentEp,
+                                    focusRequester = if (idx == 0) firstContentFocus else null,
+                                    onMoveUp = if (idx == 0) focusTab else null,
+                                    onMoveLeft = { pickedAnime = null },
+                                    onClick = {
+                                        controller.selectDanmakuCandidateEpisode(activeAnime, ep, durMs)
+                                        pickedAnime = null
+                                        onSubRouteChange(null)
+                                    },
+                                )
+                            }
+                        }
+
+                        BentoBackTile(
+                            label = if (!profile.isTv) "返回作品列表" else "← 返回作品列表",
+                            onClick = { pickedAnime = null },
+                        )
+                    }
+                }
+            }
+
             activeTab == OsdPanel.DANMAKU -> {
                 val (dmSub, dmWarn) = formatDanmakuTileStatus(dmState.loading, dmState.count, dmState.message)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // Row 1：2 列大磁贴（弹幕总开关 + 重新搜索）
+                    // Row 1：2 列大磁贴（弹幕总开关 + 手动搜片/选集）
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -414,9 +674,8 @@ internal fun PlayerBentoOsdPanel(
                             focusRequester = firstContentFocus,
                             onMoveUp = focusTab,
                             onClick = {
-                                danmakuOn = !danmakuOn
-                                controller.setDanmakuEnabled(danmakuOn)
-                                settingsStore?.setDanmakuEnabled(danmakuOn)
+                                controller.setDanmakuEnabled(!danmakuOn)
+                                settingsStore?.setDanmakuEnabled(!danmakuOn)
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -455,31 +714,7 @@ internal fun PlayerBentoOsdPanel(
                         BentoTileContainer(
                             active = false,
                             onMoveUp = focusTab,
-                            onClick = {
-                                val queryTitle = session.item.seriesName?.takeIf { it.isNotBlank() } ?: session.item.name
-                                val epNum = session.item.indexNumber ?: 1
-                                val durMs = (session.item.runTicks ?: 0L) / 10_000L
-                                controller.setDanmakuEnabled(true)
-                                danmakuOn = true
-                                controller.loadDanmaku(
-                                    animeName = queryTitle,
-                                    episode = epNum,
-                                    durationMs = durMs,
-                                    sourceSetting = settings.danmakuSource,
-                                    customBaseUrl = settings.danmakuCustomUrl,
-                                    seasonNumber = session.item.parentIndexNumber,
-                                    forceRefresh = true,
-                                    releaseYear = session.item.year,
-                                    isMovie = when (session.item.type) {
-                                        app.cineark.tv.feature.server.ItemType.MOVIE -> true
-                                        app.cineark.tv.feature.server.ItemType.EPISODE -> false
-                                        else -> null
-                                    },
-                                    originalTitle = session.danmakuOriginalTitle
-                                        ?: session.item.originalTitle?.takeIf { session.item.type == app.cineark.tv.feature.server.ItemType.MOVIE },
-                                    seasonName = session.danmakuSeasonName ?: session.item.seasonName,
-                                )
-                            },
+                            onClick = { onSubRouteChange(PlaybackSubPanel.DANMAKU_PICKER) },
                             modifier = Modifier
                                 .weight(1f)
                                 .height(82.dp),
@@ -491,14 +726,14 @@ internal fun PlayerBentoOsdPanel(
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Refresh,
+                                    imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = CineArkGoldLight,
                                     modifier = Modifier.size(20.dp),
                                 )
                                 Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                     Text(
-                                        text = if (dmState.loading) "搜索中…" else "重新搜索",
+                                        text = if (dmState.loading) "搜索中…" else "搜片 / 选集",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
@@ -516,7 +751,14 @@ internal fun PlayerBentoOsdPanel(
                         }
                     }
 
-                    // Row 2：通栏粗滑条调节不透明度（支持 ← / → 实时调档）
+                    // Row 2：通栏时间轴偏移校准条（← 提前 0.5s / → 延后 0.5s / 确定归零）
+                    BentoOffsetStepperTile(
+                        offsetMs = controller.danmakuOffsetMs,
+                        onAdjust = { delta -> controller.adjustDanmakuOffsetMs(delta) },
+                        onReset = { controller.setDanmakuOffsetMs(0L) },
+                    )
+
+                    // Row 3：通栏粗滑条调节不透明度（支持 ← / → 实时调档）
                     BentoOpacitySliderTile(
                         opacity = settings.danmakuOpacity,
                         onAdjust = { next ->
@@ -1040,6 +1282,8 @@ internal fun PlayerBentoOsdPanel(
             Spacer(Modifier.height(10.dp))
             val backHint = if (returnToOsd) "返回控制栏" else "返回收起"
             val hintText = when {
+                subRoute == PlaybackSubPanel.DANMAKU_PICKER ->
+                    "确定输入/选集 · 返回上一步"
                 activeTab == OsdPanel.DANMAKU || activeTab == OsdPanel.SUBTITLE ->
                     "↑ 切分类 · ←→ 调档 · 确定 · $backHint"
                 else ->
@@ -1410,6 +1654,230 @@ private fun BentoBackTile(
                 fontSize = 12.5.sp,
                 color = CineArkGoldLight,
             )
+        }
+    }
+}
+
+@Composable
+private fun BentoOffsetStepperTile(
+    offsetMs: Long,
+    onAdjust: (Long) -> Unit,
+    onReset: () -> Unit,
+) {
+    BentoTileContainer(
+        active = offsetMs != 0L,
+        onKeyEvent = { event ->
+            when (event.key) {
+                Key.DirectionLeft -> {
+                    onAdjust(-DANMAKU_OFFSET_FINE_STEP_MS)
+                    true
+                }
+                Key.DirectionRight -> {
+                    onAdjust(+DANMAKU_OFFSET_FINE_STEP_MS)
+                    true
+                }
+                else -> false
+            }
+        },
+        onClick = onReset,
+        modifier = Modifier.fillMaxWidth(),
+    ) { _ ->
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "时间偏移",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = CineArkOnDark.copy(alpha = 0.88f),
+                )
+                Text(
+                    text = formatDanmakuOffsetLabel(offsetMs),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (offsetMs == 0L) Color.White else CineArkGoldLight,
+                )
+            }
+            Text(
+                text = "← 提前 0.5s  ·  确定归零  ·  延后 0.5s →",
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
+                color = ArkTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BentoMiniPillButton(
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BentoTileContainer(
+        active = highlighted,
+        onClick = onClick,
+        modifier = modifier.height(36.dp),
+    ) { _ ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (highlighted) CineArkGoldLight else Color.White,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/**
+ * TV 两段式弹幕搜索输入框：
+ * - 浏览态：仅聚焦外层容器，不主动弹出软键盘；按确定切入编辑态。
+ * - 编辑态：聚焦 BasicTextField 并唤起输入法；按搜索/完成触发查询，按返回仅退出编辑态。
+ */
+@Composable
+private fun BentoDanmakuSearchField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val isTv = LocalArkUiProfile.current.isTv
+    var editing by remember { mutableStateOf(!isTv) }
+    var focused by remember { mutableStateOf(false) }
+    val innerFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(editing) {
+        if (editing && isTv) {
+            delay(32)
+            runCatching { innerFocus.requestFocus() }
+            keyboard?.show()
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .height(42.dp)
+            .clip(BentoTileShape)
+            .background(if (focused || editing) BentoTileFocusBrush else BentoTileIdleBrush)
+            .border(
+                width = if (focused || editing) 1.5.dp else 1.dp,
+                color = if (focused || editing) CineArkOnDark.copy(alpha = 0.92f) else CineArkGlassBorder,
+                shape = BentoTileShape,
+            )
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
+            .onFocusChanged { st ->
+                focused = st.isFocused || st.hasFocus
+                if (!st.hasFocus && isTv && editing) {
+                    editing = false
+                    keyboard?.hide()
+                }
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                if (editing && isTv) {
+                    when (event.key) {
+                        Key.Back, Key.Escape -> {
+                            editing = false
+                            keyboard?.hide()
+                            focusRequester?.let { runCatching { it.requestFocus() } }
+                            true
+                        }
+                        else -> false
+                    }
+                } else {
+                    when (event.key) {
+                        Key.DirectionUp -> if (onMoveUp != null) { onMoveUp(); true } else false
+                        Key.Enter, Key.DirectionCenter, Key.NumPadEnter -> {
+                            editing = true
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+            .then(
+                if (!editing) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { editing = true },
+                    )
+                } else Modifier,
+            )
+            .padding(horizontal = 11.dp),
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = if (focused || editing) CineArkGoldLight else ArkTextSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+            if (!editing) {
+                Text(
+                    text = value.ifBlank { "按确定输入片名" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontSize = 13.sp,
+                    color = if (value.isBlank()) ArkTextSecondary else Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    cursorBrush = SolidColor(CineArkGoldLight),
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 13.sp,
+                        color = Color.White,
+                    ),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            if (isTv) editing = false
+                            keyboard?.hide()
+                            onSubmit()
+                        },
+                        onDone = {
+                            if (isTv) editing = false
+                            keyboard?.hide()
+                            onSubmit()
+                        },
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(innerFocus),
+                )
+            }
         }
     }
 }

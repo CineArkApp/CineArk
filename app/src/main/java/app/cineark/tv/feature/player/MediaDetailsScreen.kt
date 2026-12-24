@@ -311,7 +311,10 @@ fun MediaDetailsScreen(
         }
     }
     LaunchedEffect(item?.id) {
-        if (item != null) runCatching { playFocus.requestFocus() }
+        if (item != null) {
+            scrollState.scrollTo(0)
+            if (profile.isTv) runCatching { playFocus.requestFocus() }
+        }
     }
     LaunchedEffect(md?.externalIds?.imdb) {
         if (md?.externalIds?.imdb != null) onLoadExternal()
@@ -438,11 +441,7 @@ fun MediaDetailsScreen(
                 .focusGroup()
                 .verticalScroll(scrollState),
         ) {
-            val isFavorite = item?.let { cur ->
-                state.itemFavoriteOverrides[cur.id]
-                    ?: state.currentItemFavoriteOverride
-                    ?: (cur.userDataFavorite || state.favorites.any { it.id == cur.id })
-            } ?: false
+            val isFavorite = item?.let { state.isDetailFavorite(it) } ?: false
             val isPlayed = item?.userDataPlayed == true
 
             DetailsHeroSection(
@@ -686,6 +685,7 @@ fun MediaDetailsScreen(
                         candidates = state.crossServerVersions,
                         isSearching = state.crossServerSearching,
                         serverCount = state.crossServerServerCount,
+                        warning = state.searchWarning(state.failedVersionServers),
                         firstFocus = null,
                         onSelect = { cand ->
                             showCrossServerPanel = false
@@ -704,6 +704,7 @@ fun MediaDetailsScreen(
                         candidates = state.crossServerVersions,
                         isSearching = state.crossServerSearching,
                         serverCount = state.crossServerServerCount,
+                        warning = state.searchWarning(state.failedVersionServers),
                         onSelect = { cand ->
                             showCrossServerPanel = false
                             onPlayCrossServerCandidate(cand)
@@ -717,8 +718,7 @@ fun MediaDetailsScreen(
         // 右侧单集长按操作菜单 & 多版本子面板
         if (activeMenuEpisode != null) {
             val epLabel = activeMenuEpisode.indexNumber?.let { "第 $it 集" } ?: activeMenuEpisode.name
-            val isEpFavorite = state.itemFavoriteOverrides[activeMenuEpisode.id]
-                ?: (activeMenuEpisode.userDataFavorite || state.favorites.any { it.id == activeMenuEpisode.id })
+            val isEpFavorite = state.isDetailFavorite(activeMenuEpisode)
             val dismissEpMenu: () -> Unit = {
                 menuEpisodeSubVersions = false
                 menuEpisode = null

@@ -13,6 +13,7 @@ import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CoalescingTtlCache
 import app.cineark.tv.core.data.cache.TimedValue
+import app.cineark.tv.core.data.net.RequestBackoff
 import app.cineark.tv.core.data.net.credentialFingerprint
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.core.data.net.withRequestBackoff
@@ -369,18 +370,31 @@ class ServerRepository(
         }
         val cleanUser = username.trim()
         // 局域网发现的物理服务器 ID 可能相同，不允许用另一个用户覆盖已有账号和缓存。
-        val cleanUrl = normalizeBaseUrl(server.baseUrl)
+        val cleanUrl = normalizeRouteUrl(server.baseUrl)
         val sameAccount = account?.takeIf { it.userId.isBlank() || it.userId == cred.first }
             ?: dao.all().firstOrNull {
                 it.type == server.type && it.userId == cred.first &&
                     it.effectiveDefaultBaseUrl() == cleanUrl
             }
+        val nextDefaultUrl = when {
+            sameAccount == null || sameAccount.selectedUrl == null -> cleanUrl
+            else -> sameAccount.effectiveDefaultBaseUrl()
+        }
+        val nextSelectedUrl = when {
+            sameAccount?.selectedUrl == null -> null
+            cleanUrl.equals(nextDefaultUrl, ignoreCase = true) -> null
+            else -> cleanUrl
+        }
         val updated = (sameAccount ?: ServerAccount(
             serverId = if (account == null) server.id else "srv-" + java.util.UUID.randomUUID(),
             userId = cred.first, name = server.name,
             baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = cred.second, type = server.type,
             username = cleanUser,
         )).copy(
+            baseUrl = cleanUrl,
+            defaultBaseUrl = nextDefaultUrl,
+            selectedUrl = nextSelectedUrl,
+            type = server.type,
             userId = cred.first,
             accessToken = cred.second,
             username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
@@ -628,9 +642,11 @@ class ServerRepository(
 
     /** 自动探测服务器类型（Emby vs Jellyfin），免去手动选型错配。 */
     suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType {
-        val clean = normalizeBaseUrl(baseUrl)
+        val clean = normalizeRouteUrl(baseUrl)
         if (clean.isBlank()) return fallback
+        // 探测请求独立于主 RequestBackoff，避免探测 5xx/超时阻塞 /emby 二次探测或登录后首页加载。
         val probeHttp = http.newBuilder()
+            .apply { interceptors().removeAll { it is RequestBackoff } }
             .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .build()

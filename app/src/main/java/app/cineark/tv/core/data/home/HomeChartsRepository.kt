@@ -3,6 +3,7 @@ package app.cineark.tv.core.data.home
 import android.content.Context
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CoalescingTtlCache
+import app.cineark.tv.core.data.net.credentialFingerprint
 import app.cineark.tv.feature.metadata.providers.DoubanProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import kotlinx.coroutines.Dispatchers
@@ -23,13 +24,12 @@ import java.io.File
  * - 高分榜（高分电影 Top250、高分剧集）：48h 软过期 SWR，7天硬过期。
  */
 class HomeChartsRepository(
-    http: OkHttpClient,
+    private val http: OkHttpClient,
     private val tmdbKeyProvider: () -> String,
     private val languageProvider: () -> String = { "zh-CN" },
     private val cacheDir: File? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
-    private val tmdb = TmdbProvider(http, tmdbKeyProvider)
     private val douban = DoubanProvider(http)
     private val json = Json { ignoreUnknownKeys = true }
     private val loads = CoalescingTtlCache.inFlightOnly<List<HomeChartRow>>()
@@ -42,6 +42,7 @@ class HomeChartsRepository(
         val language: String,
         val rows: List<HomeChartRow>,
         val chartFetchedAtMs: Map<String, Long> = emptyMap(),
+        val tmdbKeyFingerprint: String? = null,
     )
 
     data class ChartsCacheSnapshot(
@@ -61,15 +62,26 @@ class HomeChartsRepository(
         else -> CachePolicy.CHART_HOT_HARD_TTL_MS
     }
 
+    private fun keyFingerprintFor(rawKey: String = tmdbKeyProvider()): String {
+        val trimmed = rawKey.trim()
+        return if (trimmed.isEmpty()) "" else trimmed.credentialFingerprint()
+    }
+
     private suspend fun readRawSnapshot(
-        hasKey: Boolean = tmdbKeyProvider().isNotBlank(),
+        keyFingerprint: String = keyFingerprintFor(),
         lang: String = languageProvider(),
     ): CachedChartsSnapshot? = withContext(Dispatchers.IO) {
         val file = cacheFile() ?: return@withContext null
         if (!file.exists()) return@withContext null
+        val hasKey = keyFingerprint.isNotEmpty()
         runCatching {
             val snap = json.decodeFromString(CachedChartsSnapshot.serializer(), file.readText())
-            if (snap.hasTmdbKey == hasKey && snap.language == lang && snap.rows.isNotEmpty()) snap else null
+            val keyMatches = if (hasKey) {
+                snap.hasTmdbKey && snap.tmdbKeyFingerprint == keyFingerprint
+            } else {
+                !snap.hasTmdbKey
+            }
+            if (keyMatches && snap.language == lang && snap.rows.isNotEmpty()) snap else null
         }.getOrNull()
     }
 
@@ -129,7 +141,7 @@ class HomeChartsRepository(
 
     private suspend fun writeCache(
         rows: List<HomeChartRow>,
-        hasTmdbKey: Boolean,
+        keyFingerprint: String,
         lang: String,
         chartTimestamps: Map<String, Long>,
     ) = withContext(Dispatchers.IO) {
@@ -137,10 +149,11 @@ class HomeChartsRepository(
         runCatching {
             val payload = CachedChartsSnapshot(
                 fetchedAtMs = clockMs(),
-                hasTmdbKey = hasTmdbKey,
+                hasTmdbKey = keyFingerprint.isNotEmpty(),
                 language = lang,
                 rows = rows,
                 chartFetchedAtMs = chartTimestamps,
+                tmdbKeyFingerprint = keyFingerprint.takeIf { it.isNotEmpty() },
             )
             writeTextAtomic(file, json.encodeToString(CachedChartsSnapshot.serializer(), payload))
         }
@@ -161,20 +174,23 @@ class HomeChartsRepository(
      * - 若网络刷新某榜失败或返回空，自动回退仍在硬过期内的旧缓存，避免白屏。
      */
     suspend fun loadCharts(forceRefresh: Boolean = false): List<HomeChartRow> {
-        val hasKey = tmdbKeyProvider().isNotBlank()
+        val keySnapshot = tmdbKeyProvider().trim()
+        val keyFp = keyFingerprintFor(keySnapshot)
         val lang = languageProvider()
-        return loads.getOrLoad("$hasKey|$lang", forceRefresh) { isStale ->
-            loadChartsOnce(forceRefresh, hasKey, lang, isStale)
+        return loads.getOrLoad("$keyFp|$lang", forceRefresh) { isStale ->
+            loadChartsOnce(forceRefresh, keySnapshot, keyFp, lang, isStale)
         }
     }
 
     private suspend fun loadChartsOnce(
         forceRefresh: Boolean,
-        hasKey: Boolean,
+        keySnapshot: String,
+        keyFingerprint: String,
         lang: String,
         isStale: () -> Boolean,
     ): List<HomeChartRow> {
-        val rawSnap = readRawSnapshot(hasKey, lang)
+        val hasKey = keyFingerprint.isNotEmpty()
+        val rawSnap = readRawSnapshot(keyFingerprint, lang)
         val now = clockMs()
         val swrSnap = rawSnap?.let { snapshot(it, now) }
         if (!forceRefresh && swrSnap != null && swrSnap.staleCharts.isEmpty()) {
@@ -186,9 +202,10 @@ class HomeChartsRepository(
         } else {
             HomeChart.entries
         }
+        val tmdbClient = if (hasKey) TmdbProvider(http, keySnapshot) else null
         val fetchedMap = coroutineScope {
             chartsToFetch.map { chart ->
-                async { chart.name to fetchOne(chart, hasKey, lang) }
+                async { chart.name to fetchOne(chart, tmdbClient, lang) }
             }.awaitAll().toMap()
         }
 
@@ -213,15 +230,15 @@ class HomeChartsRepository(
         }
         if (fetchedMap.values.any { it != null }) {
             cacheWrites.withLock {
-                if (!isStale() && hasKey == tmdbKeyProvider().isNotBlank() && lang == languageProvider()) {
-                    writeCache(mergedRows, hasKey, lang, nextTimestamps)
+                if (!isStale() && keyFingerprint == keyFingerprintFor() && lang == languageProvider()) {
+                    writeCache(mergedRows, keyFingerprint, lang, nextTimestamps)
                 }
             }
         }
         return mergedRows
     }
 
-    private suspend fun fetchOne(chart: HomeChart, hasKey: Boolean, lang: String): HomeChartRow? {
+    private suspend fun fetchOne(chart: HomeChart, tmdbClient: TmdbProvider?, lang: String): HomeChartRow? {
         val (works, isLandscape) = when (chart) {
             HomeChart.DOMESTIC_SERIES -> {
                 douban.fetchCollection("tv_domestic", ChartMediaType.SERIES) to false
@@ -230,7 +247,7 @@ class HomeChartsRepository(
                 douban.fetchCollection("tv_animation", ChartMediaType.SERIES) to false
             }
             HomeChart.TRENDING_MOVIES -> {
-                val tmdbList = if (hasKey) tmdb.fetchChart(chart, lang) else emptyList()
+                val tmdbList = tmdbClient?.fetchChart(chart, lang).orEmpty()
                 if (tmdbList.isNotEmpty()) {
                     tmdbList to true
                 } else {
@@ -238,7 +255,7 @@ class HomeChartsRepository(
                 }
             }
             HomeChart.TRENDING_SERIES -> {
-                val tmdbList = if (hasKey) tmdb.fetchChart(chart, lang) else emptyList()
+                val tmdbList = tmdbClient?.fetchChart(chart, lang).orEmpty()
                 if (tmdbList.isNotEmpty()) {
                     tmdbList to true
                 } else {
@@ -246,7 +263,7 @@ class HomeChartsRepository(
                 }
             }
             HomeChart.TOP_RATED_MOVIES -> {
-                val tmdbList = if (hasKey) tmdb.fetchChart(chart, lang) else emptyList()
+                val tmdbList = tmdbClient?.fetchChart(chart, lang).orEmpty()
                 if (tmdbList.isNotEmpty()) {
                     tmdbList to true
                 } else {
@@ -254,7 +271,7 @@ class HomeChartsRepository(
                 }
             }
             HomeChart.TOP_RATED_SERIES -> {
-                val tmdbList = if (hasKey) tmdb.fetchChart(chart, lang) else emptyList()
+                val tmdbList = tmdbClient?.fetchChart(chart, lang).orEmpty()
                 tmdbList to true
             }
         }

@@ -80,14 +80,7 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: |
-            set +e
-            ./gradlew :app:connectedTvDebugAndroidTest --max-workers=2 --no-daemon --stacktrace
-            TV_RC=$?
-            ./gradlew :app:connectedMobileDebugAndroidTest --max-workers=2 --no-daemon --stacktrace
-            MB_RC=$?
-            if [ "$TV_RC" -ne 0 ]; then exit "$TV_RC"; fi
-            exit "$MB_RC"
+          script: ./gradlew :app:connectedTvDebugAndroidTest :app:connectedMobileDebugAndroidTest --continue --max-workers=2 --no-daemon --stacktrace
       - uses: actions/upload-artifact@v7
         if: always()
         with:
