@@ -11,10 +11,7 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
@@ -130,13 +127,6 @@ class DetailsEpisodeRegressionTest {
         return """{"Id":"$id","Name":"$name","Type":"Episode","SeriesId":"$seriesId","SeasonId":"$seasonId","IndexNumber":$index,"UserData":{"Played":$played,"PlaybackPositionTicks":$positionTicks}$sources}"""
     }
 
-    private fun launchAndCaptureChild(scope: CoroutineScope, block: () -> Unit): Job {
-        val parent = scope.coroutineContext[Job]!!
-        val before = parent.children.toSet()
-        block()
-        return parent.children.single { it !in before }
-    }
-
     @Test
     fun rapidSeasonSwitchIgnoresLateOldSeasonEpisodesAndPreview() {
         val oldSeasonStarted = CountDownLatch(1)
@@ -172,7 +162,7 @@ class DetailsEpisodeRegressionTest {
             ),
         )
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val loader = DetailsEpisodeLoader(
                 serverRepository = { repo },
@@ -186,11 +176,11 @@ class DetailsEpisodeRegressionTest {
             )
 
             // 先切到第一季并阻塞其分集响应
-            val oldJob = launchAndCaptureChild(scope) { loader.selectSeason("season-1") }
+            val oldJob = scope.captureLaunch { loader.selectSeason("season-1") }
             assertTrue(oldSeasonStarted.await(5, TimeUnit.SECONDS))
 
             // 再快速切到第二季并等待第二季与预览集完全落定
-            val newJob = launchAndCaptureChild(scope) { loader.selectSeason("season-2") }
+            val newJob = scope.captureLaunch { loader.selectSeason("season-2") }
             runBlocking { withTimeout(5_000) { newJob.join() } }
 
             val afterNew = synchronized(stateLock) { state }
@@ -242,7 +232,7 @@ class DetailsEpisodeRegressionTest {
             currentItem = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES),
         )
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val loader = DetailsEpisodeLoader(
                 serverRepository = { repo },
@@ -255,10 +245,10 @@ class DetailsEpisodeRegressionTest {
                 currentSessionItemSeriesId = { null },
             )
 
-            val oldJob = launchAndCaptureChild(scope) { loader.selectSeason("season-1") }
+            val oldJob = scope.captureLaunch { loader.selectSeason("season-1") }
             assertTrue(oldPreviewStarted.await(5, TimeUnit.SECONDS))
 
-            val newJob = launchAndCaptureChild(scope) { loader.selectSeason("season-2") }
+            val newJob = scope.captureLaunch { loader.selectSeason("season-2") }
             runBlocking { withTimeout(5_000) { newJob.join() } }
 
             releaseOldPreview.countDown()
@@ -304,7 +294,7 @@ class DetailsEpisodeRegressionTest {
             currentItem = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES),
         )
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val loader = DetailsEpisodeLoader(
                 serverRepository = { ServerRepository(FakeServerAccountDao(), http) },
@@ -321,7 +311,7 @@ class DetailsEpisodeRegressionTest {
             loader.reloadSelectedSeason("ser-1")
             assertEquals(0, season2RequestCount.get())
 
-            val firstJob = launchAndCaptureChild(scope) { loader.selectSeason("season-2") }
+            val firstJob = scope.captureLaunch { loader.selectSeason("season-2") }
             runBlocking { withTimeout(5_000) { firstJob.join() } }
 
             val loaded = synchronized(stateLock) { state }
@@ -332,7 +322,7 @@ class DetailsEpisodeRegressionTest {
             assertEquals(150_000_000L, loaded.detailsPreviewEpisode?.playbackPositionTicks)
 
             // 整剧标已看后经由 reloadSelectedSeason 重载当前选中季
-            val reloadJob = launchAndCaptureChild(scope) { loader.reloadSelectedSeason("ser-1") }
+            val reloadJob = scope.captureLaunch { loader.reloadSelectedSeason("ser-1") }
             runBlocking { withTimeout(5_000) { reloadJob.join() } }
 
             val reloaded = synchronized(stateLock) { state }
@@ -375,7 +365,7 @@ class DetailsEpisodeRegressionTest {
             currentItem = LibraryItem(id = "ser-1", name = "剧集一", type = ItemType.SERIES),
         )
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val loader = DetailsEpisodeLoader(
                 serverRepository = { repo },
@@ -389,7 +379,7 @@ class DetailsEpisodeRegressionTest {
             )
 
             // loadSeasons 返回前发生失效（如离开详情/切服）后不得写入季和集
-            val seasonsJob = launchAndCaptureChild(scope) { loader.loadSeasons("ser-1") }
+            val seasonsJob = scope.captureLaunch { loader.loadSeasons("ser-1") }
             assertTrue(seasonsStarted.await(5, TimeUnit.SECONDS))
             loader.cancelEpisodes()
             releaseSeasons.countDown()
@@ -453,7 +443,7 @@ class DetailsEpisodeRegressionTest {
             lastPlayedEpisodeId = "e1",
         )
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val loader = DetailsEpisodeLoader(
                 serverRepository = { repo },
@@ -487,7 +477,7 @@ class DetailsEpisodeRegressionTest {
                     refreshDone.complete(Unit)
                 }
                 assertTrue(staleRefreshStarted.await(5, TimeUnit.SECONDS))
-                val s2Job = launchAndCaptureChild(scope) { loader.selectSeason("season-2") }
+                val s2Job = scope.captureLaunch { loader.selectSeason("season-2") }
                 withTimeout(5_000) { s2Job.join() }
                 releaseStaleRefresh.countDown()
                 withTimeout(5_000) {

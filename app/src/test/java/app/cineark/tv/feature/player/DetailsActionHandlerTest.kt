@@ -11,10 +11,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -114,13 +111,6 @@ class DetailsActionHandlerTest {
             })
             .build()
 
-    private fun launchAndCaptureChild(scope: CoroutineScope, block: () -> Unit): Job {
-        val parent = scope.coroutineContext[Job]!!
-        val before = parent.children.toSet()
-        block()
-        return parent.children.single { it !in before }
-    }
-
     @Test
     fun favoriteLookupUsesDetailServerForMoviesAndEpisodes() {
         val item = LibraryItem("same", "影片", ItemType.MOVIE)
@@ -178,7 +168,7 @@ class DetailsActionHandlerTest {
         val stateLock = Any()
         val loadFavoritesCount = AtomicInteger(0)
         val refreshResumeCount = AtomicInteger(0)
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
@@ -194,7 +184,7 @@ class DetailsActionHandlerTest {
             )
 
             val favEvents = CopyOnWriteArrayList<String>()
-            val favJob = launchAndCaptureChild(scope) {
+            val favJob = scope.captureLaunch {
                 handler.toggleFavorite { ok ->
                     val notice = synchronized(stateLock) { state.detailsNotice?.second }
                     favEvents += "onResult:$ok:notice=$notice"
@@ -212,7 +202,7 @@ class DetailsActionHandlerTest {
             assertTrue(requestedHosts.any { it.startsWith("POST:b.test:/Users/ub/FavoriteItems/dup-1") })
 
             val playedEvents = CopyOnWriteArrayList<String>()
-            val playedJob = launchAndCaptureChild(scope) {
+            val playedJob = scope.captureLaunch {
                 handler.togglePlayed { ok ->
                     val notice = synchronized(stateLock) { state.detailsNotice?.second }
                     playedEvents += "onResult:$ok:notice=$notice"
@@ -261,7 +251,7 @@ class DetailsActionHandlerTest {
         val stateLock = Any()
         val epoch = AtomicInteger(1)
         val events = CopyOnWriteArrayList<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
@@ -277,7 +267,7 @@ class DetailsActionHandlerTest {
             )
 
             // 1) 同服收藏成功：状态更新 → 刷新收藏 → 提示 → onResult(true)
-            val favOkJob = launchAndCaptureChild(scope) {
+            val favOkJob = scope.captureLaunch {
                 handler.toggleFavorite { ok ->
                     events += "favResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
                 }
@@ -290,7 +280,7 @@ class DetailsActionHandlerTest {
             // 2) 收藏失败：不刷新收藏、发失败提示并回调 onResult(false)
             events.clear()
             shouldFail.set(1)
-            val favFailJob = launchAndCaptureChild(scope) {
+            val favFailJob = scope.captureLaunch {
                 handler.toggleFavorite { ok ->
                     events += "favResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
                 }
@@ -301,7 +291,7 @@ class DetailsActionHandlerTest {
 
             // 3) 已看失败：不删除本地进度、不刷新续播、发失败提示并回调 onResult(false)
             events.clear()
-            val playedFailJob = launchAndCaptureChild(scope) {
+            val playedFailJob = scope.captureLaunch {
                 handler.togglePlayed { ok ->
                     events += "playedResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
                 }
@@ -315,7 +305,7 @@ class DetailsActionHandlerTest {
             events.clear()
             shouldFail.set(0)
             blockNext.set(1)
-            val staleJob = launchAndCaptureChild(scope) {
+            val staleJob = scope.captureLaunch {
                 handler.togglePlayed { ok -> events += "staleResult:$ok" }
             }
             assertTrue(reqStarted.await(5, TimeUnit.SECONDS))
@@ -368,7 +358,7 @@ class DetailsActionHandlerTest {
         )
         val stateLock = Any()
         val refreshResumeCalls = CopyOnWriteArrayList<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val coordinator = DetailsNavigationCoordinator(
                 serverRepository = { repo },
@@ -420,7 +410,7 @@ class DetailsActionHandlerTest {
         val movie = LibraryItem(id = "m1", name = "电影", type = ItemType.MOVIE)
         var state = MainUiState(activeServer = serverA, currentItem = movie)
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
@@ -435,12 +425,12 @@ class DetailsActionHandlerTest {
                 onReloadSelectedSeason = {},
             )
 
-            val job1 = launchAndCaptureChild(scope) { handler.toggleFavorite() }
+            val job1 = scope.captureLaunch { handler.toggleFavorite() }
             runBlocking { withTimeout(5_000) { job1.join() } }
             val firstNotice = synchronized(stateLock) { state.detailsNotice }
             assertEquals(1 to "已加入收藏", firstNotice)
 
-            val job2 = launchAndCaptureChild(scope) { handler.togglePlayed() }
+            val job2 = scope.captureLaunch { handler.togglePlayed() }
             runBlocking { withTimeout(5_000) { job2.join() } }
             val secondNotice = synchronized(stateLock) { state.detailsNotice }
             assertEquals(2 to "已标为已看", secondNotice)
@@ -479,7 +469,7 @@ class DetailsActionHandlerTest {
         val stateLock = Any()
         val epoch = AtomicInteger(1)
         val refreshedServers = CopyOnWriteArrayList<String>()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
@@ -494,7 +484,7 @@ class DetailsActionHandlerTest {
                 onReloadSelectedSeason = {},
             )
 
-            val job1 = launchAndCaptureChild(scope) { handler.removeFromResume(item1) }
+            val job1 = scope.captureLaunch { handler.removeFromResume(item1) }
             // 同步乐观移除
             assertEquals(listOf("r2"), synchronized(stateLock) { state.resumeItems.map { it.id } })
             runBlocking { withTimeout(5_000) { job1.join() } }
@@ -512,7 +502,7 @@ class DetailsActionHandlerTest {
 
             // 切号后不再触发旧账号续播刷新
             blockSecond.set(1)
-            val job2 = launchAndCaptureChild(scope) { handler.removeFromResume(item2) }
+            val job2 = scope.captureLaunch { handler.removeFromResume(item2) }
             assertTrue(reqStarted.await(5, TimeUnit.SECONDS))
             epoch.incrementAndGet()
             releaseReq.countDown()
@@ -550,7 +540,7 @@ class DetailsActionHandlerTest {
             librarySections = listOf(section),
         )
         val stateLock = Any()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
@@ -568,13 +558,13 @@ class DetailsActionHandlerTest {
                 onRefreshResumeFromServer = {},
                 onReloadSelectedSeason = {},
             )
-            val favJob = launchAndCaptureChild(scope) { handler.toggleFavorite() }
+            val favJob = scope.captureLaunch { handler.toggleFavorite() }
             runBlocking { withTimeout(5_000) { favJob.join() } }
             val afterFav = synchronized(stateLock) { state }
             assertTrue(afterFav.librarySections.single().items.single().userDataFavorite)
             assertTrue(afterFav.resumeItems.single().userDataFavorite)
 
-            val playedJob = launchAndCaptureChild(scope) { handler.togglePlayed() }
+            val playedJob = scope.captureLaunch { handler.togglePlayed() }
             runBlocking { withTimeout(5_000) { playedJob.join() } }
             val afterPlayed = synchronized(stateLock) { state }
             assertTrue(afterPlayed.librarySections.single().items.single().userDataPlayed)
