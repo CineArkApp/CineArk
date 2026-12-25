@@ -197,6 +197,30 @@ internal class LibraryBrowseCoordinator(
             return
         }
         val staleMemHit = viewMemoryCache[cacheKey]?.page
+        // 同步切换目标库状态，防止首帧短暂展示首页 items 或上一个库的旧列表并抢占焦点后失焦。
+        if (staleMemHit != null && staleMemHit.items.isNotEmpty()) {
+            updateState {
+                it.copy(
+                    libraryViewItems = staleMemHit.items,
+                    libraryTotalCount = staleMemHit.totalCount,
+                    libraryHasMore = staleMemHit.items.size < staleMemHit.totalCount,
+                    libraryLoadingMore = false,
+                    loading = false,
+                    error = null,
+                )
+            }
+        } else {
+            updateState {
+                it.copy(
+                    loading = true,
+                    error = null,
+                    libraryViewItems = emptyList(),
+                    libraryTotalCount = 0,
+                    libraryHasMore = false,
+                    libraryLoadingMore = false,
+                )
+            }
+        }
         libraryReloadJob = scope.launch {
             val initial = staleMemHit?.items ?: if (isDefaultAddedDesc && version == 0L) {
                 LibraryCache.readView(appContext, server.id, cacheId, server.cacheScope())
@@ -213,27 +237,15 @@ internal class LibraryBrowseCoordinator(
             ) {
                 return@launch
             }
-            if (!initial.isNullOrEmpty()) {
-                val initTotal = staleMemHit?.totalCount ?: initial.size
+            if (staleMemHit == null && !initial.isNullOrEmpty()) {
                 updateState {
                     it.copy(
                         libraryViewItems = initial,
-                        libraryTotalCount = initTotal,
-                        libraryHasMore = initial.size < initTotal,
+                        libraryTotalCount = initial.size,
+                        libraryHasMore = false,
                         libraryLoadingMore = false,
                         loading = false,
                         error = null,
-                    )
-                }
-            } else {
-                updateState {
-                    it.copy(
-                        loading = true,
-                        error = null,
-                        libraryViewItems = emptyList(),
-                        libraryTotalCount = 0,
-                        libraryHasMore = false,
-                        libraryLoadingMore = false,
                     )
                 }
             }

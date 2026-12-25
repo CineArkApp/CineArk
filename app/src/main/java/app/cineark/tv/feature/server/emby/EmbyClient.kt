@@ -17,62 +17,92 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.Response
 import java.io.IOException
 
 /**
  * Emby 客户端，对接 Emby REST API（公共请求已抽离至 [MediaBrowserApiClient]）：
- *   POST /emby/Users/AuthenticateByName  {Username,Pw}  → AccessToken（404 回退无 /emby 前缀）
+ *   POST /emby/Users/AuthenticateByName  {Username,Pw}  → AccessToken（404/405 回退无 /emby 前缀）
  *   POST /emby/Items/{id}/PlaybackInfo → DirectStreamUrl / TranscodingUrl（回退 /emby/Videos/{id}/stream）
  */
-class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClient(server, http, emby = true) {
+class EmbyClient(
+    server: MediaServer,
+    http: OkHttpClient,
+    private val deviceId: String = BuildConfig.EMBY_DEVICE_ID,
+) : MediaBrowserApiClient(server, http, emby = true) {
+
+    data class AuthOutcome(
+        val userId: String,
+        val accessToken: String,
+        val resolvedBaseUrl: String,
+    )
 
     override val browseErrorPrefix: String = "Emby 拉库失败 HTTP "
 
-    private fun authHeader(includeToken: Boolean = true): String {
-        val baseAuth = """MediaBrowser Client="CineArk", Device="${BuildConfig.EMBY_DEVICE_NAME}", DeviceId="${BuildConfig.EMBY_DEVICE_ID}", Version="${BuildConfig.VERSION_NAME}""""
-        return if (includeToken && !token.isNullOrBlank()) """$baseAuth, Token="$token"""" else baseAuth
-    }
+    private fun authHeader(includeToken: Boolean = true): String =
+        buildMediaBrowserAuthHeader(deviceId, if (includeToken) token else null)
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url).apply {
-            token?.takeIf { it.isNotBlank() }?.let { header("X-Emby-Token", it) }
-            header("X-Emby-Authorization", authHeader())
-            header("Authorization", authHeader())
-            header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
-        }
+        Request.Builder().url(url).applyMediaBrowserHeaders(
+            deviceId = deviceId,
+            token = token,
+            includeStandardAuthorization = false,
+        )
 
     private fun buildAuthRequest(url: String, body: String): Request =
         Request.Builder()
             .url(url)
             .header("Content-Type", "application/json")
-            .header("X-Emby-Authorization", authHeader(includeToken = false))
-            .header("Authorization", authHeader(includeToken = false))
-            .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+            .applyMediaBrowserHeaders(
+                deviceId = deviceId,
+                token = null,
+                includeStandardAuthorization = false,
+            )
             .post(body.toJsonRequestBody())
             .build()
 
-    suspend fun authenticate(username: String, password: String): Pair<String, String> {
+    suspend fun authenticate(username: String, password: String): Pair<String, String> =
+        authenticateWithResolvedBase(username, password).let { it.userId to it.accessToken }
+
+    suspend fun authenticateWithResolvedBase(
+        username: String,
+        password: String,
+        allowUnprefixedFallback: Boolean = true,
+    ): AuthOutcome {
         val body = buildJsonObject {
             put("Username", username)
             put("Pw", password)
         }.toString()
         val primaryUrl = "$base/emby/Users/AuthenticateByName"
         val fallbackUrl = "$base/Users/AuthenticateByName"
-        val result = http.execute(buildAuthRequest(primaryUrl, body)) { first ->
-            if (first.code == 404) null else parseAuthResponse(first)
+        val first = executeAuthPostFollowingRedirects(http, primaryUrl) { url -> buildAuthRequest(url, body) }
+        val finalResp = if (allowUnprefixedFallback && (first.code == 404 || first.code == 405)) {
+            executeAuthPostFollowingRedirects(http, fallbackUrl) { url -> buildAuthRequest(url, body) }
+        } else {
+            first
         }
-        return result ?: http.execute(buildAuthRequest(fallbackUrl, body), ::parseAuthResponse)
+        return parseAuthOutcome(finalResp)
     }
 
-    private fun parseAuthResponse(resp: Response): Pair<String, String> {
-        val raw = resp.body?.string().orEmpty()
+    private fun parseAuthOutcome(resp: AuthPostResult): AuthOutcome {
         if (!resp.isSuccessful) {
-            throw IllegalStateException("Emby 认证失败 HTTP ${resp.code}${raw.take(80).takeIf { it.isNotBlank() }?.let { ": $it" } ?: ""}")
+            throw IllegalStateException(
+                formatAuthFailure(
+                    prefix = "Emby 认证失败 HTTP ",
+                    code = resp.code,
+                    rawBody = resp.body,
+                    serverHeader = resp.serverHeader,
+                    cfRayHeader = resp.cfRayHeader,
+                ),
+            )
         }
-        val o = json.parseToJsonElement(raw).jsonObject
+        val o = json.parseToJsonElement(resp.body).jsonObject
         val user = o["User"]?.jsonObject ?: throw IllegalStateException("响应缺少 User 字段")
-        return user.str("Id") to o.str("AccessToken")
+        val resolvedBase = extractBaseUrlFromEndpoint(resp.finalUrl, AUTH_ENDPOINT_SUFFIXES) ?: base
+        return AuthOutcome(
+            userId = user.str("Id"),
+            accessToken = o.str("AccessToken"),
+            resolvedBaseUrl = resolvedBase,
+        )
     }
 
     override suspend fun playSource(
@@ -87,10 +117,14 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
             token = token,
             extraParams = listOfNotNull(uid?.let { "UserId=$it" }),
         )
+        val safeDeviceId = sanitizeDeviceId(deviceId)
         val streamAuthHeaders = buildMap {
             token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
             put("X-Emby-Authorization", authHeader())
-            put("Authorization", authHeader())
+            put("X-Emby-Client", "CineArk")
+            put("X-Emby-Device-Name", BuildConfig.EMBY_DEVICE_NAME)
+            put("X-Emby-Device-Id", safeDeviceId)
+            put("X-Emby-Client-Version", BuildConfig.VERSION_NAME)
         }
         var resolved: PlaySource? = null
         val maxAttempts = if (forPlaybackSetup) 2 else 1
@@ -168,6 +202,7 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
 
     companion object {
         private const val PLAYBACK_INFO_RETRY_DELAY_MS = 300L
+        private val AUTH_ENDPOINT_SUFFIXES = listOf("/emby/Users/AuthenticateByName", "/Users/AuthenticateByName")
 
         /** 拼接 Emby 相对流地址，防止 `/emby` 等子路径重复，并确保缺少 `api_key` 时自动补齐。 */
         internal fun resolveRelativeStreamUrl(baseUrl: String, relativePath: String, token: String?): String =

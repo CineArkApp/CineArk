@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.server
 
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.net.PlaybackSetupRequest
 import app.cineark.tv.core.data.net.execute
 import kotlinx.serialization.json.Json
@@ -490,9 +491,24 @@ abstract class MediaBrowserApiClient(
     protected fun String.toJsonRequestBody(): RequestBody =
         toRequestBody(JSON_MEDIA_TYPE)
 
+    internal data class AuthPostResult(
+        val code: Int,
+        val isSuccessful: Boolean,
+        val body: String,
+        val finalUrl: String,
+        val serverHeader: String?,
+        val cfRayHeader: String?,
+    )
+
     companion object {
         private val JSON_MEDIA_TYPE = "application/json".toMediaType()
         private val SCHEME_REGEX = Regex("^(?i)(https?)://")
+        private val TRAILING_WEB_REGEX = Regex("(?i)(?:/web(?:/index\\.html)?)+$")
+        private val TRAILING_EMBY_REGEX = Regex("(?i)/emby$")
+        private val HTML_TITLE_REGEX = Regex("(?is)<title[^>]*>(.*?)</title>")
+        private val HTML_TAG_REGEX = Regex("(?s)<[^>]+>")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val REDIRECT_STATUS_CODES = setOf(301, 302, 303, 307, 308)
         private val DIRECT_SUBTITLE_FORMATS = listOf(
             "srt", "ass", "ssa", "vtt", "subrip", "pgssub", "dvdsub", "tx3g", "ttml",
         )
@@ -509,8 +525,234 @@ abstract class MediaBrowserApiClient(
             "trailer",
         )
 
-        internal fun normalizeScheme(url: String): String =
-            url.trim().trimEnd('/').replace(SCHEME_REGEX) { it.groupValues[1].lowercase() + "://" }
+        private fun splitAuthorityAndPath(cleaned: String): Pair<String, String> {
+            val schemeMatch = SCHEME_REGEX.find(cleaned)
+            val pathStart = if (schemeMatch != null) {
+                cleaned.indexOf('/', startIndex = schemeMatch.range.last + 1)
+            } else {
+                cleaned.indexOf('/')
+            }
+            return if (pathStart < 0) cleaned to "" else cleaned.substring(0, pathStart) to cleaned.substring(pathStart)
+        }
+
+        /**
+         * 规范化服务器基地址：
+         * - 去除空白、片段 `#...` 与查询串 `?...`；
+         * - 自动剥离用户从浏览器复制带来的 `/web`、`/web/index.html` 与重复 `/emby` 尾路径；
+         * - 小写化 `http://` / `https://` scheme（Coil 3 Uri 区分大小写）。
+         */
+        internal fun normalizeScheme(url: String): String {
+            val cleaned = url.trim()
+                .substringBefore('#')
+                .substringBefore('?')
+                .trimEnd('/')
+            val (authority, rawPath) = splitAuthorityAndPath(cleaned)
+            var path = rawPath
+            var prev: String
+            do {
+                prev = path
+                path = path
+                    .replace(TRAILING_WEB_REGEX, "")
+                    .trimEnd('/')
+                    .replace(TRAILING_EMBY_REGEX, "")
+                    .trimEnd('/')
+            } while (path != prev)
+            return (authority + path).replace(SCHEME_REGEX) { it.groupValues[1].lowercase() + "://" }
+        }
+
+        /** 判断原始地址是否显式包含 `/emby` 路径后缀（用于在探测无结论时优先按 Emby 识别）。 */
+        internal fun hasExplicitEmbySuffix(rawUrl: String): Boolean {
+            val cleaned = rawUrl.trim()
+                .substringBefore('#')
+                .substringBefore('?')
+                .trimEnd('/')
+            val (_, rawPath) = splitAuthorityAndPath(cleaned)
+            if (rawPath.isEmpty()) return false
+            val path = rawPath
+                .replace(TRAILING_WEB_REGEX, "")
+                .trimEnd('/')
+            return TRAILING_EMBY_REGEX.containsMatchIn(path)
+        }
+
+        internal fun sanitizeDeviceId(raw: String?): String {
+            val cleaned = raw.orEmpty()
+                .trim()
+                .filter { it.code in 0x21..0x7E && it != '"' && it != '\\' }
+            return cleaned.ifEmpty { BuildConfig.EMBY_DEVICE_ID }
+        }
+
+        internal fun buildMediaBrowserAuthHeader(
+            deviceId: String = BuildConfig.EMBY_DEVICE_ID,
+            token: String? = null,
+        ): String {
+            val safeDeviceId = sanitizeDeviceId(deviceId)
+            val baseAuth =
+                """MediaBrowser Client="CineArk", Device="${BuildConfig.EMBY_DEVICE_NAME}", DeviceId="$safeDeviceId", Version="${BuildConfig.VERSION_NAME}""""
+            val cleanToken = token?.trim()?.takeIf { it.isNotEmpty() && isSafeHeaderValue(it) }
+            return if (cleanToken != null) """$baseAuth, Token="$cleanToken"""" else baseAuth
+        }
+
+        /**
+         * 统一注入 Emby / Jellyfin 标准鉴权与客户端元信息请求头：
+         * - 补齐 `X-Emby-Client` / `X-Emby-Device-Name` / `X-Emby-Device-Id` / `X-Emby-Client-Version` / `Accept`；
+         * - 始终携带 `X-Emby-Authorization`；
+         * - 仅在 Jellyfin 链路携带标准 `Authorization`，避免 Emby 反代网关（HTTP Basic/Bearer）将其误判为网关认证失败（401）。
+         */
+        internal fun Request.Builder.applyMediaBrowserHeaders(
+            deviceId: String = BuildConfig.EMBY_DEVICE_ID,
+            token: String? = null,
+            includeStandardAuthorization: Boolean,
+        ): Request.Builder {
+            val safeDeviceId = sanitizeDeviceId(deviceId)
+            val authValue = buildMediaBrowserAuthHeader(safeDeviceId, token)
+            token?.trim()?.takeIf { it.isNotEmpty() && isSafeHeaderValue(it) }?.let {
+                header("X-Emby-Token", it)
+            }
+            header("X-Emby-Authorization", authValue)
+            if (includeStandardAuthorization) {
+                header("Authorization", authValue)
+            }
+            header("X-Emby-Client", "CineArk")
+            header("X-Emby-Device-Name", BuildConfig.EMBY_DEVICE_NAME)
+            header("X-Emby-Device-Id", safeDeviceId)
+            header("X-Emby-Client-Version", BuildConfig.VERSION_NAME)
+            header("Accept", "application/json")
+            header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+            return this
+        }
+
+        /**
+         * 执行登录 POST 请求并手动跟随 301/302/303/307/308 重定向：
+         * - 避免 OkHttp 在 301/302 时将 POST 改写为 GET 并丢弃凭据请求体；
+         * - 避免跨 Host/端口/协议跳转时剥离 Authorization / X-Emby-Authorization 头（拒绝 HTTPS → HTTP 降级重定向以免明文泄露密码）；
+         * - 返回最终落地的 URL 以便登录成功后持久化真实线路地址。
+         */
+        internal suspend fun executeAuthPostFollowingRedirects(
+            http: OkHttpClient,
+            initialUrl: String,
+            maxRedirects: Int = 3,
+            buildRequest: (String) -> Request,
+        ): AuthPostResult {
+            val noRedirectHttp = http.newBuilder()
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+            var currentUrl = initialUrl
+            var hop = 0
+            while (true) {
+                val step = noRedirectHttp.execute(buildRequest(currentUrl)) { resp ->
+                    val location = resp.header("Location")?.trim()?.takeIf { it.isNotEmpty() }
+                    val currentIsHttps = resp.request.url.scheme.equals("https", ignoreCase = true)
+                    val resolvedNext = if (resp.code in REDIRECT_STATUS_CODES && location != null && hop < maxRedirects) {
+                        resp.request.url.resolve(location)
+                            ?.takeIf { next ->
+                                if (currentIsHttps) {
+                                    next.scheme.equals("https", ignoreCase = true)
+                                } else {
+                                    next.scheme.equals("http", ignoreCase = true) || next.scheme.equals("https", ignoreCase = true)
+                                }
+                            }
+                            ?.toString()
+                    } else {
+                        null
+                    }
+                    if (resolvedNext != null) {
+                        resolvedNext to null
+                    } else {
+                        null to AuthPostResult(
+                            code = resp.code,
+                            isSuccessful = resp.isSuccessful,
+                            body = resp.body?.string().orEmpty(),
+                            finalUrl = resp.request.url.toString(),
+                            serverHeader = resp.header("Server"),
+                            cfRayHeader = resp.header("CF-Ray"),
+                        )
+                    }
+                }
+                val nextUrl = step.first
+                val terminal = step.second
+                if (terminal != null) return terminal
+                currentUrl = nextUrl!!
+                hop++
+            }
+        }
+
+        /** 从请求最终落地的完整 URL 剥离已知端点路径，还原规范化的服务器基地址。 */
+        internal fun extractBaseUrlFromEndpoint(finalUrl: String, suffixes: List<String>): String? {
+            val parsed = finalUrl.trim().toHttpUrlOrNull() ?: return null
+            val path = parsed.encodedPath
+            val matchedSuffix = suffixes.firstOrNull { path.endsWith(it, ignoreCase = true) } ?: return null
+            val basePath = path.dropLast(matchedSuffix.length).trimEnd('/')
+            val origin = buildString {
+                append(parsed.scheme.lowercase())
+                append("://")
+                val host = parsed.host
+                if (':' in host && !host.startsWith("[")) append("[$host]") else append(host)
+                val defaultPort = if (parsed.scheme.equals("https", ignoreCase = true)) 443 else 80
+                if (parsed.port != defaultPort) append(":${parsed.port}")
+            }
+            return normalizeScheme(origin + basePath)
+        }
+
+        /** 统一格式化登录认证失败文案：保留响应体摘要，并在 401/403 时透出 Cloudflare / 反代网关线索。 */
+        internal fun formatAuthFailure(
+            prefix: String,
+            code: Int,
+            rawBody: String,
+            serverHeader: String? = null,
+            cfRayHeader: String? = null,
+        ): String {
+            val cleanServer = serverHeader?.trim().orEmpty()
+            val isCloudflare = !cfRayHeader.isNullOrBlank() ||
+                cleanServer.contains("cloudflare", ignoreCase = true) ||
+                rawBody.contains("cf-error-details", ignoreCase = true) ||
+                rawBody.contains("Attention Required! | Cloudflare", ignoreCase = true)
+            val snippet = summarizeAuthBody(rawBody)
+            val gatewayHint = when {
+                isCloudflare -> "Cloudflare"
+                (code == 401 || code == 403) && cleanServer.isNotBlank() &&
+                    !cleanServer.contains("kestrel", ignoreCase = true) &&
+                    !cleanServer.contains("emby", ignoreCase = true) &&
+                    !cleanServer.contains("jellyfin", ignoreCase = true) -> "Server: $cleanServer"
+                else -> null
+            }
+            return buildString {
+                append(prefix)
+                append(code)
+                if (!gatewayHint.isNullOrBlank()) {
+                    append(" [")
+                    append(gatewayHint)
+                    append(']')
+                }
+                if (snippet.isNotBlank()) {
+                    append(": ")
+                    append(snippet)
+                }
+            }
+        }
+
+        private fun summarizeAuthBody(rawBody: String): String {
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty()) return ""
+            val looksHtml = trimmed.startsWith("<") &&
+                (trimmed.contains("<html", ignoreCase = true) ||
+                    trimmed.contains("<!doctype", ignoreCase = true) ||
+                    trimmed.contains("<title", ignoreCase = true) ||
+                    trimmed.contains("<body", ignoreCase = true))
+            val text = if (looksHtml) {
+                val title = HTML_TITLE_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                val stripped = HTML_TAG_REGEX.replace(trimmed, " ").replace(WHITESPACE_REGEX, " ").trim()
+                when {
+                    title.isNotBlank() && stripped.isNotBlank() && !stripped.equals(title, ignoreCase = true) ->
+                        if (stripped.startsWith(title, ignoreCase = true)) stripped else "$title - $stripped"
+                    title.isNotBlank() -> title
+                    else -> stripped
+                }
+            } else {
+                trimmed.replace(WHITESPACE_REGEX, " ")
+            }
+            return text.take(120)
+        }
 
         internal fun isHttpUrl(url: String): Boolean {
             val trimmed = url.trim()

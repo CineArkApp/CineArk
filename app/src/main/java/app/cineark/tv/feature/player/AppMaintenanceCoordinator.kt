@@ -261,48 +261,53 @@ internal class AppMaintenanceCoordinator(
             updateState { it.copy(updateStatus = "检查更新中…") }
             cacheMetaPrefs.edit().putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, System.currentTimeMillis()).apply()
             val curVersion = BuildConfig.VERSION_NAME
-            val rel = runCatching {
-                GithubReleaseUpdater.latestRelease(http = httpClient())
-            }.getOrNull()
-            when {
-                rel == null -> updateState { it.copy(updateStatus = "检查失败，请检查网络") }
-                GithubReleaseUpdater.isNewerVersion(rel.tag, curVersion) -> {
+            when (val result = GithubReleaseUpdater.checkLatestRelease(http = httpClient())) {
+                is GithubReleaseUpdater.CheckResult.Failure -> {
                     updateState {
-                        it.copy(
-                            updateStatus = "发现 ${rel.tag}，准备下载…",
-                            availableUpdateTag = rel.tag,
-                        )
-                    }
-                    runCatching {
-                        UpdateCoordinator.downloadAndInstall(
-                            ctx = ctx,
-                            release = rel,
-                            http = httpClient(),
-                            onProgress = { pct ->
-                                updateState {
-                                    it.copy(
-                                        updateStatus = "下载 ${rel.tag}… $pct%",
-                                    )
-                                }
-                            },
-                        )
-                    }.onSuccess { outcome ->
-                        val msg = when (outcome) {
-                            UpdateCoordinator.UpdateInstallOutcome.PERMISSION_REQUIRED ->
-                                "请允许安装未知应用后重试"
-                            UpdateCoordinator.UpdateInstallOutcome.LAUNCHED_INSTALLER ->
-                                "已拉起安装程序"
-                        }
-                        updateState { it.copy(updateStatus = msg) }
-                    }.onFailure { e ->
-                        updateState { it.copy(updateStatus = "更新失败：${e.message}") }
+                        it.copy(updateStatus = GithubReleaseUpdater.formatFailureMessage(result))
                     }
                 }
-                else -> updateState {
-                    it.copy(
-                        updateStatus = "已是最新 (v$curVersion)",
-                        availableUpdateTag = null,
-                    )
+                is GithubReleaseUpdater.CheckResult.Success -> {
+                    val rel = result.release
+                    if (GithubReleaseUpdater.isNewerVersion(rel.tag, curVersion)) {
+                        updateState {
+                            it.copy(
+                                updateStatus = "发现 ${rel.tag}，准备下载…",
+                                availableUpdateTag = rel.tag,
+                            )
+                        }
+                        runCatching {
+                            UpdateCoordinator.downloadAndInstall(
+                                ctx = ctx,
+                                release = rel,
+                                http = httpClient(),
+                                onProgress = { pct ->
+                                    updateState {
+                                        it.copy(
+                                            updateStatus = "下载 ${rel.tag}… $pct%",
+                                        )
+                                    }
+                                },
+                            )
+                        }.onSuccess { outcome ->
+                            val msg = when (outcome) {
+                                UpdateCoordinator.UpdateInstallOutcome.PERMISSION_REQUIRED ->
+                                    "请允许安装未知应用后重试"
+                                UpdateCoordinator.UpdateInstallOutcome.LAUNCHED_INSTALLER ->
+                                    "已拉起安装程序"
+                            }
+                            updateState { it.copy(updateStatus = msg) }
+                        }.onFailure { e ->
+                            updateState { it.copy(updateStatus = "更新失败：${e.message}") }
+                        }
+                    } else {
+                        updateState {
+                            it.copy(
+                                updateStatus = "已是最新 (v$curVersion)",
+                                availableUpdateTag = null,
+                            )
+                        }
+                    }
                 }
             }
         }

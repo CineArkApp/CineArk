@@ -11,6 +11,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -281,8 +282,9 @@ fun DashboardScreen(
         try {
             for (attempt in 0 until 12) {
                 yield()
-                val ok = runCatching { topBarRequesters[idx].requestFocus() }.isSuccess
-                if (ok) {
+                runCatching { topBarRequesters[idx].requestFocus() }
+                yield()
+                if (topBarFocused) {
                     lastTopBarIndex = idx
                     break
                 }
@@ -333,7 +335,9 @@ fun DashboardScreen(
                 val targetIdx = lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
                 for (attempt in 0 until 8) {
                     yield()
-                    if (runCatching { topBarRequesters[targetIdx].requestFocus() }.isSuccess) break
+                    runCatching { topBarRequesters[targetIdx].requestFocus() }
+                    yield()
+                    if (topBarFocused) break
                     delay(16)
                 }
             } finally {
@@ -381,9 +385,9 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties {
-                    canFocus = !hasModal
                     enter = { if (hasModal) FocusRequester.Cancel else FocusRequester.Default }
-                },
+                }
+                .focusGroup(),
         ) {
             DashboardAmbientBackdrop(
                 focusedImageUrlFlow = focusedBodyImageUrlFlow,
@@ -594,9 +598,9 @@ fun DashboardScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .focusProperties {
-                        canFocus = !gridBlocked
                         enter = { if (gridBlocked) FocusRequester.Cancel else FocusRequester.Default }
-                    },
+                    }
+                    .focusGroup(),
             ) {
                 PersonalExpandedGridOverlay(
                     target = expanded,

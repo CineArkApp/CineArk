@@ -12,6 +12,7 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -454,16 +455,16 @@ class PersonalShelfTest {
 
     @Test
     fun personalHistoryRevisionCoalescesDoubleBumpAndPreservesFailedServer() = runBlocking {
-        val resumeHits = mutableMapOf<String, AtomicInteger>()
+        val resumeHits = ConcurrentHashMap<String, AtomicInteger>()
         val repo = ServerRepository(FakeDao(), mockHttp { req ->
             when {
                 req.url.encodedPath.contains("/PlayedItems/") -> 200 to "{}"
                 req.url.host == "c.test" -> {
-                    resumeHits.getOrPut("c.test") { AtomicInteger() }.incrementAndGet()
+                    resumeHits.computeIfAbsent("c.test") { AtomicInteger() }.incrementAndGet()
                     503 to "{}"
                 }
                 else -> {
-                    resumeHits.getOrPut(req.url.host) { AtomicInteger() }.incrementAndGet()
+                    resumeHits.computeIfAbsent(req.url.host) { AtomicInteger() }.incrementAndGet()
                     200 to """{"Items":[{"Id":"m-${req.url.host}","Name":"未看完","Type":"Movie","RunTimeTicks":1000,"UserData":{"Played":false,"PlaybackPositionTicks":250,"LastPlayedDate":"2026-09-12T10:00:00Z"}}]}"""
                 }
             }

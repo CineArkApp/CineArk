@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,11 +37,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -74,6 +77,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
  * CineArk 设置中心（Cinema Control Deck 三栏联动版）：
  * 左栏图标胶囊导航（6 类一屏直达） + 中栏玻璃分组卡片（支持 ←/→ 分档步进） + 右栏实时视觉预览与动态说明。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun SettingsScreenV2(
     onBack: () -> Unit,
@@ -313,6 +317,14 @@ fun SettingsScreenV2(
                 }
             }
         }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    enter = { if (activeBackupQrMode != null) FocusRequester.Cancel else FocusRequester.Default }
+                }
+                .focusGroup(),
+        ) {
         if (isSinglePane) {
             val showBackBtn = resolveShouldShowPageBackButton(profile)
             val compactTopSafe = rememberCompactTopSafePadding(extra = 6.dp)
@@ -602,6 +614,7 @@ fun SettingsScreenV2(
                     }
                 }
             }
+        }
         }
 
         val qrMode = activeBackupQrMode

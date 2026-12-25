@@ -1627,6 +1627,64 @@ class AccountSwitchTest {
     }
 
     @Test
+    fun openLibraryViewSynchronouslyClearsStaleItemsBeforeAsyncLoad() = runBlocking {
+        val tempDir = Files.createTempDirectory("lib_sync_clear_test").toFile()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val releaseNetwork = CountDownLatch(1)
+        try {
+            val server = MediaServer(
+                id = "srv-a",
+                name = "A",
+                baseUrl = "http://127.0.0.1:8096",
+                type = ServerType.EMBY,
+                userId = "u1",
+                accessToken = "tok1",
+            )
+            val staleHomeItem = LibraryItem(id = "home-stale", name = "StaleHome", type = ItemType.MOVIE)
+            val stateLock = Any()
+            var uiState = MainUiState(
+                activeServer = server,
+                items = listOf(staleHomeItem),
+                libraryViewItems = null,
+            )
+            val repo = ServerRepository(
+                dao = InMemoryServerDao(),
+                http = mockHttp {
+                    releaseNetwork.await(3, TimeUnit.SECONDS)
+                    200 to """{"TotalRecordCount":1,"Items":[{"Id":"anime-1","Name":"千与千寻","Type":"Movie"}]}"""
+                },
+            )
+            val browser = LibraryBrowseCoordinator(
+                appContext = testApp(tempDir),
+                serverRepository = repo,
+                settingsState = { AppSettingsStore.Settings() },
+                scope = scope,
+                readState = { synchronized(stateLock) { uiState } },
+                updateState = { transform -> synchronized(stateLock) { uiState = transform(uiState) } },
+                currentEpoch = { 1L },
+                reportError = { _, e -> e.message.orEmpty() },
+            )
+            val animeView = MediaLibraryView(id = "v-anime", name = "动画电影", collectionType = "movies")
+
+            // 未命中内存缓存时，必须同步置空 libraryViewItems 并进入 loading，避免首帧回退展示首页旧条目抢焦后失焦。
+            browser.openLibraryView(animeView)
+            val immediate = synchronized(stateLock) { uiState }
+            assertTrue("未命中缓存时应同步进入加载态", immediate.loading)
+            assertEquals("首帧必须同步清空旧库列表而非留 null 回退首页 items", emptyList<LibraryItem>(), immediate.libraryViewItems)
+
+            releaseNetwork.countDown()
+            kotlinx.coroutines.withTimeout(3_000L) {
+                while (synchronized(stateLock) { uiState.loading || uiState.libraryViewItems.isNullOrEmpty() }) delay(10)
+            }
+            assertEquals(listOf("anime-1"), synchronized(stateLock) { uiState.libraryViewItems?.map { it.id } })
+        } finally {
+            releaseNetwork.countDown()
+            scope.cancel()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun navStateFallsBackToAddAccountWhenNoServersRemain() {
         val whoState = app.cineark.tv.app.MainActivity.NavState(
             current = app.cineark.tv.app.MainActivity.Route.WhoIsWatching,

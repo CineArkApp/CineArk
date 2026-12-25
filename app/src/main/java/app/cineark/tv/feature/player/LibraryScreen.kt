@@ -13,7 +13,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -314,7 +313,26 @@ fun LibraryScreen(
         if (parts.isEmpty()) "筛选" else "筛选：${parts.joinToString("·")}"
     }
 
-    Box(modifier.fillMaxSize().background(LibraryBg)) {
+    var screenHasFocus by remember { mutableStateOf(false) }
+    val headerFirstFocus = remember { FocusRequester() }
+    LaunchedEffect(displayed.isEmpty(), openPanel, profile.isTv, screenHasFocus) {
+        if (profile.isTv && displayed.isEmpty() && openPanel == null && !screenHasFocus) {
+            for (attempt in 0 until 8) {
+                yield()
+                runCatching { headerFirstFocus.requestFocus() }
+                yield()
+                if (screenHasFocus) break
+                delay(25)
+            }
+        }
+    }
+
+    Box(
+        modifier
+            .fillMaxSize()
+            .background(LibraryBg)
+            .onFocusChanged { screenHasFocus = it.hasFocus },
+    ) {
         Column(modifier.fillMaxSize()) {
             LibraryHeaderRow(
                 libraryName = headerTitle,
@@ -323,6 +341,7 @@ fun LibraryScreen(
                 descending = descending,
                 showBackButton = resolveShouldShowPageBackButton(profile),
                 compact = isCompactMobile,
+                firstFocusRequester = headerFirstFocus,
                 onBack = onBack,
                 onFilterClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.FILTER },
                 onSortClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.SORT },
@@ -358,8 +377,12 @@ fun LibraryScreen(
                     var gridFocused by remember { mutableStateOf(false) }
                     val firstGridCardFocus = remember { FocusRequester() }
                     val returnCardFocus = remember { FocusRequester() }
-                    var initialGridFocused by remember(titleOverride, state.activeServer?.id) { mutableStateOf(false) }
-                    var pendingReturnId by remember(titleOverride, state.activeServer?.id) { mutableStateOf(returnFocusItemId) }
+                    var initialGridFocused by remember(titleOverride, activeLibraryViewId, state.activeServer?.id) {
+                        mutableStateOf(false)
+                    }
+                    var pendingReturnId by remember(titleOverride, activeLibraryViewId, state.activeServer?.id) {
+                        mutableStateOf(returnFocusItemId)
+                    }
                     if (returnFocusItemId != null && returnFocusItemId != pendingReturnId) {
                         pendingReturnId = returnFocusItemId
                         initialGridFocused = false
@@ -370,9 +393,17 @@ fun LibraryScreen(
                     val entryFallbackIdx = remember(gridState, displayed.size) {
                         derivedStateOf { gridState.firstVisibleItemIndex.coerceIn(0, (displayed.size - 1).coerceAtLeast(0)) }
                     }.value
-                    LaunchedEffect(displayed.isNotEmpty(), openPanel, targetFocusIdx, profile.isTv) {
-                        if (profile.isTv && displayed.isNotEmpty() && openPanel == null && !initialGridFocused) {
+                    LaunchedEffect(
+                        displayed.firstOrNull()?.id,
+                        displayed.size,
+                        openPanel,
+                        targetFocusIdx,
+                        profile.isTv,
+                        screenHasFocus,
+                    ) {
+                        if (profile.isTv && displayed.isNotEmpty() && openPanel == null && (!initialGridFocused || !screenHasFocus)) {
                             val req = if (targetFocusIdx >= 0) returnCardFocus else firstGridCardFocus
+                            val needInitialGridFocus = !initialGridFocused
                             for (attempt in 0 until 14) {
                                 yield()
                                 if (targetFocusIdx >= 0 && gridState.layoutInfo.visibleItemsInfo.none { it.index == targetFocusIdx }) {
@@ -380,8 +411,10 @@ fun LibraryScreen(
                                     delay(16)
                                     continue
                                 }
-                                val ok = runCatching { req.requestFocus() }.isSuccess
-                                if (ok) {
+                                runCatching { req.requestFocus() }
+                                yield()
+                                val landed = if (needInitialGridFocus) gridFocused else (gridFocused || screenHasFocus)
+                                if (landed) {
                                     initialGridFocused = true
                                     if (targetFocusIdx >= 0) {
                                         pendingReturnId = null
@@ -390,6 +423,9 @@ fun LibraryScreen(
                                     break
                                 }
                                 delay(30)
+                            }
+                            if (!screenHasFocus) {
+                                runCatching { headerFirstFocus.requestFocus() }
                             }
                         }
                     }
@@ -615,6 +651,7 @@ private fun LibraryHeaderRow(
     descending: Boolean,
     showBackButton: Boolean = false,
     compact: Boolean = false,
+    firstFocusRequester: FocusRequester? = null,
     onBack: () -> Unit = {},
     onFilterClick: () -> Unit,
     onSortClick: () -> Unit,
@@ -703,6 +740,7 @@ private fun LibraryHeaderRow(
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             LibraryPillButton(
                 text = filterLabel,
+                modifier = if (firstFocusRequester != null) Modifier.focusRequester(firstFocusRequester) else Modifier,
                 leadingIcon = { tint ->
                     Icon(
                         imageVector = Icons.Filled.FilterList,
@@ -894,7 +932,6 @@ private fun LibraryPanelRow(
                 indication = null,
                 onClick = onClick,
             )
-            .focusable()
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -949,7 +986,6 @@ private fun LibraryPanelToggleRow(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
             ) { onToggle(!checked) }
-            .focusable()
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1004,7 +1040,6 @@ private fun LibraryPillButton(
                 indication = null,
                 onClick = onClick,
             )
-            .focusable()
             .padding(horizontal = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1038,8 +1073,7 @@ private fun LibraryIconButton(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
-            )
-            .focusable(),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Icon(

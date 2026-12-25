@@ -2,6 +2,9 @@ package app.cineark.tv.feature.player
 
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -10,6 +13,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalConfiguration
@@ -21,6 +27,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -572,6 +579,120 @@ class DashboardFavoritesRegressionTest {
             compose.onAllNodes(fallbackCard).onFirst().performTouchInput { click() }
             waitFor(hasText("甲电影一"))
             compose.runOnIdle { assertEquals("fm1", currentDetail?.id) }
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun favoriteActionSheetFocusesFirstRowTrapsDpadAndDeduplicatesSeriesPlay() {
+        val srv = MediaServer(id = "s1", name = "墨云阁", baseUrl = "http://nas.local", type = ServerType.JELLYFIN)
+        val movie = favMovie("m1", "星辰电影")
+        val series = favSeries("s1", "数字积木")
+        val shelf = PersonalFavoritesShelf(
+            servers = listOf(srv),
+            sections = listOf(
+                PersonalFavoritesServerSection(
+                    server = srv,
+                    rows = listOf(
+                        PersonalFavoriteTypeRow(ItemType.MOVIE, "电影", listOf(PersonalCard(srv, movie))),
+                        PersonalFavoriteTypeRow(ItemType.SERIES, "剧集", listOf(PersonalCard(srv, series))),
+                    ),
+                ),
+            ),
+            loading = false,
+            isMultiServer = false,
+        )
+        var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
+        var played: PersonalCard? = null
+        var openedDetails: PersonalCard? = null
+        var removed: PersonalCard? = null
+
+        screen {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .focusProperties { enter = { FocusRequester.Default } }
+                    .focusGroup(),
+            ) {
+                DashboardScreen(
+                    items = listOf(movie, series),
+                    selectedTab = DashboardTab.FAVORITES,
+                    onTabSelected = {},
+                    onItemClick = {},
+                    personalFavoritesShelf = shelf,
+                    onPersonalClick = { openedDetails = it },
+                    onPersonalPlay = { played = it },
+                    onRemovePersonalFavorite = { removed = it },
+                    returnFocus = returnFocus,
+                    onSaveReturnFocus = { returnFocus = it },
+                    onReturnFocusConsumed = { returnFocus = null },
+                )
+            }
+        }
+
+        val movieCard = cardMatcher("星")
+        val seriesCard = cardMatcher("数")
+        val playBtn = hasText("立即观看") and hasClickAction()
+        val detailBtn = hasText("进入详情页") and hasClickAction()
+        val removeBtn = hasText("取消「墨云阁」收藏") and hasClickAction()
+
+        waitFor(movieCard)
+        if (tv) {
+            // 1. 剧集卡片长按（Menu）：不重复展示「立即观看」，首焦自动落在「进入详情页」且方向键不逃逸。
+            compose.onAllNodes(movieCard).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            key(Key.DirectionDown)
+            waitFor(seriesCard and isFocused())
+            key(Key.Menu)
+
+            waitFor(detailBtn and isFocused())
+            assertFalse("剧集卡片操作面板不应重复展示「立即观看」", exists(playBtn))
+            waitFor(removeBtn)
+
+            key(Key.DirectionUp)
+            compose.onAllNodes(detailBtn).onFirst().assertIsFocused()
+            key(Key.DirectionLeft)
+            compose.onAllNodes(detailBtn).onFirst().assertIsFocused()
+            key(Key.DirectionRight)
+            compose.onAllNodes(detailBtn).onFirst().assertIsFocused()
+
+            key(Key.DirectionDown)
+            waitFor(removeBtn and isFocused())
+            key(Key.DirectionDown)
+            compose.onAllNodes(removeBtn).onFirst().assertIsFocused()
+
+            key(Key.DirectionUp)
+            waitFor(detailBtn and isFocused())
+
+            back()
+            compose.waitUntil(5000) { !exists(detailBtn) }
+            waitFor(seriesCard and isFocused())
+
+            // 2. 电影卡片长按（Menu）：首焦落在「立即观看」，上下切换 3 项，确认触发直播。
+            key(Key.DirectionUp)
+            waitFor(movieCard and isFocused())
+            key(Key.Menu)
+
+            waitFor(playBtn and isFocused())
+            key(Key.DirectionDown)
+            waitFor(detailBtn and isFocused())
+            key(Key.DirectionDown)
+            waitFor(removeBtn and isFocused())
+            key(Key.DirectionUp)
+            waitFor(detailBtn and isFocused())
+            key(Key.DirectionUp)
+            waitFor(playBtn and isFocused())
+            key(Key.Enter)
+
+            compose.waitUntil(5000) { played?.item?.id == movie.id }
+            assertNull(openedDetails)
+            assertNull(removed)
+        } else {
+            val moreBtn = hasContentDescription("更多操作") and hasClickAction()
+            waitFor(moreBtn)
+            compose.onAllNodes(moreBtn).onFirst().performTouchInput { click() }
+            waitFor(playBtn)
+            compose.onAllNodes(playBtn).onFirst().performTouchInput { click() }
+            compose.waitUntil(5000) { played?.item?.id == movie.id }
         }
     }
 }

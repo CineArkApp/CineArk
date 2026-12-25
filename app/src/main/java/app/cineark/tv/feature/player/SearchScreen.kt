@@ -109,6 +109,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import androidx.compose.runtime.DisposableEffect
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -155,6 +156,7 @@ fun SearchScreen(
     onTabSelected: (DashboardTab) -> Unit = { onBack() },
     onSettingsClick: () -> Unit = {},
     onAccountClick: () -> Unit = {},
+    hasExternalOverlay: Boolean = false,
     crossServerSearch: Boolean = false,
     onToggleCrossServerSearch: (Boolean) -> Unit = {},
     onSelectSearchServerScope: (String?) -> Unit = {},
@@ -190,6 +192,8 @@ fun SearchScreen(
     val searchControlsFirstFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
+    var topBarFocused by remember { mutableStateOf(false) }
+    var wasExternalOverlay by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val submitSearch: () -> Unit = {
         val trimmed = query.trim()
@@ -202,11 +206,30 @@ fun SearchScreen(
     DisposableEffect(Unit) { onDispose { onCancelSearch() } }
     // 首次进入无结果时仅在 TV 端自动聚焦输入框；触屏端由用户点击直输避免突然弹键盘。
     LaunchedEffect(profile.isTv) {
-        if (!profile.isTv) return@LaunchedEffect
+        if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
         if (query.isBlank() || (state.serverSearchResults.isEmpty() && state.searchResults.isEmpty())) {
             runCatching { focusRequester.requestFocus() }
         } else {
             runCatching { firstResultFocus.requestFocus() }
+        }
+    }
+    LaunchedEffect(hasExternalOverlay, profile.isTv, isCompactMobile) {
+        if (hasExternalOverlay) {
+            wasExternalOverlay = true
+            return@LaunchedEffect
+        }
+        if (wasExternalOverlay) {
+            wasExternalOverlay = false
+            if (profile.isTv && !isCompactMobile) {
+                for (attempt in 0 until 10) {
+                    yield()
+                    runCatching { topBarRequesters[TOPBAR_IDX_ACCOUNT].requestFocus() }
+                    yield()
+                    if (topBarFocused) return@LaunchedEffect
+                    delay(25)
+                }
+                runCatching { focusRequester.requestFocus() }
+            }
         }
     }
     Box(
@@ -221,11 +244,13 @@ fun SearchScreen(
                 searchSelected = true,
                 accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() },
                 accountAvatarUrl = state.activeServer?.avatarUrl,
+                canFocus = !hasExternalOverlay,
                 onTabSelected = onTabSelected,
                 onSearchClick = { runCatching { focusRequester.requestFocus() } },
                 onSettingsClick = onSettingsClick,
                 onAccountClick = onAccountClick,
                 itemFocusRequesters = topBarRequesters,
+                onFocusChanged = { topBarFocused = it },
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
@@ -945,7 +970,6 @@ private fun ArkSearchField(
                             onSearch()
                         },
                     )
-                    .focusable()
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
@@ -987,8 +1011,7 @@ private fun ArkSearchField(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onClear,
-                    )
-                    .focusable(),
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(

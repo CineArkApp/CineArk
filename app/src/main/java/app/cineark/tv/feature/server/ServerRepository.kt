@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.server
 
 import app.cineark.tv.BuildConfig
-
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.ServerRoute
@@ -22,10 +21,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.MediaBrowserApiClient.Companion.applyMediaBrowserHeaders
 import app.cineark.tv.feature.server.emby.EmbyClient
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
 import app.cineark.tv.feature.server.jellyfin.MediaSegmentsEndpointMode
 import app.cineark.tv.feature.server.jellyfin.MediaSegmentsProbeResult
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -38,7 +40,13 @@ class ServerRepository(
     http: OkHttpClient = OkHttpClient(),
     private val filesDir: File? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val deviceIdProvider: () -> String = { BuildConfig.EMBY_DEVICE_ID },
 ) {
+    data class ServerEndpointProbe(
+        val type: ServerType,
+        val resolvedBaseUrl: String,
+        val definitive: Boolean = true,
+    )
     private val http = http.withRequestBackoff(clockMs)
     private data class NullableItem(val item: LibraryItem?)
 
@@ -318,9 +326,12 @@ class ServerRepository(
         dao.touch(existing.id, System.currentTimeMillis())
     }
 
-    private fun client(server: MediaServer): MediaBrowserApiClient = when (server.type) {
-        ServerType.JELLYFIN -> JellyfinClient(server, http)
-        ServerType.EMBY -> EmbyClient(server, http)
+    private fun client(server: MediaServer): MediaBrowserApiClient {
+        val deviceId = deviceIdProvider()
+        return when (server.type) {
+            ServerType.JELLYFIN -> JellyfinClient(server, http, deviceId)
+            ServerType.EMBY -> EmbyClient(server, http, deviceId)
+        }
     }
 
     /** 收藏列表（短周期缓存 + 并发合并，收藏变更后自动失效）。 */
@@ -364,26 +375,67 @@ class ServerRepository(
             client(server).episodes(seasonId, seriesId, forPlaybackSetup = forPlaybackSetup)
         }
 
-    /** 登录：按类型分发到 Jellyfin / Emby 客户端。 */
-    suspend fun login(server: MediaServer, username: String, password: String): MediaServer {
+    /**
+     * 登录：按类型分发到 Jellyfin / Emby 客户端，并持久化重定向落地后的真实服务器地址。
+     * 当 [allowTypeFallback] 为 true（自动探测无明确结论）且首选协议因 403/404/405 路径不匹配失败时，
+     * 自动双向兜底另一种协议端点（`/Users/AuthenticateByName` ↔ `/emby/Users/AuthenticateByName`）。
+     */
+    suspend fun login(
+        server: MediaServer,
+        username: String,
+        password: String,
+        allowTypeFallback: Boolean = false,
+    ): MediaServer {
         val account = dao.byServerId(server.id)
-        val cred = when (server.type) {
-            ServerType.JELLYFIN -> {
-                val r = JellyfinClient(server, http).authenticate(username, password)
-                Triple(r.userId, r.accessToken, r.serverId)
+        val deviceId = deviceIdProvider()
+        val initialCleanUrl = normalizeRouteUrl(server.baseUrl)
+        val normalizedServer = server.copy(baseUrl = initialCleanUrl)
+
+        var effectiveType = server.type
+        suspend fun authenticateAs(type: ServerType, allowUnprefixedEmbyFallback: Boolean): Triple<String, String, String> =
+            when (type) {
+                ServerType.JELLYFIN -> {
+                    val r = JellyfinClient(normalizedServer.copy(type = ServerType.JELLYFIN), http, deviceId)
+                        .authenticate(username, password)
+                    Triple(r.userId, r.accessToken, r.resolvedBaseUrl.ifBlank { initialCleanUrl })
+                }
+                ServerType.EMBY -> {
+                    val r = EmbyClient(normalizedServer.copy(type = ServerType.EMBY), http, deviceId)
+                        .authenticateWithResolvedBase(
+                            username = username,
+                            password = password,
+                            allowUnprefixedFallback = allowUnprefixedEmbyFallback,
+                        )
+                    Triple(r.userId, r.accessToken, r.resolvedBaseUrl.ifBlank { initialCleanUrl })
+                }
             }
-            ServerType.EMBY -> {
-                val (uid, tok) = EmbyClient(server, http).authenticate(username, password)
-                Triple(uid, tok, server.id)
+
+        val (uid, tok, resolvedBaseRaw) = try {
+            authenticateAs(effectiveType, allowUnprefixedEmbyFallback = true)
+        } catch (primaryError: IllegalStateException) {
+            if (!allowTypeFallback || !isEndpointMismatchAuthError(primaryError.message)) {
+                throw primaryError
+            }
+            val alternateType = if (effectiveType == ServerType.JELLYFIN) ServerType.EMBY else ServerType.JELLYFIN
+            try {
+                // 若首选 Jellyfin 已打过 /Users/AuthenticateByName，回退 Emby 时仅尝试 /emby 前缀，避免重复提交密码。
+                authenticateAs(alternateType, allowUnprefixedEmbyFallback = false).also {
+                    effectiveType = alternateType
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                throw primaryError
             }
         }
         val cleanUser = username.trim()
         // 局域网发现的物理服务器 ID 可能相同，不允许用另一个用户覆盖已有账号和缓存。
-        val cleanUrl = normalizeRouteUrl(server.baseUrl)
-        val sameAccount = account?.takeIf { it.userId.isBlank() || it.userId == cred.first }
+        val cleanUrl = normalizeRouteUrl(resolvedBaseRaw)
+        val sameAccount = account?.takeIf { it.userId.isBlank() || it.userId == uid }
             ?: dao.all().firstOrNull {
-                it.type == server.type && it.userId == cred.first &&
-                    it.effectiveDefaultBaseUrl() == cleanUrl
+                it.type == effectiveType && it.userId == uid &&
+                    (it.effectiveDefaultBaseUrl().equals(cleanUrl, ignoreCase = true) ||
+                        it.effectiveDefaultBaseUrl().equals(initialCleanUrl, ignoreCase = true))
             }
         val nextDefaultUrl = when {
             sameAccount == null || sameAccount.selectedUrl == null -> cleanUrl
@@ -396,16 +448,16 @@ class ServerRepository(
         }
         val updated = (sameAccount ?: ServerAccount(
             serverId = if (account == null) server.id else "srv-" + java.util.UUID.randomUUID(),
-            userId = cred.first, name = server.name,
-            baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = cred.second, type = server.type,
+            userId = uid, name = server.name,
+            baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = tok, type = effectiveType,
             username = cleanUser,
         )).copy(
             baseUrl = cleanUrl,
             defaultBaseUrl = nextDefaultUrl,
             selectedUrl = nextSelectedUrl,
-            type = server.type,
-            userId = cred.first,
-            accessToken = cred.second,
+            type = effectiveType,
+            userId = uid,
+            accessToken = tok,
             username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
             lastUsed = System.currentTimeMillis(),
         )
@@ -510,7 +562,7 @@ class ServerRepository(
                     if (mode == MediaSegmentsEndpointMode.UNSUPPORTED) {
                         MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNSUPPORTED, authoritative = false)
                     } else {
-                        val probe = JellyfinClient(server, http).mediaSegmentsWithProbe(itemId, durationMs, mode)
+                        val probe = JellyfinClient(server, http, deviceIdProvider()).mediaSegmentsWithProbe(itemId, durationMs, mode)
                         if (!isStale() && probe.authoritative && probe.mode != MediaSegmentsEndpointMode.UNKNOWN) {
                             jellyfinSegmentsModeCache[scope] = TimedValue(probe.mode, clockMs())
                         }
@@ -654,57 +706,178 @@ class ServerRepository(
         client(server).personItems(personId, personName, limit)
 
     /** 自动探测服务器类型（Emby vs Jellyfin），免去手动选型错配。 */
-    suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType {
-        val clean = normalizeRouteUrl(baseUrl)
-        if (clean.isBlank()) return fallback
+    suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType =
+        resolveServerEndpoint(baseUrl, fallback).type
+
+    /**
+     * 登录前自动探测协议（公网无协议域名优先试 HTTPS 再回退 HTTP）、跟随重定向提取真实落地 baseUrl，
+     * 并识别服务器类型（Emby vs Jellyfin），避免 POST 301/302 变 GET 或跨主机丢鉴权头。
+     */
+    suspend fun resolveServerEndpoint(
+        baseUrl: String,
+        fallback: ServerType = ServerType.JELLYFIN,
+    ): ServerEndpointProbe {
+        val urlHintsEmby = MediaBrowserApiClient.hasExplicitEmbySuffix(baseUrl)
+        val effectiveFallback = if (urlHintsEmby) ServerType.EMBY else fallback
+        val candidates = probeBaseUrlCandidates(baseUrl)
+        if (candidates.isEmpty()) return ServerEndpointProbe(effectiveFallback, normalizeRouteUrl(baseUrl), definitive = false)
+        val deviceId = deviceIdProvider()
         // 探测请求独立于主 RequestBackoff，避免探测 5xx/超时阻塞 /emby 二次探测或登录后首页加载。
         val probeHttp = http.newBuilder()
             .apply { interceptors().removeAll { it is RequestBackoff } }
             .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
             .build()
-        val pubReq = Request.Builder().url("$clean/System/Info/Public").header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}").build()
-        var pubResponded = false
-        val pubBody = try {
-            probeHttp.execute(pubReq) {
-                pubResponded = true
-                if (it.isSuccessful) it.body?.string() else null
+
+        for (candidate in candidates) {
+            val pubReq = Request.Builder()
+                .url("$candidate/System/Info/Public")
+                .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
+                .build()
+            var pubResponded = false
+            var pubFinalBase: String? = null
+            var pubRedirectedToEmby = false
+            val pubBody = try {
+                probeHttp.execute(pubReq) { resp ->
+                    pubResponded = true
+                    val finalUrlStr = resp.request.url.toString()
+                    val rawBody = if (resp.isSuccessful) resp.body?.string() else null
+                    val validJsonBody = rawBody?.takeIf { isLikelyPublicInfoJson(it, resp.header("Content-Type")) }
+                    pubRedirectedToEmby = validJsonBody != null &&
+                        resp.request.url.encodedPath.endsWith("/emby/System/Info/Public", ignoreCase = true)
+                    pubFinalBase = MediaBrowserApiClient.extractBaseUrlFromEndpoint(
+                        finalUrlStr,
+                        PUBLIC_INFO_SUFFIXES,
+                    )
+                    validJsonBody
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                null
             }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            null
+            val effectiveBase = pubFinalBase ?: candidate
+            productType(pubBody)?.let { return ServerEndpointProbe(it, effectiveBase, definitive = true) }
+            if (pubRedirectedToEmby) {
+                return ServerEndpointProbe(ServerType.EMBY, effectiveBase, definitive = true)
+            }
+            // 主机在传输层不可达时：若还有下一个候选协议（如 https -> http 回退），继续尝试，否则立即短路。
+            if (!pubResponded) continue
+
+            val embyReq = Request.Builder()
+                .url("$effectiveBase/emby/System/Info/Public")
+                .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
+                .build()
+            var embyFinalBase: String? = null
+            val embyOk = try {
+                probeHttp.execute(embyReq) { resp ->
+                    embyFinalBase = MediaBrowserApiClient.extractBaseUrlFromEndpoint(
+                        resp.request.url.toString(),
+                        PUBLIC_INFO_SUFFIXES,
+                    )
+                    resp.isSuccessful && isLikelyPublicInfoJson(resp.body?.string().orEmpty(), resp.header("Content-Type"))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                false
+            }
+            val resolvedBase = embyFinalBase ?: effectiveBase
+            return if (embyOk) {
+                ServerEndpointProbe(ServerType.EMBY, resolvedBase, definitive = true)
+            } else {
+                ServerEndpointProbe(effectiveFallback, resolvedBase, definitive = false)
+            }
         }
-        productType(pubBody)?.let { return it }
-        // 主机在传输层就不可达时不再重复探测 /emby 路径，避免登录前连续超时卡顿。
-        if (!pubResponded) return fallback
-        val embyReq = Request.Builder().url("$clean/emby/System/Info/Public").header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}").build()
-        val embyOk = try {
-            probeHttp.execute(embyReq) { it.isSuccessful }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            false
-        }
-        return if (embyOk) ServerType.EMBY else fallback
+        return ServerEndpointProbe(effectiveFallback, normalizeRouteUrl(baseUrl), definitive = false)
     }
 
     companion object {
-        /** 规范化服务器地址：移除首尾空白与末尾斜杠，并将 HTTP/HTTPS scheme 转为小写（Coil 3 Uri 区分大小写）。 */
-        internal fun normalizeBaseUrl(url: String): String =
-            url.trim().trimEnd('/').replace(Regex("^(?i)(https?)://")) {
-                it.groupValues[1].lowercase() + "://"
-            }
+        private val PUBLIC_INFO_SUFFIXES = listOf("/emby/System/Info/Public", "/System/Info/Public")
+        private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        private val ENDPOINT_MISMATCH_STATUS_REGEX = Regex("^(?:Emby 认证失败 HTTP |认证失败 )(403|404|405)(?:\\b|$)")
 
-        /** 规范化线路地址：无 scheme 时自动补全 `http://`。 */
+        internal fun isEndpointMismatchAuthError(message: String?): Boolean =
+            !message.isNullOrBlank() && ENDPOINT_MISMATCH_STATUS_REGEX.containsMatchIn(message)
+
+        /** 规范化服务器地址：剥离尾部的 `/web`、`/web/index.html` 与 `/emby` 路径并小写化 scheme。 */
+        internal fun normalizeBaseUrl(url: String): String =
+            MediaBrowserApiClient.normalizeScheme(url)
+
+        /** 规范化线路地址：无 scheme 时按主机/端口特征自动补全 `https://` 或 `http://`。 */
         internal fun normalizeRouteUrl(url: String): String {
             val cleaned = normalizeBaseUrl(url)
             if (cleaned.isBlank()) return ""
             return if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
                 cleaned
+            } else if (shouldPreferHttps(cleaned)) {
+                "https://$cleaned"
             } else {
                 "http://$cleaned"
             }
+        }
+
+        /** 生成登录前探测候选地址：无 scheme 的公网域名（或 443/8920/8443 端口）优先试 https 再回退 http。 */
+        internal fun probeBaseUrlCandidates(rawUrl: String): List<String> {
+            val cleaned = normalizeBaseUrl(rawUrl)
+            if (cleaned.isBlank()) return emptyList()
+            if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
+                return listOf(cleaned)
+            }
+            return if (shouldPreferHttps(cleaned) || extractExplicitPort(cleaned) == 8443) {
+                listOf("https://$cleaned", "http://$cleaned")
+            } else {
+                listOf("http://$cleaned")
+            }
+        }
+
+        internal fun extractExplicitPort(hostPortAndPath: String): Int? {
+            val authority = hostPortAndPath.substringBefore('/').substringBefore('?').trim()
+            if (authority.isEmpty()) return null
+            return if (authority.startsWith("[")) {
+                val close = authority.indexOf(']')
+                if (close > 0 && close + 1 < authority.length && authority[close + 1] == ':') {
+                    authority.substring(close + 2).toIntOrNull()
+                } else {
+                    null
+                }
+            } else {
+                val colon = authority.lastIndexOf(':')
+                if (colon > 0 && authority.indexOf(':') == colon) {
+                    authority.substring(colon + 1).toIntOrNull()
+                } else {
+                    null
+                }
+            }
+        }
+
+        internal fun shouldPreferHttps(hostPortAndPath: String): Boolean {
+            val authority = hostPortAndPath.substringBefore('/').substringBefore('?').trim()
+            if (authority.isEmpty()) return false
+            val hostRaw = if (authority.startsWith("[")) {
+                val close = authority.indexOf(']')
+                if (close > 0) authority.substring(1, close) else authority
+            } else {
+                val colon = authority.lastIndexOf(':')
+                if (colon > 0 && authority.indexOf(':') == colon) authority.substring(0, colon) else authority
+            }
+            val port = extractExplicitPort(hostPortAndPath)
+            if (port == 443 || port == 8920) return true
+            if (port != null) return false
+            val host = hostRaw.lowercase()
+            if (host == "localhost" || host == "::1" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".internal")) {
+                return false
+            }
+            if (IPV4_REGEX.matches(host) || ':' in host) return false
+            return '.' in host
+        }
+
+        private fun isLikelyPublicInfoJson(rawBody: String, contentType: String?): Boolean {
+            val lowerType = contentType?.lowercase().orEmpty()
+            if ("text/html" in lowerType || "application/xhtml" in lowerType) return false
+            val trimmed = rawBody.trim()
+            if (trimmed.isEmpty() || !trimmed.startsWith("{") || !trimmed.endsWith("}")) return false
+            return runCatching { Json.parseToJsonElement(trimmed) is JsonObject }.getOrDefault(false)
         }
 
         private fun productType(publicInfoJson: String?): ServerType? {

@@ -159,6 +159,16 @@ internal fun resolveEffectiveUserAgent(requiredHttpHeaders: Map<String, String>)
         ?: "CineArk/${BuildConfig.VERSION_NAME}"
 }
 
+private val SERVER_STREAM_AUTH_HEADERS = listOf(
+    "Authorization",
+    "X-Emby-Token",
+    "X-Emby-Authorization",
+    "X-Emby-Client",
+    "X-Emby-Device-Name",
+    "X-Emby-Device-Id",
+    "X-Emby-Client-Version",
+)
+
 /** 派生专用于流媒体播放的 OkHttpClient：默认复用全局流媒体专用 Dispatcher 与 ConnectionPool（与 API/图片队列隔离，同时供预取/播放/预告片复用暖连接且零线程泄漏），固定 HTTP/1.1 规避 TUN/反代 RST_STREAM 断流，并在同源补鉴权/跨域 302 剥离 Emby 认证头，同时透传 `.strm` 的 RequiredHttpHeaders。 */
 internal fun createStreamingHttpClient(
     baseClient: OkHttpClient,
@@ -186,11 +196,8 @@ internal fun createStreamingHttpClient(
             val req = chain.request()
             val isPrimaryHost = primaryHost != null && req.url.host.equals(primaryHost, ignoreCase = true)
             val shouldAttachPrimary = isPrimaryHost && primaryHostHeaders.isNotEmpty()
-            val shouldStripServerAuth = !isPrimaryHost && primaryHost != null && (
-                req.header("Authorization") != null ||
-                    req.header("X-Emby-Token") != null ||
-                    req.header("X-Emby-Authorization") != null
-                )
+            val shouldStripServerAuth = !isPrimaryHost && primaryHost != null &&
+                SERVER_STREAM_AUTH_HEADERS.any { req.header(it) != null }
             val finalReq = if (shouldAttachPrimary || shouldStripServerAuth || sanitizedRequiredHeaders.isNotEmpty()) {
                 req.newBuilder().apply {
                     if (shouldAttachPrimary) {
@@ -205,9 +212,7 @@ internal fun createStreamingHttpClient(
                             }
                         }
                     } else if (shouldStripServerAuth) {
-                        removeHeader("Authorization")
-                        removeHeader("X-Emby-Token")
-                        removeHeader("X-Emby-Authorization")
+                        SERVER_STREAM_AUTH_HEADERS.forEach { removeHeader(it) }
                     }
                     sanitizedRequiredHeaders.forEach { (k, v) ->
                         header(k, v)

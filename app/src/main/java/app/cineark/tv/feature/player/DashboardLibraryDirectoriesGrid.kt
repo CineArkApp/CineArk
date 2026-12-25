@@ -101,6 +101,7 @@ import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 
 private val LibraryGridFilterPillShape = RoundedCornerShape(10.dp)
@@ -200,23 +201,46 @@ fun DashboardLibraryDirectoriesGrid(
     val firstCardFocus = remember { FocusRequester() }
     val retryFocus = remember { FocusRequester() }
     val gridState = rememberLazyGridState()
+    var screenHasFocus by remember { mutableStateOf(false) }
     var gridFocused by remember { mutableStateOf(false) }
+    var initialGridCardFocused by remember(server.id) { mutableStateOf(false) }
     val hasRetryButton = !error.isNullOrBlank() && views.isEmpty() && onRetry != null
 
     LaunchedEffect(server.id, selectedFilter) {
         gridState.scrollToItem(0)
     }
 
-    LaunchedEffect(server.id, profile.isTv, filteredViews.isNotEmpty(), hasRetryButton) {
+    LaunchedEffect(server.id, profile.isTv, filteredViews.isNotEmpty(), hasRetryButton, screenHasFocus) {
         if (!profile.isTv) return@LaunchedEffect
-        yield()
-        val focused = when {
-            filteredViews.isNotEmpty() -> runCatching { firstCardFocus.requestFocus() }.isSuccess
-            hasRetryButton -> runCatching { retryFocus.requestFocus() }.isSuccess
-            else -> false
-        }
-        if (!focused) {
-            runCatching { backFocus.requestFocus() }
+        if (filteredViews.isNotEmpty()) {
+            if (initialGridCardFocused && screenHasFocus) return@LaunchedEffect
+            val needInitialGridFocus = !initialGridCardFocused
+            for (attempt in 0 until 12) {
+                yield()
+                runCatching { firstCardFocus.requestFocus() }
+                yield()
+                val landed = if (needInitialGridFocus) gridFocused else (gridFocused || screenHasFocus)
+                if (landed) {
+                    initialGridCardFocused = true
+                    return@LaunchedEffect
+                }
+                delay(25)
+            }
+            if (!screenHasFocus) {
+                runCatching { backFocus.requestFocus() }
+            }
+        } else if (!screenHasFocus) {
+            val fallbackTarget = if (hasRetryButton) retryFocus else backFocus
+            for (attempt in 0 until 8) {
+                yield()
+                runCatching { fallbackTarget.requestFocus() }
+                yield()
+                if (screenHasFocus) return@LaunchedEffect
+                delay(25)
+            }
+            if (!screenHasFocus && fallbackTarget !== backFocus) {
+                runCatching { backFocus.requestFocus() }
+            }
         }
     }
 
@@ -225,6 +249,7 @@ fun DashboardLibraryDirectoriesGrid(
             .fillMaxSize()
             .background(ArkBgDeep)
             .pointerInput(Unit) { detectTapGestures {} }
+            .onFocusChanged { screenHasFocus = it.hasFocus }
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup(),
     ) {

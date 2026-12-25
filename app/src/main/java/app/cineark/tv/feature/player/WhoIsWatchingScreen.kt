@@ -63,6 +63,8 @@ import androidx.compose.ui.zIndex
 import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.ServerRoute
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.yield
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
@@ -152,9 +154,15 @@ fun WhoIsWatchingScreen(
     val dimens = LocalArkDimens.current
     val gridCols = resolveWhoIsWatchingColumns(profile)
     val firstFocus = remember { FocusRequester() }
+    var screenHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(accounts.size, profile.isTv) {
-        if (profile.isTv) {
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 10) {
+            yield()
             runCatching { firstFocus.requestFocus() }
+            yield()
+            if (screenHasFocus) break
+            delay(25)
         }
     }
     var focusedAccount by remember(accounts) { mutableStateOf(accounts.firstOrNull()) }
@@ -177,7 +185,8 @@ fun WhoIsWatchingScreen(
     Box(
         modifier
             .fillMaxSize()
-            .background(WhoBgBrush),
+            .background(WhoBgBrush)
+            .onFocusChanged { screenHasFocus = it.hasFocus },
     ) {
         // 跟随聚焦账号头像主色的顶部柔和环境光晕。
         Box(

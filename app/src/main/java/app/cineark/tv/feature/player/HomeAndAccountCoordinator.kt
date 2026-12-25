@@ -869,24 +869,49 @@ internal class HomeAndAccountCoordinator(
         }
     }
 
-    /** 登录服务器：登录前自动探测 Emby vs Jellyfin 类型，成功则同步资料并设为活动。 */
-    fun loginServer(server: MediaServer, username: String, password: String, onDone: (MediaServer) -> Unit = {}) {
+    /** 登录服务器：支持自动探测 Emby vs Jellyfin 或按用户显式指定类型登录，成功则同步资料并设为活动。 */
+    fun loginServer(
+        server: MediaServer,
+        username: String,
+        password: String,
+        autoDetectType: Boolean = true,
+        onDone: (MediaServer) -> Unit = {},
+    ) {
         val seq = loginSeq.incrementAndGet()
         loginJob?.cancel()
         loginJob = scope.launch {
             val repo = serverRepository()
             updateState { it.copy(loginLoading = true, loginError = null) }
             try {
-                val detectedType = try {
-                    repo.detectServerType(server.baseUrl, server.type)
+                val probe = try {
+                    repo.resolveServerEndpoint(server.baseUrl, server.type)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
-                    server.type
+                    ServerRepository.ServerEndpointProbe(
+                        type = server.type,
+                        resolvedBaseUrl = ServerRepository.normalizeRouteUrl(server.baseUrl),
+                        definitive = false,
+                    )
                 }
                 ensureActive()
-                val target = server.copy(type = detectedType)
-                val logged = repo.login(target, username, password)
+                val effectiveType = if (autoDetectType) probe.type else server.type
+                val nextName = if (server.name.isBlank() || server.name.equals(server.baseUrl, ignoreCase = true)) {
+                    probe.resolvedBaseUrl
+                } else {
+                    server.name
+                }
+                val target = server.copy(
+                    type = effectiveType,
+                    baseUrl = probe.resolvedBaseUrl,
+                    name = nextName,
+                )
+                val logged = repo.login(
+                    server = target,
+                    username = username,
+                    password = password,
+                    allowTypeFallback = autoDetectType && !probe.definitive,
+                )
                 ensureActive()
                 val synced = try {
                     repo.syncAccountProfile(logged)?.also { recordProfileSync(it) } ?: logged

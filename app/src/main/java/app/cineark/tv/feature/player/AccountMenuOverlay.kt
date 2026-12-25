@@ -163,6 +163,7 @@ import app.cineark.tv.core.ui.theme.tvClickable
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -2167,7 +2168,7 @@ private sealed interface DrawerLibrarySlot {
 /**
  * 统一左侧滑出「服务器与媒体库」抽屉（TV 与手机统一从屏幕左侧滑入，无彩点、无跨服搜索开关）：
  * - 顶栏：「服务器与媒体库」+ 关闭按钮；
- * - 服务器列表：活跃服务器暖金玻璃高亮；多线路活跃服内联展示线路切换胶囊；右侧「媒体库 ▾/▴」展开 2 列 2:1 服务器原图目录卡（最多 3 行 6 张，超出显示前 5 张 + 第 6 张「其余 N 个 ›」跳转全屏网格）；
+ * - 服务器列表：活跃服务器暖金玻璃高亮；多线路活跃服内联展示线路切换胶囊；右侧「媒体库 ▾/▴」默认折叠，点击展开 2 列 2:1 服务器原图目录卡（最多 3 行 6 张，超出显示前 5 张 + 第 6 张「其余 N 个 ›」跳转全屏网格）；
  * - 底栏：「+ 添加服务器」与「管理全部账号」。
  */
 @Composable
@@ -2250,10 +2251,8 @@ private fun ServerLibraryDrawerPanel(
 ) {
     val profile = LocalArkUiProfile.current
     val isMobile = profile.isMobileLayout
-    val defaultExpandedId = activeServerId ?: servers.firstOrNull()?.id
-    var expandedServerIds by remember(defaultExpandedId) {
-        mutableStateOf(setOfNotNull(defaultExpandedId))
-    }
+    var expandedServerIds by remember { mutableStateOf(emptySet<String>()) }
+    var panelHasFocus by remember { mutableStateOf(false) }
     val firstServerFocus = remember { FocusRequester() }
     val activeServerFocus = remember { FocusRequester() }
     val closeBtnFocus = remember { FocusRequester() }
@@ -2264,16 +2263,31 @@ private fun ServerLibraryDrawerPanel(
     } else {
         activeServerFocus
     }
+    LaunchedEffect(visible) {
+        if (visible) {
+            expandedServerIds = emptySet()
+        }
+    }
     LaunchedEffect(visible, profile.isTv, servers.isNotEmpty(), focusTargetServerId) {
         if (!visible || !profile.isTv) return@LaunchedEffect
-        yield()
-        val ok = if (servers.isNotEmpty()) {
-            runCatching { initialServerFocus.requestFocus() }.isSuccess ||
-                (initialServerFocus !== firstServerFocus && runCatching { firstServerFocus.requestFocus() }.isSuccess)
-        } else {
-            false
+        if (servers.isEmpty()) {
+            yield()
+            runCatching { closeBtnFocus.requestFocus() }
+            return@LaunchedEffect
         }
-        if (!ok) {
+        for (attempt in 0 until 8) {
+            yield()
+            runCatching { initialServerFocus.requestFocus() }
+            yield()
+            if (panelHasFocus) return@LaunchedEffect
+            if (initialServerFocus !== firstServerFocus) {
+                runCatching { firstServerFocus.requestFocus() }
+                yield()
+                if (panelHasFocus) return@LaunchedEffect
+            }
+            delay(20)
+        }
+        if (!panelHasFocus) {
             runCatching { closeBtnFocus.requestFocus() }
         }
     }
@@ -2304,7 +2318,11 @@ private fun ServerLibraryDrawerPanel(
     Column(
         modifier = panelModifier
             .pointerInput(Unit) { detectTapGestures {} }
-            .focusProperties { exit = { FocusRequester.Cancel } }
+            .onFocusChanged { panelHasFocus = it.hasFocus }
+            .focusProperties {
+                enter = { if (visible) FocusRequester.Default else FocusRequester.Cancel }
+                exit = { if (visible) FocusRequester.Cancel else FocusRequester.Default }
+            }
             .focusGroup(),
     ) {
         // 抽屉顶栏

@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.update
 
 import android.app.Application
+import app.cineark.tv.core.data.net.withRequestBackoff
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -73,18 +74,40 @@ class GithubReleaseUpdaterTest {
     }
 
     private fun mockHttp(handler: (Request) -> Pair<Int, String>): OkHttpClient =
+        mockHttpResponse { req ->
+            val (code, body) = handler(req)
+            Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(code)
+                .message(if (code in 200..299) "OK" else "ERR")
+                .body(body.toResponseBody("application/json".toMediaType()))
+                .build()
+        }
+
+    private fun mockHttpResponse(handler: (Request) -> Response): OkHttpClient =
         OkHttpClient.Builder()
-            .addInterceptor(Interceptor { chain ->
-                val req = chain.request()
-                val (code, body) = handler(req)
-                Response.Builder()
-                    .request(req)
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(code)
-                    .message(if (code in 200..299) "OK" else "ERR")
-                    .body(body.toResponseBody("application/json".toMediaType()))
-                    .build()
-            })
+            .addInterceptor(Interceptor { chain -> handler(chain.request()) })
+            .build()
+
+    private fun jsonResponse(req: Request, code: Int, body: String, headers: Map<String, String> = emptyMap()): Response =
+        Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message(if (code in 200..299) "OK" else "ERR")
+            .apply { headers.forEach { (k, v) -> header(k, v) } }
+            .body(body.toResponseBody("application/json".toMediaType()))
+            .build()
+
+    private fun redirectResponse(req: Request, code: Int, location: String): Response =
+        Response.Builder()
+            .request(req)
+            .protocol(Protocol.HTTP_1_1)
+            .code(code)
+            .message("Found")
+            .header("Location", location)
+            .body("".toResponseBody("text/html".toMediaType()))
             .build()
 
     @Test
@@ -195,6 +218,388 @@ class GithubReleaseUpdaterTest {
         assertEquals("v1.0.0", rel?.tag)
         assertEquals("CineArk-v1.0.0-arm64-v8a.apk", rel?.assetName)
         assertEquals(hash, rel?.sha256)
+    }
+
+    @Test
+    fun api403RateLimitFallsBackToWebRedirectAndSha256SumsWithoutFetchingReleaseHtml() = runBlocking {
+        val mobileHash = "1".repeat(64)
+        val tvHash = "2".repeat(64)
+        val sums = """
+            $tvHash  CineArk-v0.1.8-tv-arm64-v8a.apk
+            $mobileHash  CineArk-v0.1.8-mobile-aarch64.apk
+            ${"3".repeat(64)}  CineArk-v0.1.8-mobile-armv7.apk
+            ${"4".repeat(64)}  CineArk-v0.1.8-tv-armeabi-v7a.apk
+        """.trimIndent()
+        val visited = mutableListOf<String>()
+        val http = mockHttpResponse { req ->
+            val url = req.url.toString()
+            visited += url
+            when (url) {
+                "https://api.example.test/releases/latest" -> jsonResponse(
+                    req,
+                    403,
+                    "",
+                    headers = mapOf("X-RateLimit-Remaining" to "0"),
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" -> redirectResponse(
+                    req,
+                    302,
+                    "https://github.example.test/CineArkApp/CineArk/releases/tag/v0.1.8",
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/download/v0.1.8/SHA256SUMS.txt" ->
+                    jsonResponse(req, 200, sums)
+                else -> error("Unexpected request: $url")
+            }
+        }
+
+        val mobileResult = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        assertTrue(mobileResult is GithubReleaseUpdater.CheckResult.Success)
+        val mobileRelease = (mobileResult as GithubReleaseUpdater.CheckResult.Success).release
+        assertEquals("v0.1.8", mobileRelease.tag)
+        assertEquals("CineArk-v0.1.8-mobile-aarch64.apk", mobileRelease.assetName)
+        assertEquals(
+            "https://github.example.test/CineArkApp/CineArk/releases/download/v0.1.8/CineArk-v0.1.8-mobile-aarch64.apk",
+            mobileRelease.apkUrl,
+        )
+        assertEquals(mobileHash, mobileRelease.sha256)
+        assertFalse(visited.any { it.contains("/releases/tag/") })
+
+        val tvResult = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "tv",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        assertTrue(tvResult is GithubReleaseUpdater.CheckResult.Success)
+        val tvRelease = (tvResult as GithubReleaseUpdater.CheckResult.Success).release
+        assertEquals("CineArk-v0.1.8-tv-arm64-v8a.apk", tvRelease.assetName)
+        assertEquals(
+            "https://github.example.test/CineArkApp/CineArk/releases/download/v0.1.8/CineArk-v0.1.8-tv-arm64-v8a.apk",
+            tvRelease.apkUrl,
+        )
+        assertEquals(tvHash, tvRelease.sha256)
+    }
+
+    @Test
+    fun apiIoErrorAnd429FallBackToWebWithRelativeLocation() = runBlocking {
+        val hash = "d".repeat(64)
+        val ioHttp = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> throw IOException("timeout")
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" -> redirectResponse(
+                    req,
+                    302,
+                    "/CineArkApp/CineArk/releases/tag/v0.2.0",
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/download/v0.2.0/SHA256SUMS.txt" ->
+                    jsonResponse(req, 200, "$hash  CineArk-v0.2.0-mobile-aarch64.apk")
+                else -> jsonResponse(req, 404, "")
+            }
+        }
+        val ioResult = GithubReleaseUpdater.checkLatestRelease(
+            http = ioHttp,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        assertTrue(ioResult is GithubReleaseUpdater.CheckResult.Success)
+        assertEquals("v0.2.0", (ioResult as GithubReleaseUpdater.CheckResult.Success).release.tag)
+
+        val rate429Http = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> jsonResponse(
+                    req,
+                    429,
+                    "",
+                    headers = mapOf("Retry-After" to "60"),
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" -> redirectResponse(
+                    req,
+                    302,
+                    "/CineArkApp/CineArk/releases/tag/v0.2.0",
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/download/v0.2.0/SHA256SUMS.txt" ->
+                    jsonResponse(req, 200, "$hash  CineArk-v0.2.0-mobile-aarch64.apk")
+                else -> jsonResponse(req, 404, "")
+            }
+        }
+        val rateResult = GithubReleaseUpdater.checkLatestRelease(
+            http = rate429Http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        assertTrue(rateResult is GithubReleaseUpdater.CheckResult.Success)
+        assertEquals(hash, (rateResult as GithubReleaseUpdater.CheckResult.Success).release.sha256)
+    }
+
+    @Test
+    fun requestBackoffCooldownAfter403StillSucceedsViaWebFallback() = runBlocking {
+        var apiCalls = 0
+        var nowMs = 1_000_000L
+        val hash = "e".repeat(64)
+        val http = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> {
+                    apiCalls += 1
+                    jsonResponse(
+                        req,
+                        403,
+                        "",
+                        headers = mapOf("X-RateLimit-Remaining" to "0"),
+                    )
+                }
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" -> redirectResponse(
+                    req,
+                    302,
+                    "https://github.example.test/CineArkApp/CineArk/releases/tag/v0.1.9",
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/download/v0.1.9/SHA256SUMS.txt" ->
+                    jsonResponse(req, 200, "$hash  CineArk-v0.1.9-mobile-aarch64.apk")
+                else -> jsonResponse(req, 404, "")
+            }
+        }.withRequestBackoff { nowMs }
+
+        val first = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        nowMs += 1_000L
+        val second = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+
+        assertTrue(first is GithubReleaseUpdater.CheckResult.Success)
+        assertTrue(second is GithubReleaseUpdater.CheckResult.Success)
+        assertEquals(1, apiCalls)
+    }
+
+    @Test
+    fun api200WithNoCompatibleAssetDoesNotTriggerWebFallback() = runBlocking {
+        var webCalls = 0
+        val http = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> jsonResponse(
+                    req,
+                    200,
+                    """
+                        {
+                          "tag_name": "v0.1.8",
+                          "draft": false,
+                          "assets": [
+                            {"name": "CineArk-v0.1.8-tv-arm64-v8a.apk", "browser_download_url": "https://dl/tv.apk", "size": 100}
+                          ]
+                        }
+                    """.trimIndent(),
+                )
+                else -> {
+                    webCalls += 1
+                    redirectResponse(req, 302, "https://github.example.test/CineArkApp/CineArk/releases/tag/v0.1.8")
+                }
+            }
+        }
+
+        val x86Result = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("x86_64"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "tv",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        val mobileResult = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+
+        assertEquals(
+            GithubReleaseUpdater.CheckResult.Failure(GithubReleaseUpdater.FailureReason.NO_COMPATIBLE_ASSET, "v0.1.8"),
+            x86Result,
+        )
+        assertEquals(
+            GithubReleaseUpdater.CheckResult.Failure(GithubReleaseUpdater.FailureReason.NO_COMPATIBLE_ASSET, "v0.1.8"),
+            mobileResult,
+        )
+        assertEquals(0, webCalls)
+    }
+
+    @Test
+    fun webFallbackRespectsFlavorIsolationAndIncompatibleAbi() = runBlocking {
+        val http = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> jsonResponse(
+                    req,
+                    403,
+                    "",
+                    headers = mapOf("X-RateLimit-Remaining" to "0"),
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" -> redirectResponse(
+                    req,
+                    302,
+                    "https://github.example.test/CineArkApp/CineArk/releases/tag/v0.1.8",
+                )
+                "https://github.example.test/CineArkApp/CineArk/releases/download/v0.1.8/SHA256SUMS.txt" ->
+                    jsonResponse(req, 200, "${"f".repeat(64)}  CineArk-v0.1.8-tv-arm64-v8a.apk")
+                else -> jsonResponse(req, 404, "")
+            }
+        }
+
+        val mobileResult = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+        val x86Result = GithubReleaseUpdater.checkLatestRelease(
+            http = http,
+            supportedAbis = listOf("x86_64"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "tv",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        )
+
+        assertEquals(GithubReleaseUpdater.FailureReason.NO_COMPATIBLE_ASSET, (mobileResult as GithubReleaseUpdater.CheckResult.Failure).reason)
+        assertEquals(GithubReleaseUpdater.FailureReason.NO_COMPATIBLE_ASSET, (x86Result as GithubReleaseUpdater.CheckResult.Failure).reason)
+        assertEquals("暂无适配当前设备的安装包", GithubReleaseUpdater.formatFailureMessage(mobileResult))
+    }
+
+    @Test
+    fun failureClassificationAndMessagesAreDistinct() = runBlocking {
+        val networkBoth = GithubReleaseUpdater.checkLatestRelease(
+            http = mockHttpResponse { throw IOException("offline") },
+            apiUrl = "https://api.example.test/releases/latest",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.NETWORK_ERROR, networkBoth.reason)
+        assertEquals("无法连接 GitHub，请检查网络", GithubReleaseUpdater.formatFailureMessage(networkBoth))
+
+        val rateLimited = GithubReleaseUpdater.checkLatestRelease(
+            http = mockHttpResponse { req ->
+                if (req.url.host == "api.example.test") {
+                    jsonResponse(req, 403, "", headers = mapOf("X-RateLimit-Remaining" to "0"))
+                } else {
+                    throw IOException("reset")
+                }
+            },
+            apiUrl = "https://api.example.test/releases/latest",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.RATE_LIMITED, rateLimited.reason)
+        assertEquals("GitHub 限流，请稍后重试或切换网络", GithubReleaseUpdater.formatFailureMessage(rateLimited))
+
+        val httpError = GithubReleaseUpdater.checkLatestRelease(
+            http = mockHttpResponse { req ->
+                if (req.url.host == "api.example.test") jsonResponse(req, 502, "") else jsonResponse(req, 503, "")
+            },
+            apiUrl = "https://api.example.test/releases/latest",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.HTTP_ERROR, httpError.reason)
+        assertEquals("HTTP 503", httpError.detail)
+        assertEquals("更新服务异常 (HTTP 503)", GithubReleaseUpdater.formatFailureMessage(httpError))
+
+        val missingChecksum = GithubReleaseUpdater.checkLatestRelease(
+            http = mockHttpResponse { req ->
+                when (req.url.toString()) {
+                    "https://api.example.test/releases/latest" ->
+                        jsonResponse(req, 403, "", headers = mapOf("X-RateLimit-Remaining" to "0"))
+                    "https://github.example.test/CineArkApp/CineArk/releases/latest" ->
+                        redirectResponse(req, 302, "https://github.example.test/CineArkApp/CineArk/releases/tag/v0.1.8")
+                    else -> jsonResponse(req, 404, "")
+                }
+            },
+            apiUrl = "https://api.example.test/releases/latest",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.MISSING_CHECKSUM, missingChecksum.reason)
+        assertEquals("校验文件缺失，请稍后重试", GithubReleaseUpdater.formatFailureMessage(missingChecksum))
+
+        val noPublishedRelease = GithubReleaseUpdater.checkLatestRelease(
+            http = mockHttpResponse { req ->
+                when (req.url.toString()) {
+                    "https://api.example.test/releases/latest" -> jsonResponse(req, 404, "")
+                    else -> redirectResponse(req, 302, "https://github.example.test/CineArkApp/CineArk/releases")
+                }
+            },
+            apiUrl = "https://api.example.test/releases/latest",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.INVALID_RESPONSE, noPublishedRelease.reason)
+        assertEquals("未获取到有效版本信息", GithubReleaseUpdater.formatFailureMessage(noPublishedRelease))
+
+        val notConfigured = GithubReleaseUpdater.checkLatestRelease(
+            http = mockHttpResponse { error("should not be called") },
+            apiUrl = "",
+            webLatestUrl = "",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.NOT_CONFIGURED, notConfigured.reason)
+        assertEquals("未配置更新", GithubReleaseUpdater.formatFailureMessage(notConfigured))
+    }
+
+    @Test
+    fun webFallbackRejectsCrossHostAndHttpsDowngradeRedirects() = runBlocking {
+        var evilHits = 0
+        val crossHostHttp = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> throw IOException("timeout")
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" ->
+                    redirectResponse(req, 302, "https://evil.example.test/CineArkApp/CineArk/releases/tag/v9.9.9")
+                else -> {
+                    evilHits += 1
+                    jsonResponse(req, 200, "${"a".repeat(64)}  CineArk-v9.9.9-mobile-aarch64.apk")
+                }
+            }
+        }
+        val crossHostResult = GithubReleaseUpdater.checkLatestRelease(
+            http = crossHostHttp,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.INVALID_RESPONSE, crossHostResult.reason)
+        assertEquals(0, evilHits)
+
+        var httpDowngradeHits = 0
+        val downgradeHttp = mockHttpResponse { req ->
+            when (req.url.toString()) {
+                "https://api.example.test/releases/latest" -> throw IOException("timeout")
+                "https://github.example.test/CineArkApp/CineArk/releases/latest" ->
+                    redirectResponse(req, 302, "http://github.example.test/CineArkApp/CineArk/releases/tag/v9.9.9")
+                else -> {
+                    httpDowngradeHits += 1
+                    jsonResponse(req, 200, "${"b".repeat(64)}  CineArk-v9.9.9-mobile-aarch64.apk")
+                }
+            }
+        }
+        val downgradeResult = GithubReleaseUpdater.checkLatestRelease(
+            http = downgradeHttp,
+            supportedAbis = listOf("arm64-v8a"),
+            apiUrl = "https://api.example.test/releases/latest",
+            flavorTag = "mobile",
+            webLatestUrl = "https://github.example.test/CineArkApp/CineArk/releases/latest",
+        ) as GithubReleaseUpdater.CheckResult.Failure
+        assertEquals(GithubReleaseUpdater.FailureReason.INVALID_RESPONSE, downgradeResult.reason)
+        assertEquals(0, httpDowngradeHits)
     }
 
     @Test

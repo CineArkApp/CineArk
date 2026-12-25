@@ -31,7 +31,11 @@ import java.io.IOException
  *   POST /Users/AuthenticateByName {Username,Pw} → AuthenticationResult.AccessToken
  *   GET  /MediaSegments/{itemId}（兼容旧版 Intro-Skipper 插件接口）
  */
-class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClient(
+class JellyfinClient(
+    server: MediaServer,
+    http: OkHttpClient,
+    private val deviceId: String = BuildConfig.EMBY_DEVICE_ID,
+) : MediaBrowserApiClient(
     server = server,
     http = http,
     emby = false,
@@ -39,7 +43,12 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
     override val detailExtraFields: String = ",Trickplay"
     override val browseErrorPrefix: String = "拉取媒体库失败 "
 
-    data class AuthResult(val userId: String, val accessToken: String, val serverId: String)
+    data class AuthResult(
+        val userId: String,
+        val accessToken: String,
+        val serverId: String,
+        val resolvedBaseUrl: String = "",
+    )
 
     override fun findPersonUrl(encodedQuery: String, uid: String?): String {
         val uidPart = uid?.let { "&userId=$it" }.orEmpty()
@@ -47,42 +56,52 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
     }
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url).apply {
-            token?.takeIf { it.isNotBlank() }?.let { header("X-Emby-Token", it) }
-            header("Authorization", jellyfinAuthHeader())
-            header("X-Emby-Client", "CineArk")
-            header("X-Emby-Device-Name", "CineArk")
-        }
+        Request.Builder().url(url).applyMediaBrowserHeaders(
+            deviceId = deviceId,
+            token = token,
+            includeStandardAuthorization = true,
+        )
 
-    private fun jellyfinAuthHeader(includeToken: Boolean = true): String {
-        val baseAuth =
-            "MediaBrowser Client=\"CineArk\", Device=\"${BuildConfig.EMBY_DEVICE_NAME}\", DeviceId=\"${BuildConfig.EMBY_DEVICE_ID}\", Version=\"${BuildConfig.VERSION_NAME}\""
-        return if (includeToken && !token.isNullOrBlank()) "$baseAuth, Token=\"$token\"" else baseAuth
-    }
+    private fun jellyfinAuthHeader(includeToken: Boolean = true): String =
+        buildMediaBrowserAuthHeader(deviceId, if (includeToken) token else null)
 
     suspend fun authenticate(username: String, password: String): AuthResult {
         val body = buildJsonObject {
             put("Username", username)
             put("Pw", password)
         }.toString()
-        val req = Request.Builder()
-            .url("$base/Users/AuthenticateByName")
-            .header("Content-Type", "application/json")
-            .header("Authorization", jellyfinAuthHeader(includeToken = false))
-            .header("X-Emby-Client", "CineArk")
-            .header("X-Emby-Device-Name", "CineArk")
-            .post(body.toJsonRequestBody())
-            .build()
-        return http.execute(req) { resp ->
-            if (!resp.isSuccessful) throw IllegalStateException("认证失败 ${resp.code}")
-            val o = json.parseToJsonElement(resp.body!!.string()).jsonObject
-            val user = o["User"]?.jsonObject ?: throw IllegalStateException("响应缺少 User 字段")
-            AuthResult(
-                userId = user.str("Id"),
-                accessToken = o.str("AccessToken"),
-                serverId = o.str("ServerId").ifBlank { server.id },
+        val resp = executeAuthPostFollowingRedirects(http, "$base/Users/AuthenticateByName") { url ->
+            Request.Builder()
+                .url(url)
+                .header("Content-Type", "application/json")
+                .applyMediaBrowserHeaders(
+                    deviceId = deviceId,
+                    token = null,
+                    includeStandardAuthorization = true,
+                )
+                .post(body.toJsonRequestBody())
+                .build()
+        }
+        if (!resp.isSuccessful) {
+            throw IllegalStateException(
+                formatAuthFailure(
+                    prefix = "认证失败 ",
+                    code = resp.code,
+                    rawBody = resp.body,
+                    serverHeader = resp.serverHeader,
+                    cfRayHeader = resp.cfRayHeader,
+                ),
             )
         }
+        val o = json.parseToJsonElement(resp.body).jsonObject
+        val user = o["User"]?.jsonObject ?: throw IllegalStateException("响应缺少 User 字段")
+        val resolvedBase = extractBaseUrlFromEndpoint(resp.finalUrl, AUTH_ENDPOINT_SUFFIXES) ?: base
+        return AuthResult(
+            userId = user.str("Id"),
+            accessToken = o.str("AccessToken"),
+            serverId = o.str("ServerId").ifBlank { server.id },
+            resolvedBaseUrl = resolvedBase,
+        )
     }
 
     suspend fun item(id: String): LibraryItem {
@@ -129,6 +148,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         val streamAuthHeaders = buildMap {
             token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
             put("Authorization", jellyfinAuthHeader())
+            put("X-Emby-Authorization", jellyfinAuthHeader())
         }
         if (deviceProfile != "auto") {
             return PlaySource(
@@ -312,6 +332,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
     companion object {
         private const val PLAYBACK_INFO_RETRY_DELAY_MS = 300L
         private val UNSUPPORTED_SEGMENT_STATUS_CODES = setOf(404, 405, 501)
+        private val AUTH_ENDPOINT_SUFFIXES = listOf("/emby/Users/AuthenticateByName", "/Users/AuthenticateByName")
     }
 }
 

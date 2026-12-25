@@ -379,9 +379,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun addServer(name: String, baseUrl: String, type: ServerType, onDone: () -> Unit = {}) =
         homeAndAccountCoordinator.addServer(name, baseUrl, type, onDone)
 
-    /** 登录服务器：登录前自动探测 Emby vs Jellyfin 类型，成功则同步资料并设为活动。 */
-    fun loginServer(server: MediaServer, username: String, password: String, onDone: (MediaServer) -> Unit = {}) =
-        homeAndAccountCoordinator.loginServer(server, username, password, onDone)
+    /** 登录服务器：默认自动探测 Emby vs Jellyfin，也支持用户显式指定类型，成功则同步资料并设为活动。 */
+    fun loginServer(
+        server: MediaServer,
+        username: String,
+        password: String,
+        autoDetectType: Boolean = true,
+        onDone: (MediaServer) -> Unit = {},
+    ) = homeAndAccountCoordinator.loginServer(server, username, password, autoDetectType, onDone)
 
     /** 清理添加账号/登录页自身的加载态与报错，并取消未完成的登录请求。 */
     fun clearLoginState() = homeAndAccountCoordinator.clearLoginState()

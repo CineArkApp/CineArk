@@ -1358,6 +1358,7 @@ internal fun PersonalCardActionSheet(
     val profile = LocalArkUiProfile.current
     val autoFocusFirst = !profile.useBottomSheetForPanels && profile.isTv
     val serverName = card.serverLabel.trim().ifBlank { card.server.name.ifBlank { card.server.baseUrl } }
+    val canDirectPlay = card.item.type != ItemType.SERIES && card.item.type != ItemType.SEASON
     val primaryLabel = if (feed == PersonalFeed.RESUME) "继续播放" else "立即观看"
     val removeLabel = if (feed == PersonalFeed.RESUME) {
         "移出「$serverName」继续观看"
@@ -1371,18 +1372,23 @@ internal fun PersonalCardActionSheet(
         onDismiss = onDismiss,
         title = card.item.cardTitleText(),
     ) {
-        PersonalSheetActionRow(
-            label = primaryLabel,
-            icon = Icons.Rounded.PlayArrow,
-            autoFocus = autoFocusFirst,
-            onClick = {
-                onDismiss()
-                onPlay(card)
-            },
-        )
+        if (canDirectPlay) {
+            PersonalSheetActionRow(
+                label = primaryLabel,
+                icon = Icons.Rounded.PlayArrow,
+                autoFocus = autoFocusFirst,
+                focusKey = card.key,
+                onClick = {
+                    onDismiss()
+                    onPlay(card)
+                },
+            )
+        }
         PersonalSheetActionRow(
             label = "进入详情页",
             icon = Icons.AutoMirrored.Filled.OpenInNew,
+            autoFocus = autoFocusFirst && !canDirectPlay,
+            focusKey = card.key,
             onClick = {
                 onDismiss()
                 onOpenDetails(card)
@@ -1407,12 +1413,21 @@ private fun PersonalSheetActionRow(
     onClick: () -> Unit,
     destructive: Boolean = false,
     autoFocus: Boolean = false,
+    focusKey: Any = Unit,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val firstFocus = remember { FocusRequester() }
     if (autoFocus) {
-        LaunchedEffect(Unit) { runCatching { firstFocus.requestFocus() } }
+        LaunchedEffect(focusKey) {
+            for (attempt in 0 until 8) {
+                yield()
+                runCatching { firstFocus.requestFocus() }
+                yield()
+                if (focused) break
+                delay(16)
+            }
+        }
     }
-    var focused by remember { mutableStateOf(false) }
     val tint = when {
         focused -> ArkFocusText
         destructive -> CineArkError

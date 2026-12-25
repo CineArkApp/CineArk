@@ -451,6 +451,65 @@ class PlaybackBufferingTest {
     }
 
     @Test
+    fun createStreamingHttpClientStripsAllEmbyClientHeadersOnCrossHostRedirect() {
+        val captured = mutableMapOf<String, okhttp3.Request>()
+        val embyHeaders = mapOf(
+            "X-Emby-Token" to "emby-tok",
+            "X-Emby-Authorization" to "MediaBrowser Token=\"emby-tok\"",
+            "Authorization" to "MediaBrowser Token=\"emby-tok\"",
+            "X-Emby-Client" to "CineArk",
+            "X-Emby-Device-Name" to "Android TV",
+            "X-Emby-Device-Id" to "cineark-tv-uuid-123",
+            "X-Emby-Client-Version" to "0.1.8",
+        )
+        val streaming = createStreamingHttpClient(
+            baseClient = OkHttpClient.Builder().build(),
+            primaryHost = "emby.home.test",
+            primaryHostHeaders = embyHeaders,
+            requiredHttpHeaders = mapOf("Referer" to "https://drive.example/"),
+        )
+        val interceptor = streaming.networkInterceptors.first()
+        val primaryReq = okhttp3.Request.Builder().url("https://emby.home.test/stream.mkv").build()
+        val crossReq = okhttp3.Request.Builder()
+            .url("https://cdn.other.test/video.mkv")
+            .apply { embyHeaders.forEach { (k, v) -> header(k, v) } }
+            .build()
+        listOf(primaryReq, crossReq).forEach { r ->
+            interceptor.intercept(object : okhttp3.Interceptor.Chain {
+                override fun request(): okhttp3.Request = r
+                override fun proceed(request: okhttp3.Request): okhttp3.Response {
+                    captured[request.url.host] = request
+                    return okhttp3.Response.Builder()
+                        .request(request)
+                        .protocol(okhttp3.Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .build()
+                }
+                override fun connection(): okhttp3.Connection? = null
+                override fun call(): okhttp3.Call = throw UnsupportedOperationException()
+                override fun connectTimeoutMillis(): Int = 1000
+                override fun withConnectTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
+                override fun readTimeoutMillis(): Int = 1000
+                override fun withReadTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
+                override fun writeTimeoutMillis(): Int = 1000
+                override fun withWriteTimeout(timeout: Int, unit: java.util.concurrent.TimeUnit) = this
+            })
+        }
+        val primarySent = captured.getValue("emby.home.test")
+        embyHeaders.forEach { (name, expected) ->
+            assertEquals("同源请求应保留 $name", expected, primarySent.header(name))
+        }
+        assertEquals("https://drive.example/", primarySent.header("Referer"))
+
+        val crossSent = captured.getValue("cdn.other.test")
+        embyHeaders.keys.forEach { name ->
+            assertNull("跨源重定向必须剥离 $name", crossSent.header(name))
+        }
+        assertEquals("https://drive.example/", crossSent.header("Referer"))
+    }
+
+    @Test
     fun resolveEffectiveUserAgentUsesCustomValueCaseInsensitivelyOrFallsBack() {
         assertEquals("Lavf/60", resolveEffectiveUserAgent(mapOf("user-agent" to " Lavf/60 ")))
         assertTrue(resolveEffectiveUserAgent(emptyMap()).startsWith("CineArk/"))

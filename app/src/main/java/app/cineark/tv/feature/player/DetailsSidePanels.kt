@@ -3,7 +3,9 @@ package app.cineark.tv.feature.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,9 +43,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -53,6 +57,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,11 +106,7 @@ internal fun OverviewReaderOverlay(
             Modifier
                 .fillMaxSize()
                 .background(CineArkScrimHeavy)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
+                .pointerInput(Unit) { detectTapGestures {} }
                 .horizontalDisplayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
@@ -143,11 +144,7 @@ internal fun OverviewReaderOverlay(
         Modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
+            .pointerInput(Unit) { detectTapGestures {} }
             .padding(horizontal = if (profile.isTv) 112.dp else 56.dp, vertical = if (profile.isTv) 76.dp else 48.dp),
     ) {
         Row(
@@ -200,6 +197,7 @@ internal fun OverviewReaderOverlay(
 }
 
 /** 详情页右侧毛玻璃侧栏共用壳。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun DetailsSidePanelShell(
     width: Dp,
@@ -207,22 +205,21 @@ private fun DetailsSidePanelShell(
     horizontalPadding: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isTv = LocalArkUiProfile.current.isTv
     Column(
         modifier
             .width(width)
             .fillMaxHeight()
             .padding(24.dp)
             .clip(DetailsSidePanelShape)
-            .background(CineArkGlassFillStrong)
+            .background(if (isTv) CineArkGlassFillStrong.copy(alpha = 1f) else CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, DetailsSidePanelShape)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
-            )
+            .pointerInput(Unit) { detectTapGestures {} }
             .onPreviewKeyEvent { ev ->
                 ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft
             }
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .padding(horizontal = horizontalPadding, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),

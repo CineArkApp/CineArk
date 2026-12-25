@@ -204,7 +204,7 @@ class QrLoginServer(
                     val form = parseForm(body)
                     val url = form["url"].orBlank()
                     val user = form["user"].orBlank()
-                    val pass = form["pass"].orBlank()
+                    val pass = form["pass"] ?: ""
                     val name = form["name"].orBlank().ifBlank { url }
                     when {
                         url.isEmpty() -> respondHtml(out, 200, "OK", formPage(token, "请填写服务器地址"))

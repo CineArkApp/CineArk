@@ -23,6 +23,7 @@ import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
 import app.cineark.tv.core.ui.platform.android.detectIsAndroidTv
 import androidx.activity.viewModels
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
@@ -58,6 +59,7 @@ import app.cineark.tv.feature.player.DashboardScreen
 import app.cineark.tv.feature.player.DashboardTab
 import app.cineark.tv.feature.player.DrawerServerLibraries
 import app.cineark.tv.feature.player.ServerLibraryDrawerOverlay
+import app.cineark.tv.feature.player.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.player.TOPBAR_IDX_FAVORITES
 import app.cineark.tv.feature.player.TOPBAR_IDX_HISTORY
 import app.cineark.tv.feature.player.TOPBAR_IDX_HOME
@@ -184,7 +186,11 @@ class MainActivity : ComponentActivity() {
             dashboardRowListStates = mutableMapOf()
             dashboardHeroIndex = 0
             dashboardInitialHeroLanded = false
-            dashboardReturnFocus = null
+            dashboardReturnFocus = if (dashboardTab != DashboardTab.HOME || vm.settingsStore.state.value.hideHomeRecommendations) {
+                DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT)
+            } else {
+                null
+            }
             vm.closePersonalExpandedGrid()
             searchQuery = ""
         }
@@ -194,6 +200,11 @@ class MainActivity : ComponentActivity() {
         libraryTitle = view.name
         vm.openServerLibrary(srv, view)
         if (activeRoute == Route.Search) {
+            dashboardReturnFocus = DashboardReturnFocus(
+                DASHBOARD_RETURN_TOPBAR_SECTION,
+                TOPBAR_IDX_ACCOUNT.toString(),
+                TOPBAR_IDX_ACCOUNT,
+            )
             navState = NavState(current = Route.Library, backStack = listOf(Route.Dashboard))
         } else {
             navigateTo(Route.Library, hasServers)
@@ -309,13 +320,13 @@ class MainActivity : ComponentActivity() {
                 if (qrLoginStartSeq.get() != seq) return@execute
                 val url = qrLoginServer.start { result ->
                     if (qrLoginStartSeq.get() != seq) return@start
-                    // 手机已填好：直接按 Jellyfin 登录（与手动表单同链路），成功进首页。
+                    // 手机已填好：保留原始无协议地址，交给 loginServer 优先探测 HTTPS 再回退 HTTP。
                     val type = app.cineark.tv.core.auth.store.db.ServerType.JELLYFIN
-                    val normalizedUrl = app.cineark.tv.feature.server.ServerRepository.normalizeRouteUrl(result.serverUrl)
+                    val preparedUrl = result.serverUrl.trim().trimEnd('/')
                     val srv = app.cineark.tv.feature.server.MediaServer(
                         id = "srv-${System.currentTimeMillis()}",
-                        name = result.serverName.ifBlank { normalizedUrl },
-                        baseUrl = normalizedUrl,
+                        name = result.serverName.ifBlank { preparedUrl },
+                        baseUrl = preparedUrl,
                         type = type,
                     )
                     vm.loginServer(srv, result.username, result.password) {
@@ -483,9 +494,9 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier
                             .fillMaxSize()
                             .focusProperties {
-                                canFocus = !hasRootOverlay
                                 enter = { if (hasRootOverlay) FocusRequester.Cancel else FocusRequester.Default }
-                            },
+                            }
+                            .focusGroup(),
                     ) {
                     when (activeRoute) {
                     Route.Dashboard -> DashboardScreen(
@@ -702,6 +713,7 @@ class MainActivity : ComponentActivity() {
                         },
                         onSettingsClick = { navigateTo(Route.Settings, hasServers) },
                         onAccountClick = { serverDrawerVisible = true },
+                        hasExternalOverlay = hasRootOverlay,
                         crossServerSearch = appSettings.crossServerSearch,
                         onToggleCrossServerSearch = { enabled -> vm.setCrossServerSearch(enabled, searchQuery) },
                         onSelectSearchServerScope = { serverId -> vm.selectSearchServerScope(serverId, searchQuery) },
@@ -878,6 +890,7 @@ class MainActivity : ComponentActivity() {
                         },
                         returnFocusItemId = libraryReturnFocusItemId,
                         onReturnFocusConsumed = { libraryReturnFocusItemId = null },
+                        activeLibraryViewId = activeLibraryView?.id,
                         unpinLeftFocus = appSettings.expUnpinLeftFocus,
                     )
                     Route.Details -> MediaDetailsScreen(
@@ -977,13 +990,27 @@ class MainActivity : ComponentActivity() {
                                 vm.addServer(name, base, type) { resetTo(Route.ServerPicker) }
                             },
                             onLogin = { name, base, type, user, pass ->
+                                val cleanBase = base.trim().trimEnd('/')
                                 val srv = app.cineark.tv.feature.server.MediaServer(
                                     id = "srv-${System.currentTimeMillis()}",
-                                    name = name.ifBlank { base },
-                                    baseUrl = base.trimEnd('/'),
+                                    name = name.ifBlank { cleanBase },
+                                    baseUrl = cleanBase,
                                     type = type,
                                 )
                                 vm.loginServer(srv, user, pass) {
+                                    vm.openServer(it)
+                                    resetTo(postLoginRoute())
+                                }
+                            },
+                            onLoginWithTypeMode = { name, base, explicitType, user, pass ->
+                                val cleanBase = base.trim().trimEnd('/')
+                                val srv = app.cineark.tv.feature.server.MediaServer(
+                                    id = "srv-${System.currentTimeMillis()}",
+                                    name = name.ifBlank { cleanBase },
+                                    baseUrl = cleanBase,
+                                    type = explicitType ?: app.cineark.tv.core.auth.store.db.ServerType.JELLYFIN,
+                                )
+                                vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) {
                                     vm.openServer(it)
                                     resetTo(postLoginRoute())
                                 }
@@ -1046,9 +1073,9 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .focusProperties {
-                                    canFocus = !serverDrawerVisible
                                     enter = { if (serverDrawerVisible) FocusRequester.Cancel else FocusRequester.Default }
-                                },
+                                }
+                                .focusGroup(),
                         ) {
                             DashboardLibraryDirectoriesGrid(
                                 server = allLibServer,
@@ -1107,7 +1134,19 @@ class MainActivity : ComponentActivity() {
                                 if (!sameActive) {
                                     vm.openServer(srv)
                                     resetTo(Route.Dashboard, resetScroll = true)
+                                    if (dashboardTab != DashboardTab.HOME || appSettings.hideHomeRecommendations) {
+                                        dashboardReturnFocus = DashboardReturnFocus(
+                                            DASHBOARD_RETURN_TOPBAR_SECTION,
+                                            TOPBAR_IDX_ACCOUNT.toString(),
+                                            TOPBAR_IDX_ACCOUNT,
+                                        )
+                                    }
                                 } else if (activeRoute != Route.Dashboard) {
+                                    dashboardReturnFocus = DashboardReturnFocus(
+                                        DASHBOARD_RETURN_TOPBAR_SECTION,
+                                        TOPBAR_IDX_ACCOUNT.toString(),
+                                        TOPBAR_IDX_ACCOUNT,
+                                    )
                                     resetTo(Route.Dashboard, resetScroll = false)
                                 }
                             },

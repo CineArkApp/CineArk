@@ -3,6 +3,7 @@ package app.cineark.tv.core.di
 import android.content.Context
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
+import app.cineark.tv.core.auth.DeviceIdentityStore
 import app.cineark.tv.core.auth.store.db.AuthDatabase
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.data.cache.CachePolicy
@@ -135,7 +136,14 @@ class AppGraph(private val ctx: Context) {
         )
     }
 
-    val serverRepository: ServerRepository by lazy { ServerRepository(serverAccountDao, httpClient, ctx.filesDir) }
+    val serverRepository: ServerRepository by lazy {
+        ServerRepository(
+            dao = serverAccountDao,
+            http = httpClient,
+            filesDir = ctx.filesDir,
+            deviceIdProvider = { DeviceIdentityStore.getDeviceId(ctx) },
+        )
+    }
     val accountIconCatalogRepository: AccountIconCatalogRepository by lazy {
         AccountIconCatalogRepository(http = httpClient, filesDir = ctx.filesDir, avatarHttp = imageHttpClient)
     }

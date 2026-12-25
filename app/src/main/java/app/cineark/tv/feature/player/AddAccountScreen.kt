@@ -56,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
@@ -136,6 +137,7 @@ fun AddAccountScreen(
     localBackupExists: Boolean = false,
     qrUrl: String? = null,
     onQrStart: () -> Unit = {},
+    onLoginWithTypeMode: ((name: String, baseUrl: String, explicitType: ServerType?, user: String, pass: String) -> Unit)? = null,
     modifier: Modifier = Modifier,
     qrOnly: Boolean = false,
     onBack: (() -> Unit)? = null,
@@ -143,12 +145,25 @@ fun AddAccountScreen(
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     var showBackupRestoreQr by remember { mutableStateOf(false) }
+    var baseUrl by remember { mutableStateOf("") }
+    // null = 自动探测（默认），也可手动切为 Emby / Jellyfin 绕过反代屏蔽探测导致的误判。
+    var explicitType by remember { mutableStateOf<ServerType?>(null) }
+    val serverTypeLabel = when (explicitType) {
+        null -> "类型: 自动"
+        ServerType.EMBY -> "类型: Emby"
+        ServerType.JELLYFIN -> "类型: Jellyfin"
+    }
+    fun cycleServerType() {
+        explicitType = when (explicitType) {
+            null -> ServerType.EMBY
+            ServerType.EMBY -> ServerType.JELLYFIN
+            ServerType.JELLYFIN -> null
+        }
+    }
     val mobileBackup = rememberMobileBackupActions(onConfirmRestoreData)
     val restoreAction: () -> Unit = mobileBackup?.open ?: {
         if (onConfirmRestoreData != null) showBackupRestoreQr = true else onRestoreBackup()
     }
-    var baseUrl by remember { mutableStateOf("") }
-    var type by remember { mutableStateOf(ServerType.JELLYFIN) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     // 默认聚焦服务器地址浏览框（仅 TV 端自动获焦，避免手机端干扰布局）。
@@ -156,8 +171,16 @@ fun AddAccountScreen(
     val userFocus = remember { FocusRequester() }
     val passFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
+    var screenHasFocus by remember { mutableStateOf(false) }
     LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { serverFocus.requestFocus() }
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 10) {
+            yield()
+            runCatching { serverFocus.requestFocus() }
+            yield()
+            if (screenHasFocus) break
+            delay(25)
+        }
     }
     // 仅 TV / Desktop 启动局域网扫码登录服务。
     val showQr = resolveShouldShowQrLogin(profile)
@@ -165,12 +188,16 @@ fun AddAccountScreen(
         if (showQr) onQrStart()
     }
 
-    fun normalizedUrl(raw: String): String {
-        val s = raw.trim()
-        return if (s.isNotEmpty() && !s.startsWith("http://", ignoreCase = true) && !s.startsWith("https://", ignoreCase = true)) {
-            "http://$s"
+    // 保留无 scheme 原始输入，交给 ServerRepository.resolveServerEndpoint 智能优先探测 HTTPS 再回退 HTTP。
+    fun preparedLoginUrl(raw: String): String = raw.trim().trimEnd('/')
+
+    fun submitLogin() {
+        val url = preparedLoginUrl(baseUrl)
+        val cleanUser = user.trim()
+        if (onLoginWithTypeMode != null) {
+            onLoginWithTypeMode("", url, explicitType, cleanUser, pass)
         } else {
-            s
+            onLogin("", url, explicitType ?: ServerType.JELLYFIN, cleanUser, pass)
         }
     }
 
@@ -180,7 +207,8 @@ fun AddAccountScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ArkBgDeep),
+            .background(ArkBgDeep)
+            .onFocusChanged { screenHasFocus = it.hasFocus },
     ) {
         if (profile.isMobileLayout || !showQr) {
             Column(
@@ -277,12 +305,17 @@ fun AddAccountScreen(
                 ) {
                     AddAccountSubmitButton(
                         text = "连接并登录",
-                        onClick = { onLogin("", normalizedUrl(baseUrl), type, user.trim(), pass) },
+                        onClick = ::submitLogin,
                         enabled = submitEnabled,
                         modifier = Modifier
                             .fillMaxWidth()
                             .focusRequester(submitFocus)
                             .testTag("login_submit_button"),
+                    )
+                    AddAccountGhostPill(
+                        text = serverTypeLabel,
+                        onClick = ::cycleServerType,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                     if (mobileBackup != null) {
                         Row(
@@ -435,16 +468,20 @@ fun AddAccountScreen(
                 nextFocusRequester = submitFocus,
             )
             Row(
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AddAccountSubmitButton(
                     text = "连接并登录",
-                    onClick = { onLogin("", normalizedUrl(baseUrl), type, user.trim(), pass) },
+                    onClick = ::submitLogin,
                     enabled = submitEnabled,
                     modifier = Modifier
                         .focusRequester(submitFocus)
                         .testTag("login_submit_button"),
+                )
+                AddAccountGhostPill(
+                    text = serverTypeLabel,
+                    onClick = ::cycleServerType,
                 )
                 AddAccountGhostPill(
                     text = if (mobileBackup != null) "从备份恢复" else "恢复备份",
@@ -460,7 +497,7 @@ fun AddAccountScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(32.dp),
+                    .heightIn(min = 32.dp),
                 contentAlignment = Alignment.CenterStart,
             ) {
                 when {
@@ -469,7 +506,7 @@ fun AddAccountScreen(
                         text = state.loginError,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -776,8 +813,7 @@ private fun AddAccountSubmitButton(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
-            )
-            .focusable(),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text(
@@ -819,7 +855,6 @@ private fun AddAccountGhostPill(
                 indication = null,
                 onClick = onClick,
             )
-            .focusable()
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
