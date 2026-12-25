@@ -476,4 +476,191 @@ class HomeLibrarySectionsTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun cancelHomeLoadForPlaybackResumesInterruptedHomeLoadWithoutWipingLibraryView() = runBlocking {
+        val dir = Files.createTempDirectory("home_playback_resume").toFile()
+        try {
+            val server = MediaServer("s-rec", "ServerB", "https://sb.test", ServerType.JELLYFIN, "tok", "u2")
+            val activeLibraryItem = LibraryItem("opened-b", "Opened B", ItemType.MOVIE)
+            var state = MainUiState(
+                activeServer = server,
+                libraryViewItems = listOf(activeLibraryItem),
+                loading = false,
+                error = null,
+            )
+            val blockFirstHome = java.util.concurrent.atomic.AtomicBoolean(true)
+            val firstRequestEntered = java.util.concurrent.CountDownLatch(1)
+            val http = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    val path = req.url.encodedPath
+                    val parent = req.url.queryParameter("ParentId")
+                    if (blockFirstHome.get()) {
+                        firstRequestEntered.countDown()
+                        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                        while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                            Thread.sleep(10)
+                        }
+                        throw java.io.IOException("Canceled")
+                    }
+                    val body = when {
+                        path.endsWith("/Views") ->
+                            """{"Items":[{"Id":"v1","Name":"电影","CollectionType":"movies"},{"Id":"v2","Name":"剧集","CollectionType":"tvshows"}]}"""
+                        path.endsWith("/Resume") -> """{"Items":[]}"""
+                        parent != null -> """{"Items":[{"Id":"item-$parent","Name":"Item $parent","Type":"Movie"}]}"""
+                        else -> """{"Items":[{"Id":"home-b1","Name":"Home B1","Type":"Movie"}]}"""
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+            val repo = ServerRepository(InMemoryServerDao(), http)
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = testApp(dir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, dir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { error("unused") },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
+                scope = this,
+                readState = { state },
+                updateState = { state = it(state) },
+                currentEpoch = { 1L },
+                onReloadServerHome = {},
+                reportError = { _, e -> e.message.orEmpty() },
+                sectionRetryDelayMs = 10L,
+            )
+
+            // 1. 跨服直开媒体库触发 silentLoading=true 预热首页，尚在加载中时用户直接起播 -> 中断首页加载并记录断点。
+            coordinator.startHomeLoad(server, skipCacheRead = false, epoch = 1L, silentLoading = true)
+            kotlinx.coroutines.withTimeout(3_000L) {
+                while (firstRequestEntered.count > 0L) kotlinx.coroutines.delay(5)
+            }
+            coordinator.cancelHomeLoadForPlayback()
+            // 播放期间切集/切版再次调用 cancelHomeLoadForPlayback() 不得抹掉已记录的首页断点。
+            coordinator.cancelHomeLoadForPlayback()
+            assertTrue("中断时尚未加载完首页", state.librarySections.isEmpty())
+
+            // 2. 退出播放后自动续拉被中断的首页，完整恢复全部媒体库，同时绝不清空 libraryViewItems。
+            blockFirstHome.set(false)
+            assertTrue(coordinator.resumeInterruptedHomeLoadIfNeeded(server, epoch = 1L))
+            coroutineContext.job.children.toList().joinAll()
+
+            assertEquals(listOf("v1", "v2"), state.librarySections.map { it.view.id })
+            assertEquals(listOf("opened-b"), state.libraryViewItems?.map { it.id })
+            // 完整恢复后再调用不应重复拉取
+            assertEquals(false, coordinator.resumeInterruptedHomeLoadIfNeeded(server, epoch = 1L))
+
+            // 3. 显式 cancelHomeLoad()（如切号）应清除断点，后续退出播放不再误续拉旧服。
+            blockFirstHome.set(true)
+            val secondEntered = java.util.concurrent.CountDownLatch(1)
+            coordinator.startHomeLoad(server, skipCacheRead = true, epoch = 1L, silentLoading = false)
+            kotlinx.coroutines.delay(20)
+            coordinator.cancelHomeLoadForPlayback()
+            coordinator.cancelHomeLoad()
+            assertEquals(false, coordinator.resumeInterruptedHomeLoadIfNeeded(server, epoch = 1L))
+            assertEquals(1L, secondEntered.count)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun resumingInterruptedUncachedHomeLoadPreservesExistingHeroAndPartialSectionsWithoutFlicker() = runBlocking {
+        val dir = Files.createTempDirectory("home_uncached_resume_noflicker").toFile()
+        try {
+            val server = MediaServer("s-new", "NewServer", "https://new.test", ServerType.JELLYFIN, "tok", "u1")
+            val partialMovie = LibraryItem("m1", "Partial Movie", ItemType.MOVIE)
+            val partialSection = HomeLibrarySection(
+                MediaLibraryView("v1", "电影", "movies"),
+                listOf(partialMovie),
+            )
+            var state = MainUiState(
+                activeServer = server,
+                items = listOf(partialMovie),
+                heroItems = listOf(partialMovie),
+                librarySections = listOf(partialSection),
+            )
+            val observedEmptyHeroOrSections = java.util.concurrent.atomic.AtomicBoolean(false)
+            val blockSecondSection = java.util.concurrent.atomic.AtomicBoolean(true)
+            val secondSectionEntered = java.util.concurrent.CountDownLatch(1)
+            val http = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    val path = req.url.encodedPath
+                    val parent = req.url.queryParameter("ParentId")
+                    if (parent == "v2" && blockSecondSection.get()) {
+                        secondSectionEntered.countDown()
+                        val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                        while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                            Thread.sleep(10)
+                        }
+                        throw java.io.IOException("Canceled")
+                    }
+                    val body = when {
+                        path.endsWith("/Views") ->
+                            """{"Items":[{"Id":"v1","Name":"电影","CollectionType":"movies"},{"Id":"v2","Name":"剧集","CollectionType":"tvshows"}]}"""
+                        path.endsWith("/Resume") -> """{"Items":[]}"""
+                        parent == "v1" -> """{"Items":[{"Id":"m1","Name":"Partial Movie","Type":"Movie"}]}"""
+                        parent == "v2" -> """{"Items":[{"Id":"s1","Name":"Series 1","Type":"Series"}]}"""
+                        else -> """{"Items":[{"Id":"m1","Name":"Partial Movie","Type":"Movie"}]}"""
+                    }
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(body.toResponseBody("application/json".toMediaType()))
+                        .build()
+                })
+                .build()
+            val repo = ServerRepository(InMemoryServerDao(), http)
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = testApp(dir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, dir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { error("unused") },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
+                scope = this,
+                readState = { state },
+                updateState = { transform ->
+                    state = transform(state)
+                    if (state.heroItems.isEmpty() || state.librarySections.isEmpty()) {
+                        observedEmptyHeroOrSections.set(true)
+                    }
+                },
+                currentEpoch = { 1L },
+                onReloadServerHome = {},
+                reportError = { _, e -> e.message.orEmpty() },
+                sectionRetryDelayMs = 10L,
+            )
+
+            // 1. 全新服务器无磁盘缓存，首次拉取加载到 v2 时因起播被中断（此时内存已有 m1 与 v1，但尚未写入磁盘缓存）。
+            coordinator.startHomeLoad(server, skipCacheRead = false, epoch = 1L, silentLoading = true)
+            kotlinx.coroutines.withTimeout(3_000L) {
+                while (secondSectionEntered.count > 0L) kotlinx.coroutines.delay(5)
+            }
+            coordinator.cancelHomeLoadForPlayback()
+
+            // 2. 退播续拉时磁盘仍无缓存（cached == null）且 silentLoading == true：不得先清空已有 heroItems/librarySections 导致闪烁。
+            blockSecondSection.set(false)
+            assertTrue(coordinator.resumeInterruptedHomeLoadIfNeeded(server, epoch = 1L))
+            coroutineContext.job.children.toList().joinAll()
+
+            assertEquals(false, observedEmptyHeroOrSections.get())
+            assertEquals(listOf("v1", "v2"), state.librarySections.map { it.view.id })
+            assertTrue(state.heroItems.isNotEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

@@ -1,6 +1,9 @@
 package app.cineark.tv.feature.player
 
 import app.cineark.tv.feature.server.PlaySource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -15,11 +18,16 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MediaPrefetcherTest {
 
     @Test
     fun sourceCacheRespectsTtlAndClear() {
+        assertEquals(60_000L, MediaPrefetcher.SOURCE_TTL_MS)
         var clock = 1_000L
         val prefetcher = MediaPrefetcher(OkHttpClient(), nowMs = { clock })
         val src = PlaySource("item1", "https://example.com/v.mp4", "mp4", directPlay = true)
@@ -109,5 +117,67 @@ class MediaPrefetcherTest {
         assertEquals("https://cdn.example.com/", req.header("Referer"))
         assertNull(req.header("Host"))
         assertEquals("bytes=0-${MediaPrefetcher.MAX_HEAD_BYTES - 1}", req.header("Range"))
+    }
+
+    @Test
+    fun warmStreamHeadCancelsUnderlyingOkHttpCallOnCoroutineCancellation() = runBlocking {
+        val started = CountDownLatch(1)
+        val observedCancel = AtomicBoolean(false)
+        val finished = CountDownLatch(1)
+        val http = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                started.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                    Thread.sleep(10)
+                }
+                observedCancel.set(chain.call().isCanceled())
+                finished.countDown()
+                throw IOException("Canceled")
+            })
+            .build()
+        val prefetcher = MediaPrefetcher(http, nowMs = { 20_000L })
+        val source = PlaySource("m-cancel", "https://cdn.example.com/slow.mkv", "mkv", directPlay = true)
+
+        val job = launch(Dispatchers.Default) {
+            prefetcher.warmStreamHead(source)
+        }
+        assertTrue("warmStreamHead 请求应进入 OkHttp", started.await(3, TimeUnit.SECONDS))
+        job.cancelAndJoin()
+        assertTrue("底层 OkHttp 请求应感知取消并结束", finished.await(3, TimeUnit.SECONDS))
+        assertTrue("取消协程必须立刻 cancel 底层 OkHttp Call", observedCancel.get())
+    }
+
+    @Test
+    fun warmStreamHeadStripsRequestBackoffAndDoesNotPoisonPeripheralApiBackoff() = runBlocking {
+        var now = 50_000L
+        var apiHits = 0
+        val baseHttp = OkHttpClient.Builder()
+            .addInterceptor(app.cineark.tv.core.data.net.RequestBackoff(clockMs = { now }))
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                if (path.endsWith("/stream.mkv")) {
+                    throw IOException("prefetch stream aborted")
+                }
+                apiHits++
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val prefetcher = MediaPrefetcher(baseHttp, nowMs = { now })
+        val src = PlaySource("m-fail", "https://emby.shared.test/emby/Videos/1/stream.mkv", "mkv", directPlay = true)
+        assertFalse(prefetcher.warmStreamHead(src))
+
+        // warmStreamHead 应剥离共享 RequestBackoff，失败后不得污染同源 API 的 3s read 冷却。
+        val apiReq = Request.Builder().url("https://emby.shared.test/emby/Items").build()
+        val code = baseHttp.newCall(apiReq).execute().use { it.code }
+        assertEquals(200, code)
+        assertEquals(1, apiHits)
     }
 }

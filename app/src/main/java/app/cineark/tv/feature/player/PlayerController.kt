@@ -26,6 +26,7 @@ import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
@@ -424,9 +425,14 @@ class PlayerController(
     var opacity by mutableStateOf(0.85f)
         private set
     private var lastSource: PlaySource? = null
+    @Volatile
     private var lastBufferConfig: PlaybackBufferConfig? = null
     private var activeBandwidthMeter: RealtimeBandwidthMeter? = null
     private var activeBufferSlot: SessionDirectBufferSlot? = null
+    private var activeCallRegistry: SessionCallRegistry? = null
+    private val sessionSlowFailoverCount = java.util.concurrent.atomic.AtomicInteger(0)
+    @Volatile
+    private var detectedBitrateBps: Long? = null
     private val sessionRedirectCache = ConcurrentHashMap<String, android.net.Uri>()
     private var lastTelemetryAtMs = 0L
     private var retriedWithDvFallback = false
@@ -676,6 +682,10 @@ class PlayerController(
         playbackReadySeen = false
         stoppedReported = false
         lastSource = nextSrc
+        // 切集后重置码率缓存与慢节点换边计数，避免沿用上一集码率导致 HUD 预读时长失真。
+        detectedBitrateBps = null
+        lastBufferConfig = lastBufferConfig?.copy(streamBitrateBps = null)
+        sessionSlowFailoverCount.set(0)
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
         activeIntroSegment = null
@@ -764,6 +774,7 @@ class PlayerController(
         val prevAudioTrack = selectedAudioTrackIndex()
         player?.release()
         player = null
+        sessionRedirectCache.clear()
         retriedWithFfmpegFallback = false
         pendingRestoreSubtitlesDisabled = prevSubDisabled
         pendingRestoreSubtitleTrackIndex = prevSubTrack
@@ -851,6 +862,12 @@ class PlayerController(
         lastReportedPlayWhenReady = null
         val item = buildMediaItem(source)
         val isHls = isHlsPlaySource(source)
+        // 每次重建/重试清空 302 节点缓存、重置慢节点换边计数，并仅精准取消本会话的旧请求（绝不波及共享流媒体池）。
+        sessionRedirectCache.clear()
+        sessionSlowFailoverCount.set(0)
+        activeCallRegistry?.cancelAll()
+        activeCallRegistry = null
+        detectedBitrateBps = null
         activeBufferSlot?.dispose()
         val effectiveBufferConfig = lastBufferConfig ?: resolvePlaybackBufferConfig(
             settings = AppSettingsStore.Settings(),
@@ -867,12 +884,14 @@ class PlayerController(
             primaryHostHeaders = source.requestHeaders,
             requiredHttpHeaders = source.requiredHttpHeaders,
         )
+        val callRegistry = SessionCallRegistry()
         val bandwidthMeter = RealtimeBandwidthMeter()
         val bufferSlot = if (effectiveBufferConfig.readAheadBytes > 0) {
             SessionDirectBufferSlot(effectiveBufferConfig.readAheadBytes)
         } else {
             null
         }
+        activeCallRegistry = callRegistry
         activeBandwidthMeter = bandwidthMeter
         activeBufferSlot = bufferSlot
         activeReadAheadMb = effectiveBufferConfig.readAheadBytes / (1024 * 1024)
@@ -885,6 +904,9 @@ class PlayerController(
             redirectCache = sessionRedirectCache,
             bufferSlot = bufferSlot,
             requiredHttpHeaders = source.requiredHttpHeaders,
+            sessionCallRegistry = callRegistry,
+            sessionFailoverCount = sessionSlowFailoverCount,
+            expectedBitrateBpsProvider = { lastBufferConfig?.streamBitrateBps ?: detectedBitrateBps },
         )
         val loadControl = buildAdaptiveLoadControl(effectiveBufferConfig)
         val codecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
@@ -987,8 +1009,13 @@ class PlayerController(
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             loadLocalFontsIntoAss(newAssHandler, fontsDir)
         }
+        // 为每次播放实例分配独立的 DefaultBandwidthMeter，避免长连接直连流的暂停/背压窗口污染全局单例带宽估计、拖垮后续 HLS 起播码率。
+        val isolatedBandwidthMeter = DefaultBandwidthMeter.Builder(context)
+            .setResetOnNetworkTypeChange(true)
+            .build()
         val p = ExoPlayer.Builder(context, renderersFactory)
             .setLoadControl(loadControl)
+            .setBandwidthMeter(isolatedBandwidthMeter)
             .setMediaSourceFactory(mediaSourceFactory)
             .setVideoChangeFrameRateStrategy(
                 if (disableExoFrameRateSwitching) C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_OFF
@@ -1195,6 +1222,12 @@ class PlayerController(
             playerError = "${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "播放器初始化失败"}"
             runCatching { player?.release() }
             player = null
+            activeCallRegistry?.cancelAll()
+            activeCallRegistry = null
+            activeBufferSlot?.dispose()
+            activeBufferSlot = null
+            activeBandwidthMeter = null
+            detectedBitrateBps = null
             runCatching { assHandler?.release() }
             assHandler = null
             isAssActive = false
@@ -1208,6 +1241,7 @@ class PlayerController(
         if (forceFfmpeg) preferFfmpegAudioState = true
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = forceFfmpeg
+        sessionRedirectCache.clear()
         player?.release()
         player = null
         prepareInternal(
@@ -1219,6 +1253,7 @@ class PlayerController(
         )
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun refreshMediaStats() {
         val p = player ?: return
         val vs = p.videoSize
@@ -1243,6 +1278,15 @@ class PlayerController(
         }
         val vCodec = formatVideoCodecLabel(vFmt?.sampleMimeType, vFmt?.codecs)
         val aCodec = formatAudioCodecLabel(aFmt?.sampleMimeType, aFmt?.codecs)
+        val hasVideoTrack = vFmt != null || vs.width > 0 || vs.height > 0
+        val combinedBitrate = resolveDetectedCombinedBitrateBps(
+            hasVideoTrack = hasVideoTrack,
+            videoBitrate = vFmt?.bitrate ?: androidx.media3.common.Format.NO_VALUE,
+            audioBitrate = aFmt?.bitrate ?: androidx.media3.common.Format.NO_VALUE,
+        )
+        if (combinedBitrate != null) {
+            detectedBitrateBps = combinedBitrate
+        }
         mediaStats = PlayerMediaStats(
             videoWidth = if (vs.width > 0) vs.width else (vFmt?.width?.coerceAtLeast(0) ?: 0),
             videoHeight = if (vs.height > 0) vs.height else (vFmt?.height?.coerceAtLeast(0) ?: 0),
@@ -1780,7 +1824,22 @@ class PlayerController(
                 if (now - lastTelemetryAtMs >= 500L) {
                     lastTelemetryAtMs = now
                     val bufferedPos = p.bufferedPosition.coerceAtLeast(pos)
-                    bufferedAheadMs = (bufferedPos - pos).coerceAtLeast(0L)
+                    val exoAheadMs = (bufferedPos - pos).coerceAtLeast(0L)
+                    val slot = activeBufferSlot
+                    val currentOwnerKey = lastSource?.streamUrl
+                    val offHeapBytes = slot?.bufferedBytesForOwner(currentOwnerKey) ?: 0
+                    val effectiveBitrateBps = lastBufferConfig?.streamBitrateBps ?: detectedBitrateBps
+                    val offHeapAheadMs = estimateReadAheadBufferedMs(offHeapBytes, effectiveBitrateBps)
+                    bufferedAheadMs = exoAheadMs + offHeapAheadMs
+                    activeReadAheadMb = if (slot != null && (slot.isInUseByOwner(currentOwnerKey) || offHeapBytes > 0)) {
+                        if (offHeapBytes > 0) {
+                            ((offHeapBytes + 512 * 1024) / (1024 * 1024)).coerceAtLeast(1)
+                        } else {
+                            slot.capacityBytes / (1024 * 1024)
+                        }
+                    } else {
+                        0
+                    }
                     downloadBytesPerSec = activeBandwidthMeter?.currentBytesPerSec(now) ?: 0L
                     if (playing && !playbackEnded && preloadedNextItemId == null) {
                         onPreloadCheckTick?.invoke(pos, effectiveDurationMs(), bufferedPos)
@@ -2109,6 +2168,10 @@ class PlayerController(
         resumeAfterDisplaySync = false
         runCatching { player?.release() }
         player = null
+        activeCallRegistry?.cancelAll()
+        activeCallRegistry = null
+        sessionSlowFailoverCount.set(0)
+        detectedBitrateBps = null
         activeBufferSlot?.dispose()
         activeBufferSlot = null
         activeBandwidthMeter = null

@@ -1,17 +1,43 @@
 package app.cineark.tv.feature.player
 
 import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Timeline
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
+import androidx.media3.exoplayer.LoadControl
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SinglePeriodTimeline
+import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.PlaySource
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okio.Timeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.SocketTimeoutException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 class PlaybackBufferingTest {
 
@@ -27,8 +53,22 @@ class PlaybackBufferingTest {
         assertEquals(50_000, normalCfg.maxBufferMs)
         assertEquals(1_000, normalCfg.bufferForPlaybackMs)
         assertEquals(2_500, normalCfg.bufferForPlaybackAfterRebufferMs)
-        assertEquals(15_000, normalCfg.backBufferMs)
+        assertEquals(6_000, normalCfg.backBufferMs)
         assertTrue(normalCfg.readAheadBytes > 0)
+
+        val unknownBitrateCfg = resolvePlaybackBufferConfig(
+            settings = autoSettings,
+            streamBitrateBps = null,
+            largeMemoryClassMb = 512,
+            totalRamMb = 4096L,
+        )
+        assertEquals(75_000, unknownBitrateCfg.maxBufferMs)
+        assertEquals(1_000, unknownBitrateCfg.bufferForPlaybackMs)
+        assertTrue(
+            "未知码率（如 .strm）自动模式应分配高于常规低码率的缓冲预算",
+            unknownBitrateCfg.targetBufferBytes + unknownBitrateCfg.readAheadBytes >
+                normalCfg.targetBufferBytes + normalCfg.readAheadBytes,
+        )
 
         val highBitrateCfg = resolvePlaybackBufferConfig(
             settings = autoSettings,
@@ -53,10 +93,10 @@ class PlaybackBufferingTest {
             totalRamMb = 1500L,
         )
         assertEquals(120_000, customCfg.maxBufferMs)
-        // 低内存设备必须严格封顶并收缩回看缓冲，防止 OOM/LMK
+        // 低内存设备必须严格封顶并收缩回看缓冲，防止 OOM/LMK 与前向缓冲饿死
         assertTrue(customCfg.targetBufferBytes <= 65 * 1024 * 1024)
         assertTrue(customCfg.readAheadBytes <= 24 * 1024 * 1024)
-        assertEquals(6_000, customCfg.backBufferMs)
+        assertEquals(3_000, customCfg.backBufferMs)
 
         val midRamCfg = resolvePlaybackBufferConfig(
             settings = autoSettings,
@@ -64,7 +104,7 @@ class PlaybackBufferingTest {
             largeMemoryClassMb = 256,
             totalRamMb = 2048L,
         )
-        assertEquals(10_000, midRamCfg.backBufferMs)
+        assertEquals(4_000, midRamCfg.backBufferMs)
 
         val disabledReadAhead = resolvePlaybackBufferConfig(
             settings = autoSettings.copy(readAheadEnabled = false),
@@ -86,18 +126,74 @@ class PlaybackBufferingTest {
     }
 
     @Test
-    fun heapGuardPausesLoadingAboveTenSecondsWhenFreeHeapBelow64Mb() {
-        // 缓冲不足 10s 时即使剩余堆紧张也放行，避免直接卡死起播
-        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 9_000_000L, freeHeapBytes = 16L * 1024 * 1024))
-        // 缓冲 >= 10s 且剩余堆 < 64MB → 触发熔断停拉
-        assertFalse(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 10_000_000L, freeHeapBytes = 63L * 1024 * 1024))
-        // 剩余堆 >= 64MB → 允许继续缓冲
-        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 25_000_000L, freeHeapBytes = 64L * 1024 * 1024))
+    fun heapGuardOnlyThrottlesOnCriticalHeapAndUsesSmoothHysteresis() {
+        val mb = 1024L * 1024L
+        // 缓冲不足 10s 时即使剩余堆危急也放行，避免直接卡死起播
+        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 9_000_000L, freeHeapBytes = 12 * mb, maxHeapBytes = 256 * mb))
+        // 剩余 48MB（旧 64MB 阈值会误杀，如今放行继续满速缓冲）
+        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 20_000_000L, freeHeapBytes = 48 * mb, maxHeapBytes = 256 * mb))
+        // 剩余 28MB 且已占 89%（>=85%）→ 真正危急，触发熔断停拉
+        assertFalse(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 10_000_000L, freeHeapBytes = 28 * mb, maxHeapBytes = 256 * mb))
+        // 剩余 < 16MB 硬底线无论比例都熔断
+        assertFalse(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 10_000_000L, freeHeapBytes = 15 * mb, maxHeapBytes = 96 * mb))
+        // 剩余 >= 32MB → 允许继续缓冲
+        assertTrue(shouldAllowBufferedLoadByHeap(bufferedDurationUs = 25_000_000L, freeHeapBytes = 32 * mb, maxHeapBytes = 256 * mb))
 
-        // 下一集预加载必须同时满足预算未满且剩余堆 >= 64MB
-        assertTrue(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 40 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 80L * 1024 * 1024))
-        assertFalse(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 64 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 128L * 1024 * 1024))
-        assertFalse(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 16 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 48L * 1024 * 1024))
+        // 下一集预加载必须同时满足预算未满且剩余可用堆充足
+        assertTrue(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 40 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 80 * mb, maxHeapBytes = 256 * mb))
+        assertFalse(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 64 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 128 * mb, maxHeapBytes = 256 * mb))
+        assertFalse(shouldAllowPreloadByBudgetAndHeap(allocatedBytes = 16 * 1024 * 1024, targetBufferBytes = 64 * 1024 * 1024, freeHeapBytes = 20 * mb, maxHeapBytes = 256 * mb))
+
+        // 端到端测试 HeapGuardedLoadControl 迟滞窗口（杜绝 10s 边界高频抖动）
+        val freeHeap = AtomicLong(24 * mb)
+        val maxHeap = 256 * mb
+        val cfg = resolvePlaybackBufferConfig(
+            settings = AppSettingsStore.Settings(playbackBufferMode = "自动", readAheadEnabled = true),
+            streamBitrateBps = 20_000_000L,
+            largeMemoryClassMb = 256,
+            totalRamMb = 2048L,
+        )
+        val loadControl = buildAdaptiveLoadControl(
+            config = cfg,
+            freeHeapBytesProvider = { freeHeap.get() },
+            maxHeapBytesProvider = { maxHeap },
+        )
+        val pid = PlayerId.UNSET
+        loadControl.onPrepared(pid)
+        val timeline = SinglePeriodTimeline(
+            /* durationUs = */ 600_000_000L,
+            /* isSeekable = */ true,
+            /* isDynamic = */ false,
+            /* useLiveConfiguration = */ false,
+            /* manifest = */ null,
+            /* mediaItem = */ MediaItem.EMPTY,
+        )
+        val periodId = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+        fun params(bufferedUs: Long) = LoadControl.Parameters(
+            pid,
+            timeline,
+            periodId,
+            0L,
+            bufferedUs,
+            1.0f,
+            true,
+            false,
+            C.TIME_UNSET,
+            0L,
+        )
+        // 低于 10s 允许加载
+        assertTrue(loadControl.shouldContinueLoading(params(8_000_000L)))
+        // 到达 10s 且堆危急 → 进入暂停态
+        assertFalse(loadControl.shouldContinueLoading(params(10_500_000L)))
+        // 即使回落到 9.5s / 6s 仍在迟滞窗口内，禁止高频抖动恢复
+        assertFalse(loadControl.shouldContinueLoading(params(9_500_000L)))
+        assertFalse(loadControl.shouldContinueLoading(params(6_000_000L)))
+        // 排空至 <= 5s 后平滑恢复拉流
+        assertTrue(loadControl.shouldContinueLoading(params(5_000_000L)))
+        // 再次进入暂停态后，若 GC 回收使堆恢复至 >= 48MB 且占用 <= 78%（如 64MB/256MB=75%），立即恢复
+        assertFalse(loadControl.shouldContinueLoading(params(10_500_000L)))
+        freeHeap.set(64 * mb)
+        assertTrue(loadControl.shouldContinueLoading(params(9_000_000L)))
     }
 
     @Test
@@ -194,14 +290,21 @@ class PlaybackBufferingTest {
     }
 
     @Test
-    fun createStreamingHttpClientSharesPoolAndAddsCrossHostAuthStripInterceptor() {
+    fun createStreamingHttpClientSharesGlobalStreamingPoolIsolatedFromApiClient() {
         val base = OkHttpClient.Builder().build()
-        val streaming = createStreamingHttpClient(base, primaryHost = "emby.home.test")
-        assertSame(base.connectionPool, streaming.connectionPool)
-        assertSame(base.dispatcher, streaming.dispatcher)
-        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), streaming.protocols)
-        assertEquals(45_000, streaming.readTimeoutMillis)
-        assertTrue(streaming.networkInterceptors.isNotEmpty())
+        val streaming1 = createStreamingHttpClient(base, primaryHost = "emby.home.test")
+        val streaming2 = createStreamingHttpClient(base, primaryHost = "emby.home.test", activePlayback = true)
+        assertNotSame("流媒体必须使用独立 ConnectionPool 隔离 API/图片队列", base.connectionPool, streaming1.connectionPool)
+        assertNotSame("流媒体必须使用独立 Dispatcher 隔离 maxRequestsPerHost=3 限制", base.dispatcher, streaming1.dispatcher)
+        assertSame("预取与播放器应复用同一全局流媒体 ConnectionPool 保证暖连接复用且零泄漏", AppGraph.sharedStreamingConnectionPool, streaming1.connectionPool)
+        assertSame("预取与播放器应复用同一全局流媒体 Dispatcher 避免每会话新建线程池", AppGraph.sharedStreamingDispatcher, streaming1.dispatcher)
+        assertSame(streaming1.connectionPool, streaming2.connectionPool)
+        assertSame(streaming1.dispatcher, streaming2.dispatcher)
+        assertEquals(16, streaming1.dispatcher.maxRequests)
+        assertEquals(6, streaming1.dispatcher.maxRequestsPerHost)
+        assertEquals(listOf(okhttp3.Protocol.HTTP_1_1), streaming1.protocols)
+        assertEquals(45_000, streaming1.readTimeoutMillis)
+        assertTrue(streaming1.networkInterceptors.isNotEmpty())
     }
 
     @Test
@@ -422,5 +525,375 @@ class PlaybackBufferingTest {
             slot.dispose()
         }
         assertTrue("未关闭时的运行期异常应转为 IOException 交由 ExoPlayer 处理", thrown is java.io.IOException)
+    }
+
+    @Test
+    fun sessionRedirectStateSlidingWindowDetectsPostBurstThrottlingCapsFailoversAndGuardsFalsePositives() {
+        val cache = ConcurrentHashMap<String, String>()
+        val nowMs = AtomicLong(1_000L)
+        val failovers = AtomicInteger(0)
+        val state = SessionRedirectState(
+            redirectCache = cache,
+            clockMs = { nowMs.get() },
+            slowDetectWindowMs = 6_000L,
+            slowMinBytesPerSec = 128L * 1024L,
+            sessionFailoverCount = failovers,
+            maxFailoversPerSession = 2,
+        )
+        val origUrl = "https://emby.home.test/Videos/1/stream.mkv"
+        val slowCdn = "https://slow-edge.cdn.test/file.mkv"
+        val fastCdn = "https://fast-edge.cdn.test/file.mkv"
+
+        // 1. 首次 302 记录到缓存；读流发生真实网络 IOException 时立即驱逐
+        assertNull(state.beginOpen(origUrl, contentLength = 2L * 1024 * 1024 * 1024))
+        state.recordResolvedRedirect(origUrl, slowCdn)
+        assertEquals(slowCdn, cache[origUrl])
+        state.onReadFailed()
+        assertNull("读流真实异常应立即驱逐慢节点缓存", cache[origUrl])
+
+        // 2. 初始 10s 突发高速（20 MB/s）后被限速至 10 KB/s：8 秒滑动窗口应在 8s 内踢出旧突发并触发换边（不再被 28 分钟累计均值蒙蔽）
+        cache[origUrl] = slowCdn
+        assertEquals(slowCdn, state.beginOpen(origUrl, contentLength = 2L * 1024 * 1024 * 1024))
+        state.markOpenedViaCache(origUrl, slowCdn)
+        for (sec in 1..10) {
+            nowMs.addAndGet(1_000L)
+            assertFalse(state.onReadSucceeded(bytesRead = 20 * 1024 * 1024, readElapsedMs = 1_000L, nowMs = nowMs.get()))
+        }
+        var triggered = false
+        for (sec in 1..10) {
+            nowMs.addAndGet(1_000L)
+            if (state.onReadSucceeded(bytesRead = 10 * 1024, readElapsedMs = 1_000L, nowMs = nowMs.get())) {
+                triggered = true
+                break
+            }
+        }
+        assertTrue("突发高速后转限速必须在 8s 滑动窗口内触发慢节点驱逐与换边", triggered)
+        assertNull(cache[origUrl])
+        assertEquals(1, failovers.get())
+
+        // 3. 同一会话最多自动换边 2 次，第 3 次不再无限重连（防止慢 ISP 死循环）
+        cache[origUrl] = slowCdn
+        assertEquals(slowCdn, state.beginOpen(origUrl, contentLength = 2L * 1024 * 1024 * 1024))
+        state.markOpenedViaCache(origUrl, slowCdn)
+        var triggered2 = false
+        for (sec in 1..8) {
+            nowMs.addAndGet(1_000L)
+            if (state.onReadSucceeded(bytesRead = 10 * 1024, readElapsedMs = 1_000L, nowMs = nowMs.get())) {
+                triggered2 = true
+                break
+            }
+        }
+        assertTrue("第 2 次慢节点换边应允许触发", triggered2)
+        assertEquals(2, failovers.get())
+
+        cache[origUrl] = slowCdn
+        assertEquals(slowCdn, state.beginOpen(origUrl, contentLength = 2L * 1024 * 1024 * 1024))
+        state.markOpenedViaCache(origUrl, slowCdn)
+        for (sec in 1..10) {
+            nowMs.addAndGet(1_000L)
+            assertFalse("超过每会话 2 次上限后不得继续中断播放", state.onReadSucceeded(bytesRead = 10 * 1024, readElapsedMs = 1_000L, nowMs = nowMs.get()))
+        }
+        assertEquals(slowCdn, cache[origUrl])
+
+        // 4. 小文件 (<4 MiB) 与低码率 (<512 kbps) 跳过慢节点误杀
+        val freshFailovers = AtomicInteger(0)
+        val guardedState = SessionRedirectState(
+            redirectCache = cache,
+            clockMs = { nowMs.get() },
+            sessionFailoverCount = freshFailovers,
+        )
+        cache[origUrl] = fastCdn
+        guardedState.beginOpen(origUrl, contentLength = 2L * 1024 * 1024)
+        guardedState.markOpenedViaCache(origUrl, fastCdn)
+        for (sec in 1..8) {
+            nowMs.addAndGet(1_000L)
+            assertFalse("小于 4 MiB 文件不得触发慢节点换边", guardedState.onReadSucceeded(10 * 1024, 1_000L, nowMs.get()))
+        }
+        assertEquals(fastCdn, cache[origUrl])
+
+        guardedState.beginOpen(origUrl, contentLength = 50L * 1024 * 1024, expectedBitrateBps = 256_000L)
+        guardedState.markOpenedViaCache(origUrl, fastCdn)
+        for (sec in 1..8) {
+            nowMs.addAndGet(1_000L)
+            assertFalse("低码率流 (<512 kbps) 不得误杀", guardedState.onReadSucceeded(24 * 1024, 1_000L, nowMs.get()))
+        }
+        assertEquals(fastCdn, cache[origUrl])
+
+        // 5. 正常高速流即使中间暂停 60s（不计入活跃读耗时）绝不误驱逐
+        guardedState.beginOpen(origUrl, contentLength = 2L * 1024 * 1024 * 1024, expectedBitrateBps = 20_000_000L)
+        guardedState.markOpenedViaCache(origUrl, fastCdn)
+        nowMs.addAndGet(2_000L)
+        assertFalse(guardedState.onReadSucceeded(10 * 1024 * 1024, 2_000L, nowMs.get()))
+        nowMs.addAndGet(60_000L)
+        assertFalse(guardedState.onReadSucceeded(10 * 1024 * 1024, 2_000L, nowMs.get()))
+        assertEquals(fastCdn, cache[origUrl])
+        assertEquals(0, freshFailovers.get())
+    }
+
+    @Test
+    fun cancellationClassificationPreservesHealthyCacheOnSeekAndEvictsOnSocketTimeout() {
+        // 主动关闭 / Call 已取消 / InterruptedIOException / Canceled 消息 → 视为取消（不驱逐 302 缓存）
+        assertTrue(isCancellationIoError(IOException("Canceled"), closed = false, upstreamCancelled = false))
+        assertTrue(isCancellationIoError(IOException("other"), closed = true, upstreamCancelled = false))
+        assertTrue(isCancellationIoError(IOException("other"), closed = false, upstreamCancelled = true))
+        assertTrue(isCancellationIoError(InterruptedIOException("interrupted"), closed = false, upstreamCancelled = false))
+        // 真实 45s SocketTimeoutException（虽继承自 InterruptedIOException）与网络断流 → 非取消（必须驱逐慢 302 节点）
+        assertFalse(isCancellationIoError(SocketTimeoutException("timeout"), closed = false, upstreamCancelled = false))
+        assertFalse(isCancellationIoError(IOException("Connection reset by peer"), closed = false, upstreamCancelled = false))
+    }
+
+    @Test
+    fun sessionCallRegistryCancelsOnlyOwnSessionCallsAndResilientPolicyFastRetriesSlowRedirect() {
+        val cancelled1 = AtomicBoolean(false)
+        val cancelled2 = AtomicBoolean(false)
+        fun fakeCall(flag: AtomicBoolean) = object : Call {
+            override fun request(): Request = Request.Builder().url("https://cdn.test/v.mkv").build()
+            override fun execute(): Response = throw UnsupportedOperationException()
+            override fun enqueue(responseCallback: Callback) = Unit
+            override fun cancel() { flag.set(true) }
+            override fun isExecuted(): Boolean = false
+            override fun isCanceled(): Boolean = flag.get()
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun clone(): Call = this
+        }
+        val regA = SessionCallRegistry()
+        val regB = SessionCallRegistry()
+        val c1 = fakeCall(cancelled1)
+        val c2 = fakeCall(cancelled2)
+        val trackerA = CancellableCallFactory(Call.Factory { c1 }, regA)
+        val trackerB = CancellableCallFactory(Call.Factory { c2 }, regB)
+        trackerA.newCall(c1.request())
+        trackerB.newCall(c2.request())
+        assertEquals(1, regA.activeCount())
+        assertEquals(1, regB.activeCount())
+
+        // 释放会话 A 只取消会话 A 的请求，绝不波及共享池中的会话 B
+        regA.cancelAll()
+        assertTrue(cancelled1.get())
+        assertFalse(cancelled2.get())
+        assertEquals(0, regA.activeCount())
+        assertEquals(1, regB.activeCount())
+
+        // 正常完成时注销 Call，避免长片/HLS 累积引用
+        trackerB.releaseCompletedCall()
+        assertEquals(0, regB.activeCount())
+
+        // SlowRedirectStreamException 在重试策略中走 200ms 快速换边重试，超限后放弃
+        assertEquals(200L, ResilientLoadErrorHandlingPolicy.resolveRetryDelayMs(null, errorCount = 1, maxRetries = 6, isSlowRedirect = true))
+        assertEquals(C.TIME_UNSET, ResilientLoadErrorHandlingPolicy.resolveRetryDelayMs(null, errorCount = 7, maxRetries = 6, isSlowRedirect = true))
+    }
+
+    @Test
+    fun heapGuardEmergencyFillUsesFourToSixSecondHysteresisAndBlocksPreload() {
+        val mb = 1024L * 1024L
+        val cfg = resolvePlaybackBufferConfig(
+            settings = AppSettingsStore.Settings(playbackBufferMode = "标准", readAheadEnabled = false),
+            streamBitrateBps = 50_000_000L,
+            largeMemoryClassMb = 128,
+            totalRamMb = 1500L,
+        )
+        val loadControl = buildAdaptiveLoadControl(
+            config = cfg,
+            freeHeapBytesProvider = { 96 * mb },
+            maxHeapBytesProvider = { 256 * mb },
+        )
+        val pid = PlayerId.UNSET
+        loadControl.onPrepared(pid)
+        // 撑满 DefaultAllocator 触发 DefaultLoadControl 的 targetBufferSizeReached=true
+        val allocator = loadControl.getAllocator(pid)
+        val allocations = mutableListOf<androidx.media3.exoplayer.upstream.Allocation>()
+        while (allocator.totalBytesAllocated < cfg.targetBufferBytes) {
+            allocations += allocator.allocate()
+        }
+        val timeline = SinglePeriodTimeline(600_000_000L, true, false, false, null, MediaItem.EMPTY)
+        val periodId = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+        fun params(bufferedUs: Long) = LoadControl.Parameters(
+            pid, timeline, periodId, 0L, bufferedUs, 1.0f, true, false, C.TIME_UNSET, 0L,
+        )
+        try {
+            // 缓冲 5s 且已达 targetBufferBytes → 不触发应急补齐
+            assertFalse(loadControl.shouldContinueLoading(params(5_000_000L)))
+            // 跌破 4s → 进入应急补齐模式
+            assertTrue(loadControl.shouldContinueLoading(params(3_500_000L)))
+            // 经过 4.0s / 5.5s 仍保持应急补齐迟滞窗口（杜绝 4.0s 高频抖动），同时禁止下集预载
+            assertTrue(loadControl.shouldContinueLoading(params(4_200_000L)))
+            assertTrue(loadControl.shouldContinueLoading(params(5_500_000L)))
+            assertFalse(loadControl.shouldContinuePreloading(pid, timeline, periodId, 0L))
+            // 达到 >= 6s 后退出应急补齐
+            assertFalse(loadControl.shouldContinueLoading(params(6_000_000L)))
+            // 退出后在 5.5s 不会重新触发，直到再次跌破 4s
+            assertFalse(loadControl.shouldContinueLoading(params(5_500_000L)))
+        } finally {
+            allocations.forEach { allocator.release(it) }
+        }
+    }
+
+    @Test
+    fun bitrateDetectionIgnoresAudioOnlyForVideoAndBufferSlotIsolatesEpisodeOwnership() {
+        // MKV/.strm 有视频轨但 vFmt.bitrate == NO_VALUE 时绝不用纯音频码率 384kbps（避免 HUD 预读时长暴涨 20 倍）
+        assertNull(resolveDetectedCombinedBitrateBps(hasVideoTrack = true, videoBitrate = Format.NO_VALUE, audioBitrate = 384_000))
+        assertEquals(20_384_000L, resolveDetectedCombinedBitrateBps(hasVideoTrack = true, videoBitrate = 20_000_000, audioBitrate = 384_000))
+        assertEquals(384_000L, resolveDetectedCombinedBitrateBps(hasVideoTrack = false, videoBitrate = Format.NO_VALUE, audioBitrate = 384_000))
+
+        // 下集预载借用槽位后，按 ownerKey 读取当前集预读字节应返回 0，防止 Ep 2 字节污染 Ep 1 HUD
+        val slot = SessionDirectBufferSlot(capacityBytes = 1024 * 1024)
+        val ep2Buf = slot.borrow(ownerKey = "https://emby.test/ep2.mkv")!!
+        slot.updateBufferedBytes(512 * 1024)
+        assertEquals(0, slot.bufferedBytesForOwner("https://emby.test/ep1.mkv"))
+        assertFalse(slot.isInUseByOwner("https://emby.test/ep1.mkv"))
+        assertEquals(512 * 1024, slot.bufferedBytesForOwner("https://emby.test/ep2.mkv"))
+        assertTrue(slot.isInUseByOwner("https://emby.test/ep2.mkv"))
+        slot.release(ep2Buf)
+        slot.dispose()
+    }
+
+    @Test
+    fun cancellableCallFactoryCancelsActiveCallOnCloseUnblockingReadAheadImmediately() {
+        val cancelled = AtomicBoolean(false)
+        val fakeCall = object : Call {
+            override fun request(): Request = Request.Builder().url("https://cdn.test/v.mkv").build()
+            override fun execute(): Response = throw UnsupportedOperationException()
+            override fun enqueue(responseCallback: Callback) = Unit
+            override fun cancel() { cancelled.set(true) }
+            override fun isExecuted(): Boolean = true
+            override fun isCanceled(): Boolean = cancelled.get()
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun clone(): Call = this
+        }
+        val factory = CancellableCallFactory(Call.Factory { fakeCall })
+        factory.newCall(fakeCall.request())
+        assertFalse(cancelled.get())
+
+        val readStarted = CountDownLatch(1)
+        val unblocked = CountDownLatch(1)
+        val fakeUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = 4L * 1024L * 1024L
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                readStarted.countDown()
+                // 模拟 Android Conscrypt 阻塞读：忽略 interrupt，仅在 Call.cancel() 后才立刻抛出 IOException
+                unblocked.await(5, TimeUnit.SECONDS)
+                throw IOException("Canceled")
+            }
+            override fun getUri(): android.net.Uri? = null
+            override fun close() {}
+        }
+        val slot = SessionDirectBufferSlot(capacityBytes = 512 * 1024)
+        val ds = SingleStreamReadAheadDataSource(
+            upstream = fakeUpstream,
+            bufferSlot = slot,
+            onCancelUpstream = {
+                factory.cancelActiveCall()
+                unblocked.countDown()
+            },
+        )
+        ds.startReadAhead(4L * 1024L * 1024L)
+        assertTrue(readStarted.await(2, TimeUnit.SECONDS))
+        val closeStart = System.nanoTime()
+        ds.close()
+        val closeElapsedMs = (System.nanoTime() - closeStart) / 1_000_000L
+        assertTrue("close() 必须调用 activeCall.cancel()", cancelled.get())
+        assertTrue("取消活跃 Call 后 close() 应远快于 1.5s 超时（实际 ${closeElapsedMs}ms）", closeElapsedMs < 800L)
+        val reborrowed = slot.borrow()
+        assertNotNull("毫秒级解阻塞后 DirectByteBuffer 槽位应立即归还复用", reborrowed)
+        slot.release(reborrowed!!)
+        slot.dispose()
+    }
+
+    @Test
+    fun singleStreamReadAheadCoalescesMicroReadsWithLowWatermarkAndCapsInitialProbe() {
+        val upstreamReadCalls = AtomicInteger(0)
+        val totalServed = AtomicLong(0L)
+        val fakeUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = 16L * 1024L * 1024L
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                upstreamReadCalls.incrementAndGet()
+                val n = minOf(length, 64 * 1024)
+                totalServed.addAndGet(n.toLong())
+                return n
+            }
+            override fun getUri(): android.net.Uri? = null
+            override fun close() {}
+        }
+        val capacity = 4 * 1024 * 1024 // 4 MiB
+        val slot = SessionDirectBufferSlot(capacityBytes = capacity)
+        val ds = SingleStreamReadAheadDataSource(fakeUpstream, slot, chunkBytes = 64 * 1024)
+        try {
+            // 模拟 pos=0 探测期封顶 2 MiB
+            ds.startReadAhead(16L * 1024L * 1024L, initialCapBytes = READAHEAD_PROBE_INITIAL_CAP_BYTES)
+            val deadline1 = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (slot.bufferedBytes < READAHEAD_PROBE_INITIAL_CAP_BYTES && System.nanoTime() < deadline1) {
+                Thread.sleep(5)
+            }
+            Thread.sleep(40)
+            assertEquals("pos=0 探测期不应超出 2 MiB 封顶", READAHEAD_PROBE_INITIAL_CAP_BYTES, slot.bufferedBytes)
+
+            // 小额读取 16 KB（未达 256 KB 解锁阈值且未达低水位）不应唤醒上游微读
+            val callsBeforeMicro = upstreamReadCalls.get()
+            val tiny = ByteArray(4 * 1024)
+            repeat(4) { assertEquals(4 * 1024, ds.read(tiny, 0, tiny.size)) }
+            Thread.sleep(40)
+            assertEquals("满缓冲后微小读取不应触发上游微读抖动", callsBeforeMicro, upstreamReadCalls.get())
+
+            // 连续读取超过 256 KB 解锁全量 4 MiB 预读
+            val chunk = ByteArray(64 * 1024)
+            repeat(4) { assertEquals(chunk.size, ds.read(chunk, 0, chunk.size)) }
+            val deadline2 = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (slot.bufferedBytes < capacity && System.nanoTime() < deadline2) {
+                Thread.sleep(5)
+            }
+            assertEquals("稳态读取超过 256KB 后应放开并填满全部 4 MiB 预读缓冲", capacity, slot.bufferedBytes)
+
+            // 满 4 MiB 后再次验证低水位合并（resumeFree = 512 KB）：读取 64 KB 不应唤醒上游
+            val callsAtFull = upstreamReadCalls.get()
+            assertEquals(chunk.size, ds.read(chunk, 0, chunk.size))
+            Thread.sleep(40)
+            assertEquals("低于低水位阈值时不应唤醒上游回填", callsAtFull, upstreamReadCalls.get())
+        } finally {
+            ds.close()
+            slot.dispose()
+        }
+    }
+
+    @Test
+    fun realtimeBandwidthMeterHandlesSubSecondBoundariesStartupBurstAndIdleCutoff() {
+        val nowMs = AtomicLong(10_000L)
+        val meter = RealtimeBandwidthMeter(clockMs = { nowMs.get() })
+
+        // 1. 起播 200ms 内拉取 2 MiB → 速率应为 10 MB/s（不再因按整秒除以 1s 被低估 5 倍）
+        meter.recordTransfer(bytesTransferred = 1 * 1024 * 1024)
+        nowMs.set(10_200L)
+        meter.recordTransfer(bytesTransferred = 1 * 1024 * 1024)
+        val burstRate = meter.currentBytesPerSec()
+        assertEquals(10L * 1024L * 1024L, burstRate)
+
+        // 2. 持续 10 MB/s 跨越整秒边界 12_050ms（仅过 50ms）不应出现 33% 暴跌
+        nowMs.set(10_999L)
+        meter.recordTransfer(bytesTransferred = 8 * 1024 * 1024)
+        nowMs.set(11_500L)
+        meter.recordTransfer(bytesTransferred = 10 * 1024 * 1024)
+        nowMs.set(12_050L)
+        meter.recordTransfer(bytesTransferred = 512 * 1024)
+        val crossSecRate = meter.currentBytesPerSec()
+        assertTrue(
+            "跨整秒边界速率应维持 ~10 MB/s 而不暴跌（实际 ${crossSecRate / 1024} KB/s）",
+            crossSecRate in (9_500L * 1024L)..(10_500L * 1024L),
+        )
+
+        // 3. 与 IDLE_CUTOFF_MS (2.5s) 对齐：10_999ms 写入在 13_000ms（仅 2.001s，age==3）不得提前归零
+        val meter2 = RealtimeBandwidthMeter(clockMs = { nowMs.get() })
+        nowMs.set(10_999L)
+        meter2.recordTransfer(bytesTransferred = 2 * 1024 * 1024)
+        nowMs.set(13_000L)
+        assertTrue("2.001s 内（<=2.5s）速率不应提前归零", meter2.currentBytesPerSec() > 0L)
+        nowMs.set(13_500L)
+        assertEquals(0L, meter2.currentBytesPerSec())
+
+        // 4. 超过 2.5s 无传输归零，且估算堆外缓冲时长合理（32 MiB / 2,000,000 B/s = 16,777 ms）
+        nowMs.set(14_600L)
+        assertEquals(0L, meter.currentBytesPerSec())
+        assertEquals(16_777L, estimateReadAheadBufferedMs(readAheadBufferedBytes = 32 * 1024 * 1024, streamBitrateBps = 16_000_000L))
+        assertEquals(16_777L, estimateReadAheadBufferedMs(readAheadBufferedBytes = 32 * 1024 * 1024, streamBitrateBps = null))
     }
 }

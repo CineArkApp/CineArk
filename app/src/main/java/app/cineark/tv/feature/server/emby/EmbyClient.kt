@@ -1,18 +1,24 @@
 package app.cineark.tv.feature.server.emby
 
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.data.net.BackgroundPlaybackLookupRequest
+import app.cineark.tv.core.data.net.PlaybackSetupRequest
+import app.cineark.tv.core.data.net.RequestBackoffException
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.MediaBrowserApiClient
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.str
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.IOException
 
 /**
  * Emby 客户端，对接 Emby REST API（公共请求已抽离至 [MediaBrowserApiClient]）：
@@ -73,6 +79,7 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
         id: String,
         mediaSourceId: String?,
         externalSubtitles: List<ExternalSubtitle>,
+        forPlaybackSetup: Boolean,
     ): PlaySource {
         val uid = userIdOrNull()
         val pbUrl = buildStreamUrl(
@@ -85,26 +92,60 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
             put("X-Emby-Authorization", authHeader())
             put("Authorization", authHeader())
         }
-        val resolved = runCatching {
-            val req = authedBuilder(pbUrl)
-                .header("Content-Type", "application/json")
-                .post(buildDirectPlayPlaybackInfoBody(mediaSourceId).toJsonRequestBody())
-                .build()
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute null
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                parsePlaybackInfoPlaySource(
-                    root = root,
-                    itemId = id,
-                    baseUrl = base,
-                    apiRoot = apiRoot,
-                    token = token,
-                    mediaSourceId = mediaSourceId,
-                    externalSubtitles = externalSubtitles,
-                    serverAuthHeaders = streamAuthHeaders,
-                )
+        var resolved: PlaySource? = null
+        val maxAttempts = if (forPlaybackSetup) 2 else 1
+        for (attempt in 0 until maxAttempts) {
+            var shouldRetry = false
+            try {
+                val req = authedBuilder(pbUrl)
+                    .apply {
+                        if (forPlaybackSetup) {
+                            tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
+                        } else {
+                            tag(BackgroundPlaybackLookupRequest::class.java, BackgroundPlaybackLookupRequest)
+                        }
+                    }
+                    .header("Content-Type", "application/json")
+                    .post(buildDirectPlayPlaybackInfoBody(mediaSourceId).toJsonRequestBody())
+                    .build()
+                val parsed = http.execute(req) { resp ->
+                    if (!resp.isSuccessful) {
+                        if (resp.code == 408 || resp.code in 500..599) {
+                            shouldRetry = true
+                        }
+                        return@execute null
+                    }
+                    val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+                    parsePlaybackInfoPlaySource(
+                        root = root,
+                        itemId = id,
+                        baseUrl = base,
+                        apiRoot = apiRoot,
+                        token = token,
+                        mediaSourceId = mediaSourceId,
+                        externalSubtitles = externalSubtitles,
+                        serverAuthHeaders = streamAuthHeaders,
+                    )
+                }
+                if (parsed != null) {
+                    resolved = parsed
+                    break
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: RequestBackoffException) {
+                break
+            } catch (_: IOException) {
+                shouldRetry = true
+            } catch (_: Throwable) {
+                break
             }
-        }.getOrNull()
+            if (attempt + 1 < maxAttempts && shouldRetry) {
+                delay(PLAYBACK_INFO_RETRY_DELAY_MS)
+            } else {
+                break
+            }
+        }
         if (resolved != null) return resolved
         val fallbackStreamUrl = buildStreamUrl(
             endpoint = "$base/emby/Videos/$id/stream",
@@ -126,6 +167,8 @@ class EmbyClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiClien
     }
 
     companion object {
+        private const val PLAYBACK_INFO_RETRY_DELAY_MS = 300L
+
         /** 拼接 Emby 相对流地址，防止 `/emby` 等子路径重复，并确保缺少 `api_key` 时自动补齐。 */
         internal fun resolveRelativeStreamUrl(baseUrl: String, relativePath: String, token: String?): String =
             MediaBrowserApiClient.resolveRelativeStreamUrl(baseUrl, relativePath, token)

@@ -81,6 +81,11 @@ internal class HomeAndAccountCoordinator(
 
     private var homeJob: Job? = null
     private var homeJobSilent: Boolean = false
+    private var homeLoadSeq: Long = 0L
+    private var activeHomeLoadScope: String? = null
+    private var activeHomeSkipCacheRead: Boolean = false
+    private var interruptedHomeScope: String? = null
+    private var interruptedHomeSkipCacheRead: Boolean = false
     private var loginJob: Job? = null
     private val loginSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var chartsJob: Job? = null
@@ -107,8 +112,55 @@ internal class HomeAndAccountCoordinator(
         val hadActive = homeJob?.isActive == true
         val wasSilent = homeJobSilent
         homeJobSilent = false
+        activeHomeLoadScope = null
+        activeHomeSkipCacheRead = false
+        interruptedHomeScope = null
+        interruptedHomeSkipCacheRead = false
         homeJob?.cancel()
+        homeJob = null
         if (hadActive && !wasSilent) updateState { it.copy(loading = false) }
+    }
+
+    /** 起播前暂停在途首页拉取以释放同主机槽位，并记录断点，待退出播放后自动续拉完整首页。 */
+    fun cancelHomeLoadForPlayback() {
+        heroFocusJob?.cancel()
+        val activeScope = activeHomeLoadScope
+        val hadActive = homeJob?.isActive == true
+        val wasSilent = homeJobSilent
+        if (hadActive && activeScope != null) {
+            interruptedHomeScope = activeScope
+            interruptedHomeSkipCacheRead = activeHomeSkipCacheRead
+        }
+        homeJobSilent = false
+        activeHomeLoadScope = null
+        activeHomeSkipCacheRead = false
+        homeJob?.cancel()
+        homeJob = null
+        if (hadActive && !wasSilent) updateState { it.copy(loading = false) }
+    }
+
+    /** 退出播放后若当前服首页加载曾因起播被中断，按需自动续拉，避免返回首页空白或缺失媒体库。 */
+    fun resumeInterruptedHomeLoadIfNeeded(server: MediaServer?, epoch: Long): Boolean {
+        if (server == null) return false
+        val scopeKey = server.cacheScope()
+        if (interruptedHomeScope != scopeKey) return false
+        val skipCache = interruptedHomeSkipCacheRead
+        interruptedHomeScope = null
+        interruptedHomeSkipCacheRead = false
+        if (homeJob?.isActive == true && activeHomeLoadScope == scopeKey) return false
+        val cur = readState()
+        if (cur.activeServer?.cacheScope() != scopeKey) return false
+        val keepSilent = cur.items.isNotEmpty() ||
+            cur.librarySections.isNotEmpty() ||
+            cur.libraryViewItems != null ||
+            cur.currentItem != null
+        startHomeLoad(
+            server = server,
+            skipCacheRead = skipCache,
+            epoch = epoch,
+            silentLoading = keepSilent,
+        )
+        return true
     }
 
     /** 清理添加账号/登录页自身的加载态与报错，并取消未完成的登录请求。 */
@@ -124,6 +176,10 @@ internal class HomeAndAccountCoordinator(
 
     fun onAccountSwitched() {
         heroFocusJob?.cancel()
+        activeHomeLoadScope = null
+        activeHomeSkipCacheRead = false
+        interruptedHomeScope = null
+        interruptedHomeSkipCacheRead = false
         synchronized(trailerLock) {
             currentHeroFocusId = null
             activeTrailerCandidates.clear()
@@ -288,7 +344,22 @@ internal class HomeAndAccountCoordinator(
     ) {
         homeJob?.cancel()
         homeJobSilent = silentLoading
-        homeJob = scope.launch { fetchServerHome(server, skipCacheRead, epoch, silentLoading) }
+        val seq = ++homeLoadSeq
+        val scopeKey = server.cacheScope()
+        activeHomeLoadScope = scopeKey
+        activeHomeSkipCacheRead = skipCacheRead
+        interruptedHomeScope = null
+        interruptedHomeSkipCacheRead = false
+        homeJob = scope.launch {
+            try {
+                fetchServerHome(server, skipCacheRead, epoch, silentLoading)
+            } finally {
+                if (homeLoadSeq == seq) {
+                    activeHomeLoadScope = null
+                    activeHomeSkipCacheRead = false
+                }
+            }
+        }
     }
 
     private suspend fun fetchServerHome(
@@ -330,15 +401,21 @@ internal class HomeAndAccountCoordinator(
                     return
                 }
             } else {
-                _heroMetadata.value = null
-                _heroTrailerUrl.value = null
+                val curState = readState()
+                val preservePartialForSameScope = silentLoading &&
+                    curState.activeServer?.cacheScope() == server.cacheScope() &&
+                    (curState.items.isNotEmpty() || curState.heroItems.isNotEmpty() || curState.librarySections.isNotEmpty())
+                if (!preservePartialForSameScope) {
+                    _heroMetadata.value = null
+                    _heroTrailerUrl.value = null
+                }
                 updateState {
                     it.copy(
                         loading = if (silentLoading) it.loading else true,
                         error = if (silentLoading) it.error else null,
                         activeServer = server,
-                        heroItems = emptyList(),
-                        librarySections = emptyList(),
+                        heroItems = if (preservePartialForSameScope) it.heroItems else emptyList(),
+                        librarySections = if (preservePartialForSameScope) it.librarySections else emptyList(),
                         libraryViewItems = if (silentLoading) it.libraryViewItems else null,
                     )
                 }
@@ -1063,7 +1140,7 @@ internal class HomeAndAccountCoordinator(
             val firstLocal = local.firstOrNull()
             if (firstLocal != null) {
                 val src = try {
-                    repo.playSource(server, firstLocal.id)
+                    repo.playSource(server, firstLocal.id, forPlaybackSetup = false)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {

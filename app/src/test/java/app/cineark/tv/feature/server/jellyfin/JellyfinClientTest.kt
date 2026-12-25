@@ -564,4 +564,102 @@ class JellyfinClientTest {
             }
         }
     }
+
+    @Test
+    fun playSourceRetriesOnceOnTransientPlaybackInfoErrorAndBypassesPeripheralBackoff() = runBlocking {
+        val server = MediaServer(
+            id = "jf-retry",
+            name = "JF Retry",
+            baseUrl = "https://jf-retry.test",
+            type = ServerType.JELLYFIN,
+            accessToken = "tok-jf",
+            userId = "u-1",
+        )
+        val strmPayload = """
+            {
+              "PlaySessionId": "jf-recovered",
+              "MediaSources": [
+                {
+                  "Id": "src-strm",
+                  "Protocol": "Http",
+                  "IsRemote": true,
+                  "Container": "mkv",
+                  "Path": "https://cdn.jf.example/ep1.mkv?sign=fast",
+                  "RequiredHttpHeaders": {
+                    "User-Agent": "CustomJF/2.0",
+                    "Referer": "https://cdn.jf.example/"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        // 1. 首次 502 -> 重试一次并成功拿到 .strm 直链与 RequiredHttpHeaders。
+        var calls502 = 0
+        val http502 = mockHttp {
+            calls502++
+            if (calls502 == 1) 502 to "Bad Gateway" else 200 to strmPayload
+        }
+        val recovered502 = JellyfinClient(server, http502).playSource("ep-1", mediaSourceId = "src-strm")
+        assertEquals(2, calls502)
+        assertEquals("https://cdn.jf.example/ep1.mkv?sign=fast", recovered502.streamUrl)
+        assertEquals("CustomJF/2.0", recovered502.requiredHttpHeaders["User-Agent"])
+
+        // 2. 首次 IOException -> 重试一次成功；且挂载 RequestBackoff 后外围 GET 503/429 不得阻断 PlaybackInfo。
+        var now = 50_000L
+        var pbAttempts = 0
+        val backoffHttp = OkHttpClient.Builder()
+            .addInterceptor(app.cineark.tv.core.data.net.RequestBackoff(clockMs = { now }))
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                if (path.endsWith("/PlaybackInfo")) {
+                    pbAttempts++
+                    if (pbAttempts == 1) throw java.io.IOException("socket reset")
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body(strmPayload.toResponseBody("application/json".toMediaType()))
+                        .build()
+                } else {
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(429)
+                        .message("Too Many Requests")
+                        .header("Retry-After", "60")
+                        .body("{}".toResponseBody("application/json".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+        // 先触发外围 429 冷却
+        val posterReq = Request.Builder().url("https://jf-retry.test/Items/p1/Images/Primary").build()
+        assertEquals(429, backoffHttp.newCall(posterReq).execute().use { it.code })
+        val recoveredUnderBackoff = JellyfinClient(server, backoffHttp).playSource("ep-1", mediaSourceId = "src-strm")
+        assertEquals(2, pbAttempts)
+        assertEquals("https://cdn.jf.example/ep1.mkv?sign=fast", recoveredUnderBackoff.streamUrl)
+
+        // 3. 永久错误 401/403 不重试；连续 503 最多 2 次后回退静态流。
+        var calls401 = 0
+        val fb401 = JellyfinClient(server, mockHttp { calls401++; 401 to "{}" }).playSource("ep-1", mediaSourceId = "src-strm")
+        assertEquals(1, calls401)
+        assertTrue(fb401.streamUrl.contains("/Videos/ep-1/stream"))
+
+        var calls503 = 0
+        val fb503 = JellyfinClient(server, mockHttp { calls503++; 503 to "{}" }).playSource("ep-1", mediaSourceId = "src-strm")
+        assertEquals(2, calls503)
+        assertTrue(fb503.streamUrl.contains("/Videos/ep-1/stream"))
+
+        // 4. 后台预告片 forPlaybackSetup=false 被外围 429 拦截时通过 RequestBackoffException 立刻回退，无 300ms 睡眠。
+        val callsBeforeBg = pbAttempts
+        val tStart = System.nanoTime()
+        val bgFallback = JellyfinClient(server, backoffHttp).playSource("tr-1", forPlaybackSetup = false)
+        val elapsedMs = (System.nanoTime() - tStart) / 1_000_000L
+        assertEquals(callsBeforeBg, pbAttempts)
+        assertTrue("本地 RequestBackoffException 不应触发 300ms 重试等待（实际 ${elapsedMs}ms）", elapsedMs < 200L)
+        assertTrue(bgFallback.streamUrl.contains("/Videos/tr-1/stream"))
+    }
 }

@@ -177,6 +177,15 @@ internal class DetailsNavigationCoordinator(
         }
     }
 
+    /** 起播前取消在途详情页元数据/相似片任务（避免晚到后触发 schedulePrefetch），保留已加载的分集抽屉上下文。 */
+    fun cancelDetailMetadataLoadForPlayback() {
+        val hadActive = detailJob?.isActive == true
+        detailJob?.cancel()
+        if (hadActive) {
+            updateState { it.copy(loading = false) }
+        }
+    }
+
     /** 消费已展示的详情页一次性提示，防止切入其它剧集详情页时重复弹出。 */
     fun consumeDetailsNotice(tick: Int) = actionHandler.consumeDetailsNotice(tick)
 

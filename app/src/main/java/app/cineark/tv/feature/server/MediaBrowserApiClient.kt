@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.server
 
+import app.cineark.tv.core.data.net.PlaybackSetupRequest
 import app.cineark.tv.core.data.net.execute
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -45,7 +46,10 @@ abstract class MediaBrowserApiClient(
 
     protected abstract fun authedBuilder(url: String): Request.Builder
     protected open fun mutationBuilder(url: String): Request.Builder = authedBuilder(url)
-    protected fun authed(url: String): Request = authedBuilder(url).build()
+    protected fun authed(url: String, forPlaybackSetup: Boolean = false): Request =
+        authedBuilder(url).apply {
+            if (forPlaybackSetup) tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
+        }.build()
 
     protected open fun findPersonUrl(encodedQuery: String, uid: String?): String {
         val uidPart = uid?.let { "&UserId=$it" }.orEmpty()
@@ -140,10 +144,10 @@ abstract class MediaBrowserApiClient(
     }
 
     /** 单条完整详情（按需拉取 Overview/OfficialRating/Studios/People/ProviderIds/MediaSources/Chapters）。 */
-    suspend fun itemDetail(itemId: String): LibraryItem? {
+    suspend fun itemDetail(itemId: String, forPlaybackSetup: Boolean = false): LibraryItem? {
         val url = "${itemUrl(itemId)}?Fields=$DETAIL_FIELDS$detailExtraFields$apiKeyParam"
         return runCatching {
-            http.execute(authed(url)) { resp ->
+            http.execute(authed(url, forPlaybackSetup)) { resp ->
                 if (!resp.isSuccessful) return@execute null
                 parser.mapItem(json.parseToJsonElement(resp.body!!.string()).jsonObject, imageMaxWidth = 400)
             }
@@ -294,26 +298,30 @@ abstract class MediaBrowserApiClient(
     }
 
     /** 剧集的季列表（GET /Shows/{seriesId}/Seasons）。 */
-    suspend fun seasons(seriesId: String): List<LibraryItem> {
+    suspend fun seasons(seriesId: String, forPlaybackSetup: Boolean = false): List<LibraryItem> {
         val params = buildList {
             userIdOrNull()?.let { add("UserId=$it") }
             if (emby && !encodedToken.isNullOrBlank()) add("api_key=$encodedToken")
         }
         val query = if (params.isEmpty()) "" else "?" + params.joinToString("&")
         val url = "$apiRoot/Shows/$seriesId/Seasons$query"
-        return parser.list(http, authed(url), 400)
+        return parser.list(http, authed(url, forPlaybackSetup), 400)
     }
 
     /** 某季的集列表：优先官方 /Shows/{seriesId}/Episodes，回退通用 /Items?ParentId={seasonId}&IncludeItemTypes=Episode。 */
-    suspend fun episodes(seasonId: String, seriesId: String? = null): List<LibraryItem> {
+    suspend fun episodes(
+        seasonId: String,
+        seriesId: String? = null,
+        forPlaybackSetup: Boolean = false,
+    ): List<LibraryItem> {
         val uidPart = userIdOrNull()?.let { "&UserId=$it" }.orEmpty()
         if (!seriesId.isNullOrBlank()) {
             val showUrl = "$apiRoot/Shows/$seriesId/Episodes?SeasonId=$seasonId$uidPart&Fields=$EPISODE_FIELDS$apiKeyParam"
-            val list = parser.list(http, authed(showUrl), 400, optionalEndpoint = true)
+            val list = parser.list(http, authed(showUrl, forPlaybackSetup), 400, optionalEndpoint = true)
             if (list.isNotEmpty()) return list
         }
         val fallbackUrl = "${itemsPrefix()}ParentId=$seasonId&IncludeItemTypes=Episode&SortBy=IndexNumber,SortName&SortOrder=Ascending&Fields=$EPISODE_FIELDS$apiKeyParam"
-        return parser.list(http, authed(fallbackUrl), 400)
+        return parser.list(http, authed(fallbackUrl, forPlaybackSetup), 400)
     }
 
     /** 收藏列表（GET /Users/{uid}/Items?Filters=IsFavorite&Recursive=true）。 */
@@ -425,6 +433,7 @@ abstract class MediaBrowserApiClient(
         id: String,
         mediaSourceId: String? = null,
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
+        forPlaybackSetup: Boolean = true,
     ): PlaySource
 
     private suspend fun toggleUserItemFlag(url: String, enabled: Boolean): Boolean {

@@ -1,6 +1,9 @@
 package app.cineark.tv.feature.server.jellyfin
 
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.data.net.BackgroundPlaybackLookupRequest
+import app.cineark.tv.core.data.net.PlaybackSetupRequest
+import app.cineark.tv.core.data.net.RequestBackoffException
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.intro.IntroSegment
@@ -11,6 +14,7 @@ import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.str
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -20,6 +24,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
 
 /**
  * Jellyfin 客户端，对接 Jellyfin REST API（公共请求已抽离至 [MediaBrowserApiClient]）：
@@ -92,11 +97,13 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         id: String,
         mediaSourceId: String?,
         externalSubtitles: List<ExternalSubtitle>,
+        forPlaybackSetup: Boolean,
     ): PlaySource = playSource(
         id = id,
         deviceProfile = "auto",
         mediaSourceId = mediaSourceId,
         externalSubtitles = externalSubtitles,
+        forPlaybackSetup = forPlaybackSetup,
     )
 
     /** 解析播放源：auto 模式优先请求 PlaybackInfo 解析 .strm 直链与 RequiredHttpHeaders，失败回退静态直连流。 */
@@ -105,6 +112,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
         deviceProfile: String,
         mediaSourceId: String? = null,
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
+        forPlaybackSetup: Boolean = true,
     ): PlaySource {
         val sourceParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" }
         // 本地流通过请求头鉴权，不向分段和直连 URL 追加账号凭据。
@@ -138,27 +146,61 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
             append("$base/Items/$id/PlaybackInfo")
             if (uid != null) append("?UserId=$uid")
         }
-        val resolved = runCatching {
-            val req = mutationBuilder(pbUrl)
-                .header("Content-Type", "application/json")
-                .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
-                .post(buildDirectPlayPlaybackInfoBody(mediaSourceId, userId = uid).toJsonRequestBody())
-                .build()
-            http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute null
-                val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
-                parsePlaybackInfoPlaySource(
-                    root = root,
-                    itemId = id,
-                    baseUrl = base,
-                    apiRoot = apiRoot,
-                    token = null,
-                    mediaSourceId = mediaSourceId,
-                    externalSubtitles = externalSubtitles,
-                    serverAuthHeaders = streamAuthHeaders,
-                )
+        var resolved: PlaySource? = null
+        val maxAttempts = if (forPlaybackSetup) 2 else 1
+        for (attempt in 0 until maxAttempts) {
+            var shouldRetry = false
+            try {
+                val req = mutationBuilder(pbUrl)
+                    .apply {
+                        if (forPlaybackSetup) {
+                            tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
+                        } else {
+                            tag(BackgroundPlaybackLookupRequest::class.java, BackgroundPlaybackLookupRequest)
+                        }
+                    }
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "CineArk/${BuildConfig.VERSION_NAME}")
+                    .post(buildDirectPlayPlaybackInfoBody(mediaSourceId, userId = uid).toJsonRequestBody())
+                    .build()
+                val parsed = http.execute(req) { resp ->
+                    if (!resp.isSuccessful) {
+                        if (resp.code == 408 || resp.code in 500..599) {
+                            shouldRetry = true
+                        }
+                        return@execute null
+                    }
+                    val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+                    parsePlaybackInfoPlaySource(
+                        root = root,
+                        itemId = id,
+                        baseUrl = base,
+                        apiRoot = apiRoot,
+                        token = null,
+                        mediaSourceId = mediaSourceId,
+                        externalSubtitles = externalSubtitles,
+                        serverAuthHeaders = streamAuthHeaders,
+                    )
+                }
+                if (parsed != null) {
+                    resolved = parsed
+                    break
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: RequestBackoffException) {
+                break
+            } catch (_: IOException) {
+                shouldRetry = true
+            } catch (_: Throwable) {
+                break
             }
-        }.getOrNull()
+            if (attempt + 1 < maxAttempts && shouldRetry) {
+                delay(PLAYBACK_INFO_RETRY_DELAY_MS)
+            } else {
+                break
+            }
+        }
         return resolved ?: PlaySource(
             id,
             stream,
@@ -268,6 +310,7 @@ class JellyfinClient(server: MediaServer, http: OkHttpClient) : MediaBrowserApiC
     }
 
     companion object {
+        private const val PLAYBACK_INFO_RETRY_DELAY_MS = 300L
         private val UNSUPPORTED_SEGMENT_STATUS_CODES = setOf(404, 405, 501)
     }
 }

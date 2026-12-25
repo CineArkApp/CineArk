@@ -55,21 +55,32 @@ internal class RequestBackoff(
         val request = chain.request()
         val url = request.url
         val origin = "${url.scheme}://${url.host}:${url.port}"
+        val isBackgroundLookup = request.tag(BackgroundPlaybackLookupRequest::class.java) != null
+        val isPlaybackSetup = !isBackgroundLookup && (
+            request.tag(PlaybackSetupRequest::class.java) != null ||
+                (request.method == "POST" && url.encodedPath.endsWith("/PlaybackInfo", ignoreCase = true))
+            )
         val readKey = if (request.tag(PreviewRequest::class.java) != null) "preview:$origin" else "read:$origin"
         val read = request.method == "GET" || request.method == "HEAD"
         // 失效凭据只影响当前账号。403 可能仅表示没有某个资源的权限。
         val credential = extractCredential(request)?.credentialFingerprint()
         val account = credential?.let { "auth:$origin:$it" }
         val endpoint = "denied:$origin:$credential:${request.method}:${url.encodedPath}"
+        val playbackLimitKey = "playback429:$origin"
         val now = clockMs()
-        if (now < (deadlines[origin] ?: 0L)) throw IOException("服务器限流中，请稍后再试 (429)")
-        if (account != null && now < (deadlines[account] ?: 0L)) throw IOException("账号认证失败 (401)")
-        if (now < (deadlines[endpoint] ?: 0L)) throw IOException("请求无权限，请稍后再试")
-        if (read && now < (deadlines[readKey] ?: 0L)) throw IOException("服务器暂时不可用，请稍后重试")
+        if (isPlaybackSetup) {
+            // 关键起播请求（PlaybackInfo / 起播前季集与详情查询）不应被海报/首页/预取触发的外围 429 或 read 退避阻断，仅遵循自身 429 冷却。
+            if (now < (deadlines[playbackLimitKey] ?: 0L)) throw RequestBackoffException("服务器限流中，请稍后再试 (429)")
+        } else {
+            if (now < (deadlines[origin] ?: 0L)) throw RequestBackoffException("服务器限流中，请稍后再试 (429)")
+        }
+        if (account != null && now < (deadlines[account] ?: 0L)) throw RequestBackoffException("账号认证失败 (401)")
+        if (now < (deadlines[endpoint] ?: 0L)) throw RequestBackoffException("请求无权限，请稍后再试")
+        if (read && !isPlaybackSetup && now < (deadlines[readKey] ?: 0L)) throw RequestBackoffException("服务器暂时不可用，请稍后重试")
         val response = try {
             chain.proceed(request)
         } catch (e: IOException) {
-            if (read && !chain.call().isCanceled()) defer(readKey, clockMs() + 3_000L)
+            if (read && !isPlaybackSetup && !chain.call().isCanceled()) defer(readKey, clockMs() + 3_000L)
             throw e
         }
         val received = clockMs()
@@ -80,8 +91,15 @@ internal class RequestBackoff(
                 defer(endpoint, received + 10_000L)
             }
             403 -> if (read) defer(endpoint, received + 10_000L)
-            429 -> defer(origin, retryAt(response.header("Retry-After"), received))
-            502, 503, 504 -> if (read) {
+            429 -> {
+                val until = retryAt(response.header("Retry-After"), received)
+                if (isPlaybackSetup) {
+                    defer(playbackLimitKey, until)
+                } else {
+                    defer(origin, until)
+                }
+            }
+            502, 503, 504 -> if (read && !isPlaybackSetup) {
                 val retry = response.header("Retry-After")
                 defer(readKey, if (retry.isNullOrBlank()) received + 3_000L else retryAt(retry, received))
             }
@@ -96,7 +114,16 @@ internal class RequestBackoff(
     }
 }
 
+/** 由本地 [RequestBackoff] 熔断冷却直接拒绝的异常，区别于真实网络 I/O 故障，调用方无需执行瞬态重试等待。 */
+internal class RequestBackoffException(message: String) : IOException(message)
+
 internal object PreviewRequest
+
+/** 标记关键起播元数据请求（如 PlaybackInfo 与起播前季集/详情查询），使其免受外围海报/首页/预取退避误伤。 */
+internal object PlaybackSetupRequest
+
+/** 标记后台非关键播放源探测（如首页 Hero 预告片或闲时预取），确保遵循普通外围退避且不污染真实起播冷却槽。 */
+internal object BackgroundPlaybackLookupRequest
 
 internal fun OkHttpClient.withRequestBackoff(clockMs: () -> Long): OkHttpClient {
     if (interceptors.any { it is RequestBackoff }) return this

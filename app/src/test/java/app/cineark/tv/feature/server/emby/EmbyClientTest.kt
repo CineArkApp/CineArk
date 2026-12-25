@@ -861,4 +861,126 @@ class EmbyClientTest {
             assertFalse(req.header("X-Emby-Authorization").orEmpty().contains("Token="))
         }
     }
+
+    @Test
+    fun playSourceRetriesOnceOnTransientPlaybackInfoErrorAndPreservesStrmDirectUrl() = runBlocking {
+        val server = MediaServer(
+            id = "emby-retry",
+            name = "Emby Retry",
+            baseUrl = "https://emby-retry.test",
+            type = ServerType.EMBY,
+            accessToken = "tok-retry",
+            userId = "u-1",
+        )
+        val strmPayload = """
+            {
+              "PlaySessionId": "sess-recovered",
+              "MediaSources": [
+                {
+                  "Id": "src-strm",
+                  "Protocol": "Http",
+                  "IsRemote": true,
+                  "Container": "mkv",
+                  "Path": "https://cdn.fast.example/movie.mkv?sig=ok",
+                  "RequiredHttpHeaders": {
+                    "User-Agent": "FastUA/1.0",
+                    "Referer": "https://cdn.fast.example/"
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+
+        // 1. 首次 503 -> 重试一次成功拿到 .strm 直链与 RequiredHttpHeaders，不静默降级为服务端代理流。
+        var calls503 = 0
+        val http503 = mockHttp {
+            calls503++
+            if (calls503 == 1) 503 to "Service Unavailable" else 200 to strmPayload
+        }
+        val recovered503 = EmbyClient(server, http503).playSource("m-1", "src-strm")
+        assertEquals(2, calls503)
+        assertEquals("https://cdn.fast.example/movie.mkv?sig=ok", recovered503.streamUrl)
+        assertEquals("FastUA/1.0", recovered503.requiredHttpHeaders["User-Agent"])
+        assertEquals("https://cdn.fast.example/", recovered503.requiredHttpHeaders["Referer"])
+
+        // 2. 首次 IOException -> 重试一次成功。
+        var callsIo = 0
+        val httpIo = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                callsIo++
+                if (callsIo == 1) throw java.io.IOException("connection reset")
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(strmPayload.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val recoveredIo = EmbyClient(server, httpIo).playSource("m-1", "src-strm")
+        assertEquals(2, callsIo)
+        assertEquals("https://cdn.fast.example/movie.mkv?sig=ok", recoveredIo.streamUrl)
+
+        // 3. 永久错误 403/404 不重试（只发 1 次）立即回退静态直连流。
+        var calls403 = 0
+        val fallback403 = EmbyClient(server, mockHttp { calls403++; 403 to "{}" }).playSource("m-1", "src-strm")
+        assertEquals(1, calls403)
+        assertTrue(fallback403.streamUrl.contains("/emby/Videos/m-1/stream"))
+
+        // 4. 连续两次 503 仅重试 1 次（共 2 次）后安全回退。
+        var callsAlways503 = 0
+        val fallback503 = EmbyClient(server, mockHttp { callsAlways503++; 503 to "{}" }).playSource("m-1", "src-strm")
+        assertEquals(2, callsAlways503)
+        assertTrue(fallback503.streamUrl.contains("/emby/Videos/m-1/stream"))
+
+        // 5. 本地 RequestBackoffException（如自身 429 冷却期内）立即回退，不做无意义的 300ms 重试等待；
+        //    且后台预告片 forPlaybackSetup=false 受外围 429 约束且不污染真实起播冷却槽。
+        var now = 80_000L
+        var networkCalls = 0
+        val backoffHttp = OkHttpClient.Builder()
+            .addInterceptor(app.cineark.tv.core.data.net.RequestBackoff(clockMs = { now }))
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                networkCalls++
+                val (code, body, retryAfter) = when {
+                    path.endsWith("/Images/Primary") -> Triple(429, "{}", "60")
+                    path.endsWith("/Items/m-429/PlaybackInfo") -> Triple(429, "{}", "60")
+                    else -> Triple(200, strmPayload, null)
+                }
+                val builder = Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("mock")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                if (retryAfter != null) builder.header("Retry-After", retryAfter)
+                builder.build()
+            }
+            .build()
+        val embyBackoffClient = EmbyClient(server, backoffHttp)
+        // 先触发外围 429
+        val posterReq = Request.Builder().url("https://emby-retry.test/emby/Items/p1/Images/Primary").build()
+        assertEquals(429, backoffHttp.newCall(posterReq).execute().use { it.code })
+        // 后台预告片 forPlaybackSetup=false 被外围 429 拦截并立刻回退（无额外网络请求、无 300ms 延迟）
+        val callsBeforeBg = networkCalls
+        val tBgStart = System.nanoTime()
+        val bgFallback = embyBackoffClient.playSource("tr-1", forPlaybackSetup = false)
+        val bgElapsedMs = (System.nanoTime() - tBgStart) / 1_000_000L
+        assertEquals(callsBeforeBg, networkCalls)
+        assertTrue("RequestBackoffException 应立即回退，不应睡眠 300ms（实际 ${bgElapsedMs}ms）", bgElapsedMs < 200L)
+        assertTrue(bgFallback.streamUrl.contains("/emby/Videos/tr-1/stream"))
+        // 真实起播 forPlaybackSetup=true 不受外围 429 阻断
+        val realOk = embyBackoffClient.playSource("m-1", "src-strm", forPlaybackSetup = true)
+        assertEquals("https://cdn.fast.example/movie.mkv?sig=ok", realOk.streamUrl)
+        // 真实 PlaybackInfo 自身收到 429 后，下一次请求直接命中本地 RequestBackoffException 且无 300ms 睡眠
+        embyBackoffClient.playSource("m-429", "src-strm", forPlaybackSetup = true)
+        val callsBeforeCooldown = networkCalls
+        val tCooldownStart = System.nanoTime()
+        embyBackoffClient.playSource("m-429", "src-strm", forPlaybackSetup = true)
+        val cooldownElapsedMs = (System.nanoTime() - tCooldownStart) / 1_000_000L
+        assertEquals(callsBeforeCooldown, networkCalls)
+        assertTrue("本地 429 冷却不应睡眠 300ms（实际 ${cooldownElapsedMs}ms）", cooldownElapsedMs < 200L)
+    }
 }

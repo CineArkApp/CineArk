@@ -174,6 +174,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onRefreshSeriesEpisodesAfterPlayback = { server, item ->
             detailsNavigationCoordinator.refreshSeriesEpisodesAfterPlayback(server, item)
         },
+        onBeforePlaybackStart = {
+            detailsNavigationCoordinator.cancelDetailMetadataLoadForPlayback()
+            homeAndAccountCoordinator.cancelHomeLoadForPlayback()
+        },
     )
 
     val heroMetadata: StateFlow<AggregatedMetadata?> get() = homeAndAccountCoordinator.heroMetadata
@@ -856,10 +860,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Activity 进入后台时暂停并立即补报当前播放进度。 */
     fun onActivityStop() = playbackSessionCoordinator.onActivityStop()
 
-    /** 退出播放页时保存进度并释放 ExoPlayer，避免后台继续出声。 */
+    /** 退出播放页时保存进度并释放 ExoPlayer，避免后台继续出声；若首页拉取曾因起播被中断则自动无感续拉。 */
     fun stopPlayback() {
         playbackSessionCoordinator.stopPlayback()
         detailsNavigationCoordinator.finishCandidatePlayback()
+        homeAndAccountCoordinator.resumeInterruptedHomeLoadIfNeeded(_uiState.value.activeServer, homeEpoch)
     }
 
     override fun onCleared() {

@@ -340,19 +340,28 @@ class ServerRepository(
         }
 
     /** 剧集的季列表（短周期缓存 + 并发合并）。 */
-    suspend fun seasons(server: MediaServer, seriesId: String): List<LibraryItem> =
+    suspend fun seasons(
+        server: MediaServer,
+        seriesId: String,
+        forPlaybackSetup: Boolean = false,
+    ): List<LibraryItem> =
         seasonsCache.getOrLoad(
             key = "${serverScopeKey(server)}|$seriesId",
         ) {
-            client(server).seasons(seriesId)
+            client(server).seasons(seriesId, forPlaybackSetup = forPlaybackSetup)
         }
 
     /** 某季的集列表（支持传 seriesId 走官方 /Shows/{seriesId}/Episodes；短周期缓存 + 并发合并）。 */
-    suspend fun episodes(server: MediaServer, seasonId: String, seriesId: String? = null): List<LibraryItem> =
+    suspend fun episodes(
+        server: MediaServer,
+        seasonId: String,
+        seriesId: String? = null,
+        forPlaybackSetup: Boolean = false,
+    ): List<LibraryItem> =
         episodesCache.getOrLoad(
             key = "${serverScopeKey(server)}|${seriesId.orEmpty()}|$seasonId",
         ) {
-            client(server).episodes(seasonId, seriesId)
+            client(server).episodes(seasonId, seriesId, forPlaybackSetup = forPlaybackSetup)
         }
 
     /** 登录：按类型分发到 Jellyfin / Emby 客户端。 */
@@ -462,12 +471,16 @@ class ServerRepository(
     }
 
     /** 按需拉取单条完整详情（含 Overview/OfficialRating/Studios/People/MediaSources/Chapters；短周期缓存 + 并发合并）。 */
-    suspend fun itemDetail(server: MediaServer, itemId: String): LibraryItem? =
+    suspend fun itemDetail(
+        server: MediaServer,
+        itemId: String,
+        forPlaybackSetup: Boolean = false,
+    ): LibraryItem? =
         itemDetailCache.getOrLoad(
             key = "${serverScopeKey(server)}|$itemId",
             shouldCache = { it.item != null },
         ) {
-            NullableItem(client(server).itemDetail(itemId))
+            NullableItem(client(server).itemDetail(itemId, forPlaybackSetup = forPlaybackSetup))
         }.item
 
     private fun currentJellyfinSegmentsMode(scope: String): MediaSegmentsEndpointMode {
@@ -709,8 +722,14 @@ class ServerRepository(
         itemId: String,
         mediaSourceId: String? = null,
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
+        forPlaybackSetup: Boolean = true,
     ): PlaySource =
-        client(server).playSource(itemId, mediaSourceId = mediaSourceId, externalSubtitles = externalSubtitles)
+        client(server).playSource(
+            itemId,
+            mediaSourceId = mediaSourceId,
+            externalSubtitles = externalSubtitles,
+            forPlaybackSetup = forPlaybackSetup,
+        )
 
     /** 标记/取消已看（POST/DELETE /Users/{uid}/PlayedItems/{id}）。 */
     suspend fun setPlayed(server: MediaServer, itemId: String, played: Boolean): Boolean =

@@ -4,6 +4,21 @@
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-25
+
+### 新增与增强
+
+- **全局共享流媒体专用连接池与调度器**：`AppGraph` 新增流媒体专用 `Dispatcher`（单主机 6 并发 / 全局 16）与 `ConnectionPool`，彻底与 API / 海报 3 并发队列隔离，并在 `PlayerController`、`MediaPrefetcher` 预热与首页 Hero 预告片之间复用暖 TCP/TLS 连接，同时按会话精准追踪与取消请求，消除连接池与线程泄漏。
+- **302 慢节点播放中途自动换边**：`SessionRedirectDataSource` 升级为 8 秒滑动活跃读窗口（不受暂停与满缓冲背压影响，也不被开播突发速率掩盖），在持续极低吞吐时自动驱逐慢 CDN 边缘节点、200ms 快速重连并从当前精确字节偏移无缝换边续传（小文件与低码率流豁免、单会话上限 2 次防循环）；正常 Seek 与探测关闭不再误删健康 302 缓存。
+- **缓冲策略、堆保护与堆外预读加固**：精简 `LoadControl` 回看缓冲至 3–6 秒并为无码率 `.strm`/302 流预留更高自动缓冲预算，新增 4s/6s 紧急前向填充迟滞防止高码率 4K 饿死；`HeapGuardedLoadControl` 改为危急堆水位迟滞触发避免 ART 未 GC 垃圾误限速；`SingleStreamReadAheadDataSource` 支持真实 `OkHttp Call.cancel()` 毫秒解阻塞、低水位批量回填合并及 `pos=0` 探测期 2 MiB 封顶。
+- **起播并发争抢治理与 `PlaybackInfo` 保护**：起播前立即取消在途 `prefetchJob`、`detailJob`、`homeJob` 与 `heroFocusJob`（退出播放自动恢复被中断的首页加载且不闪烁清空），按堆压力在后台按需清理 Coil 内存缓存，延后非关键选集/片头/弹幕加载不抢占首帧；起播链路 `PlaybackInfo` / `seasons` / `episodes` / `itemDetail` 豁免周边海报/首页退避并增加 `PlaybackInfo` 瞬时失败自动重试，同时隔离 Hero 预告片避免污染播放限流。
+
+### 修复
+
+- 修复 HUD 实时网速 `RealtimeBandwidthMeter` 在跨整秒边界与起播首秒偏低及 2.0–2.5s 提前归零问题，将堆外预读实时缓存时长计入前向缓冲并隔离下集预载归属，修正 MKV / `.strm` 视频轨缺失码率时误用纯音频码率导致缓冲时长虚高的问题。
+- 为每个 `ExoPlayer` 实例分配独立 `DefaultBandwidthMeter`，避免直连流长时间暂停或背压污染全局带宽估计拖累后续 HLS 起播码率。
+- 修复开播 0–1.5s 延后窗口内先关闭弹幕再重新开启时不触发初始弹幕加载的问题，并补齐跨线程码率可见性（`@Volatile`）。
+
 ## [0.1.7] - 2026-12-24
 
 ### 新增与增强

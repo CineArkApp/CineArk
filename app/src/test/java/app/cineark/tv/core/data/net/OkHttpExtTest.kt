@@ -177,4 +177,150 @@ class OkHttpExtTest {
         retryAfterHeader = null
         assertEquals(200, client.execute(limitReq) { it.code })
     }
+
+    @Test
+    fun requestBackoffDoesNotBlockPlaybackInfoOnPeripheralReadOr429Backoff() = runBlocking {
+        var now = 100_000L
+        var hits = 0
+        var mode = "503"
+        val client = OkHttpClient.Builder()
+            .addInterceptor(RequestBackoff(clockMs = { now }))
+            .addInterceptor { chain ->
+                hits++
+                val req = chain.request()
+                val path = req.url.encodedPath
+                if (mode == "io" && !path.endsWith("/PlaybackInfo")) {
+                    throw IOException("transient poster io error")
+                }
+                val (code, retryAfter) = when {
+                    path.endsWith("/PlaybackInfo") && mode == "pb429" -> 429 to "30"
+                    path.endsWith("/PlaybackInfo") -> 200 to null
+                    mode == "503" -> 503 to null
+                    mode == "429" -> 429 to "120"
+                    else -> 200 to null
+                }
+                val builder = Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("mock")
+                    .body(object : ResponseBody() {
+                        override fun contentType() = null
+                        override fun contentLength() = 0L
+                        override fun source() = Buffer()
+                    })
+                if (retryAfter != null) builder.header("Retry-After", retryAfter)
+                builder.build()
+            }
+            .build()
+
+        // 1. 外围 GET 503 与 IOException 触发 read:$origin 冷却后，POST PlaybackInfo 不应被阻断。
+        val posterReq = Request.Builder().url("https://emby.test/emby/Items/1/Images/Primary").build()
+        assertEquals(503, client.execute(posterReq) { it.code })
+        assertTrue("外围读请求应进入 read 冷却", runCatching { client.execute(posterReq) { it.code } }.isFailure)
+
+        val taggedPbReq = Request.Builder()
+            .url("https://emby.test/emby/Items/m1/PlaybackInfo")
+            .tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        assertEquals(200, client.execute(taggedPbReq) { it.code })
+
+        // 2. 外围 GET 429 触发 origin 120s 冷却后，外围请求被拦，但 PlaybackInfo（含未打标路径匹配）仍放行。
+        now += 5_000L
+        mode = "429"
+        assertEquals(429, client.execute(posterReq) { it.code })
+        assertTrue("外围请求应受 429 origin 冷却", runCatching { client.execute(posterReq) { it.code } }.isFailure)
+
+        val untaggedPbReq = Request.Builder()
+            .url("https://emby.test/Items/m1/PlaybackInfo")
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        assertEquals(200, client.execute(untaggedPbReq) { it.code })
+        assertEquals(200, client.execute(taggedPbReq) { it.code })
+
+        // 3. 外围 IOException 冷却也不得阻塞 PlaybackInfo。
+        now += 130_000L
+        mode = "io"
+        assertTrue(runCatching { client.execute(posterReq) { it.code } }.isFailure)
+        assertEquals(200, client.execute(taggedPbReq) { it.code })
+
+        // 4. PlaybackInfo 自身收到 429 时才遵守其 Retry-After 冷却，冷却结束后自动恢复。
+        mode = "pb429"
+        assertEquals(429, client.execute(taggedPbReq) { it.code })
+        val hitsBeforeCooldown = hits
+        val backoffFailure = runCatching { client.execute(taggedPbReq) { it.code } }.exceptionOrNull()
+        assertTrue("本地熔断应抛出 RequestBackoffException", backoffFailure is RequestBackoffException)
+        assertEquals("自身 429 冷却期内不应重复打到服务端", hitsBeforeCooldown, hits)
+        now += 30_000L
+        mode = "ok"
+        assertEquals(200, client.execute(taggedPbReq) { it.code })
+    }
+
+    @Test
+    fun requestBackoffExemptsPlaybackSetupGetsAndIsolatesBackgroundPlaybackLookup() = runBlocking {
+        var now = 200_000L
+        var mode = "429"
+        val client = OkHttpClient.Builder()
+            .addInterceptor(RequestBackoff(clockMs = { now }))
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                val (code, retryAfter) = when {
+                    path.endsWith("/Images/Primary") && mode == "503" -> 503 to null
+                    path.endsWith("/Images/Primary") && mode == "429" -> 429 to "120"
+                    path.endsWith("/PlaybackInfo") && req.tag(BackgroundPlaybackLookupRequest::class.java) != null && mode == "bg429" -> 429 to "60"
+                    else -> 200 to null
+                }
+                val builder = Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("mock")
+                    .body(object : ResponseBody() {
+                        override fun contentType() = null
+                        override fun contentLength() = 0L
+                        override fun source() = Buffer()
+                    })
+                if (retryAfter != null) builder.header("Retry-After", retryAfter)
+                builder.build()
+            }
+            .build()
+
+        // 1. 外围海报 429 后，带 PlaybackSetupRequest 标记的起播前 GET（季/集/详情）不受外围退避阻断，
+        //    而后台预告片探测（BackgroundPlaybackLookupRequest）仍应遵守外围 429。
+        val posterReq = Request.Builder().url("https://srv.test/emby/Items/p1/Images/Primary").build()
+        assertEquals(429, client.execute(posterReq) { it.code })
+
+        val setupSeasonsReq = Request.Builder()
+            .url("https://srv.test/emby/Shows/s1/Seasons")
+            .tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
+            .build()
+        assertEquals(200, client.execute(setupSeasonsReq) { it.code })
+
+        val bgTrailerPbReq = Request.Builder()
+            .url("https://srv.test/emby/Items/tr1/PlaybackInfo")
+            .tag(BackgroundPlaybackLookupRequest::class.java, BackgroundPlaybackLookupRequest)
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        val bgBlocked = runCatching { client.execute(bgTrailerPbReq) { it.code } }.exceptionOrNull()
+        assertTrue("后台预告片 PlaybackInfo 应受外围 429 退避", bgBlocked is RequestBackoffException)
+
+        // 2. 外围 429 冷却结束后，后台预告片 PlaybackInfo 自身收到 429 也不应污染真实起播 PlaybackInfo 冷却槽。
+        now += 130_000L
+        mode = "bg429"
+        assertEquals(429, client.execute(bgTrailerPbReq) { it.code })
+        val realPbReq = Request.Builder()
+            .url("https://srv.test/emby/Items/m1/PlaybackInfo")
+            .tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        assertEquals(200, client.execute(realPbReq) { it.code })
+
+        // 3. 外围 GET 503 后，起播前 GET 详情同样免受 read:$origin 冷却阻塞。
+        now += 70_000L
+        mode = "503"
+        assertEquals(503, client.execute(posterReq) { it.code })
+        assertEquals(200, client.execute(setupSeasonsReq) { it.code })
+    }
 }

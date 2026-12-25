@@ -236,9 +236,10 @@ internal fun DashboardHero(
         }
     }
     val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
-    val activeTrailerPlayer = remember(hero?.id, collectedTrailer, trailerActive, heroTrailerAuthHost, heroTrailerAuthHeaders) {
+    val activeTrailerSession = remember(hero?.id, collectedTrailer, trailerActive, heroTrailerAuthHost, heroTrailerAuthHeaders) {
         if (!collectedTrailer.isNullOrBlank() && trailerActive) {
-            runCatching {
+            val callRegistry = SessionCallRegistry()
+            val player = runCatching {
                 val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
                     ?: fallbackHttpClientLazy.value
                 val trailerHttp = createStreamingHttpClient(
@@ -246,8 +247,11 @@ internal fun DashboardHero(
                     primaryHost = heroTrailerAuthHost,
                     primaryHostHeaders = heroTrailerAuthHeaders,
                 )
-                val httpFactory = androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(trailerHttp)
-                    .setUserAgent("CineArk/${BuildConfig.VERSION_NAME}")
+                val httpFactory = buildSessionTrackedHttpDataSourceFactory(
+                    streamingClient = trailerHttp,
+                    userAgent = "CineArk/${BuildConfig.VERSION_NAME}",
+                    sessionCallRegistry = callRegistry,
+                )
                 ExoPlayer.Builder(context)
                     .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
                     .build()
@@ -269,16 +273,24 @@ internal fun DashboardHero(
                         playWhenReady = effectiveHeroVisible
                     }
             }.getOrNull()
+            if (player != null) {
+                player to callRegistry
+            } else {
+                callRegistry.cancelAll()
+                null
+            }
         } else null
     }
+    val activeTrailerPlayer = activeTrailerSession?.first
     LaunchedEffect(activeTrailerPlayer, effectiveHeroVisible) {
         activeTrailerPlayer?.let { p ->
             runCatching { p.playWhenReady = effectiveHeroVisible }
         }
     }
-    DisposableEffect(activeTrailerPlayer) {
+    DisposableEffect(activeTrailerSession) {
         onDispose {
-            runCatching { activeTrailerPlayer?.release() }
+            activeTrailerSession?.second?.cancelAll()
+            runCatching { activeTrailerSession?.first?.release() }
         }
     }
 
