@@ -41,8 +41,8 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.BuildConfig
-import app.cineark.tv.app.MainActivity.NavState
-import app.cineark.tv.app.MainActivity.Route
+import app.cineark.tv.app.NavState
+import app.cineark.tv.app.Route
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile

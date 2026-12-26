@@ -14,8 +14,8 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
-import app.cineark.tv.app.MainActivity.NavState
-import app.cineark.tv.app.MainActivity.Route
+import app.cineark.tv.app.NavState
+import app.cineark.tv.app.Route
 import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
 import app.cineark.tv.feature.danmaku.DanmakuCandidateEpisode
 import app.cineark.tv.feature.danmaku.DanmakuRepository

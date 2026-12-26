@@ -1687,17 +1687,17 @@ class AccountSwitchTest {
 
     @Test
     fun navStateFallsBackToAddAccountWhenNoServersRemain() {
-        val whoState = app.cineark.tv.app.MainActivity.NavState(
-            current = app.cineark.tv.app.MainActivity.Route.WhoIsWatching,
+        val whoState = app.cineark.tv.app.NavState(
+            current = app.cineark.tv.app.Route.WhoIsWatching,
         )
         val popped = whoState.pop(hasServers = false, hasCurrentItem = false)
-        assertEquals(app.cineark.tv.app.MainActivity.Route.AddAccount, popped.active(hasServers = false))
+        assertEquals(app.cineark.tv.app.Route.AddAccount, popped.active(hasServers = false))
 
-        val loginState = app.cineark.tv.app.MainActivity.NavState(
-            current = app.cineark.tv.app.MainActivity.Route.Login,
+        val loginState = app.cineark.tv.app.NavState(
+            current = app.cineark.tv.app.Route.Login,
         )
         assertEquals(
-            app.cineark.tv.app.MainActivity.Route.AddAccount,
+            app.cineark.tv.app.Route.AddAccount,
             loginState.pop(hasServers = false, hasCurrentItem = false).active(hasServers = false),
         )
     }

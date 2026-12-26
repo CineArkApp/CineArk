@@ -1,0 +1,202 @@
+package app.cineark.tv.app
+
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import app.cineark.tv.feature.metadata.CastMember
+import app.cineark.tv.feature.player.DASHBOARD_RETURN_TOPBAR_SECTION
+import app.cineark.tv.feature.player.DashboardReturnFocus
+import app.cineark.tv.feature.player.DashboardTab
+import app.cineark.tv.feature.player.LibrarySortBy
+import app.cineark.tv.feature.player.LibraryStatusFilter
+import app.cineark.tv.feature.player.MainViewModel
+import app.cineark.tv.feature.player.TOPBAR_IDX_ACCOUNT
+import app.cineark.tv.feature.player.WatchAccount
+import app.cineark.tv.feature.player.cacheScope
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaServer
+
+/**
+ * 导航与浏览滚动状态控制器：集中管理路由栈、抽屉/浮层开关及各列表页返回焦点与滚动状态。
+ */
+internal class AppNavigationController(
+    private val vm: MainViewModel,
+) {
+    var navState by mutableStateOf(NavState())
+    var pendingLogin by mutableStateOf<MediaServer?>(null)
+    var dashboardTab by mutableStateOf(DashboardTab.HOME)
+    var serverDrawerVisible by mutableStateOf(false)
+    var menuAccount by mutableStateOf<WatchAccount?>(null)
+    var editingProfileAccount by mutableStateOf<WatchAccount?>(null)
+    var editingRouteAccount by mutableStateOf<WatchAccount?>(null)
+
+    var activeLibraryView by mutableStateOf<MediaLibraryView?>(null)
+    var libraryFilterType by mutableStateOf<ItemType?>(null)
+    var libraryTitle by mutableStateOf<String?>(null)
+
+    var dashboardListState = LazyListState()
+    var historyListState = LazyListState()
+    var historyGridState = LazyGridState()
+    var favoritesListState = LazyListState()
+    var personalExpandedGridState = LazyGridState()
+    var personalExpandedReturnCardKey by mutableStateOf<String?>(null)
+    var dashboardRowListStates = mutableMapOf<String, LazyListState>()
+    var dashboardHeroIndex by mutableStateOf(0)
+    var dashboardInitialHeroLanded by mutableStateOf(false)
+    var dashboardReturnFocus by mutableStateOf<DashboardReturnFocus?>(null)
+
+    var libraryGridState = LazyGridState()
+    var librarySortBy by mutableStateOf<LibrarySortBy?>(null)
+    var libraryDescending by mutableStateOf<Boolean?>(null)
+    var libraryStatusFilter by mutableStateOf<LibraryStatusFilter?>(null)
+    var libraryCollapseCollections by mutableStateOf<Boolean?>(null)
+    var libraryReturnFocusItemId by mutableStateOf<String?>(null)
+    var searchQuery by mutableStateOf("")
+
+    fun isCurrentlyOnPlayerRoute(): Boolean =
+        navState.active(vm.accountState.value.servers.isNotEmpty()) == Route.Player
+
+    fun resetBrowseScrollStates() {
+        dashboardListState = LazyListState()
+        historyListState = LazyListState()
+        historyGridState = LazyGridState()
+        favoritesListState = LazyListState()
+        personalExpandedGridState = LazyGridState()
+        personalExpandedReturnCardKey = null
+        dashboardRowListStates = mutableMapOf()
+        dashboardHeroIndex = 0
+        dashboardInitialHeroLanded = false
+        dashboardReturnFocus = null
+        serverDrawerVisible = false
+        vm.closePersonalExpandedGrid()
+        vm.closeAllLibrariesGrid()
+        resetLibraryBrowseState()
+        searchQuery = ""
+    }
+
+    fun resetLibraryBrowseState() {
+        libraryGridState = LazyGridState()
+        librarySortBy = null
+        libraryDescending = null
+        libraryStatusFilter = null
+        libraryCollapseCollections = null
+        libraryReturnFocusItemId = null
+    }
+
+    fun openLibraryFromDrawerOrGrid(
+        srv: MediaServer,
+        view: MediaLibraryView,
+        hasServers: Boolean,
+        activeServer: MediaServer?,
+        activeRoute: Route,
+    ) {
+        val switchingServer = activeServer == null ||
+            srv.id != activeServer.id ||
+            srv.cacheScope() != activeServer.cacheScope()
+        if (switchingServer) {
+            dashboardListState = LazyListState()
+            historyListState = LazyListState()
+            historyGridState = LazyGridState()
+            favoritesListState = LazyListState()
+            personalExpandedGridState = LazyGridState()
+            personalExpandedReturnCardKey = null
+            dashboardRowListStates = mutableMapOf()
+            dashboardHeroIndex = 0
+            dashboardInitialHeroLanded = false
+            dashboardReturnFocus = if (dashboardTab != DashboardTab.HOME || vm.settingsStore.state.value.hideHomeRecommendations) {
+                DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT)
+            } else {
+                null
+            }
+            vm.closePersonalExpandedGrid()
+            searchQuery = ""
+        }
+        resetLibraryBrowseState()
+        activeLibraryView = view
+        libraryFilterType = null
+        libraryTitle = view.name
+        vm.openServerLibrary(srv, view)
+        if (activeRoute == Route.Search) {
+            dashboardReturnFocus = DashboardReturnFocus(
+                DASHBOARD_RETURN_TOPBAR_SECTION,
+                TOPBAR_IDX_ACCOUNT.toString(),
+                TOPBAR_IDX_ACCOUNT,
+            )
+            navState = NavState(current = Route.Library, backStack = listOf(Route.Dashboard))
+        } else {
+            navigateTo(Route.Library, hasServers)
+        }
+    }
+
+    fun navigateTo(target: Route, hasServers: Boolean, allowSameRoute: Boolean = false) {
+        val next = navState.push(target, hasServers, allowSameRoute = allowSameRoute)
+        android.util.Log.i("CineArkNav", "push -> $target (allowSame=$allowSameRoute) depth=${next.backStack.size}")
+        navState = next
+    }
+
+    fun openDetails(
+        hasServers: Boolean,
+        allowSameRoute: Boolean = false,
+        openBlock: () -> Unit,
+    ) {
+        val cur = navState.active(hasServers)
+        if (cur == Route.Details || Route.Details in navState.backStack) {
+            vm.pushDetailSnapshot()
+        }
+        openBlock()
+        navigateTo(Route.Details, hasServers, allowSameRoute = allowSameRoute)
+    }
+
+    fun openPerson(hasServers: Boolean, member: CastMember) {
+        val cur = navState.active(hasServers)
+        if (cur == Route.PersonDetails || Route.PersonDetails in navState.backStack) {
+            vm.pushPersonSnapshot()
+        }
+        vm.openPerson(member)
+        navigateTo(Route.PersonDetails, hasServers)
+    }
+
+    fun resetTo(target: Route, resetScroll: Boolean = false) {
+        vm.clearNavigationSnapshots()
+        if (resetScroll) resetBrowseScrollStates()
+        android.util.Log.i("CineArkNav", "reset -> $target (resetScroll=$resetScroll)")
+        navState = navState.reset(target)
+    }
+
+    fun navigateBack(hasServers: Boolean, hasCurrentItem: Boolean) {
+        val cur = navState.active(hasServers)
+        when (cur) {
+            Route.Player -> vm.stopPlayback()
+            Route.Login -> pendingLogin = null
+            Route.Details -> {
+                vm.cancelPendingDetailLoad()
+                vm.popDetailSnapshot()
+            }
+            Route.PersonDetails -> vm.popPersonSnapshot()
+            else -> Unit
+        }
+        val next = navState.pop(hasServers, hasCurrentItem)
+        android.util.Log.i("CineArkNav", "pop $cur -> ${next.active(hasServers)} depth=${next.backStack.size}")
+        navState = next
+    }
+
+    fun exitPlayerOnComplete(hasServers: Boolean, currentItem: LibraryItem?) {
+        if (navState.active(hasServers) != Route.Player) return
+        val cameFromDetails = navState.backStack.lastOrNull() == Route.Details
+        val playingServer = vm.currentSession.value?.server ?: vm.detailsState.value.detailServer
+        vm.stopPlayback()
+        val next = navState.exitPlayerToDetails(hasServers, currentItem != null)
+        android.util.Log.i("CineArkNav", "playbackComplete -> ${next.active(hasServers)} depth=${next.backStack.size}")
+        navState = next
+        if (!cameFromDetails && currentItem != null && next.active(hasServers) == Route.Details) {
+            val isCross = playingServer != null && playingServer.id != vm.accountState.value.activeServer?.id
+            vm.openItemOnServer(playingServer, currentItem, fromCrossServer = isCross)
+        }
+    }
+
+    fun addAccountRoute(hasServers: Boolean) = navigateTo(Route.AddAccount, hasServers)
+}

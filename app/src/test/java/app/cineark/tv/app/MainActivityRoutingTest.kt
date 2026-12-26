@@ -14,8 +14,8 @@ class MainActivityRoutingTest {
     @Test
     fun postLoginRouteLandsOnDashboardInsteadOfPlayer() {
         val route = MainActivity.postLoginRoute()
-        assertEquals(MainActivity.Route.Dashboard, route)
-        assertNotEquals(MainActivity.Route.Player, route)
+        assertEquals(Route.Dashboard, route)
+        assertNotEquals(Route.Player, route)
     }
 
     @Test
@@ -27,58 +27,58 @@ class MainActivityRoutingTest {
 
     @Test
     fun navStateReturnsToDashboardFromDetailsSearchLibraryAndWhoIsWatching() {
-        val root = MainActivity.NavState()
-        assertEquals(MainActivity.Route.Dashboard, root.active(hasServers = true))
+        val root = NavState()
+        assertEquals(Route.Dashboard, root.active(hasServers = true))
         assertFalse(root.canHandleBack(hasServers = true))
 
         for (dest in listOf(
-            MainActivity.Route.Details,
-            MainActivity.Route.Search,
-            MainActivity.Route.Library,
-            MainActivity.Route.Settings,
-            MainActivity.Route.WhoIsWatching,
+            Route.Details,
+            Route.Search,
+            Route.Library,
+            Route.Settings,
+            Route.WhoIsWatching,
         )) {
             val pushed = root.push(dest, hasServers = true)
             assertEquals(dest, pushed.active(hasServers = true))
             assertTrue("进入 $dest 后应可拦截返回", pushed.canHandleBack(hasServers = true))
             val popped = pushed.pop(hasServers = true, hasCurrentItem = true)
-            assertEquals("从 $dest 返回应回到 Dashboard", MainActivity.Route.Dashboard, popped.active(hasServers = true))
+            assertEquals("从 $dest 返回应回到 Dashboard", Route.Dashboard, popped.active(hasServers = true))
         }
     }
 
     @Test
     fun navStatePopsMultiStepPlayerAndAccountFlowsInOrder() {
-        var nav = MainActivity.NavState()
-        nav = nav.push(MainActivity.Route.Search, hasServers = true)
-        nav = nav.push(MainActivity.Route.Details, hasServers = true)
-        nav = nav.push(MainActivity.Route.Player, hasServers = true)
-        assertEquals(MainActivity.Route.Player, nav.active(true))
+        var nav = NavState()
+        nav = nav.push(Route.Search, hasServers = true)
+        nav = nav.push(Route.Details, hasServers = true)
+        nav = nav.push(Route.Player, hasServers = true)
+        assertEquals(Route.Player, nav.active(true))
 
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
-        nav = nav.push(MainActivity.Route.PersonDetails, hasServers = true)
-        assertEquals(MainActivity.Route.PersonDetails, nav.active(true))
+        assertEquals(Route.Details, nav.active(true))
+        nav = nav.push(Route.PersonDetails, hasServers = true)
+        assertEquals(Route.PersonDetails, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
+        assertEquals(Route.Details, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Search, nav.active(true))
+        assertEquals(Route.Search, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Dashboard, nav.active(true))
+        assertEquals(Route.Dashboard, nav.active(true))
         assertFalse(nav.canHandleBack(true))
 
         // 谁在看 -> 添加账号 -> BACK -> 谁在看 -> BACK -> Dashboard
-        nav = nav.push(MainActivity.Route.WhoIsWatching, hasServers = true)
-        nav = nav.push(MainActivity.Route.AddAccount, hasServers = true)
+        nav = nav.push(Route.WhoIsWatching, hasServers = true)
+        nav = nav.push(Route.AddAccount, hasServers = true)
         nav = nav.pop(hasServers = true, hasCurrentItem = false)
-        assertEquals(MainActivity.Route.WhoIsWatching, nav.active(true))
+        assertEquals(Route.WhoIsWatching, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = false)
-        assertEquals(MainActivity.Route.Dashboard, nav.active(true))
+        assertEquals(Route.Dashboard, nav.active(true))
     }
 
     @Test
     fun navStateFirstLaunchWithNoServersDoesNotTrapBack() {
-        val emptyStart = MainActivity.NavState()
-        assertEquals(MainActivity.Route.AddAccount, emptyStart.active(hasServers = false))
+        val emptyStart = NavState()
+        assertEquals(Route.AddAccount, emptyStart.active(hasServers = false))
         assertFalse("无账号首屏 AddAccount 按返回应允许退出应用", emptyStart.canHandleBack(hasServers = false))
     }
 
@@ -111,10 +111,10 @@ class MainActivityRoutingTest {
 
     @Test
     fun startupRouteAndTabHonorUserSettings() {
-        assertEquals(MainActivity.Route.Dashboard, MainActivity.startupRoute("首页推荐"))
-        assertEquals(MainActivity.Route.Dashboard, MainActivity.startupRoute("首页"))
-        assertEquals(MainActivity.Route.WhoIsWatching, MainActivity.startupRoute("谁在看"))
-        assertEquals(MainActivity.Route.Dashboard, MainActivity.startupRoute("收藏"))
+        assertEquals(Route.Dashboard, MainActivity.startupRoute("首页推荐"))
+        assertEquals(Route.Dashboard, MainActivity.startupRoute("首页"))
+        assertEquals(Route.WhoIsWatching, MainActivity.startupRoute("谁在看"))
+        assertEquals(Route.Dashboard, MainActivity.startupRoute("收藏"))
 
         assertEquals(
             app.cineark.tv.feature.player.DashboardTab.HOME,
@@ -125,14 +125,14 @@ class MainActivityRoutingTest {
             MainActivity.startupDashboardTab("收藏"),
         )
 
-        val root = MainActivity.NavState()
+        val root = NavState()
         assertEquals(
-            MainActivity.Route.WhoIsWatching,
-            root.active(hasServers = true, defaultHomeRoute = MainActivity.Route.WhoIsWatching),
+            Route.WhoIsWatching,
+            root.active(hasServers = true, defaultHomeRoute = Route.WhoIsWatching),
         )
         assertEquals(
-            MainActivity.Route.AddAccount,
-            root.active(hasServers = false, defaultHomeRoute = MainActivity.Route.WhoIsWatching),
+            Route.AddAccount,
+            root.active(hasServers = false, defaultHomeRoute = Route.WhoIsWatching),
         )
     }
 
@@ -218,35 +218,35 @@ class MainActivityRoutingTest {
     @Test
     fun navStateSupportsNestedDetailsAndPersonBackStacks() {
         // Dashboard -> Library -> Details(A) -> Similar(B) -> Back -> Details(A) -> Back -> Library -> Back -> Dashboard
-        var nav = MainActivity.NavState()
-        nav = nav.push(MainActivity.Route.Library, hasServers = true)
-        nav = nav.push(MainActivity.Route.Details, hasServers = true)
-        nav = nav.push(MainActivity.Route.Details, hasServers = true, allowSameRoute = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
+        var nav = NavState()
+        nav = nav.push(Route.Library, hasServers = true)
+        nav = nav.push(Route.Details, hasServers = true)
+        nav = nav.push(Route.Details, hasServers = true, allowSameRoute = true)
+        assertEquals(Route.Details, nav.active(true))
         assertEquals(3, nav.backStack.size)
 
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
+        assertEquals(Route.Details, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Library, nav.active(true))
+        assertEquals(Route.Library, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = false)
-        assertEquals(MainActivity.Route.Dashboard, nav.active(true))
+        assertEquals(Route.Dashboard, nav.active(true))
 
         // Library -> Details(A) -> PersonDetails -> Details(B) -> Back -> PersonDetails -> Back -> Details(A) -> Back -> Library
-        nav = nav.push(MainActivity.Route.Library, hasServers = true)
-        nav = nav.push(MainActivity.Route.Details, hasServers = true)
-        nav = nav.push(MainActivity.Route.PersonDetails, hasServers = true)
-        nav = nav.push(MainActivity.Route.Details, hasServers = true, allowSameRoute = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
+        nav = nav.push(Route.Library, hasServers = true)
+        nav = nav.push(Route.Details, hasServers = true)
+        nav = nav.push(Route.PersonDetails, hasServers = true)
+        nav = nav.push(Route.Details, hasServers = true, allowSameRoute = true)
+        assertEquals(Route.Details, nav.active(true))
 
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.PersonDetails, nav.active(true))
+        assertEquals(Route.PersonDetails, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
+        assertEquals(Route.Details, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Library, nav.active(true))
+        assertEquals(Route.Library, nav.active(true))
         nav = nav.pop(hasServers = true, hasCurrentItem = false)
-        assertEquals(MainActivity.Route.Dashboard, nav.active(true))
+        assertEquals(Route.Dashboard, nav.active(true))
     }
 
     @Test
@@ -389,25 +389,25 @@ class MainActivityRoutingTest {
     @Test
     fun navStateExitPlayerToDetailsHandlesNormalDeepLinkAndNoOp() {
         // 正常流程：Dashboard -> Details -> Player -> 播完退出回到 Details
-        var nav = MainActivity.NavState()
-            .push(MainActivity.Route.Details, hasServers = true)
-            .push(MainActivity.Route.Player, hasServers = true)
+        var nav = NavState()
+            .push(Route.Details, hasServers = true)
+            .push(Route.Player, hasServers = true)
         nav = nav.exitPlayerToDetails(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Details, nav.active(true))
-        assertEquals(listOf(MainActivity.Route.Dashboard), nav.backStack)
+        assertEquals(Route.Details, nav.active(true))
+        assertEquals(listOf(Route.Dashboard), nav.backStack)
 
         // 深链流程：Dashboard -> Player（有 currentItem）-> 播完落地 Details
-        val deepLinkNav = MainActivity.NavState()
-            .push(MainActivity.Route.Player, hasServers = true)
+        val deepLinkNav = NavState()
+            .push(Route.Player, hasServers = true)
             .exitPlayerToDetails(hasServers = true, hasCurrentItem = true)
-        assertEquals(MainActivity.Route.Details, deepLinkNav.active(true))
-        assertEquals(listOf(MainActivity.Route.Dashboard), deepLinkNav.backStack)
+        assertEquals(Route.Details, deepLinkNav.active(true))
+        assertEquals(listOf(Route.Dashboard), deepLinkNav.backStack)
 
         // 深链流程无 currentItem -> 回退 Dashboard
-        val deepLinkEmpty = MainActivity.NavState()
-            .push(MainActivity.Route.Player, hasServers = true)
+        val deepLinkEmpty = NavState()
+            .push(Route.Player, hasServers = true)
             .exitPlayerToDetails(hasServers = true, hasCurrentItem = false)
-        assertEquals(MainActivity.Route.Dashboard, deepLinkEmpty.active(true))
+        assertEquals(Route.Dashboard, deepLinkEmpty.active(true))
 
         // 非播放页调用保持不变
         val stayDetails = nav.exitPlayerToDetails(hasServers = true, hasCurrentItem = true)
