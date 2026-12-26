@@ -2,8 +2,7 @@ package app.cineark.tv.core.data.cache
 
 import android.content.Context
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
-import app.cineark.tv.core.data.home.HomeChartsRepository
-import app.cineark.tv.feature.update.UpdateCoordinator
+import app.cineark.tv.core.data.update.UpdateApkCache
 import coil3.SingletonImageLoader
 import coil3.annotation.ExperimentalCoilApi
 import kotlinx.coroutines.Dispatchers
@@ -62,7 +61,7 @@ object CacheStorageManager {
         ).sumOf { if (it.isFile) it.length() else 0L }
         val chartsFile = File(File(ctx.filesDir, "home_cache"), "home_charts.json")
         val chartsBytes = if (chartsFile.isFile) chartsFile.length() else 0L
-        val libraryBytes = LibraryCache.totalBytes(ctx)
+        val libraryBytes = LibraryCacheStorage.totalBytes(ctx)
         val danmakuBytes = danmakuCache.totalBytes()
         val updateBytes = dirSizeBytes(File(ctx.cacheDir, "update"))
         val imageBytes = dirSizeBytes(File(ctx.cacheDir, COIL_CACHE_DIR))
@@ -85,8 +84,8 @@ object CacheStorageManager {
         runCatching { metadataDao.pruneExpired(nowMs) }
         runCatching { danmakuCache.prune() }
         runCatching { bifCache.prune() }
-        runCatching { LibraryCache.prune(ctx, validServerIds, nowMs = nowMs) }
-        runCatching { UpdateCoordinator.pruneStaleApks(ctx, nowMs = nowMs) }
+        runCatching { LibraryCacheStorage.prune(ctx, validServerIds, nowMs = nowMs) }
+        runCatching { UpdateApkCache.pruneStaleUpdateApks(ctx, nowMs = nowMs) }
         Unit
     }
 
@@ -94,7 +93,7 @@ object CacheStorageManager {
     suspend fun clearAllDetailed(
         ctx: Context,
         metadataDao: MetadataCacheDao,
-        homeChartsRepo: HomeChartsRepository,
+        clearHomeCharts: suspend () -> Unit,
         danmakuCache: DiskLruFileCache,
         bifCache: DiskLruFileCache,
     ): ClearCacheResult = withContext(Dispatchers.IO) {
@@ -111,11 +110,11 @@ object CacheStorageManager {
             }
         }
         runStep("metadata_db") { metadataDao.clearAllTables() }
-        runStep("home_charts") { homeChartsRepo.clearCache() }
-        runStep("library_cache") { LibraryCache.clearAll(ctx) }
+        runStep("home_charts") { clearHomeCharts() }
+        runStep("library_cache") { LibraryCacheStorage.clearAll(ctx) }
         runStep("danmaku_cache") { danmakuCache.clear() }
         runStep("bif_cache") { bifCache.clear() }
-        runStep("update_apks") { UpdateCoordinator.onUpdated(ctx) }
+        runStep("update_apks") { UpdateApkCache.clearUpdateApks(ctx) }
         runStep("coil_images") {
             val loader = SingletonImageLoader.get(ctx)
             loader.memoryCache?.clear()
@@ -128,11 +127,11 @@ object CacheStorageManager {
     suspend fun clearAll(
         ctx: Context,
         metadataDao: MetadataCacheDao,
-        homeChartsRepo: HomeChartsRepository,
+        clearHomeCharts: suspend () -> Unit,
         danmakuCache: DiskLruFileCache,
         bifCache: DiskLruFileCache,
     ) {
-        clearAllDetailed(ctx, metadataDao, homeChartsRepo, danmakuCache, bifCache)
+        clearAllDetailed(ctx, metadataDao, clearHomeCharts, danmakuCache, bifCache)
     }
 
     private fun dirSizeBytes(dir: File): Long {

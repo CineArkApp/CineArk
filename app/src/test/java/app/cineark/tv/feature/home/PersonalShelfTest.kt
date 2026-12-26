@@ -23,6 +23,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
@@ -46,8 +47,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.applyIsolatedAccountMode
+import app.cineark.tv.feature.state.applyItemProgressLocally
+import app.cineark.tv.feature.state.applyRouteFailover
+import app.cineark.tv.feature.state.commitHomeSnapshot
 import app.cineark.tv.feature.details.combineDetailsEyebrowText
+import app.cineark.tv.feature.main.PersonalShelfCoordinator
+import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.details.formatDetailsCrossServerOriginLabel
 import app.cineark.tv.feature.search.shouldShowSearchCardServerBadge
 import app.cineark.tv.feature.search.shouldShowSearchMultiServerRow
@@ -61,6 +69,8 @@ import app.cineark.tv.feature.state.PersonalState
 import app.cineark.tv.feature.state.PersonalExpandedGridTarget
 import app.cineark.tv.feature.state.selectDrawerLibraryViews
 import app.cineark.tv.feature.state.prependRecentLibraryViewId
+import app.cineark.tv.feature.state.toAccountState
+import app.cineark.tv.feature.state.toPersonalState
 
 class PersonalShelfTest {
     private val serverA = MediaServer("srv-a", "家里NAS", "https://a.test", ServerType.JELLYFIN, "tok-a", "u1")
@@ -193,7 +203,14 @@ class PersonalShelfTest {
             200 to """{"Items":[]}"""
         })
         var state = MainUiState(servers = listOf(serverA, serverB), activeServer = serverA)
-        observePersonalShelf(DashboardTab.HOME, repo, { state }) { state = it(state) }
+        val store = MainStateStore(state)
+        observePersonalShelf(
+            tab = DashboardTab.HOME,
+            repo = repo,
+            readAccount = { store.accountState.value },
+            readPersonal = { store.personalState.value },
+            updatePersonal = store::updatePersonal,
+        )
         assertTrue("首页禁止发起跨服个人数据拉取", calls.isEmpty())
     }
 
@@ -220,14 +237,20 @@ class PersonalShelfTest {
                 else -> 200 to """{"Items":[]}"""
             }
         }, clockMs = { nowMs })
-        var state = MainUiState(servers = listOf(serverB, serverA, serverC), activeServer = serverA)
+        val store = MainStateStore(MainUiState(servers = listOf(serverB, serverA, serverC), activeServer = serverA))
         val job = launch {
-            observePersonalShelf(DashboardTab.HISTORY, repo, { state }) { state = it(state) }
+            observePersonalShelf(
+                tab = DashboardTab.HISTORY,
+                repo = repo,
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
+                updatePersonal = store::updatePersonal,
+            )
         }
         try {
             withTimeout(5_000) {
-                while (state.personal.historyByServer.size < 3 ||
-                    state.personal.historyByServer.values.any { it.loading }
+                while (store.value.personal.historyByServer.size < 3 ||
+                    store.value.personal.historyByServer.values.any { it.loading }
                 ) {
                     yield()
                 }
@@ -236,7 +259,7 @@ class PersonalShelfTest {
             assertTrue(calls.all { it.url.encodedPath.endsWith("/Items/Resume") })
             assertTrue(calls.none { it.url.queryParameter("Filters") == "IsPlayed" })
 
-            val shelfBeforeRetry = state.personalHistoryShelf()
+            val shelfBeforeRetry = store.value.personalHistoryShelf()
             // serverA 排第一（仅保留未看完条目），serverB 失败保留，serverC 在线 0 条自动隐藏
             assertEquals(listOf(serverA.id, serverB.id), shelfBeforeRetry.sections.map { it.server.id })
             assertEquals(listOf("m-unfinished"), shelfBeforeRetry.sections[0].cards.map { it.item.id })
@@ -244,8 +267,14 @@ class PersonalShelfTest {
 
             // 过 3 秒退避窗口后单服重试 serverB 立即恢复
             nowMs += 3_500L
-            performRetryPersonalHistoryServer(serverB.id, repo, { state }) { state = it(state) }
-            val shelfAfterRetry = state.personalHistoryShelf()
+            performRetryPersonalHistoryServer(
+                serverId = serverB.id,
+                repo = repo,
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
+                updatePersonal = store::updatePersonal,
+            )
+            val shelfAfterRetry = store.value.personalHistoryShelf()
             assertEquals(listOf(serverA.id, serverB.id), shelfAfterRetry.sections.map { it.server.id })
             assertFalse(shelfAfterRetry.sections[1].isError)
             assertEquals(listOf("b-ep"), shelfAfterRetry.sections[1].cards.map { it.item.id })
@@ -275,19 +304,25 @@ class PersonalShelfTest {
                 else -> 200 to """{"Items":[]}"""
             }
         }, clockMs = { nowMs })
-        var state = MainUiState(servers = listOf(serverB, serverA, serverC), activeServer = serverA)
+        val store = MainStateStore(MainUiState(servers = listOf(serverB, serverA, serverC), activeServer = serverA))
         val job = launch {
-            observePersonalShelf(DashboardTab.FAVORITES, repo, { state }) { state = it(state) }
+            observePersonalShelf(
+                tab = DashboardTab.FAVORITES,
+                repo = repo,
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
+                updatePersonal = store::updatePersonal,
+            )
         }
         try {
             withTimeout(5_000) {
-                while (state.personal.favoritesByServer.size < 3 ||
-                    state.personal.favoritesByServer.values.any { it.loading }
+                while (store.value.personal.favoritesByServer.size < 3 ||
+                    store.value.personal.favoritesByServer.values.any { it.loading }
                 ) {
                     yield()
                 }
             }
-            val shelf = state.personalFavoritesShelf()
+            val shelf = store.value.personalFavoritesShelf()
             // serverA 置顶，serverB 失败保留，serverC 在线 0 收藏自动隐藏
             assertEquals(listOf(serverA.id, serverB.id), shelf.sections.map { it.server.id })
             val aRows = shelf.sections[0].rows
@@ -297,15 +332,21 @@ class PersonalShelfTest {
             assertTrue(shelf.sections[1].isError)
 
             // 展开全屏「全部」网格目标按 (server, feed, itemType) 精准解析卡片
-            val expandedMovies = state.personalExpandedGridCards(
+            val expandedMovies = store.value.personalExpandedGridCards(
                 PersonalExpandedGridTarget(serverA, PersonalFeed.FAVORITES, ItemType.MOVIE, "家里NAS · 电影"),
             )
             assertEquals(listOf("m1", "m2"), expandedMovies.map { it.item.id })
 
             // 过退避窗口后重试 serverB 仅展示非空「剧集」行（自动跳过空「电影」行）
             nowMs += 3_500L
-            performRetryPersonalFavoritesServer(serverB.id, repo, { state }) { state = it(state) }
-            val recovered = state.personalFavoritesShelf()
+            performRetryPersonalFavoritesServer(
+                serverId = serverB.id,
+                repo = repo,
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
+                updatePersonal = store::updatePersonal,
+            )
+            val recovered = store.value.personalFavoritesShelf()
             assertEquals(listOf(serverA.id, serverB.id), recovered.sections.map { it.server.id })
             assertEquals(listOf("剧集"), recovered.sections[1].rows.map { it.title })
             assertEquals(listOf("bs1"), recovered.sections[1].rows[0].cards.map { it.item.id })
@@ -357,19 +398,36 @@ class PersonalShelfTest {
             }
         }, clockMs = { nowMs })
         val localViews = listOf(MediaLibraryView("av1", "本地电影", "movies"))
-        var state = MainUiState(
-            servers = listOf(serverA, serverB),
-            activeServer = serverA,
-            libraryViews = localViews,
+        val store = MainStateStore(
+            MainUiState(
+                servers = listOf(serverA, serverB),
+                activeServer = serverA,
+                libraryViews = localViews,
+            ),
         )
-        performLoadAllServerLibraries(repo, { state }) { state = it(state) }
-        assertEquals(localViews, state.rawServerLibraries(serverA.id).views)
-        assertTrue(state.rawServerLibraries(serverB.id).error != null)
+        performLoadAllServerLibraries(
+            repo = repo,
+            readAccount = { store.accountState.value },
+            readPersonal = { store.personalState.value },
+            readHomeLibraryViews = { store.homeState.value.libraryViews },
+            updatePersonal = store::updatePersonal,
+            updateHomeLibraryViews = { views -> store.updateHome { it.copy(libraryViews = views) } },
+        )
+        assertEquals(localViews, store.value.rawServerLibraries(serverA.id).views)
+        assertTrue(store.value.rawServerLibraries(serverB.id).error != null)
 
         nowMs += 3_500L
-        performRetryServerLibraries(serverB.id, repo, { state }) { state = it(state) }
-        assertNull(state.rawServerLibraries(serverB.id).error)
-        assertEquals(listOf("bv1"), state.rawServerLibraries(serverB.id).views.map { it.id })
+        performRetryServerLibraries(
+            serverId = serverB.id,
+            repo = repo,
+            readAccount = { store.accountState.value },
+            readPersonal = { store.personalState.value },
+            readHomeLibraryViews = { store.homeState.value.libraryViews },
+            updatePersonal = store::updatePersonal,
+            updateHomeLibraryViews = { views -> store.updateHome { it.copy(libraryViews = views) } },
+        )
+        assertNull(store.value.rawServerLibraries(serverB.id).error)
+        assertEquals(listOf("bv1"), store.value.rawServerLibraries(serverB.id).views.map { it.id })
     }
 
     @Test
@@ -397,18 +455,23 @@ class PersonalShelfTest {
             hitHosts += req.url.host
             200 to """{"Items":[{"Id":"hit-${req.url.host}","Name":"沙丘","Type":"Movie"}]}"""
         })
-        var state = MainUiState(
-            servers = listOf(serverA, serverB),
-            activeServer = serverA,
-            searchServerScopeId = serverB.id,
+        val store = MainStateStore(
+            MainUiState(
+                servers = listOf(serverA, serverB),
+                activeServer = serverA,
+                searchServerScopeId = serverB.id,
+            ),
         )
         val coordinator = CrossServerAndSearchCoordinator(
             serverRepository = { repo },
             metadataRepository = { error("unused") },
             settingsState = { AppSettingsStore.Settings(searchSource = "媒体库", crossServerSearch = true) },
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readSearch = { store.searchState.value },
+            readDetails = { store.detailsState.value },
+            updateSearch = store::updateSearch,
+            updateDetails = store::updateDetails,
             currentEpoch = { 1L },
             serverTimeoutMs = 3_000L,
         )
@@ -416,8 +479,8 @@ class PersonalShelfTest {
         coroutineContext.job.children.toList().joinAll()
 
         assertEquals(listOf("b.test"), hitHosts)
-        assertEquals(listOf(serverB.id), state.crossServerSearchGroups.map { it.server.id })
-        assertEquals(listOf("hit-b.test"), state.serverSearchResults.map { it.id })
+        assertEquals(listOf(serverB.id), store.value.crossServerSearchGroups.map { it.server.id })
+        assertEquals(listOf("hit-b.test"), store.value.serverSearchResults.map { it.id })
     }
 
     @Test
@@ -433,24 +496,29 @@ class PersonalShelfTest {
             }
             200 to """{"Items":[{"Id":"hit-${req.url.host}","Name":"沙丘","Type":"Movie"}]}"""
         })
-        var state = MainUiState(
-            servers = listOf(serverA, serverB),
-            activeServer = serverA,
+        val store = MainStateStore(
+            MainUiState(
+                servers = listOf(serverA, serverB),
+                activeServer = serverA,
+            ),
         )
         val coordinator = CrossServerAndSearchCoordinator(
             serverRepository = { repo },
             metadataRepository = { error("unused") },
             settingsState = { AppSettingsStore.Settings(searchSource = "媒体库", crossServerSearch = crossServer) },
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readSearch = { store.searchState.value },
+            readDetails = { store.detailsState.value },
+            updateSearch = store::updateSearch,
+            updateDetails = store::updateDetails,
             currentEpoch = { 1L },
             serverTimeoutMs = 3_000L,
         )
         try {
             coordinator.search("沙丘")
             coroutineContext.job.children.toList().joinAll()
-            assertEquals(listOf("hit-a.test", "hit-b.test"), state.serverSearchResults.map { it.id })
+            assertEquals(listOf("hit-a.test", "hit-b.test"), store.value.serverSearchResults.map { it.id })
 
             // 关闭跨服搜索并强刷时，必须在 a.test 返回前立刻清空旧跨服结果，避免把 b.test 条目误当本服点击
             crossServer = false
@@ -459,17 +527,17 @@ class PersonalShelfTest {
             withTimeout(3_000L) {
                 while (aStarted.count != 0L) delay(5)
             }
-            assertTrue("切换跨服开关后必须立刻清空旧的跨服搜索结果", state.serverSearchResults.isEmpty())
-            assertTrue(state.crossServerSearchGroups.isEmpty())
+            assertTrue("切换跨服开关后必须立刻清空旧的跨服搜索结果", store.value.serverSearchResults.isEmpty())
+            assertTrue(store.value.crossServerSearchGroups.isEmpty())
             gateA.countDown()
             coroutineContext.job.children.toList().joinAll()
-            assertEquals(listOf("hit-a.test"), state.serverSearchResults.map { it.id })
+            assertEquals(listOf("hit-a.test"), store.value.serverSearchResults.map { it.id })
 
             // 清空搜索时同步重置单服范围
-            state = state.copy(searchServerScopeId = serverB.id)
+            store.updateSearch { it.copy(searchServerScopeId = serverB.id) }
             coordinator.clearSearch()
-            assertNull(state.searchServerScopeId)
-            assertTrue(state.serverSearchResults.isEmpty())
+            assertNull(store.value.searchServerScopeId)
+            assertTrue(store.value.serverSearchResults.isEmpty())
         } finally {
             gateA.countDown()
         }
@@ -491,25 +559,27 @@ class PersonalShelfTest {
                 }
             }
         })
-        var state = MainUiState(servers = listOf(serverA, serverB, serverC), activeServer = serverA)
+        val store = MainStateStore(MainUiState(servers = listOf(serverA, serverB, serverC), activeServer = serverA))
         val job = launch {
             observePersonalShelf(
                 tab = DashboardTab.HISTORY,
                 repo = repo,
-                read = { state },
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
                 revisionDebounceMs = 80L,
-            ) { state = it(state) }
+                updatePersonal = store::updatePersonal,
+            )
         }
         try {
             withTimeout(5_000) {
-                while (state.personal.historyByServer.size < 3 ||
-                    state.personal.historyByServer.values.any { it.loading }
+                while (store.value.personal.historyByServer.size < 3 ||
+                    store.value.personal.historyByServer.values.any { it.loading }
                 ) yield()
             }
             assertEquals(1, resumeHits["a.test"]?.get())
             assertEquals(1, resumeHits["b.test"]?.get())
             assertEquals(1, resumeHits["c.test"]?.get())
-            assertEquals("连接失败", state.personal.historyByServer[serverC.id]?.errorMessage)
+            assertEquals("连接失败", store.value.personal.historyByServer[serverC.id]?.errorMessage)
 
             // 模拟 removeFromResume 对 serverA 连续两次 setPlayed (true -> false)
             assertTrue(repo.setPlayed(serverA, "m-a.test", true))
@@ -517,7 +587,7 @@ class PersonalShelfTest {
 
             withTimeout(5_000) {
                 while ((resumeHits["a.test"]?.get() ?: 0) < 2 ||
-                    state.personal.historyByServer[serverA.id]?.loading == true
+                    store.value.personal.historyByServer[serverA.id]?.loading == true
                 ) delay(15)
             }
             delay(150)
@@ -526,8 +596,8 @@ class PersonalShelfTest {
             assertEquals(2, resumeHits["a.test"]?.get())
             assertEquals(1, resumeHits["b.test"]?.get())
             assertEquals(1, resumeHits["c.test"]?.get())
-            assertEquals("连接失败", state.personal.historyByServer[serverC.id]?.errorMessage)
-            assertFalse(state.personal.historyByServer[serverC.id]?.loading == true)
+            assertEquals("连接失败", store.value.personal.historyByServer[serverC.id]?.errorMessage)
+            assertFalse(store.value.personal.historyByServer[serverC.id]?.loading == true)
         } finally {
             job.cancelAndJoin()
         }
@@ -543,6 +613,227 @@ class PersonalShelfTest {
             val item = parse("2026-01-01T16:01:00.1234567Z")
             assertEquals(Instant.parse("2026-01-01T16:01:00.123Z").toEpochMilli(), item.lastPlayedMs)
             assertNull(parse("invalid").lastPlayedMs)
+        }
+    }
+
+    @Test
+    fun domainSliceProjectionsMatchLegacyMainUiStateHelpersAcrossAllEntryPoints() {
+        val warmResume = LibraryItem("w1", "主服热续播", ItemType.MOVIE, playbackPositionTicks = 200L, runTicks = 1000L, lastPlayedMs = 500L)
+        val bResume = LibraryItem("b1", "云端续播", ItemType.EPISODE, playbackPositionTicks = 300L, runTicks = 1000L, lastPlayedMs = 600L)
+        val favMovie = LibraryItem("fm1", "收藏电影", ItemType.MOVIE)
+        val favSeries = LibraryItem("fs1", "收藏剧集", ItemType.SERIES)
+        val views = (1..8).map { MediaLibraryView("v$it", "媒体库$it") }
+        val recent = listOf("v8", "v5")
+        val state = MainUiState(
+            servers = listOf(serverB, unauthed, serverA, serverC),
+            activeServer = serverA,
+            isolatedAccountMode = false,
+            resumeItems = listOf(warmResume),
+            favorites = listOf(favMovie, favSeries),
+            libraryViews = views,
+            recentLibraryViewIds = mapOf(serverA.id to recent),
+            personal = PersonalState(
+                historyByServer = mapOf(
+                    serverA.id to PersonalServerFeedState(items = emptyList(), loaded = false, loading = true, scope = "stale-scope"),
+                    serverB.id to PersonalServerFeedState(items = listOf(bResume), loaded = true, loading = true, scope = serverB.cacheScope()),
+                    serverC.id to PersonalServerFeedState(items = emptyList(), loaded = true, errorMessage = "连接超时", scope = serverC.cacheScope()),
+                ),
+                favoritesByServer = mapOf(
+                    serverB.id to PersonalServerFeedState(items = listOf(favSeries), loaded = true, scope = serverB.cacheScope()),
+                    serverC.id to PersonalServerFeedState(items = emptyList(), loaded = true, scope = serverC.cacheScope()),
+                ),
+            ),
+        )
+        val accountState = state.toAccountState()
+        val personalState = state.toPersonalState()
+
+        // 1) personalServers（含隔离模式）
+        assertEquals(state.personalServers(), accountState.personalServers())
+        val isolatedState = state.copy(isolatedAccountMode = true)
+        assertEquals(isolatedState.personalServers(), isolatedState.toAccountState().personalServers())
+        assertEquals(listOf(serverA), isolatedState.toAccountState().personalServers())
+
+        // 2) personalHistoryShelf（含主服热回退、scope 失配忽略、空服隐藏、失败服保留、loading 聚合）
+        val sliceHistory = personalHistoryShelf(accountState, personalState, state.resumeItems)
+        assertEquals(state.personalHistoryShelf(), sliceHistory)
+        assertTrue(sliceHistory.loading)
+        assertEquals(listOf(serverA.id, serverB.id, serverC.id), sliceHistory.sections.map { it.server.id })
+        assertEquals(listOf("w1"), sliceHistory.sections[0].cards.map { it.item.id })
+        assertTrue(sliceHistory.sections[2].isError)
+
+        // 3) personalFavoritesShelf（含主服 personalState.favorites 热回退、空服隐藏）
+        val sliceFavs = personalFavoritesShelf(accountState, personalState)
+        assertEquals(state.personalFavoritesShelf(), sliceFavs)
+        assertEquals(listOf(serverA.id, serverB.id), sliceFavs.sections.map { it.server.id })
+        assertEquals(listOf("电影", "剧集"), sliceFavs.sections[0].rows.map { it.title })
+
+        // 4) personalExpandedGridCards（RESUME / FAVORITES 带与不带 itemType）
+        val resumeTarget = PersonalExpandedGridTarget(serverB, PersonalFeed.RESUME, null, "续播")
+        val favTypedTarget = PersonalExpandedGridTarget(serverA, PersonalFeed.FAVORITES, ItemType.MOVIE, "电影")
+        val favAllTarget = PersonalExpandedGridTarget(serverA, PersonalFeed.FAVORITES, null, "全部收藏")
+        assertEquals(state.personalExpandedGridCards(resumeTarget), personalExpandedGridCards(resumeTarget, accountState, personalState, state.resumeItems))
+        assertEquals(state.personalExpandedGridCards(favTypedTarget), personalExpandedGridCards(favTypedTarget, accountState, personalState, state.resumeItems))
+        assertEquals(state.personalExpandedGridCards(favAllTarget), personalExpandedGridCards(favAllTarget, accountState, personalState, state.resumeItems))
+        assertEquals(listOf("fm1", "fs1"), personalExpandedGridCards(favAllTarget, accountState, personalState, state.resumeItems).map { it.item.id })
+
+        // 5) rawServerLibraries & orderedServerLibraries（fallbackLibraryViews 回退与 >6 库置顶）
+        assertEquals(state.rawServerLibraries(serverA.id), rawServerLibraries(serverA.id, accountState, personalState, state.libraryViews))
+        assertEquals(state.orderedServerLibraries(serverA.id), orderedServerLibraries(serverA.id, accountState, personalState, state.libraryViews))
+        assertEquals(
+            listOf("v8", "v5", "v1", "v2", "v3", "v4", "v6", "v7"),
+            orderedServerLibraries(serverA.id, accountState, personalState, state.libraryViews).views.map { it.id },
+        )
+    }
+
+    @Test
+    fun collectLatestCancellationRecoversSlowServerInHistoryAndFavoritesObservers() = runBlocking {
+        val bHistoryPass = AtomicInteger(0)
+        val bHistoryEntered = CompletableDeferred<Unit>()
+        val releaseBHistory = CompletableDeferred<Unit>()
+        val bFavPass = AtomicInteger(0)
+        val bFavEntered = CompletableDeferred<Unit>()
+        val releaseBFav = CompletableDeferred<Unit>()
+
+        val repo = ServerRepository(
+            FakeDao(),
+            mockHttp { req ->
+                val host = req.url.host
+                val path = req.url.encodedPath
+                when {
+                    host == "a.test" && path.endsWith("/Items/Resume") ->
+                        200 to """{"Items":[{"Id":"h-a","Name":"A续播","Type":"Movie","RunTimeTicks":1000,"UserData":{"Played":false,"PlaybackPositionTicks":200,"LastPlayedDate":"2026-09-12T10:00:00Z"}}]}"""
+                    host == "b.test" && path.endsWith("/Items/Resume") -> {
+                        val pass = bHistoryPass.incrementAndGet()
+                        if (pass == 1) {
+                            bHistoryEntered.complete(Unit)
+                            runBlocking { releaseBHistory.await() }
+                        }
+                        200 to """{"Items":[{"Id":"h-b","Name":"B续播","Type":"Movie","RunTimeTicks":1000,"UserData":{"Played":false,"PlaybackPositionTicks":300,"LastPlayedDate":"2026-09-12T11:00:00Z"}}]}"""
+                    }
+                    host == "a.test" && path.endsWith("/Items") ->
+                        200 to """{"Items":[{"Id":"f-a","Name":"A收藏","Type":"Movie","UserData":{"IsFavorite":true}}]}"""
+                    host == "b.test" && path.endsWith("/Items") -> {
+                        val pass = bFavPass.incrementAndGet()
+                        if (pass == 1) {
+                            bFavEntered.complete(Unit)
+                            runBlocking { releaseBFav.await() }
+                        }
+                        200 to """{"Items":[{"Id":"f-b","Name":"B收藏","Type":"Movie","UserData":{"IsFavorite":true}}]}"""
+                    }
+                    else -> 200 to """{"Items":[]}"""
+                }
+            },
+        )
+
+        // 1) 历史页：A 完成后触发 libraryRevisions[A] 取消首轮仍在等待 B 的 collectLatest；重入后 B 必须重新拉取并收口 loaded=true
+        val histStore = MainStateStore(MainUiState(servers = listOf(serverA, serverB), activeServer = serverA))
+        val histJob = launch {
+            observePersonalShelf(
+                tab = DashboardTab.HISTORY,
+                repo = repo,
+                readAccount = { histStore.accountState.value },
+                readPersonal = { histStore.personalState.value },
+                revisionDebounceMs = 0L,
+                updatePersonal = histStore::updatePersonal,
+            )
+        }
+        try {
+            withTimeout(3_000L) {
+                bHistoryEntered.await()
+                while (histStore.value.personal.historyByServer[serverA.id]?.loaded != true) delay(5)
+            }
+            // A 已完成而 B 仍在首轮挂起：制造 A 的修订事件打断首轮 collectLatest
+            assertTrue(repo.setPlayed(serverA, "h-a", true))
+            delay(50)
+            releaseBHistory.complete(Unit)
+            withTimeout(4_000L) {
+                while (histStore.value.personal.historyByServer[serverB.id]?.loaded != true ||
+                    histStore.value.personal.historyByServer[serverB.id]?.loading == true ||
+                    histStore.value.personal.historyByServer[serverA.id]?.loading == true
+                ) delay(10)
+            }
+            assertEquals(listOf("h-b"), histStore.value.personal.historyByServer[serverB.id]?.items?.map { it.id })
+            assertFalse(histStore.value.personal.historyByServer[serverB.id]?.loading == true)
+        } finally {
+            releaseBHistory.complete(Unit)
+            histJob.cancelAndJoin()
+        }
+
+        // 2) 收藏页：同样验证 .collectLatest 取消后 B 仍会重新拉取并收口 loaded=true
+        val favStore = MainStateStore(MainUiState(servers = listOf(serverA, serverB), activeServer = serverA))
+        val favJob = launch {
+            observePersonalShelf(
+                tab = DashboardTab.FAVORITES,
+                repo = repo,
+                readAccount = { favStore.accountState.value },
+                readPersonal = { favStore.personalState.value },
+                revisionDebounceMs = 0L,
+                updatePersonal = favStore::updatePersonal,
+            )
+        }
+        try {
+            withTimeout(3_000L) {
+                bFavEntered.await()
+                while (favStore.value.personal.favoritesByServer[serverA.id]?.loaded != true) delay(5)
+            }
+            assertTrue(repo.setPlayed(serverA, "f-a", true))
+            delay(50)
+            releaseBFav.complete(Unit)
+            withTimeout(4_000L) {
+                while (favStore.value.personal.favoritesByServer[serverB.id]?.loaded != true ||
+                    favStore.value.personal.favoritesByServer[serverB.id]?.loading == true ||
+                    favStore.value.personal.favoritesByServer[serverA.id]?.loading == true
+                ) delay(10)
+            }
+            assertEquals(listOf("f-b"), favStore.value.personal.favoritesByServer[serverB.id]?.items?.map { it.id })
+            assertFalse(favStore.value.personal.favoritesByServer[serverB.id]?.loading == true)
+        } finally {
+            releaseBFav.complete(Unit)
+            favJob.cancelAndJoin()
+        }
+    }
+
+    @Test
+    fun removePersonalFavoriteFailureRevertsLocalFavoriteOverride() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("personal_fav_revert").toFile()
+        try {
+            val testApp = object : android.app.Application() {
+                override fun getFilesDir(): java.io.File = dir
+                override fun getSharedPreferences(name: String?, mode: Int): android.content.SharedPreferences =
+                    throw UnsupportedOperationException("unused")
+            }
+            val repo = ServerRepository(
+                FakeDao(),
+                mockHttp { req ->
+                    when {
+                        req.method == "DELETE" -> 500 to "{}"
+                        else -> 200 to """{"Items":[]}"""
+                    }
+                },
+            )
+            val store = MainStateStore(MainUiState(servers = listOf(serverA), activeServer = serverA))
+            val reverted = CopyOnWriteArrayList<Pair<String, String>>()
+            val coordinator = PersonalShelfCoordinator(
+                appContext = testApp,
+                serverRepository = { repo },
+                scope = this,
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
+                readHomeLibraryViews = { store.homeState.value.libraryViews },
+                updatePersonal = store::updatePersonal,
+                updateHomeLibraryViews = { views -> store.updateHome { it.copy(libraryViews = views) } },
+                applyFavoriteRemovedLocally = { _, _, _ -> },
+                currentAccountEpoch = { 1L },
+                revertFavoriteOverrideLocally = { sid, iid -> reverted += sid to iid },
+            )
+            coordinator.removePersonalFavorite(PersonalCard(serverA, LibraryItem("fav-1", "Fav", ItemType.MOVIE)))
+            withTimeout(3_000L) {
+                while (reverted.isEmpty()) delay(10)
+            }
+            assertEquals(listOf(serverA.id to "fav-1"), reverted.toList())
+        } finally {
+            coroutineContext.job.children.toList().joinAll()
+            dir.deleteRecursively()
         }
     }
 }

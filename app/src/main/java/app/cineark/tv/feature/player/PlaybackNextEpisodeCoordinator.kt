@@ -13,7 +13,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PlaybackEndedAction
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.server.cacheScope
@@ -40,8 +41,10 @@ internal class PlaybackNextEpisodeCoordinator(
     private val mediaPrefetcher: () -> MediaPrefetcher,
     private val introMarkStore: PlaybackIntroMarkStore,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readDetails: () -> DetailsUiState,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
+    private val applyItemProgressLocally: (item: LibraryItem, positionMs: Long, durationMs: Long, watched: Boolean, updateHome: Boolean) -> Unit,
     private val currentEpoch: () -> Long,
     private val activeController: () -> PlayerController?,
     private val advanceEpisodeGeneration: () -> Long,
@@ -79,7 +82,7 @@ internal class PlaybackNextEpisodeCoordinator(
 
     fun syncEpisodeSelectionState(item: LibraryItem) {
         if (item.type != ItemType.EPISODE) return
-        updateState { cur ->
+        updateDetails { cur ->
             val sameSeries = cur.currentItem?.id == item.seriesId ||
                 cur.currentItem?.seriesId == item.seriesId ||
                 cur.currentItem?.id == item.id ||
@@ -109,14 +112,14 @@ internal class PlaybackNextEpisodeCoordinator(
     ) {
         ctrl.setOnPlaybackEnded {
             if (playbackEpoch != currentEpoch()) return@setOnPlaybackEnded
-            updateItemProgressLocally(item, durationMs, durationMs, watched = true, updateHome = server.id == readState().activeServer?.id)
+            updateItemProgressLocally(item, durationMs, durationMs, watched = true, updateHome = server.id == readAccount().activeServer?.id)
             val (action, nextEp) = resolvePlaybackEndedAction(
                 currentItemId = item.id,
-                episodes = readState().episodes,
+                episodes = readDetails().episodes,
                 suppressedItemId = autoNextSuppressedItemId,
             )
             if (action == PlaybackEndedAction.AUTO_PLAY_NEXT && nextEp != null) {
-                updateState { cur ->
+                updateDetails { cur ->
                     val curItem = cur.currentItem
                     if (curItem?.type == ItemType.EPISODE) {
                         cur.copy(
@@ -152,10 +155,13 @@ internal class PlaybackNextEpisodeCoordinator(
             if (triggeredForEpisode) return@setOnPreloadCheckTick
             val s = settingsState()
             if (!s.nextEpisodePreload || autoNextSuppressedItemId == item.id) return@setOnPreloadCheckTick
+            if (!ctrl.canReusePipelineForPreloadedNextEpisode(s.audioOutputModeEnum, s.dvCompatModeEnum)) {
+                return@setOnPreloadCheckTick
+            }
             if (!shouldTriggerNextEpisodePreload(posMs, durMs, bufferedPosMs, s.nextEpisodePreloadTriggerPercent)) {
                 return@setOnPreloadCheckTick
             }
-            val eps = readState().episodes
+            val eps = readDetails().episodes
             val nextIdx = eps.indexOfFirst { it.id == item.id } + 1
             if (nextIdx !in 1 until eps.size) return@setOnPreloadCheckTick
             val nextEp = eps[nextIdx]
@@ -181,7 +187,22 @@ internal class PlaybackNextEpisodeCoordinator(
                 if (playbackEpoch != currentEpoch() || activeController() !== ctrl || autoNextSuppressedItemId == item.id) {
                     return@launch
                 }
-                if (ctrl.preloadNextEpisode(detailedNext.id, nextSource)) {
+                val latestSettings = settingsState()
+                if (!ctrl.canReusePipelineForPreloadedNextEpisode(
+                        latestSettings.audioOutputModeEnum,
+                        latestSettings.dvCompatModeEnum,
+                    )
+                ) {
+                    return@launch
+                }
+                if (ctrl.preloadNextEpisode(
+                        detailedNext.id,
+                        nextSource,
+                        sourceDvProfile = chosenVersion?.dvProfile ?: detailedNext.dvProfile,
+                        expectedAudioOutputMode = latestSettings.audioOutputModeEnum,
+                        expectedDvCompatMode = latestSettings.dvCompatModeEnum,
+                    )
+                ) {
                     preloadedNextContext = PreloadedNextEpisodeContext(server, detailedNext, chosenVersion, nextSource)
                 }
             }
@@ -200,6 +221,7 @@ internal class PlaybackNextEpisodeCoordinator(
         val durationMs = (item.runTicks ?: 0L) / 10_000L
         val localPos = runCatching { playbackPositionDao().get(server.id, item.id) }.getOrNull()
         currentCoroutineContext().ensureActive()
+        val latestSettings = settingsState()
         val serverResumeMs = (item.playbackPositionTicks ?: 0L) / 10_000L
         val resumeMs = resolveResumePositionMs(
             overrideResumeMs = null,
@@ -215,6 +237,8 @@ internal class PlaybackNextEpisodeCoordinator(
                 knownDurationMs = durationMs,
                 resumeFromMs = resumeMs,
                 sourceDvProfile = chosenVersion?.dvProfile ?: item.dvProfile,
+                expectedAudioOutputMode = latestSettings.audioOutputModeEnum,
+                expectedDvCompatMode = latestSettings.dvCompatModeEnum,
             )
         ) {
             return false
@@ -228,16 +252,16 @@ internal class PlaybackNextEpisodeCoordinator(
         val playbackEpoch = currentEpoch()
         onBindProgress(ctrl, server, item, source, chosenVersion, resumeMs, playbackEpoch)
         attachPlaybackEndedListener(ctrl, server, item, durationMs, playbackEpoch)
-        ctrl.setAssFontScaleForLabel(s.subtitleSize)
-        introMarkStore.loadIntroForController(server, ctrl, item, durationMs, s.introDataSource, expectedEpisodeGen = episodeGen)
-        val autoSkip = s.introSkipBehavior == "自动跳过"
-        ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
-        ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
-        ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
+        ctrl.setAssFontScaleForLabel(latestSettings.subtitleSize)
+        introMarkStore.loadIntroForController(server, ctrl, item, durationMs, latestSettings.introDataSource, expectedEpisodeGen = episodeGen)
+        val autoSkip = latestSettings.introSkipBehavior == "自动跳过"
+        ctrl.applyUserPrefs(latestSettings.skipIntro && autoSkip, latestSettings.skipOutro && autoSkip, latestSettings.danmakuOpacity)
+        ctrl.applyDanmakuStyle(latestSettings.danmakuOpacity, latestSettings.danmakuFontSize, latestSettings.danmakuSpeed, latestSettings.danmakuArea)
+        ctrl.setSubtitlePolicy(latestSettings.subtitleEnabled, latestSettings.preferredSubtitleVersion)
         val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
             item = item,
-            currentItem = readState().currentItem,
-            seasons = readState().seasons,
+            currentItem = readDetails().currentItem,
+            seasons = readDetails().seasons,
         )
         attachNextEpisodePreloadTrigger(ctrl, server, item, playbackEpoch)
         onResetWindowFocus()
@@ -251,10 +275,10 @@ internal class PlaybackNextEpisodeCoordinator(
                 danmakuSeasonName = initialDanmakuSeasonName,
             ),
         )
-        updateState { it.copy(loading = false) }
-        ctrl.configureInitialDanmaku(s.danmakuEnabled && s.danmakuAutoEnable) {
+        updateDetails { it.copy(loading = false) }
+        ctrl.configureInitialDanmaku(latestSettings.danmakuEnabled && latestSettings.danmakuAutoEnable) {
             introMarkStore.loadDanmakuForController(
-                server, ctrl, item, durationMs, s, playbackEpoch,
+                server, ctrl, item, durationMs, latestSettings, playbackEpoch,
                 initialDanmakuOrigTitle, initialDanmakuSeasonName, expectedEpisodeGen = episodeGen,
             )
         }
@@ -267,51 +291,5 @@ internal class PlaybackNextEpisodeCoordinator(
         durationMs: Long,
         watched: Boolean,
         updateHome: Boolean,
-    ) {
-        if (item.type == ItemType.OTHER) return
-        val nextTicks = if (watched || positionMs <= 0L) null else positionMs * 10_000L
-        val mark: (LibraryItem) -> LibraryItem = { target ->
-            if (target.id == item.id) {
-                target.copy(
-                    userDataPlayed = watched || target.userDataPlayed,
-                    playbackPositionTicks = nextTicks,
-                    runTicks = target.runTicks ?: durationMs.takeIf { it > 0L }?.let { it * 10_000L },
-                )
-            } else target
-        }
-        updateState { cur ->
-            val nextEpisodes = cur.episodes.map(mark)
-            val nextResume = if (watched) cur.resumeItems.filterNot { it.id == item.id } else cur.resumeItems.map(mark)
-            val matchesCurrentSeries = item.type == ItemType.EPISODE && (
-                cur.currentItem?.id == item.seriesId ||
-                    cur.currentItem?.seriesId == item.seriesId ||
-                    cur.currentItem?.id == item.id ||
-                    cur.episodes.any { it.id == item.id }
-                )
-            val nextLastPlayedId = if (matchesCurrentSeries) item.id else cur.lastPlayedEpisodeId
-            val activeEp = if (matchesCurrentSeries) {
-                resolveCurrentWatchingEpisode(nextEpisodes, cur.currentItem?.let(mark), nextLastPlayedId)
-            } else null
-            val nextCurrentItem = if (matchesCurrentSeries && cur.currentItem?.type == ItemType.EPISODE && activeEp != null) {
-                syncCurrentEpisodeMetadata(cur.currentItem, activeEp)
-            } else cur.currentItem?.let(mark)
-            val nextPreview = if (matchesCurrentSeries && cur.currentItem?.type == ItemType.SERIES && activeEp != null) {
-                val prev = cur.detailsPreviewEpisode
-                if (prev != null && prev.id == activeEp.id && activeEp.mediaVersions.isEmpty()) {
-                    activeEp.copy(mediaVersions = prev.mediaVersions)
-                } else activeEp
-            } else cur.detailsPreviewEpisode?.let(mark)
-            cur.copy(
-                currentItem = nextCurrentItem,
-                items = if (updateHome) cur.items.map(mark) else cur.items,
-                librarySections = if (updateHome) cur.librarySections.map { sec -> sec.copy(items = sec.items.map(mark)) } else cur.librarySections,
-                libraryViewItems = if (updateHome) cur.libraryViewItems?.map(mark) else cur.libraryViewItems,
-                favorites = if (updateHome) cur.favorites.map(mark) else cur.favorites,
-                episodes = nextEpisodes,
-                lastPlayedEpisodeId = nextLastPlayedId,
-                detailsPreviewEpisode = nextPreview,
-                resumeItems = if (updateHome) nextResume else cur.resumeItems,
-            )
-        }
-    }
+    ) = applyItemProgressLocally(item, positionMs, durationMs, watched, updateHome)
 }

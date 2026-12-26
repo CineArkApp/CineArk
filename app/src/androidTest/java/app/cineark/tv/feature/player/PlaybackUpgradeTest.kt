@@ -7,8 +7,8 @@ import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.auth.store.db.AuthDatabase
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.data.cache.CachedHome
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.feature.server.CachedHome
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackStateDatabase

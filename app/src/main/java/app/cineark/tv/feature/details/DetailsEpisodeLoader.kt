@@ -10,7 +10,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
 import app.cineark.tv.feature.server.syncCurrentEpisodeMetadata
 import app.cineark.tv.feature.server.mergeLocalPlaybackProgress
@@ -24,8 +24,8 @@ internal class DetailsEpisodeLoader(
     private val serverRepository: () -> ServerRepository,
     private val playbackPositionDao: () -> PlaybackPositionDao,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readDetails: () -> DetailsUiState,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
     private val currentEpoch: () -> Long,
     private val detailServer: () -> MediaServer?,
     private val currentSessionItemSeriesId: () -> String?,
@@ -42,7 +42,7 @@ internal class DetailsEpisodeLoader(
 
     /** 详情页：载入剧集的季列表（series 类型条目）并默认选第一季。 */
     fun loadSeasons(seriesId: String) {
-        val cur = readState()
+        val cur = readDetails()
         if (cur.currentItem?.id == seriesId && cur.seasons.isNotEmpty() && cur.episodes.isNotEmpty()) {
             return
         }
@@ -52,18 +52,18 @@ internal class DetailsEpisodeLoader(
             val epoch = currentEpoch()
             val list = runCatching { serverRepository().seasons(server, seriesId) }.getOrDefault(emptyList())
             if (generation != episodeGeneration || epoch != currentEpoch() ||
-                detailServer()?.id != server.id || readState().currentItem?.id != seriesId
+                detailServer()?.id != server.id || readDetails().currentItem?.id != seriesId
             ) return@launch
             val first = list.firstOrNull()
-            updateState { it.copy(seasons = list, selectedSeasonId = first?.id) }
+            updateDetails { it.copy(seasons = list, selectedSeasonId = first?.id) }
             if (first != null) loadEpisodes(first.id, seriesId)
         }
     }
 
     /** 详情页/播放页抽屉：切换季并载入该季集列表。 */
     fun selectSeason(seasonId: String) {
-        updateState { it.copy(selectedSeasonId = seasonId) }
-        val cur = readState().currentItem
+        updateDetails { it.copy(selectedSeasonId = seasonId) }
+        val cur = readDetails().currentItem
         val seriesId = cur?.seriesId
             ?: currentSessionItemSeriesId()
             ?: cur?.id?.takeIf { cur.type == ItemType.SERIES }
@@ -72,7 +72,7 @@ internal class DetailsEpisodeLoader(
 
     /** 整剧标记已看/未看后按当前选中季重新加载分集与预览集。 */
     fun reloadSelectedSeason(seriesId: String) {
-        readState().selectedSeasonId?.let { sid -> loadEpisodes(sid, seriesId) }
+        readDetails().selectedSeasonId?.let { sid -> loadEpisodes(sid, seriesId) }
     }
 
     /** 将服务端分集列表与本地 Room 续播进度及内存非零进度合并，避免短时观看被服务端 MinResumeDuration 清零。 */
@@ -89,7 +89,7 @@ internal class DetailsEpisodeLoader(
                     .forEach { put(it.itemId, it) }
             }
         }
-        val memMap = readState().episodes.associateBy { it.id }
+        val memMap = readDetails().episodes.associateBy { it.id }
         val merged = serverEpisodes.map { srvEp ->
             val withDb = mergeLocalPlaybackProgress(srvEp, posMap[srvEp.id])
             val memEp = memMap[srvEp.id]
@@ -117,7 +117,7 @@ internal class DetailsEpisodeLoader(
         cancelEpisodes()
         val generation = episodeGeneration
         fun stillSelected(): Boolean {
-            val state = readState()
+            val state = readDetails()
             val item = state.currentItem
             val currentSeries = item?.seriesId ?: item?.id?.takeIf { item.type == ItemType.SERIES }
             return generation == episodeGeneration && epoch == currentEpoch() &&
@@ -132,14 +132,14 @@ internal class DetailsEpisodeLoader(
             val (mergedList, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, list)
             ensureActive()
             if (!stillSelected()) return@launch
-            val effectiveLastPlayedId = readState().lastPlayedEpisodeId ?: inferredLastPlayedId
-            updateState {
+            val effectiveLastPlayedId = readDetails().lastPlayedEpisodeId ?: inferredLastPlayedId
+            updateDetails {
                 it.copy(
                     episodes = mergedList,
                     lastPlayedEpisodeId = effectiveLastPlayedId,
                 )
             }
-            val cur = readState().currentItem
+            val cur = readDetails().currentItem
             if (cur?.type == ItemType.SERIES && mergedList.isNotEmpty()) {
                 val candidate = resolveCurrentWatchingEpisode(mergedList, cur, effectiveLastPlayedId)
                 if (candidate != null) {
@@ -156,8 +156,8 @@ internal class DetailsEpisodeLoader(
                         }
                     } else candidate
                     ensureActive()
-                    if (stillSelected() && readState().currentItem?.id == cur.id) {
-                        updateState { it.copy(detailsPreviewEpisode = detailed) }
+                    if (stillSelected() && readDetails().currentItem?.id == cur.id) {
+                        updateDetails { it.copy(detailsPreviewEpisode = detailed) }
                     }
                 }
             }
@@ -167,15 +167,15 @@ internal class DetailsEpisodeLoader(
     /** 单集直达播放或打开详情时自动补拉同季选集列表，确保选集抽屉与自动连播可用。 */
     suspend fun ensureEpisodesLoadedForEpisode(server: MediaServer, ep: LibraryItem) {
         if (ep.type != ItemType.EPISODE) return
-        if (readState().episodes.any { it.id == ep.id }) return
+        if (readDetails().episodes.any { it.id == ep.id }) return
         val repo = serverRepository()
         val epoch = currentEpoch()
         val generation = episodeGeneration
-        val initialItemId = readState().currentItem?.id
-        val initialSeasonId = readState().selectedSeasonId
+        val initialItemId = readDetails().currentItem?.id
+        val initialSeasonId = readDetails().selectedSeasonId
         fun stillCurrent(): Boolean = generation == episodeGeneration && epoch == currentEpoch() &&
-            detailServer()?.id == server.id && readState().currentItem?.id == initialItemId &&
-            readState().selectedSeasonId == initialSeasonId
+            detailServer()?.id == server.id && readDetails().currentItem?.id == initialItemId &&
+            readDetails().selectedSeasonId == initialSeasonId
         val seasonId = ep.seasonId?.takeIf { it.isNotBlank() }
         val seriesId = ep.seriesId?.takeIf { it.isNotBlank() }
         var loadedSeasons: List<LibraryItem> = emptyList()
@@ -183,7 +183,7 @@ internal class DetailsEpisodeLoader(
         var eps: List<LibraryItem> = if (seasonId != null) {
             runCatching { repo.episodes(server, seasonId, seriesId) }.getOrDefault(emptyList())
         } else emptyList()
-        if (seriesId != null && (eps.isEmpty() || readState().seasons.isEmpty())) {
+        if (seriesId != null && (eps.isEmpty() || readDetails().seasons.isEmpty())) {
             loadedSeasons = runCatching { repo.seasons(server, seriesId) }.getOrDefault(emptyList())
             if (eps.isEmpty() && loadedSeasons.isNotEmpty()) {
                 val targetSeason = ep.parentIndexNumber?.let { sn ->
@@ -198,7 +198,7 @@ internal class DetailsEpisodeLoader(
         if (eps.isNotEmpty() && stillCurrent()) {
             val (mergedEps, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, eps)
             if (!stillCurrent()) return
-            updateState { cur ->
+            updateDetails { cur ->
                 cur.copy(
                     seasons = loadedSeasons.ifEmpty { cur.seasons },
                     selectedSeasonId = resolvedSeasonId ?: cur.selectedSeasonId,
@@ -215,7 +215,7 @@ internal class DetailsEpisodeLoader(
         val epoch = currentEpoch()
         val generation = episodeGeneration
         if (detailServer()?.id != server.id) return
-        val cur = readState()
+        val cur = readDetails()
         val targetSeasonId = cur.selectedSeasonId ?: item.seasonId ?: return
         val matchesCurrentSeries = cur.currentItem?.id == item.seriesId ||
             cur.currentItem?.seriesId == item.seriesId ||
@@ -225,7 +225,7 @@ internal class DetailsEpisodeLoader(
         val refreshed = runCatching {
             repo.episodes(server, targetSeasonId, item.seriesId)
         }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return
-        val latestState = readState()
+        val latestState = readDetails()
         if (generation != episodeGeneration || latestState.selectedSeasonId != targetSeasonId) return
         val (mergedWithDb, _) = mergeEpisodesWithLocalPositions(server.id, refreshed)
         val localPlayedEp = latestState.episodes.firstOrNull { it.id == item.id }
@@ -269,12 +269,12 @@ internal class DetailsEpisodeLoader(
                 mergedEpisodes.firstOrNull { it.id == prev.id } ?: prev
             }
         }
-        val afterRefresh = readState()
+        val afterRefresh = readDetails()
         if (generation != episodeGeneration || epoch != currentEpoch() ||
             detailServer()?.id != server.id || afterRefresh.selectedSeasonId != targetSeasonId ||
             afterRefresh.currentItem?.id != latestState.currentItem?.id
         ) return
-        updateState {
+        updateDetails {
             it.copy(
                 currentItem = nextCurrentItem,
                 episodes = mergedEpisodes,

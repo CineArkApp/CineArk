@@ -10,7 +10,7 @@ import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.SinglePeriodTimeline
-import app.cineark.tv.core.di.AppGraph
+import app.cineark.tv.core.data.net.StreamingHttpPool
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.PlaySource
@@ -311,8 +311,8 @@ class PlaybackBufferingTest {
         val streaming2 = createStreamingHttpClient(base, primaryUrl = "https://emby.home.test", activePlayback = true)
         assertNotSame("流媒体必须使用独立 ConnectionPool 隔离 API/图片队列", base.connectionPool, streaming1.connectionPool)
         assertNotSame("流媒体必须使用独立 Dispatcher 隔离 maxRequestsPerHost=3 限制", base.dispatcher, streaming1.dispatcher)
-        assertSame("预取与播放器应复用同一全局流媒体 ConnectionPool 保证暖连接复用且零泄漏", AppGraph.sharedStreamingConnectionPool, streaming1.connectionPool)
-        assertSame("预取与播放器应复用同一全局流媒体 Dispatcher 避免每会话新建线程池", AppGraph.sharedStreamingDispatcher, streaming1.dispatcher)
+        assertSame("预取与播放器应复用同一全局流媒体 ConnectionPool 保证暖连接复用且零泄漏", StreamingHttpPool.sharedStreamingConnectionPool, streaming1.connectionPool)
+        assertSame("预取与播放器应复用同一全局流媒体 Dispatcher 避免每会话新建线程池", StreamingHttpPool.sharedStreamingDispatcher, streaming1.dispatcher)
         assertSame(streaming1.connectionPool, streaming2.connectionPool)
         assertSame(streaming1.dispatcher, streaming2.dispatcher)
         assertEquals(16, streaming1.dispatcher.maxRequests)
@@ -969,5 +969,71 @@ class PlaybackBufferingTest {
         assertEquals(0L, meter.currentBytesPerSec())
         assertEquals(16_777L, estimateReadAheadBufferedMs(readAheadBufferedBytes = 32 * 1024 * 1024, streamBitrateBps = 16_000_000L))
         assertEquals(16_777L, estimateReadAheadBufferedMs(readAheadBufferedBytes = 32 * 1024 * 1024, streamBitrateBps = null))
+    }
+
+    @Test
+    fun prefetchedHeadDataSourceClosesLazyUpstreamAndReleasesBufferSlotWhenClosedDuringOpen() {
+        val openCount = AtomicInteger(0)
+        val closeCount = AtomicInteger(0)
+        val lazyOpenEntered = CountDownLatch(1)
+        val releaseLazyOpen = CountDownLatch(1)
+        val fakeUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = Unit
+            override fun open(dataSpec: DataSpec): Long {
+                openCount.incrementAndGet()
+                lazyOpenEntered.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (releaseLazyOpen.count > 0L && System.nanoTime() < deadline) {
+                    try {
+                        releaseLazyOpen.await(20, TimeUnit.MILLISECONDS)
+                    } catch (_: InterruptedException) {
+                        // Ignore close()'s thread interrupt so open() completes and verifies closedDuringOpen cleanup.
+                    }
+                }
+                return 4096L
+            }
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int = C.RESULT_END_OF_INPUT
+            override fun getUri(): android.net.Uri? = null
+            override fun close() { closeCount.incrementAndGet() }
+        }
+        val headBytes = ByteArray(1024) { 7 }
+        val headChunk = PrefetchedHeadChunk(
+            url = "https://cdn.test/prefetched.mkv",
+            bytes = headBytes,
+            totalLength = 4096L,
+        )
+        val prefetched = PrefetchedHeadDataSource(fakeUpstream, headChunk)
+        val wrappedPrefetched = object : DataSource by prefetched {
+            override fun close() {
+                prefetched.close()
+                releaseLazyOpen.countDown()
+            }
+        }
+        val slot = SessionDirectBufferSlot(capacityBytes = 512 * 1024)
+        val readAhead = SingleStreamReadAheadDataSource(
+            upstream = wrappedPrefetched,
+            bufferSlot = slot,
+            chunkBytes = 1024,
+        )
+        try {
+            val spec = DataSpec.Builder().setUri(android.net.TestUri("https://cdn.test/prefetched.mkv")).build()
+            assertEquals(4096L, prefetched.open(spec))
+            // 预读线程先读完首段 1024B，随后越界进入懒加载 upstream.open()
+            readAhead.startReadAhead(4096L)
+            assertTrue("预读线程应进入懒加载 upstream.open()", lazyOpenEntered.await(3, TimeUnit.SECONDS))
+
+            // 在 upstream.open() 阻塞期间调用 close()，由 wrappedPrefetched.close() 放行 open()
+            readAhead.close()
+
+            assertEquals("open() 与 close() 次数必须严格成对，不得泄漏上游连接", openCount.get(), closeCount.get())
+            assertEquals(1, openCount.get())
+            val reborrowed = slot.borrow()
+            assertNotNull("close() 后槽位必须立即释放可复用", reborrowed)
+            slot.release(reborrowed!!)
+        } finally {
+            releaseLazyOpen.countDown()
+            readAhead.close()
+            slot.dispose()
+        }
     }
 }

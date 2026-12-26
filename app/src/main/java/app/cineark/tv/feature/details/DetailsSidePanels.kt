@@ -71,8 +71,8 @@ import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
-import app.cineark.tv.feature.server.formatDynamicRangeLabel
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.model.formatDynamicRangeLabel
+import app.cineark.tv.core.model.normalizeDvProfile
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
 import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel

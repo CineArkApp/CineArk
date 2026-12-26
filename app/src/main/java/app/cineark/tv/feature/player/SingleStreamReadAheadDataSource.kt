@@ -23,7 +23,6 @@ import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.cineark.tv.BuildConfig
-import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.MediaBrowserApiClient

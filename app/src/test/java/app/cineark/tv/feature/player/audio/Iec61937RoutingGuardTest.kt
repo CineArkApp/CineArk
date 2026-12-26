@@ -112,4 +112,20 @@ class Iec61937RoutingGuardTest {
         val earcDecision = Iec61937RoutePolicy.evaluateIec61937Route(listOf(earc), listOf(earc))
         assertTrue(Iec61937RoutePolicy.isSpecAllowedOnRoute(dtsHdSpec, earcDecision))
     }
+
+    @Test
+    fun isUnsafeForActiveIecTrackBlocksNonDigitalOutputsAndAllowsHdmiOrSpdif() {
+        assertTrue(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER))
+        assertTrue(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER_SAFE))
+        assertTrue(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_LINE_ANALOG))
+        assertTrue(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_USB_DEVICE))
+        assertTrue(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_BLUETOOTH_A2DP))
+        assertTrue(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_WIRED_HEADPHONES))
+
+        assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_HDMI))
+        assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_HDMI_ARC))
+        assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_HDMI_EARC))
+        assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_LINE_DIGITAL))
+        assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(0))
+    }
 }

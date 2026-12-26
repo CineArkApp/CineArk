@@ -27,7 +27,8 @@ internal class PlayerProgressReporter(
         private set
     private var resumeServerId: String? = null
     private var knownDurationMs = 0L
-    private var initialResumeMs = 0L
+    var initialResumeMs: Long = 0L
+        private set
     var playbackReadySeen = false
         private set
     private var stoppedReported = false

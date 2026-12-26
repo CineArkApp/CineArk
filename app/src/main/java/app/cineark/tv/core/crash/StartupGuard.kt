@@ -29,6 +29,10 @@ object StartupGuard {
     @Volatile
     var recoveryCount: Int = 0
 
+    /** 本次进程是否已完成首帧启动确认。 */
+    @Volatile
+    var startupCompleted: Boolean = false
+
     /** 启动状态守卫文件名。 */
     fun pidFile(ctx: Context): File = File(File(ctx.filesDir, "startup_guard"), "pid")
 
@@ -43,6 +47,9 @@ object StartupGuard {
 
     /** 标记本次启动成功（删旧文件后写 "ok"）。 */
     fun markOk(ctx: Context) {
+        startupCompleted = true
+        recoveryCount = 0
+        recoveryMode = false
         runCatching {
             val f = pidFile(ctx)
             if (f.exists()) f.delete()
@@ -59,9 +66,31 @@ object StartupGuard {
         }
     }
 
+    /** 未捕获异常回调：仅在首帧启动确认前累加崩溃计数，启动成功后的运行期崩溃不触发清缓存恢复。 */
+    fun onUncaughtCrash(ctx: Context) {
+        if (startupCompleted) return
+        val nextCount = onUncaughtCrashFile(pidFile(ctx), recoveryCount, VERSION)
+        recoveryCount = nextCount
+        recoveryMode = nextCount >= 2
+    }
+
+    internal fun onUncaughtCrashFile(f: File, previousCount: Int, currentVersion: String = VERSION): Int {
+        val nextCount = (previousCount.coerceAtLeast(0)) + 1
+        runCatching {
+            f.parentFile?.mkdirs()
+            val status = if (nextCount >= 2) "recovery" else "retry"
+            f.writeText("$status\n$currentVersion\n$nextCount")
+        }
+        return nextCount
+    }
+
     /** 读 pid 守卫文件，计算恢复计数。 */
     fun read(ctx: Context): Int {
-        val f = pidFile(ctx)
+        startupCompleted = false
+        return readFile(pidFile(ctx), VERSION)
+    }
+
+    internal fun readFile(f: File, currentVersion: String = VERSION): Int {
         if (!f.exists()) return 0
         return runCatching {
             val lines = f.readLines()
@@ -69,13 +98,13 @@ object StartupGuard {
             val version = lines.getOrNull(1)?.trim()
             val fileCount = lines.getOrNull(2)?.trim()?.toIntOrNull() ?: 0
             when {
-                status == "recovery" && version == VERSION -> 2
-                status == "retry" && version == VERSION -> 1
+                status == "recovery" && version == currentVersion -> 2
+                status == "retry" && version == currentVersion -> 1
                 // 首行是 write() 写的进程 pid（数字）且 version 匹配：上次进程在
                 // markOk 之前被外部杀掉（非崩溃）——残留视为一次启动尝试，重置为 1，
                 // 不得继续累加（否则杀进程几次后误进恢复页）。
-                status != null && status.toIntOrNull() != null && version == VERSION -> 1
-                version != VERSION -> 0
+                status != null && status.toIntOrNull() != null && version == currentVersion -> 1
+                version != currentVersion -> 0
                 else -> fileCount + 1
             }
         }.getOrDefault(0)

@@ -3,9 +3,12 @@ package app.cineark.tv.feature.player.audio
 import android.media.AudioDeviceInfo
 import android.media.AudioTrack
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioOutput
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -243,5 +246,130 @@ class Iec61937AudioOutputTest {
         nowNs = 10_000_000L
         val hasPending = tracker.hasPendingData(playbackHeadPosition = 0x0000_1000)
         assertFalse(hasPending) // wrapped unsigned head > 100_000 written frames
+    }
+
+    @Test
+    fun routingListenerFlagsUnsafeDevicesAndIgnoresHealthyHdmiEarc() {
+        val sink = FakeTrackSink()
+        val packetizer = FakePacketizer()
+        val flagged = mutableListOf<Int>()
+        val output = Iec61937AudioOutput(
+            sink = sink,
+            spec = dtsHdSpec,
+            carrierBufferSizeBytes = 131_072,
+            packetizer = packetizer,
+            onRoutingBecameUnsafe = { flagged += it },
+        )
+
+        sink.routingListener?.invoke(Iec61937RoutePolicy.TYPE_HDMI_EARC)
+        assertTrue(flagged.isEmpty())
+
+        sink.routingListener?.invoke(Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER)
+        sink.routingListener?.invoke(Iec61937RoutePolicy.TYPE_LINE_ANALOG)
+        assertEquals(
+            listOf(
+                Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER,
+                Iec61937RoutePolicy.TYPE_LINE_ANALOG,
+            ),
+            flagged,
+        )
+        output.release()
+    }
+
+    @Test
+    fun providerRecoversFromRouteBlockedEncodingOnRouteChangeButKeepsInitFailureBlocked() {
+        val hdmiDecision = Iec61937RouteDecision(
+            allowed = true,
+            allowHbr8Ch = true,
+            advertisedEncodings = setOf(Iec61937FormatResolver.ENCODING_IEC61937),
+            reason = "HDMI ready",
+        )
+        var routeChangedCallback: (() -> Unit)? = null
+        val routingGuard = object : Iec61937RoutingGuard {
+            override fun evaluateRoute(): Iec61937RouteDecision = hdmiDecision
+            override fun registerListener(onRouteChanged: () -> Unit): () -> Unit {
+                routeChangedCallback = onRouteChanged
+                return {}
+            }
+        }
+        val delegate = object : AudioOutputProvider {
+            override fun getFormatSupport(formatConfig: AudioOutputProvider.FormatConfig) =
+                AudioOutputProvider.FormatSupport.Builder()
+                    .setFormatSupportLevel(AudioOutputProvider.FORMAT_UNSUPPORTED)
+                    .build()
+            override fun getOutputConfig(formatConfig: AudioOutputProvider.FormatConfig) =
+                error("unexpected delegate getOutputConfig")
+            override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig) =
+                error("unexpected delegate getAudioOutput")
+            override fun addListener(listener: AudioOutputProvider.Listener) = Unit
+            override fun removeListener(listener: AudioOutputProvider.Listener) = Unit
+            override fun setClock(clock: Clock) = Unit
+            override fun release() = Unit
+        }
+        var shouldFailPacketizer = false
+        val sinks = mutableListOf<FakeTrackSink>()
+        val provider = Iec61937AudioOutputProvider(
+            context = android.app.Application(),
+            delegate = delegate,
+            routingGuard = routingGuard,
+            nativeAvailableProvider = { true },
+            minBufferSizeQuery = { _, _ -> 4096 },
+            packetizerFactory = { if (shouldFailPacketizer) null else FakePacketizer() },
+            trackSinkFactory = { _, _, _ -> FakeTrackSink().also { sinks += it } },
+        )
+        var supportChangedCount = 0
+        provider.addListener(object : AudioOutputProvider.Listener {
+            override fun onFormatSupportChanged() { supportChangedCount++ }
+        })
+
+        val fmtConfig = AudioOutputProvider.FormatConfig.Builder(
+            Format.Builder()
+                .setSampleMimeType(MimeTypes.AUDIO_DTS_HD)
+                .setSampleRate(48_000)
+                .setChannelCount(8)
+                .build(),
+        ).build()
+
+        // 1) 正常 HDMI 路由下直通就绪，切换为内置扬声器后进入 routeBlockedEncodings
+        assertEquals(
+            AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY,
+            provider.getFormatSupport(fmtConfig).supportLevel,
+        )
+        val outConfig = provider.getOutputConfig(fmtConfig)
+        val activeOutput = provider.getAudioOutput(outConfig)
+        sinks.last().routingListener?.invoke(Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER)
+        assertEquals(
+            AudioOutputProvider.FORMAT_UNSUPPORTED,
+            provider.getFormatSupport(fmtConfig).supportLevel,
+        )
+        assertTrue(supportChangedCount >= 1)
+        activeOutput.release()
+
+        // 2) 路由变更事件清空 routeBlockedEncodings，健康 HDMI 下恢复直通
+        routeChangedCallback?.invoke()
+        assertEquals(
+            AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY,
+            provider.getFormatSupport(fmtConfig).supportLevel,
+        )
+
+        // 3) packetizer 初始化失败写入 failedIecEncodings，后续路由变更不得清除
+        shouldFailPacketizer = true
+        val failConfig = provider.getOutputConfig(fmtConfig)
+        try {
+            provider.getAudioOutput(failConfig)
+            fail("Expected InitializationException when packetizer creation fails")
+        } catch (_: AudioOutputProvider.InitializationException) {
+            // expected
+        }
+        assertEquals(
+            AudioOutputProvider.FORMAT_UNSUPPORTED,
+            provider.getFormatSupport(fmtConfig).supportLevel,
+        )
+        routeChangedCallback?.invoke()
+        assertEquals(
+            AudioOutputProvider.FORMAT_UNSUPPORTED,
+            provider.getFormatSupport(fmtConfig).supportLevel,
+        )
+        provider.release()
     }
 }

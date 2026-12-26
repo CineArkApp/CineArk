@@ -1,7 +1,7 @@
 package app.cineark.tv.app
 
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.di.AppGraph
+import app.cineark.tv.core.settings.resolveTmdbKey
 import app.cineark.tv.feature.server.MediaServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -20,9 +20,9 @@ class MainActivityRoutingTest {
 
     @Test
     fun resolveTmdbKeyPrefersUserSettingOverBuildConfig() {
-        assertEquals("user-key", AppGraph.resolveTmdbKey("  user-key  ", "build-key"))
-        assertEquals("build-key", AppGraph.resolveTmdbKey("   ", "  build-key "))
-        assertEquals("", AppGraph.resolveTmdbKey("", "  "))
+        assertEquals("user-key", resolveTmdbKey("  user-key  ", "build-key"))
+        assertEquals("build-key", resolveTmdbKey("   ", "  build-key "))
+        assertEquals("", resolveTmdbKey("", "  "))
     }
 
     @Test

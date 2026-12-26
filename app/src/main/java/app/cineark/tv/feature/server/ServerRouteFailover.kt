@@ -195,11 +195,18 @@ internal object ServerRouteFailover {
                     }
                     val remoteId = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                     val productName = (obj["ProductName"] as? JsonPrimitive)?.contentOrNull?.lowercase().orEmpty()
+                    val serverName = (obj["ServerName"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    val version = (obj["Version"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                    val hasMediaBrowserField = remoteId != null || serverName != null || version != null
                     val detectedType = when {
                         "jellyfin" in productName -> ServerType.JELLYFIN
                         "emby" in productName -> ServerType.EMBY
-                        endpoint.contains("/emby/System/Info/Public", ignoreCase = true) -> ServerType.EMBY
+                        hasMediaBrowserField && endpoint.contains("/emby/System/Info/Public", ignoreCase = true) -> ServerType.EMBY
                         else -> null
+                    }
+                    if (remoteId == null && detectedType == null && serverName == null) {
+                        lastError = "非 Emby/Jellyfin 服务器响应"
+                        return@execute null
                     }
                     remoteId to detectedType
                 }
@@ -207,8 +214,7 @@ internal object ServerRouteFailover {
                     val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
                     val (remoteId, detectedType) = parsed
                     val idMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
-                        !remoteId.isNullOrBlank() &&
-                        !remoteId.equals(expectedPhysicalServerId, ignoreCase = true)
+                        (remoteId.isNullOrBlank() || !remoteId.equals(expectedPhysicalServerId, ignoreCase = true))
                     val typeMismatch = detectedType != null && detectedType != expectedType
                     val mismatch = idMismatch || typeMismatch
                     return RouteProbeResult(

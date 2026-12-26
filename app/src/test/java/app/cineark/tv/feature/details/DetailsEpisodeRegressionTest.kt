@@ -31,7 +31,7 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.main.RecordingTestScope
 
 class DetailsEpisodeRegressionTest {
@@ -155,8 +155,7 @@ class DetailsEpisodeRegressionTest {
         }
         val repo = ServerRepository(FakeServerAccountDao(), http)
         val dao = FakePlaybackPositionDao()
-        var state = MainUiState(
-            activeServer = serverA,
+        var state = DetailsUiState(
             currentItem = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES),
             seasons = listOf(
                 LibraryItem(id = "season-1", name = "第1季", type = ItemType.SEASON, seriesId = "ser-1", indexNumber = 1),
@@ -170,8 +169,8 @@ class DetailsEpisodeRegressionTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readDetails = { synchronized(stateLock) { state } },
+                updateDetails = { transform -> synchronized(stateLock) { state = transform(state) } },
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 currentSessionItemSeriesId = { null },
@@ -229,8 +228,7 @@ class DetailsEpisodeRegressionTest {
         }
         val repo = ServerRepository(FakeServerAccountDao(), http)
         val dao = FakePlaybackPositionDao()
-        var state = MainUiState(
-            activeServer = serverA,
+        var state = DetailsUiState(
             currentItem = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES),
         )
         val stateLock = Any()
@@ -240,8 +238,8 @@ class DetailsEpisodeRegressionTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readDetails = { synchronized(stateLock) { state } },
+                updateDetails = { transform -> synchronized(stateLock) { state = transform(state) } },
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 currentSessionItemSeriesId = { null },
@@ -291,8 +289,7 @@ class DetailsEpisodeRegressionTest {
                 PlaybackPosition(itemId = "e3", serverId = serverA.id, positionMs = 15_000L, durationMs = 2_400_000L, lastPlayed = 2_000L, watched = false),
             ),
         )
-        var state = MainUiState(
-            activeServer = serverA,
+        var state = DetailsUiState(
             currentItem = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES),
         )
         val stateLock = Any()
@@ -302,8 +299,8 @@ class DetailsEpisodeRegressionTest {
                 serverRepository = { ServerRepository(FakeServerAccountDao(), http) },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readDetails = { synchronized(stateLock) { state } },
+                updateDetails = { transform -> synchronized(stateLock) { state = transform(state) } },
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 currentSessionItemSeriesId = { null },
@@ -362,8 +359,7 @@ class DetailsEpisodeRegressionTest {
         val repo = ServerRepository(FakeServerAccountDao(), http)
         val dao = FakePlaybackPositionDao()
         var currentServer: MediaServer = serverA
-        var state = MainUiState(
-            activeServer = serverA,
+        var state = DetailsUiState(
             currentItem = LibraryItem(id = "ser-1", name = "剧集一", type = ItemType.SERIES),
         )
         val stateLock = Any()
@@ -373,8 +369,8 @@ class DetailsEpisodeRegressionTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readDetails = { synchronized(stateLock) { state } },
+                updateDetails = { transform -> synchronized(stateLock) { state = transform(state) } },
                 currentEpoch = { 1L },
                 detailServer = { currentServer },
                 currentSessionItemSeriesId = { null },
@@ -437,8 +433,7 @@ class DetailsEpisodeRegressionTest {
         val dao = FakePlaybackPositionDao()
         val series = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES)
         val ep1 = LibraryItem(id = "e1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "season-1", indexNumber = 1)
-        var state = MainUiState(
-            activeServer = serverA,
+        var state = DetailsUiState(
             currentItem = series,
             selectedSeasonId = "season-1",
             episodes = listOf(ep1),
@@ -451,8 +446,8 @@ class DetailsEpisodeRegressionTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readDetails = { synchronized(stateLock) { state } },
+                updateDetails = { transform -> synchronized(stateLock) { state = transform(state) } },
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 currentSessionItemSeriesId = { null },

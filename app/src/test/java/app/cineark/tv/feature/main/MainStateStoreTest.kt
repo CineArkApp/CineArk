@@ -14,6 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.state.MainStateStore
+import app.cineark.tv.feature.state.applyItemProgressLocally
+import app.cineark.tv.feature.state.clearItemFavoriteOverride
 import app.cineark.tv.feature.state.forAccount
 
 class MainStateStoreTest {
@@ -103,5 +105,110 @@ class MainStateStoreTest {
         assertTrue(store.searchState.value.serverSearchResults.isEmpty())
         assertTrue(store.homeState.value.items.isEmpty())
         assertFalse(store.detailsState.value.currentItem != null)
+    }
+
+    @Test
+    fun homeDetailsAndLibraryLoadingAndErrorAreIsolatedAcrossFlows() = runBlocking {
+        val store = MainStateStore()
+        var homeEmissions = 0
+        var detailsEmissions = 0
+        var libraryEmissions = 0
+        val jobs = listOf(
+            launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { store.homeState.collect { homeEmissions++ } },
+            launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { store.detailsState.collect { detailsEmissions++ } },
+            launch(Dispatchers.Unconfined, start = CoroutineStart.UNDISPATCHED) { store.libraryState.collect { libraryEmissions++ } },
+        )
+        try {
+            store.updateDetails { it.copy(loading = true, error = "详情失败") }
+            assertEquals(1, homeEmissions)
+            assertEquals(2, detailsEmissions)
+            assertEquals(1, libraryEmissions)
+            assertFalse(store.homeState.value.loading)
+            assertEquals(null, store.homeState.value.error)
+            assertTrue(store.detailsState.value.loading)
+            assertEquals("详情失败", store.detailsState.value.error)
+
+            store.updateLibrary { it.copy(loading = true, error = "库失败") }
+            assertEquals(1, homeEmissions)
+            assertEquals(2, detailsEmissions)
+            assertEquals(2, libraryEmissions)
+            assertTrue(store.libraryState.value.loading)
+            assertEquals("库失败", store.libraryState.value.error)
+
+            store.updateHome { it.copy(loading = true, error = "首页失败") }
+            assertEquals(2, homeEmissions)
+            assertEquals(2, detailsEmissions)
+            assertEquals(2, libraryEmissions)
+            assertTrue(store.homeState.value.loading)
+            assertEquals("首页失败", store.homeState.value.error)
+            assertEquals("详情失败", store.detailsState.value.error)
+            assertEquals("库失败", store.libraryState.value.error)
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    @Test
+    fun atomicForAccountPreservesConcurrentUpdatesToUnrelatedSlices() {
+        val srvA = MediaServer("a", "A", "https://a.test", type = ServerType.JELLYFIN)
+        val srvB = MediaServer("b", "B", "https://b.test", type = ServerType.EMBY)
+        val store = MainStateStore(MainUiState(servers = listOf(srvA, srvB), activeServer = srvA))
+        store.update { cur ->
+            val withConcurrent = cur.copy(
+                searchHistory = listOf("沙丘"),
+                cacheStatus = "清理完成",
+                servers = listOf(srvA, srvB, MediaServer("c", "C", "https://c.test", type = ServerType.EMBY)),
+            )
+            withConcurrent.forAccount(srvB)
+        }
+        assertEquals(srvB, store.accountState.value.activeServer)
+        assertEquals(listOf("沙丘"), store.searchState.value.searchHistory)
+        assertEquals("清理完成", store.maintenanceState.value.cacheStatus)
+        assertEquals(3, store.accountState.value.servers.size)
+    }
+
+    @Test
+    fun clearItemFavoriteOverrideClearsMapAndCurrentOverride() {
+        val srvA = MediaServer("a", "A", "https://a.test", type = ServerType.JELLYFIN)
+        val srvB = MediaServer("b", "B", "https://b.test", type = ServerType.EMBY)
+        val itemA = LibraryItem("m1", "Movie 1", ItemType.MOVIE)
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = srvA,
+                detailServer = srvA,
+                currentItem = itemA,
+                itemFavoriteOverrides = mapOf(("a" to "m1") to true, ("b" to "m2") to false),
+                currentItemFavoriteOverride = true,
+            ),
+        )
+        store.clearItemFavoriteOverride("a", "m1")
+        assertFalse(("a" to "m1") in store.detailsState.value.itemFavoriteOverrides)
+        assertTrue(("b" to "m2") in store.detailsState.value.itemFavoriteOverrides)
+        assertEquals(null, store.detailsState.value.currentItemFavoriteOverride)
+    }
+
+    @Test
+    fun applyItemProgressLocallyDoesNotMatchUnrelatedSeriesWhenEpisodeSeriesIdIsNull() {
+        val unrelatedMovie = LibraryItem("mov-1", "Movie", ItemType.MOVIE, seriesId = null)
+        val prevEp = LibraryItem("ep-prev", "Prev Ep", ItemType.EPISODE, seriesId = "ser-1")
+        val orphanEp = LibraryItem("ep-orphan", "Orphan Ep", ItemType.EPISODE, seriesId = null)
+        val store = MainStateStore(
+            MainUiState(
+                currentItem = unrelatedMovie,
+                episodes = listOf(prevEp),
+                lastPlayedEpisodeId = "ep-prev",
+                detailsPreviewEpisode = prevEp,
+            ),
+        )
+        store.applyItemProgressLocally(
+            item = orphanEp,
+            positionMs = 12_000L,
+            durationMs = 60_000L,
+            watched = false,
+            updateHome = false,
+        )
+        assertEquals("ep-prev", store.detailsState.value.lastPlayedEpisodeId)
+        assertEquals("ep-prev", store.detailsState.value.detailsPreviewEpisode?.id)
+        assertEquals("mov-1", store.detailsState.value.currentItem?.id)
     }
 }

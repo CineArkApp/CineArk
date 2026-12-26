@@ -1,8 +1,11 @@
-package app.cineark.tv.core.data.home
+package app.cineark.tv.feature.home
 
 import android.content.Context
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.CoalescingTtlCache
+import app.cineark.tv.core.data.home.ChartMediaType
+import app.cineark.tv.core.data.home.HomeChart
+import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.data.net.credentialFingerprint
 import app.cineark.tv.feature.metadata.providers.DoubanProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider

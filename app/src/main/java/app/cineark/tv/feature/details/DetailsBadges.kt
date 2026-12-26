@@ -29,7 +29,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.model.normalizeDvProfile
 import java.util.Locale
 
 private val DetailsBadgeShape6 = RoundedCornerShape(6.dp)

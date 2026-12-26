@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
@@ -41,9 +42,9 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.GlobalHintText
 import app.cineark.tv.core.ui.theme.TopBarPillBg
-import app.cineark.tv.core.ui.theme.placeholderColor
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
@@ -248,6 +249,15 @@ internal val LIBRARY_STATUS_FILTERS = listOf(
     LibraryStatusFilter.RESUMABLE, LibraryStatusFilter.FAVORITE,
 )
 internal val LIBRARY_TYPE_FILTERS = listOf(ItemType.MOVIE, ItemType.SERIES, ItemType.EPISODE, ItemType.MUSIC)
+private fun placeholderColor(t: ItemType): Color = when (t) {
+    ItemType.MOVIE -> CineArkPalette.MediaPlaceholders.Movie
+    ItemType.EPISODE -> CineArkPalette.MediaPlaceholders.Episode
+    ItemType.SEASON -> CineArkPalette.MediaPlaceholders.Season
+    ItemType.SERIES -> CineArkPalette.MediaPlaceholders.Series
+    ItemType.MUSIC -> CineArkPalette.MediaPlaceholders.Music
+    ItemType.OTHER -> CineArkPalette.MediaPlaceholders.Other
+}
+
 internal val LIBRARY_PLACEHOLDER_BRUSHES: Map<ItemType, Brush> = ItemType.entries.associateWith { type ->
     val base = placeholderColor(type)
     Brush.linearGradient(listOf(base.copy(alpha = 0.55f), base.copy(alpha = 0.18f)))

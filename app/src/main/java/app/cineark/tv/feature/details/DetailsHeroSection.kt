@@ -73,12 +73,12 @@ import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
 import app.cineark.tv.core.ui.theme.DvBadgeSize
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.feature.metadata.AggregatedMetadata
-import app.cineark.tv.feature.server.DvProfileRisk
+import app.cineark.tv.core.model.DvProfileRisk
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
-import app.cineark.tv.feature.server.classifyDvProfileRisk
+import app.cineark.tv.core.model.classifyDvProfileRisk
 import coil3.compose.AsyncImage
 import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
 import app.cineark.tv.feature.server.formatVersionCapsuleLabel

@@ -1,6 +1,6 @@
 package app.cineark.tv.core.data.backup
 
-import app.cineark.tv.feature.account.QrLoginServer
+import app.cineark.tv.core.data.net.localLanIpAddress
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +37,14 @@ class BackupTransferServer(
         data class Error(val message: String) : Event
     }
 
+    private val lifecycleLock = Any()
+
+    @Volatile
     private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    private var shutdownRequested: Boolean = false
+
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "cineark-backup-qr").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val generation = AtomicLong(0L)
@@ -56,8 +63,8 @@ class BackupTransferServer(
     ): String {
         return startInternal(
             pathPrefix = "/export/",
-            handler = { method, path, _, _, out, token ->
-                handleExportRequest(method, path, out, token, snapshotProvider, onEvent)
+            handler = { gen, method, path, _, _, out, token ->
+                handleExportRequest(gen, method, path, out, token, snapshotProvider, onEvent)
             },
         )
     }
@@ -67,64 +74,98 @@ class BackupTransferServer(
     ): String {
         return startInternal(
             pathPrefix = "/restore/",
-            handler = { method, path, headers, input, out, token ->
-                handleRestoreRequest(method, path, headers, input, out, token, onEvent)
+            handler = { gen, method, path, headers, input, out, token ->
+                handleRestoreRequest(gen, method, path, headers, input, out, token, onEvent)
             },
         )
     }
 
     private fun startInternal(
         pathPrefix: String,
-        handler: (method: String, path: String, headers: Map<String, String>, input: InputStream, out: OutputStream, token: String) -> Unit,
+        handler: (gen: Long, method: String, path: String, headers: Map<String, String>, input: InputStream, out: OutputStream, token: String) -> Unit,
     ): String {
-        return try {
-            stop()
-            val token = UUID.randomUUID().toString().replace("-", "").take(16)
-            val gen = generation.incrementAndGet()
-            activeToken = token
-            startedAtMs = clockMs()
-            val socket = ServerSocket(0)
-            serverSocket = socket
-            val url = "http://${QrLoginServer.localIpAddress()}:${socket.localPort}$pathPrefix$token"
-            pool.execute {
-                try {
-                    socket.use { ss ->
-                        while (!ss.isClosed && generation.get() == gen) {
-                            val client = ss.accept() ?: continue
-                            pool.execute {
-                                runCatching {
-                                    handleRawHttp(client, token, handler)
+        if (shutdownRequested) return ""
+        val lanIp = runCatching { localLanIpAddress() }.getOrElse { return "" }
+        return synchronized(lifecycleLock) {
+            if (shutdownRequested) return@synchronized ""
+            var boundSocket: ServerSocket? = null
+            try {
+                generation.incrementAndGet()
+                runCatching { serverSocket?.close() }
+                serverSocket = null
+                val token = UUID.randomUUID().toString().replace("-", "").take(16)
+                val gen = generation.incrementAndGet()
+                activeToken = token
+                startedAtMs = clockMs()
+                val socket = ServerSocket(0)
+                boundSocket = socket
+                serverSocket = socket
+                val url = "http://$lanIp:${socket.localPort}$pathPrefix$token"
+                pool.execute {
+                    try {
+                        socket.use { ss ->
+                            while (!ss.isClosed && generation.get() == gen) {
+                                val client = ss.accept() ?: continue
+                                try {
+                                    pool.execute {
+                                        runCatching {
+                                            handleRawHttp(client, gen, token, handler)
+                                        }
+                                    }
+                                } catch (_: Throwable) {
+                                    runCatching { client.close() }
                                 }
                             }
                         }
+                    } catch (_: Exception) {
                     }
-                } catch (_: Exception) {
                 }
+                url
+            } catch (_: Throwable) {
+                boundSocket?.let { socket ->
+                    runCatching { socket.close() }
+                    if (serverSocket === socket) serverSocket = null
+                }
+                ""
             }
-            url
-        } catch (_: Exception) {
-            ""
         }
     }
 
     fun stop() {
-        generation.incrementAndGet()
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        synchronized(lifecycleLock) {
+            generation.incrementAndGet()
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+        }
     }
 
     fun shutdown() {
-        stop()
-        pool.shutdownNow()
-        scope.cancel()
+        synchronized(lifecycleLock) {
+            shutdownRequested = true
+            generation.incrementAndGet()
+            runCatching { serverSocket?.close() }
+            serverSocket = null
+            pool.shutdownNow()
+            scope.cancel()
+        }
+    }
+
+    private fun dispatchEvent(gen: Long, onEvent: (Event) -> Unit, event: Event) {
+        if (generation.get() != gen) return
+        scope.launch(callbackDispatcher) {
+            if (generation.get() == gen) {
+                onEvent(event)
+            }
+        }
     }
 
     private fun isExpired(): Boolean = clockMs() - startedAtMs > TTL_MS
 
     private fun handleRawHttp(
         socket: Socket,
+        gen: Long,
         token: String,
-        handler: (method: String, path: String, headers: Map<String, String>, input: InputStream, out: OutputStream, token: String) -> Unit,
+        handler: (gen: Long, method: String, path: String, headers: Map<String, String>, input: InputStream, out: OutputStream, token: String) -> Unit,
     ) {
         socket.use { s ->
             runCatching { s.soTimeout = SOCKET_TIMEOUT_MS }
@@ -146,15 +187,12 @@ class BackupTransferServer(
                     headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
                 }
             }
-            if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
-                out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
-                out.flush()
-            }
-            handler(method, path, headers, input, out, token)
+            handler(gen, method, path, headers, input, out, token)
         }
     }
 
     private fun handleExportRequest(
+        gen: Long,
         method: String,
         path: String,
         out: OutputStream,
@@ -162,9 +200,10 @@ class BackupTransferServer(
         snapshotProvider: suspend () -> String,
         onEvent: (Event) -> Unit,
     ) {
+        if (generation.get() != gen) return
         if (isExpired()) {
             respondText(out, 410, "Gone", "text/plain; charset=UTF-8", "二维码已过期，请重试。")
-            scope.launch(callbackDispatcher) { onEvent(Event.Expired("二维码已过期，请重试。")) }
+            dispatchEvent(gen, onEvent, Event.Expired("二维码已过期，请重试。"))
             return
         }
         when {
@@ -173,12 +212,13 @@ class BackupTransferServer(
             }
             method == "GET" && path == "/download/$token" -> {
                 val fileName = BackupManager.DEFAULT_FILE_NAME
-                scope.launch(callbackDispatcher) { onEvent(Event.DownloadGenerating(fileName)) }
+                dispatchEvent(gen, onEvent, Event.DownloadGenerating(fileName))
                 val payload = runCatching { runBlocking { snapshotProvider() } }.getOrElse { e ->
                     respondText(out, 500, "Internal Server Error", "text/plain; charset=UTF-8", "生成备份失败：${e.message}")
-                    scope.launch(callbackDispatcher) { onEvent(Event.Error("生成备份失败：${e.message}")) }
+                    dispatchEvent(gen, onEvent, Event.Error("生成备份失败：${e.message}"))
                     return
                 }
+                if (generation.get() != gen) return
                 val bytes = payload.toByteArray(Charsets.UTF_8)
                 val head = buildString {
                     append("HTTP/1.1 200 OK\r\n")
@@ -192,7 +232,7 @@ class BackupTransferServer(
                 out.write(head.toByteArray(Charsets.US_ASCII))
                 out.write(bytes)
                 out.flush()
-                scope.launch(callbackDispatcher) { onEvent(Event.DownloadStarted(fileName, bytes.size.toLong())) }
+                dispatchEvent(gen, onEvent, Event.DownloadStarted(fileName, bytes.size.toLong()))
             }
             method != "GET" -> respondText(out, 405, "Method Not Allowed", "text/plain; charset=UTF-8", "Method Not Allowed")
             else -> respondText(out, 404, "Not Found", "text/plain; charset=UTF-8", "Not Found")
@@ -200,6 +240,7 @@ class BackupTransferServer(
     }
 
     private fun handleRestoreRequest(
+        gen: Long,
         method: String,
         path: String,
         headers: Map<String, String>,
@@ -208,9 +249,10 @@ class BackupTransferServer(
         token: String,
         onEvent: (Event) -> Unit,
     ) {
+        if (generation.get() != gen) return
         if (isExpired()) {
             respondText(out, 410, "Gone", "text/plain; charset=UTF-8", "二维码已过期，请重试。")
-            scope.launch(callbackDispatcher) { onEvent(Event.Expired("二维码已过期，请重试。")) }
+            dispatchEvent(gen, onEvent, Event.Expired("二维码已过期，请重试。"))
             return
         }
         when {
@@ -218,18 +260,25 @@ class BackupTransferServer(
                 respondText(out, 200, "OK", "text/html; charset=UTF-8", restoreHtml(token))
             }
             method == "POST" && path == "/upload/$token" -> {
-                val len = headers["content-length"]?.toIntOrNull()
-                if (len == null || len <= 0) {
+                val len = headers["content-length"]?.trim()?.toLongOrNull()
+                if (len == null || len <= 0L) {
                     respondText(out, 400, "Bad Request", "text/plain; charset=UTF-8", "缺少文件大小或文件为空。")
                     return
                 }
-                if (len > BackupManager.MAX_UPLOAD_BYTES) {
+                if (len > BackupManager.MAX_UPLOAD_BYTES.toLong()) {
                     respondText(out, 413, "Payload Too Large", "text/plain; charset=UTF-8", "备份文件超过 4 MiB。")
                     return
                 }
-                scope.launch(callbackDispatcher) { onEvent(Event.ValidatingUpload(len.toLong())) }
-                val rawBytes = readFixedBytes(input, len)
-                if (rawBytes.size != len) {
+                val contentLength = len.toInt()
+                if (generation.get() != gen) return
+                if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+                    out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                    out.flush()
+                }
+                dispatchEvent(gen, onEvent, Event.ValidatingUpload(len))
+                val rawBytes = readFixedBytes(input, contentLength)
+                if (generation.get() != gen) return
+                if (rawBytes.size != contentLength) {
                     respondText(out, 400, "Bad Request", "text/plain; charset=UTF-8", "读取备份失败，请重试。")
                     return
                 }
@@ -241,8 +290,9 @@ class BackupTransferServer(
                     respondText(out, 400, "Bad Request", "text/plain; charset=UTF-8", "备份为空。")
                     return
                 }
+                if (generation.get() != gen) return
                 respondText(out, 200, "OK", "text/plain; charset=UTF-8", "已上传，请在电视确认。")
-                scope.launch(callbackDispatcher) { onEvent(Event.Uploaded(parsed, rawBytes.size)) }
+                dispatchEvent(gen, onEvent, Event.Uploaded(parsed, rawBytes.size))
             }
             method !in setOf("GET", "POST") -> respondText(out, 405, "Method Not Allowed", "text/plain; charset=UTF-8", "Method Not Allowed")
             else -> respondText(out, 404, "Not Found", "text/plain; charset=UTF-8", "Not Found")

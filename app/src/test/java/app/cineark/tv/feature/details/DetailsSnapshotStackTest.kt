@@ -39,8 +39,14 @@ import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.state.DetailsUiState
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.state.PersonDetailsState
+import app.cineark.tv.feature.state.applyItemFavoriteLocally
+import app.cineark.tv.feature.state.applyItemPlayedLocally
+import app.cineark.tv.feature.state.applyResumeRemovedLocally
+import app.cineark.tv.feature.state.toDetailsState
 
 class DetailsSnapshotStackTest {
 
@@ -80,13 +86,13 @@ class DetailsSnapshotStackTest {
 
         assertNull(stack.popDetail())
         assertNull(stack.popPerson())
-        assertFalse(stack.pushDetail(MainUiState(), serverA))
-        assertFalse(stack.pushPerson(MainUiState()))
+        assertFalse(stack.pushDetail(DetailsUiState(), serverA))
+        assertFalse(stack.pushPerson(DetailsUiState()))
         assertNull(stack.popDetail())
         assertNull(stack.popPerson())
 
         // 仅有元数据（如搜索命中/榜单条目）仍允许入栈
-        val metadataOnly = MainUiState(metadata = AggregatedMetadata(title = "纯元数据作品"))
+        val metadataOnly = DetailsUiState(metadata = AggregatedMetadata(title = "纯元数据作品"))
         assertTrue(stack.pushDetail(metadataOnly, null))
         val restored = stack.popDetail()
         assertEquals("纯元数据作品", restored?.metadata?.title)
@@ -101,7 +107,7 @@ class DetailsSnapshotStackTest {
         val video1 = ExternalVideoProvider.ExternalVideo(title = "预告1", url = "https://v.test/1", source = "imdb")
         val video2 = ExternalVideoProvider.ExternalVideo(title = "预告2", url = "https://v.test/2", source = "douban")
 
-        val state1 = MainUiState(
+        val state1 = DetailsUiState(
             currentItem = sampleItem("s1", ItemType.SERIES),
             currentItemFavoriteOverride = true,
             metadata = AggregatedMetadata(title = "剧集一"),
@@ -113,7 +119,7 @@ class DetailsSnapshotStackTest {
             detailsPreviewEpisode = sampleItem("ep-1", ItemType.EPISODE, seriesId = "s1"),
             externalVideos = listOf(video1),
         )
-        val state2 = MainUiState(
+        val state2 = DetailsUiState(
             currentItem = sampleItem("m2", ItemType.MOVIE),
             currentItemFavoriteOverride = false,
             metadata = AggregatedMetadata(title = "电影二"),
@@ -125,7 +131,7 @@ class DetailsSnapshotStackTest {
             detailsPreviewEpisode = null,
             externalVideos = listOf(video2),
         )
-        val state3 = MainUiState(
+        val state3 = DetailsUiState(
             currentItem = sampleItem("m3", ItemType.MOVIE),
             metadata = AggregatedMetadata(title = "电影三"),
         )
@@ -168,15 +174,14 @@ class DetailsSnapshotStackTest {
         val person1 = samplePerson("演员甲", serverA)
         val person2 = samplePerson("演员乙", serverB)
 
-        assertTrue(stack.pushDetail(MainUiState(currentItem = sampleItem("d1")), serverA))
-        assertTrue(stack.pushPerson(MainUiState(personDetails = person1)))
-        assertTrue(stack.pushDetail(MainUiState(currentItem = sampleItem("d2")), serverB))
-        assertTrue(stack.pushPerson(MainUiState(personDetails = person2)))
+        assertTrue(stack.pushDetail(DetailsUiState(currentItem = sampleItem("d1")), serverA))
+        assertTrue(stack.pushPerson(DetailsUiState(personDetails = person1)))
+        assertTrue(stack.pushDetail(DetailsUiState(currentItem = sampleItem("d2")), serverB))
+        assertTrue(stack.pushPerson(DetailsUiState(personDetails = person2)))
 
-        var ui = MainUiState(
+        var ui = DetailsUiState(
             currentItem = sampleItem("d3"),
             personDetails = samplePerson("演员丙", serverB),
-            items = listOf(sampleItem("home-1")),
         )
 
         // 仅恢复人物栈不影响详情条目
@@ -200,7 +205,6 @@ class DetailsSnapshotStackTest {
         ui = DetailsSnapshotStack.restoreDetailState(ui, d1)
         assertEquals("d1", ui.currentItem?.id)
         assertEquals("演员甲", ui.personDetails?.member?.name)
-        assertEquals(listOf("home-1"), ui.items.map { it.id })
 
         assertNull(stack.popDetail())
         assertNull(stack.popPerson())
@@ -210,10 +214,7 @@ class DetailsSnapshotStackTest {
     fun restoreDetailStatePreservesUpdatedHomeDataAndResetsTransientFields() {
         val stack = DetailsSnapshotStack()
         val snapItem = sampleItem("orig-series", ItemType.SERIES)
-        val snapState = MainUiState(
-            activeServer = serverA,
-            items = listOf(sampleItem("old-home")),
-            resumeItems = listOf(sampleItem("old-resume")),
+        val snapState = DetailsUiState(
             currentItem = snapItem,
             currentItemFavoriteOverride = true,
             metadata = AggregatedMetadata(title = "原剧集"),
@@ -233,37 +234,44 @@ class DetailsSnapshotStackTest {
             isLandscape = false,
             works = listOf(ChartWork(id = "cw-1", title = "热片", mediaType = ChartMediaType.MOVIE, source = ChartSource.TMDB)),
         )
-        val nestedDirtyState = MainUiState(
-            activeServer = serverA,
-            items = listOf(sampleItem("new-home-1"), sampleItem("new-home-2")),
-            resumeItems = listOf(sampleItem("new-resume")),
-            heroItems = listOf(sampleItem("new-hero")),
-            favorites = listOf(sampleItem("new-fav")),
-            libraryViews = listOf(freshView),
-            librarySections = listOf(HomeLibrarySection(freshView, listOf(sampleItem("sec-1")))),
-            homeCharts = listOf(freshChart),
-            itemFavoriteOverrides = mapOf((serverA.id to "new-fav") to true),
-            currentItem = sampleItem("nested-movie"),
-            metadata = AggregatedMetadata(title = "二级详情"),
-            crossServerVersions = listOf(
-                CrossServerVersionCandidate(
-                    key = "k1",
-                    server = serverB,
-                    item = sampleItem("nested-movie"),
-                    serverLabel = "跨服 B",
-                    displayName = "4K",
-                    resolutionSpec = "4K",
-                    detailSpec = "HEVC",
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                items = listOf(sampleItem("new-home-1"), sampleItem("new-home-2")),
+                resumeItems = listOf(sampleItem("new-resume")),
+                heroItems = listOf(sampleItem("new-hero")),
+                favorites = listOf(sampleItem("new-fav")),
+                libraryViews = listOf(freshView),
+                librarySections = listOf(HomeLibrarySection(freshView, listOf(sampleItem("sec-1")))),
+                homeCharts = listOf(freshChart),
+                itemFavoriteOverrides = mapOf((serverA.id to "new-fav") to true),
+                currentItem = sampleItem("nested-movie"),
+                metadata = AggregatedMetadata(title = "二级详情"),
+                crossServerVersions = listOf(
+                    CrossServerVersionCandidate(
+                        key = "k1",
+                        server = serverB,
+                        item = sampleItem("nested-movie"),
+                        serverLabel = "跨服 B",
+                        displayName = "4K",
+                        resolutionSpec = "4K",
+                        detailSpec = "HEVC",
+                    ),
                 ),
+                crossServerSearching = true,
+                crossServerServerCount = 2,
+                loading = true,
+                error = "首页旧错误",
+                libraryLoading = true,
+                libraryError = "库旧错误",
+                detailsLoading = true,
+                detailsError = "加载失败",
             ),
-            crossServerSearching = true,
-            crossServerServerCount = 2,
-            loading = true,
-            error = "加载失败",
         )
 
         val popped = stack.popDetail()!!
-        val restored = DetailsSnapshotStack.restoreDetailState(nestedDirtyState, popped)
+        store.updateDetails { DetailsSnapshotStack.restoreDetailState(it, popped) }
+        val restored = store.value
 
         // 恢复原快照详情字段与跨服标识
         assertEquals(serverB, popped.detailServer)
@@ -275,12 +283,16 @@ class DetailsSnapshotStackTest {
         assertEquals("ep-1", restored.lastPlayedEpisodeId)
         assertEquals("ep-1", restored.detailsPreviewEpisode?.id)
 
-        // 清理跨服搜索结果、加载和错误
+        // 清理跨服搜索结果与详情加载/错误，绝不影响首页和媒体库的加载/错误
         assertTrue(restored.crossServerVersions.isEmpty())
         assertFalse(restored.crossServerSearching)
         assertEquals(0, restored.crossServerServerCount)
-        assertFalse(restored.loading)
-        assertNull(restored.error)
+        assertFalse(restored.detailsLoading)
+        assertNull(restored.detailsError)
+        assertTrue(restored.loading)
+        assertEquals("首页旧错误", restored.error)
+        assertTrue(restored.libraryLoading)
+        assertEquals("库旧错误", restored.libraryError)
 
         // 保留当前账号的新首页数据
         assertEquals(serverA, restored.activeServer)
@@ -297,8 +309,8 @@ class DetailsSnapshotStackTest {
     @Test
     fun clearEmptiesBothDetailAndPersonStacks() {
         val stack = DetailsSnapshotStack()
-        assertTrue(stack.pushDetail(MainUiState(currentItem = sampleItem("d1")), serverA))
-        assertTrue(stack.pushPerson(MainUiState(personDetails = samplePerson("演员"))))
+        assertTrue(stack.pushDetail(DetailsUiState(currentItem = sampleItem("d1")), serverA))
+        assertTrue(stack.pushPerson(DetailsUiState(personDetails = samplePerson("演员"))))
 
         stack.clear()
 
@@ -310,33 +322,41 @@ class DetailsSnapshotStackTest {
     fun candidatePlaybackRestoresOriginalServerAndSeasonWithoutPoppingNestedDetails() {
         val original = sampleItem("same", ItemType.SERIES)
         val ep = sampleItem("same-ep", ItemType.EPISODE, original.id)
-        var state = MainUiState(activeServer = serverA, currentItem = sampleItem("parent"))
+        val store = MainStateStore(MainUiState(activeServer = serverA, currentItem = sampleItem("parent")))
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val coordinator = DetailsNavigationCoordinator(
             serverRepository = { error("unused") }, metadataRepository = { error("unused") },
             playbackPositionDao = { error("unused") }, externalVideoProvider = { error("unused") },
             settingsState = { AppSettingsStore.Settings() }, scope = scope,
-            readState = { state }, updateState = { state = it(state) }, currentEpoch = { 1L },
+            readAccount = { store.accountState.value }, readDetails = { store.detailsState.value },
+            readPersonal = { store.personalState.value }, readResumeItems = { store.homeState.value.resumeItems },
+            updateDetails = store::updateDetails,
+            applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+            },
+            applyPlayedLocally = store::applyItemPlayedLocally,
+            applyResumeRemovedLocally = store::applyResumeRemovedLocally,
+            currentEpoch = { 1L },
             currentSessionItemSeriesId = { null }, onLoadFavorites = {},
             onRefreshResumeFromServer = {}, onSchedulePrefetch = { _, _ -> },
         )
         try {
             coordinator.pushDetailSnapshot()
             coordinator.prepareItem(serverB, original)
-            state = state.copy(episodes = listOf(ep), selectedSeasonId = "B-season", loading = false)
+            store.updateDetails { it.copy(episodes = listOf(ep), selectedSeasonId = "B-season", loading = false) }
             coordinator.beginCandidatePlayback(serverA, original.copy(name = "A 版本"))
             assertEquals(serverA, coordinator.detailServer())
-            assertTrue(state.episodes.isEmpty())
-            assertNull(state.selectedSeasonId)
-            state = state.copy(episodes = listOf(ep.copy(name = "A 集")), selectedSeasonId = "A-season")
+            assertTrue(store.value.episodes.isEmpty())
+            assertNull(store.value.selectedSeasonId)
+            store.updateDetails { it.copy(episodes = listOf(ep.copy(name = "A 集")), selectedSeasonId = "A-season") }
             coordinator.finishCandidatePlayback()
             coordinator.finishCandidatePlayback()
             assertEquals(serverB, coordinator.detailServer())
-            assertEquals(original, state.currentItem)
-            assertEquals(listOf(ep), state.episodes)
-            assertEquals("B-season", state.selectedSeasonId)
+            assertEquals(original, store.value.currentItem)
+            assertEquals(listOf(ep), store.value.episodes)
+            assertEquals("B-season", store.value.selectedSeasonId)
             assertTrue(coordinator.popDetailSnapshot())
-            assertEquals("parent", state.currentItem?.id)
+            assertEquals("parent", store.value.currentItem?.id)
             assertEquals(serverA, coordinator.detailServer())
         } finally {
             scope.cancel()
@@ -372,9 +392,11 @@ class DetailsSnapshotStackTest {
             override suspend fun touch(id: Long, ts: Long) = Unit
         }
         val repo = ServerRepository(fakeDao, http)
-        var state = MainUiState(
-            activeServer = serverA,
-            currentItem = sampleItem("first", ItemType.SERIES),
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                currentItem = sampleItem("first", ItemType.SERIES),
+            ),
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -385,8 +407,16 @@ class DetailsSnapshotStackTest {
                 externalVideoProvider = { error("unused") },
                 settingsState = { AppSettingsStore.Settings() },
                 scope = scope,
-                readState = { state },
-                updateState = { state = it(state) },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { 1L },
                 currentSessionItemSeriesId = { null },
                 onLoadFavorites = {},
@@ -404,9 +434,9 @@ class DetailsSnapshotStackTest {
 
             // 出栈恢复原可空 currentDetailServer，从而随 activeServer 动态回退
             assertTrue(coordinator.popDetailSnapshot())
-            assertEquals("first", state.currentItem?.id)
+            assertEquals("first", store.value.currentItem?.id)
             assertEquals(serverA, coordinator.detailServer())
-            state = state.copy(activeServer = serverB)
+            store.updateAccount { it.copy(activeServer = serverB) }
             assertEquals(serverB, coordinator.detailServer())
 
             // 空栈出栈仍须先取消进行中的分集任务
@@ -419,7 +449,7 @@ class DetailsSnapshotStackTest {
             release.countDown()
             runBlocking { withTimeout(5_000) { episodeJob.join() } }
             assertTrue(episodeJob.isCancelled)
-            assertTrue(state.episodes.isEmpty())
+            assertTrue(store.value.episodes.isEmpty())
         } finally {
             release.countDown()
             scope.cancel()

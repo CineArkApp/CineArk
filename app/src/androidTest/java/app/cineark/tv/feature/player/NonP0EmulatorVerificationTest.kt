@@ -10,8 +10,8 @@ import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.CachedHome
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.feature.server.CachedHome
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPosition
@@ -52,7 +52,10 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.applyItemProgressLocally
+import app.cineark.tv.feature.state.applyRouteFailover
 
 class NonP0EmulatorVerificationTest {
 
@@ -152,7 +155,7 @@ class NonP0EmulatorVerificationTest {
                 syncStore = { graph.playbackDb.playbackPositionDao() },
             )
             val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            var state = MainUiState(activeServer = srv, servers = listOf(srv))
+            val store = MainStateStore(MainUiState(activeServer = srv, servers = listOf(srv)))
             val coordinator = PlaybackSessionCoordinator(
                 appContext = app,
                 httpClient = { OkHttpClient() },
@@ -164,8 +167,11 @@ class NonP0EmulatorVerificationTest {
                 settingsState = { AppSettingsStore.Settings(danmakuEnabled = false, skipIntro = false) },
                 onEnableFfmpegAudioDecode = {},
                 scope = mainScope,
-                readState = { state },
-                updateState = { fn -> state = fn(state) },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                updateDetails = store::updateDetails,
+                applyRouteFailover = { s, srvs -> store.applyRouteFailover(s, srvs, syncDetailServer = true) },
+                applyItemProgressLocally = store::applyItemProgressLocally,
                 currentEpoch = { 1L },
                 detailServer = { srv },
                 onEnsureEpisodesLoaded = { _, _ -> },
@@ -328,9 +334,9 @@ class NonP0EmulatorVerificationTest {
             store.setActiveAccountId(b.id)
             // 新建实例模拟冷启动读取
             val reloaded = ActiveAccountStore(context)
-            assertEquals("acct-b", ActiveAccountStore.resolveStartupServer(listOf(a, b), reloaded.getActiveAccountId())?.id)
+            assertEquals("acct-b", ActiveAccountStore.resolveStartupServer(listOf(a, b), reloaded.getActiveAccountId()) { it.id }?.id)
             reloaded.clearIfMatches("acct-b")
-            assertEquals("acct-a", ActiveAccountStore.resolveStartupServer(listOf(a, b), reloaded.getActiveAccountId())?.id)
+            assertEquals("acct-a", ActiveAccountStore.resolveStartupServer(listOf(a, b), reloaded.getActiveAccountId()) { it.id }?.id)
         } finally {
             store.setActiveAccountId(prev)
         }
@@ -483,7 +489,7 @@ class NonP0EmulatorVerificationTest {
             )
             val srv = runBlocking { repo.servers().single() }
             val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            var state = MainUiState(activeServer = srv, detailServer = srv, servers = listOf(srv))
+            val store = MainStateStore(MainUiState(activeServer = srv, detailServer = srv, servers = listOf(srv)))
             val coordinator = PlaybackSessionCoordinator(
                 appContext = app,
                 httpClient = { OkHttpClient() },
@@ -495,10 +501,13 @@ class NonP0EmulatorVerificationTest {
                 settingsState = { AppSettingsStore.Settings(danmakuEnabled = false, skipIntro = false) },
                 onEnableFfmpegAudioDecode = {},
                 scope = mainScope,
-                readState = { state },
-                updateState = { fn -> state = fn(state) },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                updateDetails = store::updateDetails,
+                applyRouteFailover = { s, srvs -> store.applyRouteFailover(s, srvs, syncDetailServer = true) },
+                applyItemProgressLocally = store::applyItemProgressLocally,
                 currentEpoch = { 1L },
-                detailServer = { state.detailServer },
+                detailServer = { store.detailsState.value.detailServer },
                 onEnsureEpisodesLoaded = { _, _ -> },
                 onRefreshResumeFromServer = {},
                 onRefreshSeriesEpisodesAfterPlayback = { _, _ -> },
@@ -518,9 +527,9 @@ class NonP0EmulatorVerificationTest {
                 }
                 assertNotNull("应自动切到已验证的备用线路", switched)
                 assertEquals(backupUrl, switched?.baseUrl)
-                assertEquals(backupUrl, state.activeServer?.baseUrl)
-                assertEquals(backupUrl, state.detailServer?.baseUrl)
-                assertEquals(backupUrl, state.servers.single().baseUrl)
+                assertEquals(backupUrl, store.value.activeServer?.baseUrl)
+                assertEquals(backupUrl, store.value.detailServer?.baseUrl)
+                assertEquals(backupUrl, store.value.servers.single().baseUrl)
 
                 val movie = LibraryItem("m-failover", "Failover Movie", ItemType.MOVIE, runTicks = 10_000_000L)
                 instrumentation.runOnMainSync { coordinator.playOnServer(switched!!, movie) }

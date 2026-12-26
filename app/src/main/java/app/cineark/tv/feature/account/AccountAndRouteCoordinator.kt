@@ -6,7 +6,7 @@ import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CancellationException
@@ -16,7 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.server.cacheScope
 
 internal class AccountAndRouteCoordinator(
@@ -24,8 +24,8 @@ internal class AccountAndRouteCoordinator(
     private val serverRepository: () -> ServerRepository,
     private val accountIconCatalogRepository: () -> AccountIconCatalogRepository,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val updateAccount: ((AccountUiState) -> AccountUiState) -> Unit,
     private val onReloadServerHome: (MediaServer?) -> Unit,
     private val reportError: (String, Throwable) -> String,
     private val clockMs: () -> Long,
@@ -46,7 +46,7 @@ internal class AccountAndRouteCoordinator(
         loginSeq.incrementAndGet()
         loginJob?.cancel()
         loginJob = null
-        updateState {
+        updateAccount {
             if (!it.loginLoading && it.loginError == null) it
             else it.copy(loginLoading = false, loginError = null)
         }
@@ -86,7 +86,7 @@ internal class AccountAndRouteCoordinator(
         currentCoroutineContext().ensureActive()
         if (changes.isNotEmpty()) {
             // 网络等待期间可能已切换线路、恢复账号或手动编辑资料。只替换仍匹配原快照的条目。
-            updateState { cur ->
+            updateAccount { cur ->
                 cur.copy(
                     servers = cur.servers.map { changes[it] ?: it },
                     activeServer = cur.activeServer?.let { changes[it] ?: it },
@@ -106,11 +106,11 @@ internal class AccountAndRouteCoordinator(
 
     /** 进入「谁在看」时按需刷新账号资料与头像（带并发去重与按服冷却）。 */
     fun refreshAccountProfiles(forceRefresh: Boolean = false) {
-        if (readState().servers.isEmpty()) return
+        if (readAccount().servers.isEmpty()) return
         if (!forceRefresh && profileSyncJob?.isActive == true) return
         profileSyncJob?.cancel()
         profileSyncJob = scope.launch {
-            syncAllAccountProfiles(readState().servers, forceRefresh = forceRefresh)
+            syncAllAccountProfiles(readAccount().servers, forceRefresh = forceRefresh)
         }
     }
 
@@ -124,11 +124,11 @@ internal class AccountAndRouteCoordinator(
             profileSyncedAtMs.remove(scopeKey)
             runCatching { repo.removeByServerId(server.id) }
             val next = repo.servers()
-            updateState { it.copy(servers = next) }
+            updateAccount { it.copy(servers = next) }
             val removed = next.none { it.id == server.id }
             if (removed) {
                 onServerRemoved(server)
-                if (readState().activeServer?.id == server.id) onReloadServerHome(next.firstOrNull())
+                if (readAccount().activeServer?.id == server.id) onReloadServerHome(next.firstOrNull())
             }
         }
     }
@@ -136,12 +136,12 @@ internal class AccountAndRouteCoordinator(
 
     /** 加载已配置的在线头像图标库（编辑显示资料 → 图标库）。 */
     fun loadAccountIconCatalog(forceRefresh: Boolean = false) {
-        if (readState().avatarCatalogLoading) return
+        if (readAccount().avatarCatalogLoading) return
         scope.launch {
-            updateState { it.copy(avatarCatalogLoading = true, avatarCatalogError = null) }
+            updateAccount { it.copy(avatarCatalogLoading = true, avatarCatalogError = null) }
             runCatching { accountIconCatalogRepository().loadCatalog(forceRefresh = forceRefresh) }
                 .onSuccess { icons ->
-                    updateState {
+                    updateAccount {
                         it.copy(
                             avatarCatalog = icons,
                             avatarCatalogLoading = false,
@@ -150,7 +150,7 @@ internal class AccountAndRouteCoordinator(
                     }
                 }
                 .onFailure { e ->
-                    updateState {
+                    updateAccount {
                         it.copy(
                             avatarCatalogLoading = false,
                             avatarCatalogError = e.message ?: "图标库加载失败",
@@ -186,7 +186,7 @@ internal class AccountAndRouteCoordinator(
                 )
             }.getOrNull()
             val list = repo.servers()
-            updateState { cur ->
+            updateAccount { cur ->
                 val active = if (cur.activeServer?.id == serverId && updated != null) updated else cur.activeServer
                 cur.copy(servers = list, activeServer = active)
             }
@@ -196,20 +196,20 @@ internal class AccountAndRouteCoordinator(
 
     /** 清空线路管理浮层的验证错误提示。 */
     fun clearRouteError() {
-        updateState { it.copy(routeError = null) }
+        updateAccount { it.copy(routeError = null) }
     }
 
 
     /** 在修改或切换线路前核验物理服务器身份，防止将登录凭据发送给错误服务器。 */
     private suspend fun ensureRouteIdentitySafe(serverId: String, routeUrl: String?): Boolean {
-        val current = readState().servers.firstOrNull { it.id == serverId }
-            ?: readState().activeServer?.takeIf { it.id == serverId }
+        val current = readAccount().servers.firstOrNull { it.id == serverId }
+            ?: readAccount().activeServer?.takeIf { it.id == serverId }
             ?: return true
         val targetUrl = routeUrl?.takeIf { it.isNotBlank() } ?: current.defaultBaseUrl.ifBlank { current.baseUrl }
         val probe = runCatching { serverRepository().verifyRouteIdentity(serverId, targetUrl) }.getOrNull()
             ?: return true
         if (probe.identityMismatch) {
-            updateState {
+            updateAccount {
                 it.copy(routeError = "线路验证失败：${probe.errorMessage ?: "目标服务器与当前账号不匹配"}，已拒绝切换以保护登录凭据")
             }
             return false
@@ -221,7 +221,7 @@ internal class AccountAndRouteCoordinator(
     /** 更新服务器连接线路（直接修改 baseUrl）。 */
     fun updateAccountRoute(serverId: String, newBaseUrl: String) {
         scope.launch {
-            updateState { it.copy(routeError = null) }
+            updateAccount { it.copy(routeError = null) }
             if (!ensureRouteIdentitySafe(serverId, newBaseUrl)) return@launch
             val updated = runCatching { serverRepository().updateBaseUrl(serverId, newBaseUrl) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
@@ -232,7 +232,7 @@ internal class AccountAndRouteCoordinator(
     /** 新增自定义服务器线路并切换为当前生效线路。 */
     fun addServerRoute(serverId: String, routeName: String, routeUrl: String) {
         scope.launch {
-            updateState { it.copy(routeError = null) }
+            updateAccount { it.copy(routeError = null) }
             if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
             val updated = runCatching {
                 serverRepository().addServerRoute(serverId, routeName, routeUrl, select = true)
@@ -245,7 +245,7 @@ internal class AccountAndRouteCoordinator(
     /** 切换服务器线路（`routeUrl == null` 切回默认线路）。 */
     fun selectServerRoute(serverId: String, routeUrl: String?) {
         scope.launch {
-            updateState { it.copy(routeError = null) }
+            updateAccount { it.copy(routeError = null) }
             if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
             val updated = runCatching { serverRepository().selectServerRoute(serverId, routeUrl) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
@@ -256,7 +256,7 @@ internal class AccountAndRouteCoordinator(
     /** 编辑自定义服务器线路。 */
     fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) {
         scope.launch {
-            updateState { it.copy(routeError = null) }
+            updateAccount { it.copy(routeError = null) }
             if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
             val updated = runCatching {
                 serverRepository().updateServerRoute(serverId, routeId, routeName, routeUrl)
@@ -269,7 +269,7 @@ internal class AccountAndRouteCoordinator(
     /** 删除自定义服务器线路。 */
     fun deleteServerRoute(serverId: String, routeId: String) {
         scope.launch {
-            updateState { it.copy(routeError = null) }
+            updateAccount { it.copy(routeError = null) }
             val updated = runCatching { serverRepository().deleteServerRoute(serverId, routeId) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
@@ -282,12 +282,12 @@ internal class AccountAndRouteCoordinator(
         reloadIfActive: Boolean,
     ) {
         val list = serverRepository().servers()
-        val wasActive = readState().activeServer?.id == serverId
+        val wasActive = readAccount().activeServer?.id == serverId
         if (reloadIfActive && wasActive && updated != null) {
-            updateState { it.copy(servers = list) }
+            updateAccount { it.copy(servers = list) }
             onReloadServerHome(updated)
         } else {
-            updateState { cur ->
+            updateAccount { cur ->
                 val active = if (cur.activeServer?.id == serverId && updated != null) updated else cur.activeServer
                 cur.copy(servers = list, activeServer = active)
             }
@@ -301,7 +301,7 @@ internal class AccountAndRouteCoordinator(
             val repo = serverRepository()
             runCatching { repo.promoteToTop(serverId) }
             val fresh = repo.servers()
-            updateState { it.copy(servers = fresh) }
+            updateAccount { it.copy(servers = fresh) }
         }
     }
 
@@ -309,7 +309,7 @@ internal class AccountAndRouteCoordinator(
     /** 添加服务器账号（先存未登录占位，登录在 loginServer 完成）。 */
     fun addServer(name: String, baseUrl: String, type: ServerType, onDone: () -> Unit = {}) {
         scope.launch {
-            updateState { it.copy(loginError = null) }
+            updateAccount { it.copy(loginError = null) }
             runCatching {
                 val repo = serverRepository()
                 val serverId = app.cineark.tv.core.auth.store.db.newAccountId()
@@ -324,9 +324,9 @@ internal class AccountAndRouteCoordinator(
                     ),
                 )
                 val fresh = repo.servers()
-                updateState { it.copy(servers = fresh, loginError = null) }
+                updateAccount { it.copy(servers = fresh, loginError = null) }
             }.onSuccess { onDone() }
-                .onFailure { e -> updateState { it.copy(loginError = reportError("addServer", e)) } }
+                .onFailure { e -> updateAccount { it.copy(loginError = reportError("addServer", e)) } }
         }
     }
 
@@ -343,7 +343,7 @@ internal class AccountAndRouteCoordinator(
         loginJob?.cancel()
         loginJob = scope.launch {
             val repo = serverRepository()
-            updateState { it.copy(loginLoading = true, loginError = null) }
+            updateAccount { it.copy(loginLoading = true, loginError = null) }
             try {
                 val probe = try {
                     repo.resolveServerEndpoint(server.baseUrl, server.type)
@@ -386,17 +386,17 @@ internal class AccountAndRouteCoordinator(
                 val accounts = repo.servers()
                 ensureActive()
                 if (loginSeq.get() != seq) return@launch
-                updateState { it.copy(loginLoading = false, loginError = null, servers = accounts) }
+                updateAccount { it.copy(loginLoading = false, loginError = null, servers = accounts) }
                 onDone(synced)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
                 if (loginSeq.get() == seq) {
-                    updateState { it.copy(loginLoading = false, loginError = reportError("loginServer", e)) }
+                    updateAccount { it.copy(loginLoading = false, loginError = reportError("loginServer", e)) }
                 }
             } finally {
-                if (loginSeq.get() == seq && readState().loginLoading) {
-                    updateState { it.copy(loginLoading = false) }
+                if (loginSeq.get() == seq && readAccount().loginLoading) {
+                    updateAccount { it.copy(loginLoading = false) }
                 }
             }
         }

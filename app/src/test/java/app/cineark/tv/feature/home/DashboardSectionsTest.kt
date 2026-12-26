@@ -8,6 +8,7 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -374,5 +375,38 @@ class DashboardSectionsTest {
         assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.LIBRARY, 3, 240, topBarFocused = false))
         assertTrue(shouldShowDashboardTopBar(DashboardTab.FAVORITES, 2, 180, topBarFocused = false))
         assertTrue(canDashboardTopBarAcceptFocus(DashboardTab.FAVORITES, 2, 180, topBarFocused = false))
+    }
+
+    @Test
+    fun retryTopBarReturnFocusReadsLiveFocusStateAndClearsRequestingFlag() = runBlocking {
+        var focused = false
+        var focusedCallbacks = 0
+        val requestingTransitions = mutableListOf<Boolean>()
+        val attemptsOk = retryTopBarReturnFocus(
+            maxAttempts = 5,
+            delayMs = 1L,
+            onRequestFocus = { focused = true },
+            isTopBarFocused = { focused },
+            onFocused = { focusedCallbacks++ },
+            onSetRequesting = { requestingTransitions += it },
+        )
+        assertEquals(1, attemptsOk)
+        assertEquals(1, focusedCallbacks)
+        assertEquals(listOf(true, false), requestingTransitions)
+
+        // 始终未拿到焦点时最多重试 maxAttempts 次并复位 requesting 标志
+        val exhaustedTransitions = mutableListOf<Boolean>()
+        var exhaustedCallbacks = 0
+        val attemptsMiss = retryTopBarReturnFocus(
+            maxAttempts = 3,
+            delayMs = 1L,
+            onRequestFocus = {},
+            isTopBarFocused = { false },
+            onFocused = { exhaustedCallbacks++ },
+            onSetRequesting = { exhaustedTransitions += it },
+        )
+        assertEquals(3, attemptsMiss)
+        assertEquals(0, exhaustedCallbacks)
+        assertEquals(listOf(true, false), exhaustedTransitions)
     }
 }

@@ -22,6 +22,8 @@ import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.personalExpandedGridCards
 import app.cineark.tv.feature.state.personalFavoritesShelf
 import app.cineark.tv.feature.state.personalHistoryShelf
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 @Composable
 internal fun DashboardRouteHost(
@@ -227,13 +229,15 @@ internal fun LibraryRouteHost(
     nav: AppNavigationController,
 ) {
     val libraryState by vm.libraryState.collectAsStateWithLifecycle()
-    val homeState by vm.homeState.collectAsStateWithLifecycle()
+    val fallbackItems by remember(vm) {
+        vm.homeState.map { it.items }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
     LibraryScreen(
         libraryState = libraryState,
         activeServer = accountState.activeServer,
-        fallbackItems = homeState.items,
-        loading = homeState.loading,
-        error = homeState.error,
+        fallbackItems = fallbackItems,
+        loading = libraryState.loading,
+        error = libraryState.error,
         onItemClicked = { item -> nav.libraryReturnFocusItemId = item.id; nav.openDetails(hasServers) { vm.openItem(item) } },
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         onSearch = { nav.searchQuery = ""; nav.navigateTo(Route.Search, hasServers) },

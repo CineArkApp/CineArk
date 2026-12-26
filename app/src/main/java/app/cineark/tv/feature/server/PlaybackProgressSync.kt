@@ -122,11 +122,16 @@ internal class PlaybackProgressSync(
     private var retryJob: Job? = null
 
     @Synchronized
-    fun scheduleRetry() {
-        if (retryJob?.isActive == true) return
+    fun scheduleRetry(immediate: Boolean = false) {
+        if (immediate) {
+            retryJob?.cancel()
+        } else if (retryJob?.isActive == true) {
+            return
+        }
+        val delays = if (immediate) listOf(0L, 5_000L, 30_000L, 120_000L) else listOf(5_000L, 30_000L, 120_000L)
         retryJob = scope.launch {
-            for (wait in listOf(5_000L, 30_000L, 120_000L)) {
-                delay(wait)
+            for (wait in delays) {
+                if (wait > 0L) delay(wait)
                 if (replayPending()) break
             }
         }

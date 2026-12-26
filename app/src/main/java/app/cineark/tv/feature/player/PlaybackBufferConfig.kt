@@ -23,7 +23,7 @@ import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.cineark.tv.BuildConfig
-import app.cineark.tv.core.di.AppGraph
+import app.cineark.tv.core.data.net.StreamingHttpPool
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.MediaBrowserApiClient
@@ -176,8 +176,8 @@ internal fun createStreamingHttpClient(
     primaryHostHeaders: Map<String, String> = emptyMap(),
     requiredHttpHeaders: Map<String, String> = emptyMap(),
     activePlayback: Boolean = false,
-    streamingDispatcher: Dispatcher = AppGraph.sharedStreamingDispatcher,
-    streamingConnectionPool: ConnectionPool = AppGraph.sharedStreamingConnectionPool,
+    streamingDispatcher: Dispatcher = StreamingHttpPool.sharedStreamingDispatcher,
+    streamingConnectionPool: ConnectionPool = StreamingHttpPool.sharedStreamingConnectionPool,
 ): OkHttpClient {
     val primary = primaryUrl?.toHttpUrlOrNull()
     val sanitizedRequiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(requiredHttpHeaders)

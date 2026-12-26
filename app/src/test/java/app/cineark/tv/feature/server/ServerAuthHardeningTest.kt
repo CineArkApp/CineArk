@@ -547,4 +547,52 @@ class ServerAuthHardeningTest {
         assertTrue("应直接抛出 401 认证失败，实际: $err", err is IllegalStateException && err.message.orEmpty().startsWith("认证失败 401"))
         assertEquals("401 不得因响应体含 404 而向备选协议重放凭据", listOf("/Users/AuthenticateByName"), seenPaths)
     }
+
+    @Test
+    fun probeRouteIdentityRejectsGenericJsonAndMissingPhysicalServerId() = runBlocking {
+        val emptyObjHttp = fakeHttp { req -> jsonResponse(req, 200, "{}") }
+        assertFalse(
+            ServerRouteFailover.probeRouteIdentity(
+                http = emptyObjHttp,
+                rawUrl = "https://generic.test",
+                expectedType = ServerType.JELLYFIN,
+                expectedPhysicalServerId = "srv-1",
+                deviceId = "dev-1",
+            ).reachable,
+        )
+
+        val statusOkHttp = fakeHttp { req -> jsonResponse(req, 200, """{"status":"ok"}""") }
+        assertFalse(
+            ServerRouteFailover.probeRouteIdentity(
+                http = statusOkHttp,
+                rawUrl = "https://health.test",
+                expectedType = ServerType.JELLYFIN,
+                expectedPhysicalServerId = "srv-1",
+                deviceId = "dev-1",
+            ).reachable,
+        )
+
+        val missingIdHttp = fakeHttp { req -> jsonResponse(req, 200, """{"ProductName":"Jellyfin Server"}""") }
+        val missingIdRes = ServerRouteFailover.probeRouteIdentity(
+            http = missingIdHttp,
+            rawUrl = "https://noid.test",
+            expectedType = ServerType.JELLYFIN,
+            expectedPhysicalServerId = "srv-1",
+            deviceId = "dev-1",
+        )
+        assertTrue(missingIdRes.reachable)
+        assertTrue(missingIdRes.identityMismatch)
+
+        val validHttp = fakeHttp { req -> jsonResponse(req, 200, """{"Id":"srv-1","ProductName":"Jellyfin Server"}""") }
+        val validRes = ServerRouteFailover.probeRouteIdentity(
+            http = validHttp,
+            rawUrl = "https://ok.test",
+            expectedType = ServerType.JELLYFIN,
+            expectedPhysicalServerId = "srv-1",
+            deviceId = "dev-1",
+        )
+        assertTrue(validRes.reachable)
+        assertFalse(validRes.identityMismatch)
+        assertEquals("srv-1", validRes.physicalServerId)
+    }
 }

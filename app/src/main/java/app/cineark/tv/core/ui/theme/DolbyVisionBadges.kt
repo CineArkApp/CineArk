@@ -21,10 +21,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.cineark.tv.feature.server.DvProfileRisk
-import app.cineark.tv.feature.server.classifyDvProfileRisk
-import app.cineark.tv.feature.server.formatDynamicRangeLabel
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.model.DvProfileRisk
+import app.cineark.tv.core.model.classifyDvProfileRisk
+import app.cineark.tv.core.model.formatDynamicRangeLabel
+import app.cineark.tv.core.model.normalizeDvProfile
 
 /** 方案 A 杜比视界双段微标尺寸档位（严格对齐预览稿）。 */
 enum class DvBadgeSize(

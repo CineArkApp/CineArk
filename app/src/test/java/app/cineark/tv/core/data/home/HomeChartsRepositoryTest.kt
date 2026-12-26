@@ -1,5 +1,6 @@
 package app.cineark.tv.core.data.home
 
+import app.cineark.tv.feature.home.HomeChartsRepository
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart

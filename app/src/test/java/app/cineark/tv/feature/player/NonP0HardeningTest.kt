@@ -15,12 +15,12 @@ import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.data.cache.CachedHome
+import app.cineark.tv.feature.server.CachedHome
 import app.cineark.tv.core.data.cache.MediaUrlCredentialSanitizer
 import app.cineark.tv.core.data.cache.db.MetadataCache
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
-import app.cineark.tv.core.data.cache.hydratedForServer
-import app.cineark.tv.core.data.cache.sanitizedForDisk
+import app.cineark.tv.feature.server.hydratedForServer
+import app.cineark.tv.feature.server.sanitizedForDisk
 import app.cineark.tv.core.data.net.RequestBackoffException
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.metadata.CastMember
@@ -66,7 +66,12 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.applyIsolatedAccountMode
+import app.cineark.tv.feature.state.applyItemProgressLocally
+import app.cineark.tv.feature.state.applyRouteFailover
+import app.cineark.tv.feature.state.commitHomeSnapshot
 import app.cineark.tv.feature.main.RecordingTestScope
 import app.cineark.tv.feature.state.forAccount
 import app.cineark.tv.feature.state.personalServers
@@ -470,10 +475,10 @@ class NonP0HardeningTest {
         val srvB = MediaServer("acct-b", "B", "https://b.test", ServerType.JELLYFIN)
         val servers = listOf(srvA, srvB) // A pinned first by lastUsed
 
-        assertEquals("acct-b", ActiveAccountStore.resolveStartupServer(servers, "acct-b")?.id)
-        assertEquals("acct-a", ActiveAccountStore.resolveStartupServer(servers, "acct-deleted")?.id)
-        assertEquals("acct-a", ActiveAccountStore.resolveStartupServer(servers, null)?.id)
-        assertNull(ActiveAccountStore.resolveStartupServer(emptyList(), "acct-b"))
+        assertEquals("acct-b", ActiveAccountStore.resolveStartupServer(servers, "acct-b") { it.id }?.id)
+        assertEquals("acct-a", ActiveAccountStore.resolveStartupServer(servers, "acct-deleted") { it.id }?.id)
+        assertEquals("acct-a", ActiveAccountStore.resolveStartupServer(servers, null) { it.id }?.id)
+        assertNull(ActiveAccountStore.resolveStartupServer(emptyList<MediaServer>(), "acct-b") { it.id })
     }
 
     @Test
@@ -671,7 +676,7 @@ class NonP0HardeningTest {
         val repo = ServerRepository(InMemoryAccountDao(), http)
         val scope = RecordingTestScope()
         try {
-            var uiState = isolatedState
+            val store = MainStateStore(isolatedState)
             val coordinator = CrossServerAndSearchCoordinator(
                 serverRepository = { repo },
                 metadataRepository = {
@@ -685,14 +690,17 @@ class NonP0HardeningTest {
                     )
                 },
                 scope = scope,
-                readState = { uiState },
-                updateState = { fn -> uiState = fn(uiState) },
+                readAccount = { store.accountState.value },
+                readSearch = { store.searchState.value },
+                readDetails = { store.detailsState.value },
+                updateSearch = store::updateSearch,
+                updateDetails = store::updateDetails,
                 currentEpoch = { 1L },
             )
             val job = scope.captureLaunch { coordinator.search("Matrix", force = true) }
             runBlocking { withTimeout(5_000L) { job.join() } }
             assertEquals(listOf("a.test"), queriedHosts.distinct())
-            assertTrue(uiState.crossServerSearchGroups.isEmpty())
+            assertTrue(store.value.crossServerSearchGroups.isEmpty())
         } finally {
             scope.cancel()
         }
@@ -768,7 +776,7 @@ class NonP0HardeningTest {
         )
         val repo = ServerRepository(dao, http)
         val initialServer = repo.servers().single()
-        var uiState = MainUiState(servers = listOf(initialServer), activeServer = initialServer)
+        val store = MainStateStore(MainUiState(servers = listOf(initialServer), activeServer = initialServer))
         val reloaded = CopyOnWriteArrayList<String?>()
         val scope = RecordingTestScope()
         try {
@@ -781,8 +789,18 @@ class NonP0HardeningTest {
                 externalVideoProvider = { error("unused") },
                 settingsState = { AppSettingsStore.Settings() },
                 scope = scope,
-                readState = { uiState },
-                updateState = { fn -> uiState = fn(uiState) },
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = store::updateHome,
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = { srv -> reloaded += srv?.baseUrl },
                 reportError = { _, e -> e.message.orEmpty() },
@@ -791,20 +809,20 @@ class NonP0HardeningTest {
             // 切换到物理身份不匹配的线路：应写入 routeError、不污染 global error、且保持原 baseUrl
             val badJob = scope.captureLaunch { coordinator.selectServerRoute("acct-route", "https://mismatch.example.com") }
             withTimeout(5_000L) { badJob.join() }
-            assertNotNull(uiState.routeError)
-            assertTrue(uiState.routeError!!.contains("线路验证失败"))
-            assertNull("不得污染全局 error", uiState.error)
+            assertNotNull(store.value.routeError)
+            assertTrue(store.value.routeError!!.contains("线路验证失败"))
+            assertNull("不得污染全局 error", store.value.error)
             assertEquals("https://primary.example.com", repo.servers().single().baseUrl)
             assertTrue(reloaded.isEmpty())
 
             // 关闭浮层清空错误
             coordinator.clearRouteError()
-            assertNull(uiState.routeError)
+            assertNull(store.value.routeError)
 
             // 切换到物理身份匹配的线路：成功切换且 routeError 为空
             val goodJob = scope.captureLaunch { coordinator.selectServerRoute("acct-route", "https://matched.example.com") }
             withTimeout(5_000L) { goodJob.join() }
-            assertNull(uiState.routeError)
+            assertNull(store.value.routeError)
             assertEquals("https://matched.example.com", repo.servers().single().baseUrl)
             assertEquals(listOf("https://matched.example.com"), reloaded)
         } finally {
@@ -850,10 +868,12 @@ class NonP0HardeningTest {
         )
         val repo = ServerRepository(dao, http)
         val initialServer = repo.servers().single()
-        var uiState = MainUiState(
-            servers = listOf(initialServer),
-            activeServer = initialServer,
-            detailServer = initialServer,
+        val store = MainStateStore(
+            MainUiState(
+                servers = listOf(initialServer),
+                activeServer = initialServer,
+                detailServer = initialServer,
+            ),
         )
         val coordinator = PlaybackSessionCoordinator(
             appContext = object : Application() { override fun getFilesDir(): File = dir },
@@ -866,10 +886,13 @@ class NonP0HardeningTest {
             settingsState = { AppSettingsStore.Settings() },
             onEnableFfmpegAudioDecode = {},
             scope = this,
-            readState = { uiState },
-            updateState = { fn -> uiState = fn(uiState) },
+            readAccount = { store.accountState.value },
+            readDetails = { store.detailsState.value },
+            updateDetails = store::updateDetails,
+            applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = true) },
+            applyItemProgressLocally = store::applyItemProgressLocally,
             currentEpoch = { 1L },
-            detailServer = { uiState.detailServer },
+            detailServer = { store.detailsState.value.detailServer },
             onEnsureEpisodesLoaded = { _, _ -> },
             onRefreshResumeFromServer = {},
             onRefreshSeriesEpisodesAfterPlayback = { _, _ -> },
@@ -888,7 +911,7 @@ class NonP0HardeningTest {
                     repo = repo,
                 ),
             )
-            assertEquals("https://primary.example.com", uiState.activeServer?.baseUrl)
+            assertEquals("https://primary.example.com", store.value.activeServer?.baseUrl)
 
             // 主线路不可达且 playSource 走了兜底（playSessionId == null）时，自动切往备用线路并同步 UI 状态
             primaryAlive = false
@@ -901,9 +924,9 @@ class NonP0HardeningTest {
             )
             assertNotNull("主线路不可达且 playSessionId 为空时应切到健康备用线路", switched)
             assertEquals("https://backup.example.com", switched?.baseUrl)
-            assertEquals("https://backup.example.com", uiState.activeServer?.baseUrl)
-            assertEquals("https://backup.example.com", uiState.detailServer?.baseUrl)
-            assertEquals("https://backup.example.com", uiState.servers.single().baseUrl)
+            assertEquals("https://backup.example.com", store.value.activeServer?.baseUrl)
+            assertEquals("https://backup.example.com", store.value.detailServer?.baseUrl)
+            assertEquals("https://backup.example.com", store.value.servers.single().baseUrl)
         } finally {
             coordinator.stopPlayback()
             dir.deleteRecursively()

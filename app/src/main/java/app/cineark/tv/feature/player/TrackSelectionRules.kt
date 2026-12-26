@@ -8,7 +8,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
-import app.cineark.tv.feature.server.formatDynamicRangeLabel
+import app.cineark.tv.core.model.formatDynamicRangeLabel
 
 /** 字幕候选轨道摘要（用于首选字幕版本自动匹配）。 */
 internal data class SubtitleTrackCandidate(

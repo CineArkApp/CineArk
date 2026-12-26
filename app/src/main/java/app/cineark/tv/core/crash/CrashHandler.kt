@@ -32,6 +32,7 @@ object CrashHandler {
         val app = ctx.applicationContext
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
+            runCatching { StartupGuard.onUncaughtCrash(app) }
             var path: String? = null
             runCatching { path = writeCrashReport(app, thread, e) }
             val launched = runCatching { launchReport(app, path) }.isSuccess

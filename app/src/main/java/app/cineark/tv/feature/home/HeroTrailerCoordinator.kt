@@ -22,7 +22,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import app.cineark.tv.feature.state.MainUiState
 
 internal class HeroTrailerCoordinator(
     private val serverRepository: () -> ServerRepository,
@@ -30,7 +29,8 @@ internal class HeroTrailerCoordinator(
     private val externalVideoProvider: () -> ExternalVideoProvider,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
+    private val readHeroItems: () -> List<LibraryItem>,
+    private val readActiveServer: () -> MediaServer?,
     private val currentEpoch: () -> Long,
     private val clockMs: () -> Long,
 ) {
@@ -68,7 +68,7 @@ internal class HeroTrailerCoordinator(
     fun onRatingSourcesChanged() {
         heroMetaCache.clear()
         val curHeroId = currentHeroFocusId
-        val heroItems = readState().heroItems
+        val heroItems = readHeroItems()
         val curHero = heroItems.firstOrNull { it.id == curHeroId }
             ?: heroItems.firstOrNull()
         if (!settingsState().hideHomeRecommendations && curHero != null) {
@@ -132,7 +132,7 @@ internal class HeroTrailerCoordinator(
         _heroMetadata.value = cachedMeta
         _heroTrailerUrl.value = cachedUrls.firstOrNull()
         if (cachedMeta != null && hasFreshTrailerCache) return
-        val server = readState().activeServer
+        val server = readActiveServer()
         val epoch = currentEpoch()
         heroFocusJob = scope.launch {
             delay(700)

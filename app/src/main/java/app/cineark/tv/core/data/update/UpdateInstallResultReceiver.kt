@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import app.cineark.tv.feature.update.UpdateCoordinator
 
 /**
  * PackageInstaller 装包会话结果广播接收器。
@@ -37,7 +36,7 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
             InstallStatus.SUCCESS -> {
                 InstallSessionRegistry.remove(sessionId)?.onResult(InstallResult.Success)
                 // 安装成功后清理下载的安装包。
-                if (sessionId >= 0) UpdateCoordinator.onUpdated(context)
+                if (sessionId >= 0) UpdateApkCache.clearUpdateApks(context)
             }
             InstallStatus.FAILURE -> {
                 val msg = intent.getStringExtra(EXTRA_STATUS_MESSAGE) ?: DEFAULT_FAILURE

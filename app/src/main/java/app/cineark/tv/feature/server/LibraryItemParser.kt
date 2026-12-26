@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.data.net.execute
+import app.cineark.tv.core.model.parseDvProfileFromText
 import app.cineark.tv.feature.metadata.CastMember
 import java.time.Instant
 import kotlinx.serialization.json.Json
@@ -411,7 +412,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
 
     private fun inferVideoRangeFromText(rawText: String): String? {
         val vr = rawText.uppercase()
-        val hasDv = "DOVI" in vr || "DOLBY" in vr || Regex("\\bDV\\b").containsMatchIn(vr)
+        val hasDv = hasDolbyVisionToken(vr)
         val hasHdr10Plus = "HDR10+" in vr || "HDR10PLUS" in vr
         val hasHdr10 = "HDR10" in vr
         val hasHlg = "HLG" in vr

@@ -1,5 +1,7 @@
 package app.cineark.tv.feature.server
 
+import app.cineark.tv.core.model.formatDynamicRangeLabel
+
 /** 将常见 ISO 语言码转为可读中文名称；未知码保留大写原文，und/空串返回 null。 */
 internal fun formatTrackLanguageName(rawLang: String?): String? {
     val norm = rawLang?.trim()?.lowercase()?.replace('_', '-').orEmpty()

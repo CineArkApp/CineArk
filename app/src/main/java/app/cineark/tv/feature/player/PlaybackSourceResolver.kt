@@ -9,7 +9,7 @@ import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
@@ -20,8 +20,9 @@ internal class PlaybackSourceResolver(
     private val serverRepository: () -> ServerRepository,
     private val mediaPrefetcher: () -> MediaPrefetcher,
     private val settingsState: () -> AppSettingsStore.Settings,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readDetails: () -> DetailsUiState,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
+    private val applyRouteFailover: (updatedServer: MediaServer, updatedServers: List<MediaServer>?) -> Unit,
     private val currentSession: () -> PlayerSession?,
     private val updateSession: (PlayerSession) -> Unit,
     private val hasActivePlayback: () -> Boolean,
@@ -67,7 +68,7 @@ internal class PlaybackSourceResolver(
         val target: LibraryItem = when (rawItem.type) {
             ItemType.MOVIE, ItemType.EPISODE -> rawItem
             ItemType.SERIES -> {
-                val cur = readState()
+                val cur = readDetails()
                 val ep = resolveCurrentWatchingEpisode(cur.episodes, rawItem, cur.lastPlayedEpisodeId)
                     ?: run {
                         val firstSeason = runCatching { repo.seasons(server, rawItem.id) }.getOrNull()?.firstOrNull()
@@ -100,13 +101,7 @@ internal class PlaybackSourceResolver(
         if (server.routes.isEmpty()) return null
         val backupServer = runCatching { repo.tryFailoverRoute(server) }.getOrNull() ?: return null
         val refreshedList = runCatching { repo.servers() }.getOrNull()
-        updateState { cur ->
-            cur.copy(
-                servers = refreshedList ?: cur.servers.map { if (it.id == backupServer.id) backupServer else it },
-                activeServer = if (cur.activeServer?.id == backupServer.id) backupServer else cur.activeServer,
-                detailServer = if (cur.detailServer?.id == backupServer.id) backupServer else cur.detailServer,
-            )
-        }
+        applyRouteFailover(backupServer, refreshedList)
         val curSession = currentSession()
         if (curSession != null && curSession.server?.id == backupServer.id) {
             updateSession(curSession.copy(server = backupServer, setupError = null))
@@ -139,7 +134,7 @@ internal class PlaybackSourceResolver(
     ): LibraryItem? {
         val resolvedItem = when (rawItem.type) {
             ItemType.SERIES -> {
-                val cur = readState()
+                val cur = readDetails()
                 val candidate = resolveCurrentWatchingEpisode(cur.episodes, rawItem, cur.lastPlayedEpisodeId)
                 if (candidate != null) {
                     candidate
@@ -152,7 +147,7 @@ internal class PlaybackSourceResolver(
                     } else emptyList()
                     currentCoroutineContext().ensureActive()
                     if (seasons.isNotEmpty()) {
-                        updateState {
+                        updateDetails {
                             it.copy(
                                 seasons = seasons,
                                 selectedSeasonId = firstSeason?.id,
@@ -160,7 +155,7 @@ internal class PlaybackSourceResolver(
                             )
                         }
                     }
-                    resolveCurrentWatchingEpisode(eps, rawItem, readState().lastPlayedEpisodeId)
+                    resolveCurrentWatchingEpisode(eps, rawItem, readDetails().lastPlayedEpisodeId)
                         ?: run {
                             onFailSetup("无可播分集")
                             return null

@@ -22,6 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.state.forAccount
 
@@ -98,14 +99,17 @@ class SearchHistoryTest {
         val repo = ServerRepository(EmptyServerDao(), http)
         val server = MediaServer("s1", "Emby", "https://srv.test", ServerType.EMBY, "token", "u1")
         val storage = FakeSearchHistoryStorage()
-        var state = MainUiState(servers = listOf(server), activeServer = server)
+        val store = MainStateStore(MainUiState(servers = listOf(server), activeServer = server))
         val coordinator = CrossServerAndSearchCoordinator(
             serverRepository = { repo },
             metadataRepository = { error("tmdb disabled") },
             settingsState = { AppSettingsStore.Settings(searchSource = "媒体库") },
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readSearch = { store.searchState.value },
+            readDetails = { store.detailsState.value },
+            updateSearch = store::updateSearch,
+            updateDetails = store::updateDetails,
             currentEpoch = { 1L },
             searchHistoryStorage = storage,
         )
@@ -115,12 +119,12 @@ class SearchHistoryTest {
             kotlinx.coroutines.withTimeout(4_000L) {
                 while (started.count != 0L) delay(10)
             }
-            assertEquals(emptyList<String>(), state.searchHistory)
+            assertEquals(emptyList<String>(), store.value.searchHistory)
             assertEquals(emptyList<String>(), storage.stored)
 
             // 在防抖搜索仍在途时用户按确认搜索，仍应记录历史
             coordinator.search("沙丘", recordHistory = true)
-            assertEquals(listOf("沙丘"), state.searchHistory)
+            assertEquals(listOf("沙丘"), store.value.searchHistory)
             assertEquals(listOf("沙丘"), storage.stored)
         } finally {
             release.countDown()
@@ -136,40 +140,43 @@ class SearchHistoryTest {
         val serverA = MediaServer("s1", "SrvA", "https://a.test", ServerType.JELLYFIN, "t1", "u1")
         val serverB = MediaServer("s2", "SrvB", "https://b.test", ServerType.JELLYFIN, "t2", "u2")
         val storage = FakeSearchHistoryStorage(listOf("星际穿越", "盗梦空间"))
-        var state = MainUiState(servers = listOf(serverA, serverB), activeServer = serverA)
+        val store = MainStateStore(MainUiState(servers = listOf(serverA, serverB), activeServer = serverA))
         val coordinator = CrossServerAndSearchCoordinator(
             serverRepository = { repo },
             metadataRepository = { error("tmdb disabled") },
             settingsState = { AppSettingsStore.Settings(searchSource = "媒体库") },
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readSearch = { store.searchState.value },
+            readDetails = { store.detailsState.value },
+            updateSearch = store::updateSearch,
+            updateDetails = store::updateDetails,
             currentEpoch = { 1L },
             searchHistoryStorage = storage,
         )
         try {
             coordinator.hydrateSearchHistory()
-            assertEquals(listOf("星际穿越", "盗梦空间"), state.searchHistory)
+            assertEquals(listOf("星际穿越", "盗梦空间"), store.value.searchHistory)
 
             coordinator.search("黑客帝国", recordHistory = true)
             delay(50)
-            assertEquals(listOf("黑客帝国", "星际穿越", "盗梦空间"), state.searchHistory)
+            assertEquals(listOf("黑客帝国", "星际穿越", "盗梦空间"), store.value.searchHistory)
 
             // 切换账号与移除服务器都不清空共享搜索历史
             coordinator.onAccountSwitched()
-            state = state.forAccount(serverB)
-            assertEquals(listOf("黑客帝国", "星际穿越", "盗梦空间"), state.searchHistory)
+            store.replace(store.value.forAccount(serverB))
+            assertEquals(listOf("黑客帝国", "星际穿越", "盗梦空间"), store.value.searchHistory)
 
             coordinator.onServerRemoved(serverA.id)
-            assertEquals(listOf("黑客帝国", "星际穿越", "盗梦空间"), state.searchHistory)
+            assertEquals(listOf("黑客帝国", "星际穿越", "盗梦空间"), store.value.searchHistory)
 
             // 删除单条与清空全部
             coordinator.removeSearchHistory("星际穿越")
-            assertEquals(listOf("黑客帝国", "盗梦空间"), state.searchHistory)
+            assertEquals(listOf("黑客帝国", "盗梦空间"), store.value.searchHistory)
             assertEquals(listOf("黑客帝国", "盗梦空间"), storage.stored)
 
             coordinator.clearSearchHistory()
-            assertEquals(emptyList<String>(), state.searchHistory)
+            assertEquals(emptyList<String>(), store.value.searchHistory)
             assertEquals(emptyList<String>(), storage.stored)
         } finally {
             coordinator.cancelSearch()
@@ -180,14 +187,17 @@ class SearchHistoryTest {
     @Test
     fun clearBeforeDelayedHydrateIsNotOverwrittenByStaleDiskData() = runBlocking {
         val storage = FakeSearchHistoryStorage(listOf("旧记录"))
-        var state = MainUiState()
+        val store = MainStateStore(MainUiState())
         val coordinator = CrossServerAndSearchCoordinator(
             serverRepository = { error("unused") },
             metadataRepository = { error("unused") },
             settingsState = { AppSettingsStore.Settings() },
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readSearch = { store.searchState.value },
+            readDetails = { store.detailsState.value },
+            updateSearch = store::updateSearch,
+            updateDetails = store::updateDetails,
             currentEpoch = { 1L },
             searchHistoryStorage = storage,
         )
@@ -195,7 +205,7 @@ class SearchHistoryTest {
         coordinator.clearSearchHistory()
         coordinator.hydrateSearchHistory()
 
-        assertEquals(emptyList<String>(), state.searchHistory)
+        assertEquals(emptyList<String>(), store.value.searchHistory)
         assertEquals(emptyList<String>(), storage.stored)
     }
 }

@@ -27,6 +27,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -99,6 +100,34 @@ internal fun buildFallbackPersonalFavoritesShelf(
     )
 }
 
+internal suspend fun retryTopBarReturnFocus(
+    maxAttempts: Int = 12,
+    delayMs: Long = 35L,
+    onRequestFocus: () -> Unit,
+    isTopBarFocused: () -> Boolean,
+    onFocused: () -> Unit,
+    onSetRequesting: (Boolean) -> Unit,
+): Int {
+    var attempts = 0
+    onSetRequesting(true)
+    try {
+        for (attempt in 0 until maxAttempts) {
+            attempts = attempt + 1
+            yield()
+            runCatching { onRequestFocus() }
+            yield()
+            if (isTopBarFocused()) {
+                onFocused()
+                break
+            }
+            delay(delayMs)
+        }
+    } finally {
+        onSetRequesting(false)
+    }
+    return attempts
+}
+
 @Composable
 internal fun DashboardTopBarReturnFocusEffect(
     returnFocus: DashboardReturnFocus?,
@@ -112,11 +141,15 @@ internal fun DashboardTopBarReturnFocusEffect(
     onSetLastTopBarIndex: (Int) -> Unit,
     onReturnFocusConsumed: (() -> Unit)?,
 ) {
+    val latestTopBarFocused by rememberUpdatedState(topBarFocused)
+    val latestOnSetRequestingTopBarFocus by rememberUpdatedState(onSetRequestingTopBarFocus)
+    val latestOnSetLastTopBarIndex by rememberUpdatedState(onSetLastTopBarIndex)
+    val latestOnReturnFocusConsumed by rememberUpdatedState(onReturnFocusConsumed)
     LaunchedEffect(returnFocus, selectedTab, isCompactChrome, hasModal) {
         if (hasModal) return@LaunchedEffect
         if (returnFocus?.sectionKey != DASHBOARD_RETURN_TOPBAR_SECTION) return@LaunchedEffect
         if (isCompactChrome) {
-            onReturnFocusConsumed?.invoke()
+            latestOnReturnFocusConsumed?.invoke()
             return@LaunchedEffect
         }
         val idx = returnFocus.itemKey.toIntOrNull()?.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
@@ -126,22 +159,13 @@ internal fun DashboardTopBarReturnFocusEffect(
         ) {
             effectiveListState.scrollToItem(0, 0)
         }
-        onSetRequestingTopBarFocus(true)
-        try {
-            for (attempt in 0 until 12) {
-                yield()
-                runCatching { topBarRequesters[idx].requestFocus() }
-                yield()
-                if (topBarFocused) {
-                    onSetLastTopBarIndex(idx)
-                    break
-                }
-                delay(35)
-            }
-        } finally {
-            onSetRequestingTopBarFocus(false)
-        }
-        onReturnFocusConsumed?.invoke()
+        retryTopBarReturnFocus(
+            onRequestFocus = { topBarRequesters[idx].requestFocus() },
+            isTopBarFocused = { latestTopBarFocused },
+            onFocused = { latestOnSetLastTopBarIndex(idx) },
+            onSetRequesting = { latestOnSetRequestingTopBarFocus(it) },
+        )
+        latestOnReturnFocusConsumed?.invoke()
     }
 }
 
@@ -251,13 +275,15 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
         }
         return
     }
+    val latestTopBarFocused by rememberUpdatedState(topBarFocused)
+    val latestRequestingTopBarFocus by rememberUpdatedState(requestingTopBarFocus)
     val showTopBar by remember(selectedTab, effectiveListState) {
         derivedStateOf {
             shouldShowDashboardTopBar(
                 selectedTab = selectedTab,
                 firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
                 firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
-                topBarFocused = topBarFocused,
+                topBarFocused = latestTopBarFocused,
             )
         }
     }
@@ -267,8 +293,8 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
                 selectedTab = selectedTab,
                 firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
                 firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
-                topBarFocused = topBarFocused,
-                requestingTopBarFocus = requestingTopBarFocus,
+                topBarFocused = latestTopBarFocused,
+                requestingTopBarFocus = latestRequestingTopBarFocus,
             )
         }
     }

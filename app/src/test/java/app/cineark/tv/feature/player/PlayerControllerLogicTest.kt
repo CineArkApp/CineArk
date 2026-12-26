@@ -1,6 +1,11 @@
 package app.cineark.tv.feature.player
 
+import android.app.Application
 import app.cineark.tv.core.player.db.PlaybackPosition
+import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
+import app.cineark.tv.feature.danmaku.DanmakuRepository
+import app.cineark.tv.feature.intro.IntroRepository
+import okhttp3.OkHttpClient
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -404,5 +409,39 @@ class PlayerControllerLogicTest {
         } finally {
             persistScope.cancel()
         }
+    }
+
+    @Test
+    fun introDanmakuControllerResetForNextEpisodeClearsSearchState() = runBlocking {
+        val ctrl = PlayerIntroDanmakuController(
+            context = Application(),
+            scope = this,
+            danmakuRepo = DanmakuRepository(OkHttpClient()),
+            introRepo = IntroRepository(OkHttpClient()),
+            playerProvider = { null },
+            lastSourceProvider = { null },
+            resumeItemIdProvider = { null },
+            onStartTicker = {},
+        )
+        ctrl.danmakuSearchLoading = true
+        ctrl.danmakuSearchQuery = "进击的巨人"
+        ctrl.danmakuSearchError = "超时"
+        ctrl.danmakuCandidates = listOf(
+            DanmakuCandidateAnime(
+                animeId = "1",
+                animeTitle = "进击的巨人",
+                sourceLabel = "弹弹play",
+                apiRoot = "https://api.dandanplay.net",
+                useV2 = true,
+                episodes = emptyList(),
+            ),
+        )
+
+        ctrl.resetForNextEpisode()
+
+        assertFalse(ctrl.danmakuSearchLoading)
+        assertEquals("", ctrl.danmakuSearchQuery)
+        assertNull(ctrl.danmakuSearchError)
+        assertTrue(ctrl.danmakuCandidates.isEmpty())
     }
 }

@@ -1,24 +1,28 @@
-package app.cineark.tv.core.di
+package app.cineark.tv.app
 
 import android.content.Context
 import androidx.room.withTransaction
-import app.cineark.tv.core.auth.store.db.RemovedAccount
-import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
 import app.cineark.tv.core.auth.DeviceIdentityStore
 import app.cineark.tv.core.auth.store.db.AuthDatabase
+import app.cineark.tv.core.auth.store.db.RemovedAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.DiskLruFileCache
+import app.cineark.tv.core.data.cache.LibraryCacheStorage
 import app.cineark.tv.core.data.cache.db.ContentCacheDatabase
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
-import app.cineark.tv.core.data.home.HomeChartsRepository
+import app.cineark.tv.core.data.net.RequestBackoff
+import app.cineark.tv.core.data.net.StreamingHttpPool
 import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.player.db.PlaybackStateDatabase
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.resolveTmdbKey
+import app.cineark.tv.core.settings.resolveTmdbLanguage
 import app.cineark.tv.feature.danmaku.DanmakuRepository
+import app.cineark.tv.feature.home.HomeChartsRepository
 import app.cineark.tv.feature.intro.IntroRepository
 import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.server.ServerRepository
@@ -46,7 +50,7 @@ class AppGraph(private val ctx: Context) {
         }
         OkHttpClient.Builder()
             .dispatcher(dispatcher)
-            .addInterceptor(app.cineark.tv.core.data.net.RequestBackoff())
+            .addInterceptor(RequestBackoff())
             .connectionPool(sharedConnectionPool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
@@ -95,10 +99,10 @@ class AppGraph(private val ctx: Context) {
     }
 
     /** 流媒体专用调度器（与 API maxRequestsPerHost=3 隔离，同时跨播放器/预取/预告片复用）。 */
-    val streamingDispatcher: okhttp3.Dispatcher get() = sharedStreamingDispatcher
+    val streamingDispatcher: okhttp3.Dispatcher get() = StreamingHttpPool.sharedStreamingDispatcher
 
     /** 流媒体专用连接池（供预取预热的 TCP/TLS 连接被播放器直接复用，避免逐次建池泄漏）。 */
-    val streamingConnectionPool: okhttp3.ConnectionPool get() = sharedStreamingConnectionPool
+    val streamingConnectionPool: okhttp3.ConnectionPool get() = StreamingHttpPool.sharedStreamingConnectionPool
 
     private val cacheSwrScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -170,7 +174,7 @@ class AppGraph(private val ctx: Context) {
             try {
                 serverRepository.progressSync.clearAccount(id)
                 val remaining = serverAccountDao.all().map { it.serverId }.toSet()
-                LibraryCache.removeAccount(ctx, id, remaining)
+                LibraryCacheStorage.removeAccount(ctx, id, remaining)
                 ctx.getSharedPreferences("cineark_recent_library_views", Context.MODE_PRIVATE).edit().remove(id).apply()
                 queue.finish(id)
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -208,31 +212,5 @@ class AppGraph(private val ctx: Context) {
                 resolveTmdbLanguage(settingsStore.state.value.preferredMetadataLang)
             },
         )
-    }
-
-    companion object {
-        /** 全应用共享的流媒体专用调度器（与 API/图片队列完全隔离，零逐次建池/线程泄漏）。 */
-        internal val sharedStreamingDispatcher: okhttp3.Dispatcher by lazy {
-            okhttp3.Dispatcher().apply {
-                maxRequests = 16
-                maxRequestsPerHost = 6
-            }
-        }
-
-        /** 全应用共享的流媒体专用连接池（保证 MediaPrefetcher 预热的连接被 PlayerController 直接复用）。 */
-        internal val sharedStreamingConnectionPool: okhttp3.ConnectionPool by lazy {
-            okhttp3.ConnectionPool(6, 5, TimeUnit.MINUTES)
-        }
-
-        /** 解析 TMDB API Key：优先用户设置项，回退到构建期注入的 BuildConfig.TMDB_API_KEY。 */
-        internal fun resolveTmdbKey(userKey: String, buildKey: String): String =
-            userKey.trim().ifBlank { buildKey.trim() }
-
-        /** 将应用语言设置映射为 TMDB API 语言代码。 */
-        internal fun resolveTmdbLanguage(prefLang: String): String = when (prefLang.lowercase()) {
-            "en" -> "en-US"
-            "ja" -> "ja-JP"
-            else -> "zh-CN"
-        }
     }
 }

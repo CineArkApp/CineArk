@@ -5,7 +5,13 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.player.ass.ASS_MAX_RENDER_PIXELS
 import app.cineark.tv.feature.player.ass.createCineArkAssHandler
 import app.cineark.tv.feature.player.ass.normalizeAssBytesToUtf8
+import app.cineark.tv.feature.server.LibraryItemParser
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.VideoVersionRule
+import app.cineark.tv.feature.server.resolveVersionRangeTag
+import app.cineark.tv.feature.server.selectDefaultVideoVersion
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,8 +19,6 @@ import org.junit.Test
 import java.nio.charset.Charset
 import app.cineark.tv.feature.settings.formatRatingSourcesSummary
 import app.cineark.tv.feature.settings.formatVideoVersionRuleSummary
-import app.cineark.tv.feature.server.VideoVersionRule
-import app.cineark.tv.feature.server.selectDefaultVideoVersion
 
 class VideoVersionAndSubtitleTest {
 
@@ -169,5 +173,57 @@ class VideoVersionAndSubtitleTest {
         assertEquals(MimeTypes.APPLICATION_VOBSUB, resolveSubtitleMimeType("sub"))
         assertEquals(MimeTypes.APPLICATION_TX3G, resolveSubtitleMimeType("tx3g"))
         assertEquals(MimeTypes.TEXT_SSA, resolveSubtitleMimeType("ass"))
+    }
+
+    @Test
+    fun dolbyVisionDetectionIgnoresAtmosTrueHdDvdAndAdventureSubstrings() {
+        val parser = LibraryItemParser("https://emby.test", "tok", emby = true)
+        fun parsedRange(title: String, videoRange: String = ""): String? {
+            val raw = """
+                {
+                  "Id": "m-1",
+                  "Name": "Test",
+                  "Type": "Movie",
+                  "MediaSources": [{
+                    "Id": "v-1",
+                    "Name": "$title",
+                    "MediaStreams": [{
+                      "Type": "Video",
+                      "Codec": "hevc",
+                      "VideoRange": "$videoRange",
+                      "DisplayTitle": "$title"
+                    }]
+                  }]
+                }
+            """.trimIndent()
+            return parser.mapItem(Json.parseToJsonElement(raw).jsonObject).mediaVersions.first().videoRange
+        }
+
+        // 假阳性词必须排除
+        for (name in listOf(
+            "Film.2025.2160p.Dolby.Atmos.SDR",
+            "Film.2025.1080p.Dolby.TrueHD",
+            "Classic.1999.DVDRip.x264",
+            "Classic.1999.DVD.REMUX",
+            "Grand.Adventure.2024.1080p",
+        )) {
+            val ver = MediaVersion(id = "v", name = name, videoRange = null)
+            val tag = resolveVersionRangeTag(ver)
+            assertFalse("$name 不得误判为 DV ($tag)", tag.contains("DV"))
+            assertFalse("$name 解析 videoRange 不得误判为 DV", parsedRange(name).orEmpty().contains("DV"))
+        }
+
+        // 真实杜比视界标记必须命中
+        for (name in listOf(
+            "Film.2025.2160p.Dolby.Vision.HEVC",
+            "Movie_DV_2160p",
+            "Movie.2025.DoVi.HDR10",
+            "Movie.2025.dvhe.07.06",
+        )) {
+            val ver = MediaVersion(id = "v", name = name, videoRange = null)
+            val tag = resolveVersionRangeTag(ver)
+            assertTrue("$name 应识别为 DV ($tag)", tag.contains("DV"))
+            assertTrue("$name 解析 videoRange 应识别为 DV", parsedRange(name).orEmpty().contains("DV"))
+        }
     }
 }

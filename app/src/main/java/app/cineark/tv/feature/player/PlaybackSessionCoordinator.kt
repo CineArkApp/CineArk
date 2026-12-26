@@ -5,6 +5,8 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.intro.IntroRepository
 import app.cineark.tv.feature.server.ItemType
@@ -27,7 +29,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.UUID
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.resolveDanmakuMeta
@@ -35,6 +38,30 @@ import app.cineark.tv.feature.server.resolveResumePositionMs
 import app.cineark.tv.core.data.net.isAuthExpiredHttpError
 import app.cineark.tv.feature.server.VideoVersionRule
 import app.cineark.tv.feature.server.selectDefaultVideoVersion
+
+internal fun canUsePreloadedNextEpisode(
+    version: MediaVersion?,
+    preferredAudio: MediaAudioTrack?,
+    preloaded: PreloadedNextEpisodeContext?,
+    targetServerCacheScope: String,
+    targetItemId: String,
+    targetAudioOutputMode: AudioOutputMode,
+    targetDvCompatMode: DolbyVisionCompatMode,
+    activePipelineConfig: PlayerPipelineConfig?,
+    currentForcePcmAudioForSpeed: Boolean,
+    hasPreloadedSlot: Boolean,
+): Boolean {
+    if (version != null || preferredAudio != null) return false
+    if (preloaded == null || !hasPreloadedSlot) return false
+    if (preloaded.server.cacheScope() != targetServerCacheScope) return false
+    if (preloaded.item.id != targetItemId) return false
+    val pipelineConfig = activePipelineConfig ?: return false
+    return pipelineConfig.isCompatibleForPreloadedNextEpisode(
+        targetAudioOutputMode = targetAudioOutputMode,
+        targetDvCompatMode = targetDvCompatMode,
+        currentForcePcmAudioForSpeed = currentForcePcmAudioForSpeed,
+    )
+}
 
 /**
  * 播放会话门面协调器：编排控制器生命周期、会话切换、重试与窗口焦点，
@@ -51,8 +78,11 @@ internal class PlaybackSessionCoordinator(
     private val settingsState: () -> AppSettingsStore.Settings,
     private val onEnableFfmpegAudioDecode: () -> Unit,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readDetails: () -> DetailsUiState,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
+    private val applyRouteFailover: (updatedServer: MediaServer, updatedServers: List<MediaServer>?) -> Unit,
+    private val applyItemProgressLocally: (item: LibraryItem, positionMs: Long, durationMs: Long, watched: Boolean, updateHome: Boolean) -> Unit,
     private val currentEpoch: () -> Long,
     private val detailServer: () -> MediaServer?,
     private val onEnsureEpisodesLoaded: suspend (MediaServer, LibraryItem) -> Unit,
@@ -85,8 +115,9 @@ internal class PlaybackSessionCoordinator(
         serverRepository = serverRepository,
         mediaPrefetcher = { mediaPrefetcher },
         settingsState = settingsState,
-        readState = readState,
-        updateState = updateState,
+        readDetails = readDetails,
+        updateDetails = updateDetails,
+        applyRouteFailover = applyRouteFailover,
         currentSession = { _currentSession.value },
         updateSession = { _currentSession.value = it },
         hasActivePlayback = ::hasActivePlayback,
@@ -97,13 +128,13 @@ internal class PlaybackSessionCoordinator(
         introManualMarkDao = introManualMarkDao,
         settingsState = settingsState,
         scope = scope,
-        readState = readState,
+        readDetails = readDetails,
         currentEpoch = currentEpoch,
         currentEpisodeGen = { episodeSessionGen },
         activeController = { _controller.value },
         activeSession = { _currentSession.value },
         updateSession = { _currentSession.value = it },
-        resolveTargetServer = { detailServer() ?: readState().activeServer },
+        resolveTargetServer = { detailServer() ?: readAccount().activeServer },
     )
 
     private val nextEpisodeCoordinator = PlaybackNextEpisodeCoordinator(
@@ -114,8 +145,10 @@ internal class PlaybackSessionCoordinator(
         mediaPrefetcher = { mediaPrefetcher },
         introMarkStore = introMarkStore,
         scope = scope,
-        readState = readState,
-        updateState = updateState,
+        readAccount = readAccount,
+        readDetails = readDetails,
+        updateDetails = updateDetails,
+        applyItemProgressLocally = applyItemProgressLocally,
         currentEpoch = currentEpoch,
         activeController = { _controller.value },
         advanceEpisodeGeneration = ::advanceEpisodeGeneration,
@@ -188,15 +221,27 @@ internal class PlaybackSessionCoordinator(
         val preloaded = nextEpisodeCoordinator.preloadedNextContext
         val liveCtrl = _controller.value
         val s = settingsState()
-        if (version == null && preferredAudio == null && preloaded != null && liveCtrl != null &&
-            preloaded.server.cacheScope() == server.cacheScope() &&
-            preloaded.item.id == item.id &&
-            liveCtrl.audioOutputMode == s.audioOutputModeEnum &&
-            liveCtrl.dvCompatMode == s.dvCompatModeEnum &&
-            liveCtrl.hasPreloadedNextEpisode(item.id)
+        if (liveCtrl != null &&
+            canUsePreloadedNextEpisode(
+                version = version,
+                preferredAudio = preferredAudio,
+                preloaded = preloaded,
+                targetServerCacheScope = server.cacheScope(),
+                targetItemId = item.id,
+                targetAudioOutputMode = s.audioOutputModeEnum,
+                targetDvCompatMode = s.dvCompatModeEnum,
+                activePipelineConfig = liveCtrl.activePipelineConfig,
+                currentForcePcmAudioForSpeed = liveCtrl.isSpeedForcedPcm,
+                hasPreloadedSlot = liveCtrl.hasPreloadedNextEpisode(item.id),
+            )
         ) {
             playbackJob?.cancel()
-            val consumed = nextEpisodeCoordinator.consumePreloadedContext() ?: preloaded
+            val consumed = nextEpisodeCoordinator.consumePreloadedContext() ?: preloaded ?: run {
+                nextEpisodeCoordinator.clearPreloadState(cancelPlayerSlot = true)
+                _currentSession.value = PlayerSession(item = item, activeVersionId = null, server = server)
+                playbackJob = scope.launch { startPlayback(server, item, version = null, preferredAudio = null) }
+                return
+            }
             playbackJob = scope.launch {
                 val switched = nextEpisodeCoordinator.transitionToPreloadedNextEpisode(liveCtrl, consumed)
                 if (!switched) {
@@ -206,7 +251,7 @@ internal class PlaybackSessionCoordinator(
             }
             return
         }
-        nextEpisodeCoordinator.clearPreloadState(cancelPlayerSlot = false)
+        nextEpisodeCoordinator.clearPreloadState(cancelPlayerSlot = true)
         _currentSession.value = PlayerSession(item = item, activeVersionId = version?.id, server = server)
         playbackJob?.cancel()
         playbackJob = scope.launch { startPlayback(server, item, version, preferredAudio = preferredAudio) }
@@ -316,7 +361,7 @@ internal class PlaybackSessionCoordinator(
             runCatching { staleCtrl.release() }
         }
         _currentSession.value = _currentSession.value?.copy(setupError = msg)
-        updateState { it.copy(loading = false, error = msg) }
+        updateDetails { it.copy(loading = false, error = msg) }
     }
 
     fun setAutoNextSuppressed(itemId: String?) = nextEpisodeCoordinator.setAutoNextSuppressed(itemId)
@@ -358,7 +403,7 @@ internal class PlaybackSessionCoordinator(
                 bufferConfig = bufferConfig,
                 disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate,
             )
-            val title = readState().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
+            val title = readDetails().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
             publishPlayback(ctrl, LibraryItem("ext", title, ItemType.OTHER))
             published = true
         } finally {
@@ -388,7 +433,7 @@ internal class PlaybackSessionCoordinator(
     }
 
     fun stopPlayback() {
-        if (playbackJob?.isActive == true) updateState { it.copy(loading = false) }
+        if (playbackJob?.isActive == true) updateDetails { it.copy(loading = false) }
         playbackJob?.cancel()
         cancelPrefetch()
         advanceEpisodeGeneration()
@@ -458,7 +503,7 @@ internal class PlaybackSessionCoordinator(
         var pendingCtrl: PlayerController? = null
         try {
             val repo = serverRepository()
-            updateState { it.copy(loading = true, error = null) }
+            updateDetails { it.copy(loading = true, error = null) }
             if (allowRouteFailover && preferRouteFailover && server.routes.isNotEmpty()) {
                 val earlyBackup = resolveRouteForPlaybackRetry(server, null, true, true, repo)
                 if (earlyBackup != null) {
@@ -538,7 +583,7 @@ internal class PlaybackSessionCoordinator(
             val autoSkip = s.introSkipBehavior == "自动跳过"
             ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
             ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
-            val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(item, readState().currentItem, readState().seasons)
+            val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(item, readDetails().currentItem, readDetails().seasons)
             nextEpisodeCoordinator.attachNextEpisodePreloadTrigger(ctrl, server, item, playbackEpoch)
             publishPlayback(ctrl, item, chosenVersion?.id, source, server, initialDanmakuOrigTitle, initialDanmakuSeasonName)
             pendingCtrl = null
@@ -557,7 +602,7 @@ internal class PlaybackSessionCoordinator(
             }
             onReady?.invoke()
             if (s.mediaPrefetch) {
-                val eps = readState().episodes
+                val eps = readDetails().episodes
                 val nextIdx = eps.indexOfFirst { it.id == item.id } + 1
                 if (nextIdx in 1 until eps.size) {
                     val nextEp = eps[nextIdx]
@@ -591,12 +636,12 @@ internal class PlaybackSessionCoordinator(
         ctrl.setProgressReporter { position, duration, paused, stopped, completed ->
             val dur = duration.takeIf { it > 0 } ?: ((item.runTicks ?: 0) / 10_000L)
             if (stopped && (ctrl.readyForProgress || completed) && epoch == currentEpoch()) {
-                nextEpisodeCoordinator.updateItemProgressLocally(item, position, dur, completed, server.id == readState().activeServer?.id)
+                nextEpisodeCoordinator.updateItemProgressLocally(item, position, dur, completed, server.id == readAccount().activeServer?.id)
             }
             sync.report(server.id, item.id, src, session, position, dur, paused, stopped, completed, ctrl.readyForProgress || completed) {
                 scope.launch {
                     if (epoch != currentEpoch()) return@launch
-                    if (server.id == readState().activeServer?.id) onRefreshResumeFromServer(server)
+                    if (server.id == readAccount().activeServer?.id) onRefreshResumeFromServer(server)
                     onRefreshSeriesEpisodesAfterPlayback(server, item)
                 }
             }
@@ -616,6 +661,6 @@ internal class PlaybackSessionCoordinator(
         windowFocusTracker.reset()
         _currentSession.value = PlayerSession(item, activeVersionId, source, server, danmakuOriginalTitle = danmakuOriginalTitle, danmakuSeasonName = danmakuSeasonName)
         _controller.value = ctrl
-        updateState { it.copy(loading = false) }
+        updateDetails { it.copy(loading = false) }
     }
 }

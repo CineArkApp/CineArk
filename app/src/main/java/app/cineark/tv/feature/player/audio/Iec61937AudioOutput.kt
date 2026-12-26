@@ -152,7 +152,7 @@ internal class Iec61937AudioOutput(
             "Iec61937AudioOutput init codec=${spec.codecId} srcRate=${spec.sourceSampleRate} carrierRate=${spec.carrierSampleRate} carrierCh=${spec.carrierChannelCount} buf=$carrierBufferSizeBytes sessionId=${sink.audioSessionId}",
         )
         sink.setRoutingChangeListener { deviceType ->
-            if (Iec61937RoutePolicy.isUnsafeOutputType(deviceType)) {
+            if (Iec61937RoutePolicy.isUnsafeForActiveIecTrack(deviceType)) {
                 onRoutingBecameUnsafe(deviceType)
             }
         }

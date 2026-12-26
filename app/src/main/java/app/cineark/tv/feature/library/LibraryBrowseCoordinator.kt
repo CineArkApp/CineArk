@@ -3,7 +3,7 @@ package app.cineark.tv.feature.library
 import android.app.Application
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryPage
@@ -14,7 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.LibraryUiState
+import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.resolveLibraryViewTypes
 
@@ -27,8 +29,12 @@ internal class LibraryBrowseCoordinator(
     private val serverRepository: ServerRepository,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readHomeLibraryViews: () -> List<MediaLibraryView>,
+    private val readLibrary: () -> LibraryUiState,
+    private val updateLibrary: ((LibraryUiState) -> LibraryUiState) -> Unit,
+    private val updateFavorites: (List<LibraryItem>) -> Unit,
+    private val updateHomeLibraryViews: (List<MediaLibraryView>) -> Unit,
     private val currentEpoch: () -> Long,
     private val reportError: (String, Throwable) -> String,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
@@ -59,7 +65,7 @@ internal class LibraryBrowseCoordinator(
     /** 离开媒体库期间只失效缓存，回到媒体库才刷新当前筛选。 */
     suspend fun observeLibraryChanges() {
         serverRepository.libraryRevisions.collect {
-            val id = readState().activeServer?.id ?: return@collect
+            val id = readAccount().activeServer?.id ?: return@collect
             if (activeLibraryCacheViewId != null && activeRevision != revision(id)) {
                 reloadLibraryWithOptions(
                     activeLibrarySortBy, activeLibrarySortOrder == "Descending",
@@ -112,7 +118,7 @@ internal class LibraryBrowseCoordinator(
 
     /** 载入收藏列表（首页「收藏」标签 / 收藏页；取消旧请求并复用短周期缓存）。 */
     fun loadFavorites(forceRefresh: Boolean = false) {
-        val server = readState().activeServer ?: return
+        val server = readAccount().activeServer ?: return
         val epoch = currentEpoch()
         val version = revision(server.id)
         favoritesJob?.cancel()
@@ -125,17 +131,16 @@ internal class LibraryBrowseCoordinator(
                 null
             } ?: return@launch
             ensureActive()
-            if (epoch == currentEpoch() && readState().activeServer?.id == server.id && revision(server.id) == version) {
-                updateState { it.copy(favorites = fav) }
+            if (epoch == currentEpoch() && readAccount().activeServer?.id == server.id && revision(server.id) == version) {
+                updateFavorites(fav)
             }
         }
     }
 
     /** 进入「媒体库」标签时若目录尚未拉取则按需补拉服务器全部媒体库视图。 */
     fun refreshLibraryViewsIfNeeded() {
-        val state = readState()
-        val server = state.activeServer ?: return
-        if (state.libraryViews.isNotEmpty()) return
+        val server = readAccount().activeServer ?: return
+        if (readHomeLibraryViews().isNotEmpty()) return
         if (libraryViewsJob?.isActive == true) return
         val epoch = currentEpoch()
         libraryViewsJob = scope.launch {
@@ -147,8 +152,8 @@ internal class LibraryBrowseCoordinator(
                 emptyList()
             }
             ensureActive()
-            if (views.isNotEmpty() && epoch == currentEpoch() && readState().activeServer?.id == server.id) {
-                updateState { it.copy(libraryViews = views) }
+            if (views.isNotEmpty() && epoch == currentEpoch() && readAccount().activeServer?.id == server.id) {
+                updateHomeLibraryViews(views)
             }
         }
     }
@@ -162,7 +167,7 @@ internal class LibraryBrowseCoordinator(
         view: MediaLibraryView?,
         typeFilter: ItemType? = null,
     ) {
-        val server = readState().activeServer ?: return
+        val server = readAccount().activeServer ?: return
         val parentId = view?.id
         val baseTypes = if (view != null) {
             resolveLibraryViewTypes(view.collectionType)
@@ -195,7 +200,7 @@ internal class LibraryBrowseCoordinator(
         if (freshEntry != null) {
             if (view != null) freshEntry.effectiveTypes?.let { activeLibraryTypes = it }
             val freshHit = freshEntry.page
-            updateState {
+            updateLibrary {
                 it.copy(
                     libraryViewItems = freshHit.items,
                     libraryTotalCount = freshHit.totalCount,
@@ -210,7 +215,7 @@ internal class LibraryBrowseCoordinator(
         val staleMemHit = viewMemoryCache[cacheKey]?.page
         // 同步切换目标库状态，防止首帧短暂展示首页 items 或上一个库的旧列表并抢占焦点后失焦。
         if (staleMemHit != null && staleMemHit.items.isNotEmpty()) {
-            updateState {
+            updateLibrary {
                 it.copy(
                     libraryViewItems = staleMemHit.items,
                     libraryTotalCount = staleMemHit.totalCount,
@@ -221,7 +226,7 @@ internal class LibraryBrowseCoordinator(
                 )
             }
         } else {
-            updateState {
+            updateLibrary {
                 it.copy(
                     loading = true,
                     error = null,
@@ -246,7 +251,7 @@ internal class LibraryBrowseCoordinator(
             } else null
             ensureActive()
             if (epoch != currentEpoch() ||
-                readState().activeServer?.id != server.id ||
+                readAccount().activeServer?.id != server.id ||
                 activeLibraryCacheViewId != cacheId ||
                 activeLibraryTypeOverride != initialTypeOverride ||
                 activeLibrarySortBy != sortByApi ||
@@ -257,7 +262,7 @@ internal class LibraryBrowseCoordinator(
                 return@launch
             }
             if (staleMemHit == null && !initial.isNullOrEmpty()) {
-                updateState {
+                updateLibrary {
                     it.copy(
                         libraryViewItems = initial,
                         libraryTotalCount = initial.size,
@@ -302,7 +307,7 @@ internal class LibraryBrowseCoordinator(
                     ensureActive()
                     if (revision(server.id) != version) return@onSuccess
                     if (epoch != currentEpoch() ||
-                        readState().activeServer?.id != server.id ||
+                        readAccount().activeServer?.id != server.id ||
                         activeLibraryCacheViewId != cacheId ||
                         activeLibraryTypeOverride != initialTypeOverride ||
                         activeLibrarySortBy != sortByApi ||
@@ -319,7 +324,7 @@ internal class LibraryBrowseCoordinator(
                     val typeKey = effectiveTypes.joinToString("_") { it.name }
                     viewMemoryCache[buildCacheKey(server.cacheScope(), "$cacheId:$typeKey", sortByApi, sortOrderApi, false, null)] =
                         cachedEntry
-                    updateState {
+                    updateLibrary {
                         it.copy(
                             libraryViewItems = page.items,
                             libraryTotalCount = page.totalCount,
@@ -337,7 +342,7 @@ internal class LibraryBrowseCoordinator(
                     if (e is CancellationException) throw e
                     ensureActive()
                     if (epoch != currentEpoch() ||
-                        readState().activeServer?.id != server.id ||
+                        readAccount().activeServer?.id != server.id ||
                         activeLibraryCacheViewId != cacheId ||
                         activeLibraryTypeOverride != initialTypeOverride ||
                         activeLibrarySortBy != sortByApi ||
@@ -347,10 +352,10 @@ internal class LibraryBrowseCoordinator(
                     ) {
                         return@onFailure
                     }
-                    if (readState().libraryViewItems.isNullOrEmpty()) {
-                        updateState { it.copy(loading = false, error = reportError("openLibraryView", e)) }
+                    if (readLibrary().libraryViewItems.isNullOrEmpty()) {
+                        updateLibrary { it.copy(loading = false, error = reportError("openLibraryView", e)) }
                     } else {
-                        updateState { it.copy(loading = false) }
+                        updateLibrary { it.copy(loading = false) }
                     }
                 }
         }
@@ -364,7 +369,7 @@ internal class LibraryBrowseCoordinator(
         filters: String?,
         typeOverride: ItemType? = null,
     ) {
-        val server = readState().activeServer ?: return
+        val server = readAccount().activeServer ?: return
         val epoch = currentEpoch()
         val parentId = activeLibraryParentId
         val types = if (typeOverride != null) listOf(typeOverride) else activeLibraryTypes
@@ -385,7 +390,7 @@ internal class LibraryBrowseCoordinator(
         libraryReloadJob?.cancel()
         val freshHit = cacheKey?.let(::freshCachedPage)
         if (freshHit != null) {
-            updateState {
+            updateLibrary {
                 it.copy(
                     libraryViewItems = freshHit.items,
                     libraryTotalCount = freshHit.totalCount,
@@ -398,7 +403,7 @@ internal class LibraryBrowseCoordinator(
             return
         }
         libraryReloadJob = scope.launch {
-            updateState {
+            updateLibrary {
                 it.copy(
                     loading = true,
                     error = null,
@@ -421,7 +426,7 @@ internal class LibraryBrowseCoordinator(
                 ensureActive()
                 if (revision(server.id) != version) return@onSuccess
                 if (epoch != currentEpoch() ||
-                    readState().activeServer?.id != server.id ||
+                    readAccount().activeServer?.id != server.id ||
                     activeLibraryCacheViewId != cacheId ||
                     activeLibraryTypeOverride != typeOverride ||
                     activeLibrarySortBy != sortBy ||
@@ -441,7 +446,7 @@ internal class LibraryBrowseCoordinator(
                 if (canUpdateBaseKey) {
                     viewMemoryCache[buildCacheKey(server.cacheScope(), cacheId!!, sortBy, sortOrder, false, null)] = cachedEntry
                 }
-                updateState {
+                updateLibrary {
                     it.copy(
                         libraryViewItems = page.items,
                         libraryTotalCount = page.totalCount,
@@ -455,7 +460,7 @@ internal class LibraryBrowseCoordinator(
                 if (e is CancellationException) throw e
                 ensureActive()
                 if (epoch != currentEpoch() ||
-                    readState().activeServer?.id != server.id ||
+                    readAccount().activeServer?.id != server.id ||
                     activeLibraryCacheViewId != cacheId ||
                     activeLibraryTypeOverride != typeOverride ||
                     activeLibrarySortBy != sortBy ||
@@ -465,15 +470,15 @@ internal class LibraryBrowseCoordinator(
                 ) {
                     return@onFailure
                 }
-                updateState { it.copy(loading = false, error = reportError("reloadLibraryWithOptions", e)) }
+                updateLibrary { it.copy(loading = false, error = reportError("reloadLibraryWithOptions", e)) }
             }
         }
     }
 
     /** 媒体库滚动触底加载下一页（每次追加 100 条直到拉完 TotalRecordCount）。 */
     fun loadMoreLibrary() {
-        val st = readState()
-        val server = st.activeServer ?: return
+        val server = readAccount().activeServer ?: return
+        val st = readLibrary()
         if (st.loading || st.libraryLoadingMore || !st.libraryHasMore) return
         val current = st.libraryViewItems ?: return
         val version = revision(server.id)
@@ -489,7 +494,7 @@ internal class LibraryBrowseCoordinator(
         val filters = activeLibraryFilters
         libraryPageJob?.cancel()
         libraryPageJob = scope.launch {
-            updateState { it.copy(libraryLoadingMore = true) }
+            updateLibrary { it.copy(libraryLoadingMore = true) }
             runCatching {
                 serverRepository.browsePage(
                     server = server,
@@ -506,7 +511,7 @@ internal class LibraryBrowseCoordinator(
                 ensureActive()
                 if (revision(server.id) != version) return@onSuccess
                 if (epoch != currentEpoch() ||
-                    readState().activeServer?.id != server.id ||
+                    readAccount().activeServer?.id != server.id ||
                     activeLibraryCacheViewId != cacheId ||
                     activeLibraryTypeOverride != typeOverride ||
                     activeLibrarySortBy != sortBy ||
@@ -533,7 +538,7 @@ internal class LibraryBrowseCoordinator(
                             cachedEntry
                     }
                 }
-                updateState {
+                updateLibrary {
                     it.copy(
                         libraryViewItems = merged,
                         libraryTotalCount = total,
@@ -545,7 +550,7 @@ internal class LibraryBrowseCoordinator(
                 if (e is CancellationException) throw e
                 ensureActive()
                 if (epoch == currentEpoch() &&
-                    readState().activeServer?.id == server.id &&
+                    readAccount().activeServer?.id == server.id &&
                     activeLibraryCacheViewId == cacheId &&
                     activeLibraryTypeOverride == typeOverride &&
                     activeLibrarySortBy == sortBy &&
@@ -553,7 +558,7 @@ internal class LibraryBrowseCoordinator(
                     activeLibraryCollapseBoxSet == collapseBoxSet &&
                     activeLibraryFilters == filters
                 ) {
-                    updateState { it.copy(libraryLoadingMore = false) }
+                    updateLibrary { it.copy(libraryLoadingMore = false) }
                 }
             }
         }

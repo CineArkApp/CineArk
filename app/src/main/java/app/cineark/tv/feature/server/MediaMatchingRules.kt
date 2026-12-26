@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.data.home.ChartMediaType
+import app.cineark.tv.core.model.formatDynamicRangeLabel
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.feature.metadata.CastMember
 /** 合并单条完整详情时保留缺失静态字段，但始终以 fresh 权威 UserData（已看/续播进度）为准。 */

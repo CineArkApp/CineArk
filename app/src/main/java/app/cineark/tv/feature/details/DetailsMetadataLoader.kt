@@ -19,7 +19,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.server.resolveSimilarTargetId
 import app.cineark.tv.feature.server.resolveSimilarFallbackTypes
 import app.cineark.tv.feature.server.matchServerItemForChartWork
@@ -30,8 +31,9 @@ internal class DetailsMetadataLoader(
     private val externalVideoProvider: () -> ExternalVideoProvider,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readDetails: () -> DetailsUiState,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
     private val currentEpoch: () -> Long,
     private val playbackReturn: DetailsSnapshotStack,
     private val onSchedulePrefetch: (MediaServer, LibraryItem) -> Unit,
@@ -42,8 +44,8 @@ internal class DetailsMetadataLoader(
      * 1) 立即展示榜单基础元信息，2) 并发拉取完整 TMDB/豆瓣/维基详情，3) 自动在已配置服务器中匹配可播放条目。
      */
     fun loadChartWork(work: ChartWork) {
-        val snapshot = readState()
-        val active = snapshot.activeServer
+        val account = readAccount()
+        val active = account.activeServer
         val epoch = currentEpoch()
         playbackReturn.clear()
         val initialMd = AggregatedMetadata(
@@ -61,7 +63,7 @@ internal class DetailsMetadataLoader(
                 douban = work.doubanId,
             ),
         )
-        updateState {
+        updateDetails {
             it.copy(
                 currentItem = null,
                 detailServer = active,
@@ -83,8 +85,9 @@ internal class DetailsMetadataLoader(
                 error = null,
             )
         }
-        val allServers = snapshot.servers
-        val crossServer = settingsState().crossServerSearch
+        val allServers = account.servers
+        val st = settingsState()
+        val crossServer = st.crossServerSearch && !st.isolatedAccountMode && !account.isolatedAccountMode
         onSetDetailJob(scope.launch {
             val repo = serverRepository()
             val metaRepo = metadataRepository()
@@ -152,7 +155,7 @@ internal class DetailsMetadataLoader(
                     )
                     ensureActive()
                     if (epoch != currentEpoch()) return@coroutineScope
-                    updateState {
+                    updateDetails {
                         it.copy(
                             currentItem = fullItem,
                             detailServer = matchedSrv,
@@ -167,7 +170,7 @@ internal class DetailsMetadataLoader(
                 val md = mdDef.await()
                 ensureActive()
                 if (epoch != currentEpoch()) return@coroutineScope
-                updateState {
+                updateDetails {
                     it.copy(
                         metadata = md,
                         loading = false,
@@ -188,8 +191,8 @@ internal class DetailsMetadataLoader(
                         excludeIds = emptySet(),
                         limit = 12,
                     )
-                    if (epoch == currentEpoch() && readState().currentItem == null && readState().metadata === md) {
-                        updateState { it.copy(similarItems = fallbackSimilar) }
+                    if (epoch == currentEpoch() && readDetails().currentItem == null && readDetails().metadata === md) {
+                        updateDetails { it.copy(similarItems = fallbackSimilar) }
                     }
                 }
             }
@@ -198,15 +201,15 @@ internal class DetailsMetadataLoader(
 
     /** 载入外部视频（当前条目的 IMDb tt 播放源 / 豆瓣预告片）。 */
     fun loadExternalVideos() {
-        val md = readState().metadata ?: return
+        val md = readDetails().metadata ?: return
         val epoch = currentEpoch()
         scope.launch {
-            updateState { it.copy(externalVideos = emptyList()) }
+            updateDetails { it.copy(externalVideos = emptyList()) }
             val tt = md.externalIds.imdb
             val list = mutableListOf<ExternalVideoProvider.ExternalVideo>()
             if (tt != null) list += runCatching { externalVideoProvider().imdbPlayback(tt) }.getOrDefault(emptyList())
-            if (epoch == currentEpoch() && readState().metadata === md) {
-                updateState { it.copy(externalVideos = list) }
+            if (epoch == currentEpoch() && readDetails().metadata === md) {
+                updateDetails { it.copy(externalVideos = list) }
             }
         }
     }

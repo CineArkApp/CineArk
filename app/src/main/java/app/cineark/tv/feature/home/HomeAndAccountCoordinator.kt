@@ -4,7 +4,6 @@ import android.app.Application
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.data.home.HomeChartsRepository
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.MetadataRepository
@@ -17,7 +16,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import app.cineark.tv.feature.account.AccountAndRouteCoordinator
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.HomeUiState
+import app.cineark.tv.feature.server.MediaLibraryView
 
 /**
  * 首页、公共榜单、Hero 预告片与服务器账号管理门面。
@@ -32,8 +33,16 @@ internal class HomeAndAccountCoordinator(
     externalVideoProvider: () -> ExternalVideoProvider,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readHome: () -> HomeUiState,
+    private val hasLibraryViewItems: () -> Boolean,
+    private val hasCurrentDetailItem: () -> Boolean,
+    private val updateAccount: ((AccountUiState) -> AccountUiState) -> Unit,
+    private val updateHome: ((HomeUiState) -> HomeUiState) -> Unit,
+    private val applyIsolatedAccountMode: (Boolean) -> Unit,
+    commitHomeSnapshot: (activeServer: MediaServer?, items: List<LibraryItem>, heroItems: List<LibraryItem>, resumeItems: List<LibraryItem>, libraryViews: List<MediaLibraryView>, librarySections: List<HomeLibrarySection>, silentLoading: Boolean, clearLibraryViewItems: Boolean, loading: Boolean?, error: String?) -> Unit,
+    clearLibraryViewItems: () -> Unit,
+    applyRouteFailover: (updatedServer: MediaServer, updatedServers: List<MediaServer>?) -> Unit,
     currentEpoch: () -> Long,
     onReloadServerHome: (MediaServer?) -> Unit,
     reportError: (String, Throwable) -> String,
@@ -47,7 +56,8 @@ internal class HomeAndAccountCoordinator(
         externalVideoProvider = externalVideoProvider,
         settingsState = settingsState,
         scope = scope,
-        readState = readState,
+        readHeroItems = { readHome().heroItems },
+        readActiveServer = { readAccount().activeServer },
         currentEpoch = currentEpoch,
         clockMs = clockMs,
     )
@@ -58,8 +68,14 @@ internal class HomeAndAccountCoordinator(
         homeChartsRepository = homeChartsRepository,
         settingsState = settingsState,
         scope = scope,
-        readState = readState,
-        updateState = updateState,
+        readAccount = readAccount,
+        readHome = readHome,
+        hasLibraryViewItems = hasLibraryViewItems,
+        hasCurrentDetailItem = hasCurrentDetailItem,
+        updateHome = updateHome,
+        commitHomeSnapshot = commitHomeSnapshot,
+        clearLibraryViewItems = clearLibraryViewItems,
+        applyRouteFailover = applyRouteFailover,
         currentEpoch = currentEpoch,
         reportError = reportError,
         clockMs = clockMs,
@@ -74,8 +90,8 @@ internal class HomeAndAccountCoordinator(
         serverRepository = serverRepository,
         accountIconCatalogRepository = accountIconCatalogRepository,
         scope = scope,
-        readState = readState,
-        updateState = updateState,
+        readAccount = readAccount,
+        updateAccount = updateAccount,
         onReloadServerHome = onReloadServerHome,
         reportError = reportError,
         clockMs = clockMs,
@@ -122,23 +138,7 @@ internal class HomeAndAccountCoordinator(
             settingsFlow.collect { st ->
                 if (st.isolatedAccountMode != lastIsolatedMode) {
                     lastIsolatedMode = st.isolatedAccountMode
-                    updateState { cur ->
-                        if (st.isolatedAccountMode) {
-                            val activeId = cur.activeServer?.id
-                            cur.copy(
-                                isolatedAccountMode = true,
-                                personal = cur.personal.copy(
-                                    historyByServer = if (activeId != null) cur.personal.historyByServer.filterKeys { it == activeId } else emptyMap(),
-                                    favoritesByServer = if (activeId != null) cur.personal.favoritesByServer.filterKeys { it == activeId } else emptyMap(),
-                                ),
-                                personalExpandedGrid = cur.personalExpandedGrid?.takeIf { it.server.id == activeId },
-                                crossServerSearchGroups = if (activeId != null) cur.crossServerSearchGroups.filter { it.server.id == activeId } else emptyList(),
-                                crossServerVersions = if (activeId != null) cur.crossServerVersions.filter { it.server.id == activeId } else emptyList(),
-                            )
-                        } else {
-                            cur.copy(isolatedAccountMode = false)
-                        }
-                    }
+                    applyIsolatedAccountMode(st.isolatedAccountMode)
                 }
                 val ratingSourcesChanged = st.ratingSources != lastRatingSources
                 if (ratingSourcesChanged) {
@@ -150,11 +150,11 @@ internal class HomeAndAccountCoordinator(
                 if (filterChanged || hideChanged) {
                     lastRecFilter = st.homeRecFilter
                     lastHideHero = st.hideHomeRecommendations
-                    val curState = readState()
-                    val pool = curState.items
+                    val curHome = readHome()
+                    val pool = curHome.items
                     if (pool.isNotEmpty()) {
-                        val nextHero = buildDailyHeroItems(pool, st.homeRecFilter, curState.librarySections)
-                        updateState { it.copy(heroItems = nextHero) }
+                        val nextHero = buildDailyHeroItems(pool, st.homeRecFilter, curHome.librarySections)
+                        updateHome { it.copy(heroItems = nextHero) }
                         if (st.hideHomeRecommendations) {
                             heroCoordinator.cancelFocusJob()
                             heroCoordinator.clearTrailerUrl()
@@ -168,7 +168,7 @@ internal class HomeAndAccountCoordinator(
                     lastChartsKey = chartsKey
                     if (!st.homeRankings) {
                         homeFeedCoordinator.cancelChartsJob()
-                        updateState { it.copy(homeCharts = emptyList()) }
+                        updateHome { it.copy(homeCharts = emptyList()) }
                     } else {
                         loadHomeCharts(forceRefresh = true)
                     }
@@ -216,7 +216,7 @@ internal class HomeAndAccountCoordinator(
     fun buildDailyHeroItems(
         pool: List<LibraryItem>,
         filter: String = settingsState().homeRecFilter,
-        sections: List<HomeLibrarySection> = readState().librarySections,
+        sections: List<HomeLibrarySection> = readHome().librarySections,
     ): List<LibraryItem> = homeFeedCoordinator.buildDailyHeroItems(pool, filter, sections)
     fun onHeroItemFocused(item: LibraryItem, forceRefresh: Boolean = false) =
         heroCoordinator.onHeroItemFocused(item, forceRefresh)

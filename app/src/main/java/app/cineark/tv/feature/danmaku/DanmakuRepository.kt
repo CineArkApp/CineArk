@@ -57,7 +57,7 @@ class DanmakuRepository(
     )
 
     suspend fun searchAnime(keyword: String): List<AnimeMatch> =
-        client.searchAnimeInternal(keyword).first
+        client.searchAnimeInternal(keyword).matches
 
     suspend fun searchCandidates(
         keyword: String,
@@ -73,7 +73,7 @@ class DanmakuRepository(
     ): DanmakuEpisode = client.fetchCandidateEpisode(candidate, episode, durationMs)
 
     suspend fun fetchEpisode(animeName: String, episode: Int, durationMs: Long): DanmakuEpisode =
-        client.fetchEpisodeInternal(animeName, episode, durationMs).first
+        client.fetchEpisodeInternal(animeName, episode, durationMs).episode
 
     /** 高层入口：严格优先级短路 `仅本地` > `自定义` > `弹弹play`。 */
     suspend fun fetchForTitle(

@@ -7,7 +7,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.server.IntroSegment
@@ -23,6 +23,20 @@ import java.util.concurrent.atomic.AtomicInteger
  */
 internal object PlayerPipelineLifecycle {
 
+    internal fun createDvRuntimeStateDispatcher(
+        outputMode: PlayerOutputModeController,
+        dvGen: Int,
+        post: (() -> Unit) -> Unit,
+        onFormatChanged: () -> Unit,
+    ): (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = dispatch@{ explicitMediaItemGen, st ->
+        val capturedMediaItemGen = explicitMediaItemGen ?: return@dispatch
+        post {
+            if (outputMode.applyDvRuntimeIfCurrent(dvGen, capturedMediaItemGen, st)) {
+                onFormatChanged()
+            }
+        }
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun buildPipeline(
         context: Context,
@@ -37,6 +51,7 @@ internal object PlayerPipelineLifecycle {
         forceDvFallback: Boolean,
         excludedVideoDecoders: Set<String>,
         effectiveAudioMode: AudioOutputMode,
+        forceFfmpegFallback: Boolean = false,
         assFontScale: Float,
         disableExoFrameRateSwitching: Boolean,
         resumeFromMs: Long,
@@ -72,12 +87,16 @@ internal object PlayerPipelineLifecycle {
         onVideoFrameRateDetected = onVideoFrameRateDetected,
         onFormatChanged = onFormatChanged,
         dvCompatMode = outputMode.dvCompatMode,
+        configuredAudioOutputMode = outputMode.audioOutputMode,
+        forceFfmpegFallback = forceFfmpegFallback,
+        forcePcmAudioForSpeed = outputMode.forcePcmAudioForSpeed,
         sourceDvProfileProvider = { outputMode.currentSourceDvProfile },
-        onDvRuntimeStateChanged = { st: DolbyVisionRuntimeState ->
-            handler.post {
-                if (outputMode.applyDvRuntimeIfCurrent(dvGen, st)) onFormatChanged()
-            }
-        },
+        onDvRuntimeStateChanged = createDvRuntimeStateDispatcher(
+            outputMode = outputMode,
+            dvGen = dvGen,
+            post = { block -> handler.post(block) },
+            onFormatChanged = onFormatChanged,
+        ),
         onAudioOutputRuntimeStateChanged = { st: AudioOutputRuntimeState ->
             handler.post {
                 if (outputMode.applyAudioRuntimeIfCurrent(audioGen, st)) onFormatChanged()

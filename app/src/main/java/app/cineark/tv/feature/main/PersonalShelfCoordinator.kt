@@ -17,11 +17,14 @@ import app.cineark.tv.feature.home.performLoadAllServerLibraries
 import app.cineark.tv.feature.home.performRetryPersonalFavoritesServer
 import app.cineark.tv.feature.home.performRetryPersonalHistoryServer
 import app.cineark.tv.feature.home.performRetryServerLibraries
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.feature.state.personalServers
 import app.cineark.tv.feature.state.prependRecentLibraryViewId
 import app.cineark.tv.feature.state.rawServerLibraries
 import app.cineark.tv.feature.state.typeGroupLabel
-import app.cineark.tv.feature.state.MainUiState
 
 /**
  * 跨服个人架与抽屉媒体库协调器：独占维护历史/收藏重试任务、多服媒体库加载任务与最近打开库偏好。
@@ -30,9 +33,14 @@ internal class PersonalShelfCoordinator(
     appContext: Application,
     private val serverRepository: () -> ServerRepository,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readPersonal: () -> PersonalShelfUiState,
+    private val readHomeLibraryViews: () -> List<MediaLibraryView>,
+    private val updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
+    private val updateHomeLibraryViews: (List<MediaLibraryView>) -> Unit,
+    private val applyFavoriteRemovedLocally: (serverId: String, item: LibraryItem, isActiveServer: Boolean) -> Unit,
     private val currentAccountEpoch: () -> Long,
+    private val revertFavoriteOverrideLocally: (serverId: String, itemId: String) -> Unit = { _, _ -> },
 ) {
     private val recentLibraryPrefs by lazy {
         appContext.getSharedPreferences("cineark_recent_library_views", Context.MODE_PRIVATE)
@@ -47,7 +55,7 @@ internal class PersonalShelfCoordinator(
         favoritesRetryJobs.remove(serverId)?.cancel()
         serverLibrariesJobs.remove(serverId)?.cancel()
         recentLibraryPrefs.edit().remove(serverId).apply()
-        updateState { cur ->
+        updatePersonal { cur ->
             cur.copy(
                 personal = cur.personal.copy(
                     historyByServer = cur.personal.historyByServer - serverId,
@@ -75,8 +83,8 @@ internal class PersonalShelfCoordinator(
 
     fun recordRecentLibraryView(serverId: String, viewId: String) {
         if (serverId.isBlank() || viewId.isBlank()) return
-        val next = prependRecentLibraryViewId(readState().recentLibraryViewIds[serverId].orEmpty(), viewId)
-        updateState { cur ->
+        val next = prependRecentLibraryViewId(readPersonal().recentLibraryViewIds[serverId].orEmpty(), viewId)
+        updatePersonal { cur ->
             cur.copy(recentLibraryViewIds = cur.recentLibraryViewIds + (serverId to next))
         }
         recentLibraryPrefs.edit().putString(serverId, next.joinToString(",")).apply()
@@ -86,8 +94,9 @@ internal class PersonalShelfCoordinator(
         observePersonalShelf(
             tab = tab,
             repo = serverRepository(),
-            read = readState,
-            update = updateState,
+            readAccount = readAccount,
+            readPersonal = readPersonal,
+            updatePersonal = updatePersonal,
         )
     }
 
@@ -97,8 +106,9 @@ internal class PersonalShelfCoordinator(
             performRetryPersonalHistoryServer(
                 serverId = serverId,
                 repo = serverRepository(),
-                read = readState,
-                update = updateState,
+                readAccount = readAccount,
+                readPersonal = readPersonal,
+                updatePersonal = updatePersonal,
             )
         }
     }
@@ -109,8 +119,9 @@ internal class PersonalShelfCoordinator(
             performRetryPersonalFavoritesServer(
                 serverId = serverId,
                 repo = serverRepository(),
-                read = readState,
-                update = updateState,
+                readAccount = readAccount,
+                readPersonal = readPersonal,
+                updatePersonal = updatePersonal,
             )
         }
     }
@@ -119,36 +130,13 @@ internal class PersonalShelfCoordinator(
         val server = card.server
         val item = card.item
         val epoch = currentAccountEpoch()
-        val isActive = server.id == readState().activeServer?.id
-        updateState { cur ->
-            val nextFavByServer = cur.personal.favoritesByServer[server.id]?.let { existing ->
-                cur.personal.favoritesByServer + (server.id to existing.copy(
-                    items = existing.items.filterNot { it.id == item.id },
-                ))
-            } ?: cur.personal.favoritesByServer
-            val nextOverrides = cur.itemFavoriteOverrides + ((server.id to item.id) to false)
-            val sameDetailItem = (cur.detailServer ?: cur.activeServer)?.id == server.id &&
-                cur.currentItem?.id == item.id
-            cur.copy(
-                favorites = if (isActive) cur.favorites.filterNot { it.id == item.id } else cur.favorites,
-                items = if (isActive) cur.items.map { if (it.id == item.id) it.copy(userDataFavorite = false) else it } else cur.items,
-                resumeItems = if (isActive) cur.resumeItems.map { if (it.id == item.id) it.copy(userDataFavorite = false) else it } else cur.resumeItems,
-                librarySections = if (isActive) cur.librarySections.map { sec ->
-                    sec.copy(items = sec.items.map { if (it.id == item.id) it.copy(userDataFavorite = false) else it })
-                } else cur.librarySections,
-                libraryViewItems = if (isActive) cur.libraryViewItems?.map {
-                    if (it.id == item.id) it.copy(userDataFavorite = false) else it
-                } else cur.libraryViewItems,
-                currentItem = if (sameDetailItem) cur.currentItem?.copy(userDataFavorite = false) else cur.currentItem,
-                currentItemFavoriteOverride = if (sameDetailItem) false else cur.currentItemFavoriteOverride,
-                itemFavoriteOverrides = nextOverrides,
-                personal = cur.personal.copy(favoritesByServer = nextFavByServer),
-            )
-        }
+        val isActive = server.id == readAccount().activeServer?.id
+        applyFavoriteRemovedLocally(server.id, item, isActive)
         scope.launch {
             val ok = runCatching { serverRepository().setFavorite(server, item.id, false) }.getOrDefault(false)
             if (epoch != currentAccountEpoch()) return@launch
             if (!ok) {
+                revertFavoriteOverrideLocally(server.id, item.id)
                 retryPersonalFavoritesServer(server.id)
             }
         }
@@ -160,7 +148,7 @@ internal class PersonalShelfCoordinator(
         itemType: ItemType? = null,
         title: String? = null,
     ) {
-        val multiServer = readState().personalServers().size > 1
+        val multiServer = readAccount().personalServers().size > 1
         val suffix = when {
             feed == PersonalFeed.RESUME -> "继续观看"
             itemType != null -> typeGroupLabel(itemType)
@@ -168,7 +156,7 @@ internal class PersonalShelfCoordinator(
         }
         val resolvedTitle = title?.takeIf { it.isNotBlank() }
             ?: if (multiServer) "${server.name} · $suffix" else suffix
-        updateState {
+        updatePersonal {
             it.copy(
                 personalExpandedGrid = PersonalExpandedGridTarget(
                     server = server,
@@ -181,7 +169,7 @@ internal class PersonalShelfCoordinator(
     }
 
     fun closePersonalExpandedGrid() {
-        updateState { if (it.personalExpandedGrid == null) it else it.copy(personalExpandedGrid = null) }
+        updatePersonal { if (it.personalExpandedGrid == null) it else it.copy(personalExpandedGrid = null) }
     }
 
     fun loadAllServerLibraries(forceRefresh: Boolean = false) {
@@ -189,8 +177,11 @@ internal class PersonalShelfCoordinator(
         allServerLibrariesJob = scope.launch {
             performLoadAllServerLibraries(
                 repo = serverRepository(),
-                read = readState,
-                update = updateState,
+                readAccount = readAccount,
+                readPersonal = readPersonal,
+                readHomeLibraryViews = readHomeLibraryViews,
+                updatePersonal = updatePersonal,
+                updateHomeLibraryViews = updateHomeLibraryViews,
                 forceRefresh = forceRefresh,
             )
         }
@@ -202,21 +193,24 @@ internal class PersonalShelfCoordinator(
             performRetryServerLibraries(
                 serverId = serverId,
                 repo = serverRepository(),
-                read = readState,
-                update = updateState,
+                readAccount = readAccount,
+                readPersonal = readPersonal,
+                readHomeLibraryViews = readHomeLibraryViews,
+                updatePersonal = updatePersonal,
+                updateHomeLibraryViews = updateHomeLibraryViews,
             )
         }
     }
 
     fun openAllLibrariesGrid(server: MediaServer) {
-        updateState { it.copy(allLibrariesGridServer = server) }
-        val existing = readState().rawServerLibraries(server.id)
+        updatePersonal { it.copy(allLibrariesGridServer = server) }
+        val existing = rawServerLibraries(server.id, readAccount(), readPersonal(), readHomeLibraryViews())
         if (existing.views.isEmpty() && !existing.loading) {
             retryServerLibraries(server.id)
         }
     }
 
     fun closeAllLibrariesGrid() {
-        updateState { if (it.allLibrariesGridServer == null) it else it.copy(allLibrariesGridServer = null) }
+        updatePersonal { if (it.allLibrariesGridServer == null) it else it.copy(allLibrariesGridServer = null) }
     }
 }

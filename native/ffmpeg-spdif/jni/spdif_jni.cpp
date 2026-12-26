@@ -230,9 +230,15 @@ Java_app_cineark_tv_feature_player_audio_SpdifMuxer_nativeCreate(
     ctx->channel_count = channel_count;
     ctx->dtshd_rate = dtshd_rate;
 
-    std::lock_guard<std::mutex> lock(ctx->mutex);
-    if (!ctx->open_ffmpeg_locked()) {
-        ctx->close_ffmpeg_locked();
+    bool opened = false;
+    {
+        std::lock_guard<std::mutex> lock(ctx->mutex);
+        opened = ctx->open_ffmpeg_locked();
+        if (!opened) {
+            ctx->close_ffmpeg_locked();
+        }
+    }
+    if (!opened) {
         delete ctx;
         return 0L;
     }

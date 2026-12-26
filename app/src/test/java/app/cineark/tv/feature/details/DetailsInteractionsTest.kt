@@ -1,7 +1,28 @@
 package app.cineark.tv.feature.details
 
+import app.cineark.tv.core.auth.store.db.ServerAccount
+import app.cineark.tv.core.auth.store.db.ServerAccountDao
+import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.cache.db.MetadataCache
+import app.cineark.tv.core.data.cache.db.MetadataCacheDao
+import app.cineark.tv.core.data.home.ChartMediaType
+import app.cineark.tv.core.data.home.ChartSource
+import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.player.db.PlaybackPosition
+import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.metadata.MetadataRepository
+import app.cineark.tv.feature.state.MainStateStore
+import app.cineark.tv.feature.state.MainUiState
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.job
+import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import java.util.concurrent.CopyOnWriteArrayList
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Trailer
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
@@ -11,6 +32,7 @@ import app.cineark.tv.feature.server.LibraryItemParser
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
@@ -445,5 +467,110 @@ class DetailsInteractionsTest {
         assertEquals("PV 1", third.title)
         assertEquals("https://i.ytimg.com/vi/abc123XYZ/mqdefault.jpg", third.thumbnailUrl)
         assertEquals("YouTube", third.badgeText)
+    }
+
+    @Test
+    fun loadChartWorkRespectsAccountIsolatedModeForCrossServerMatching() = runBlocking {
+        val srvA = MediaServer("srv-a", "A", "https://a.test", ServerType.JELLYFIN, "tok-a", "u1")
+        val srvB = MediaServer("srv-b", "B", "https://b.test", ServerType.EMBY, "tok-b", "u2")
+        val queriedHosts = CopyOnWriteArrayList<String>()
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val host = req.url.host
+                queriedHosts += host
+                val body = when {
+                    host == "b.test" && req.url.encodedPath.endsWith("/Items/b-hit") ->
+                        """{"Id":"b-hit","Name":"Dune","Type":"Movie","ProductionYear":2021,"ProviderIds":{"Tmdb":"438631"}}"""
+                    host == "b.test" && req.url.encodedPath.endsWith("/Items") && req.url.queryParameter("SearchTerm") != null ->
+                        """{"Items":[{"Id":"b-hit","Name":"Dune","Type":"Movie","ProductionYear":2021,"ProviderIds":{"Tmdb":"438631"}}]}"""
+                    else -> """{"Items":[]}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val fakeServerDao = object : ServerAccountDao {
+            override suspend fun all(): List<ServerAccount> = emptyList()
+            override suspend fun byServerId(serverId: String): ServerAccount? = null
+            override suspend fun active(): ServerAccount? = null
+            override suspend fun upsert(account: ServerAccount): Long = 1L
+            override suspend fun delete(id: Long) = Unit
+            override suspend fun deleteByServerId(serverId: String) = Unit
+            override suspend fun updateProfileFields(profile: ServerProfileUpdate): Int = 0
+            override suspend fun touch(id: Long, ts: Long) = Unit
+        }
+        val fakeMetaDao = object : MetadataCacheDao {
+            override suspend fun get(p: String, k: String): MetadataCache? = null
+            override suspend fun put(entry: MetadataCache) = Unit
+            override suspend fun prune(cutoff: Long) = Unit
+            override suspend fun pruneExpired(nowMs: Long) = Unit
+            override suspend fun clearProvider(p: String) = Unit
+            override suspend fun clearAllTables() = Unit
+        }
+        val repo = ServerRepository(fakeServerDao, http)
+        val metaRepo = MetadataRepository(fakeMetaDao, http)
+        val work = ChartWork(
+            source = ChartSource.TMDB,
+            mediaType = ChartMediaType.MOVIE,
+            id = "438631",
+            title = "Dune",
+            year = 2021,
+            tmdbId = 438631L,
+        )
+
+        // 1) account.isolatedAccountMode=true（即使 settings.crossServerSearch=true 且 settings.isolatedAccountMode=false）不得查询服务器 B
+        val isolatedStore = MainStateStore(
+            MainUiState(servers = listOf(srvA, srvB), activeServer = srvA, isolatedAccountMode = true),
+        )
+        val isolatedLoader = DetailsMetadataLoader(
+            serverRepository = { repo },
+            metadataRepository = { metaRepo },
+            externalVideoProvider = { ExternalVideoProvider(http) },
+            settingsState = { AppSettingsStore.Settings(crossServerSearch = true, isolatedAccountMode = false) },
+            scope = this,
+            readAccount = { isolatedStore.accountState.value },
+            readDetails = { isolatedStore.detailsState.value },
+            updateDetails = isolatedStore::updateDetails,
+            currentEpoch = { 1L },
+            playbackReturn = DetailsSnapshotStack(),
+            onSchedulePrefetch = { _, _ -> },
+            onSetDetailJob = {},
+        )
+        isolatedLoader.loadChartWork(work)
+        coroutineContext.job.children.toList().joinAll()
+        assertFalse("隔离模式不得请求服务器 B：$queriedHosts", "b.test" in queriedHosts)
+        assertNull(isolatedStore.detailsState.value.currentItem)
+        assertEquals(srvA, isolatedStore.detailsState.value.detailServer)
+
+        // 2) 非隔离模式应命中服务器 B 的片源
+        queriedHosts.clear()
+        val normalStore = MainStateStore(
+            MainUiState(servers = listOf(srvA, srvB), activeServer = srvA, isolatedAccountMode = false),
+        )
+        val normalLoader = DetailsMetadataLoader(
+            serverRepository = { repo },
+            metadataRepository = { metaRepo },
+            externalVideoProvider = { ExternalVideoProvider(http) },
+            settingsState = { AppSettingsStore.Settings(crossServerSearch = true, isolatedAccountMode = false) },
+            scope = this,
+            readAccount = { normalStore.accountState.value },
+            readDetails = { normalStore.detailsState.value },
+            updateDetails = normalStore::updateDetails,
+            currentEpoch = { 1L },
+            playbackReturn = DetailsSnapshotStack(),
+            onSchedulePrefetch = { _, _ -> },
+            onSetDetailJob = {},
+        )
+        normalLoader.loadChartWork(work)
+        coroutineContext.job.children.toList().joinAll()
+        assertTrue("非隔离模式应查询服务器 B：$queriedHosts", "b.test" in queriedHosts)
+        assertEquals("b-hit", normalStore.detailsState.value.currentItem?.id)
+        assertEquals(srvB, normalStore.detailsState.value.detailServer)
     }
 }

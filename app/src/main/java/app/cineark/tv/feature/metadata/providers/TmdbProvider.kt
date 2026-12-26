@@ -4,13 +4,17 @@ import app.cineark.tv.core.data.home.ChartMediaType
 import app.cineark.tv.core.data.home.ChartSource
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChart
+import app.cineark.tv.core.data.net.RequestBackoffException
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.ExternalIds
 import app.cineark.tv.feature.metadata.Ratings
 import app.cineark.tv.feature.metadata.Trailer
+import java.io.IOException
+import java.net.SocketTimeoutException
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -19,10 +23,29 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+
+enum class TmdbSearchFailureReason {
+    UNAUTHORIZED,
+    RATE_LIMITED,
+    SERVICE_UNAVAILABLE,
+    NETWORK_ERROR,
+    INVALID_RESPONSE,
+    HTTP_ERROR,
+}
+
+/** TMDB 列表搜索业务异常：仅承载面向用户的安全错误文案，不附带底层异常原文、URL、令牌或响应正文。 */
+class TmdbSearchException(
+    val reason: TmdbSearchFailureReason,
+    val statusCode: Int? = null,
+    override val message: String,
+) : IOException(message)
 
 /**
  * TMDB 元数据提供器，端点：
@@ -86,12 +109,25 @@ class TmdbProvider(
 
     /** 搜索候选列表（供搜索页使用）：movie + tv 双源合并，按 mediaType 分组标记。 */
     suspend fun searchMovies(query: String): List<SearchHit> {
-        if (currentKey().isEmpty()) return wikipediaSearch(query)
+        val apiKey = currentKey()
+        if (apiKey.isEmpty()) return wikipediaSearch(query)
+        if (query.isBlank()) return emptyList()
         return coroutineScope {
-            val movies = async { searchType(query, "movie") }
-            val tv = async { searchType(query, "tv") }
-            // 同类型内部去重，保留电影优先的展示顺序。
-            movies.await().distinctBy { it.id } + tv.await().distinctBy { it.id }
+            val movies = async { searchType(query, "movie", apiKey) }
+            val tv = async { searchType(query, "tv", apiKey) }
+            val movieResult = movies.await()
+            val tvResult = tv.await()
+            when {
+                movieResult is SearchBranchResult.Success && tvResult is SearchBranchResult.Success ->
+                    // 同类型内部去重，保留电影优先的展示顺序。
+                    movieResult.hits.distinctBy { it.id } + tvResult.hits.distinctBy { it.id }
+                movieResult is SearchBranchResult.Success -> movieResult.hits.distinctBy { it.id }
+                tvResult is SearchBranchResult.Success -> tvResult.hits.distinctBy { it.id }
+                else -> throw selectPrimaryFailure(
+                    (movieResult as SearchBranchResult.Failure).failure,
+                    (tvResult as SearchBranchResult.Failure).failure,
+                ).toException()
+            }
         }
     }
 
@@ -169,19 +205,131 @@ class TmdbProvider(
         return null
     }
 
+    private data class TmdbSearchFailure(
+        val reason: TmdbSearchFailureReason,
+        val statusCode: Int? = null,
+        val message: String,
+    ) {
+        fun toException(): TmdbSearchException = TmdbSearchException(
+            reason = reason,
+            statusCode = statusCode,
+            message = message,
+        )
+    }
+
+    private sealed interface SearchBranchResult {
+        data class Success(val hits: List<SearchHit>) : SearchBranchResult
+        data class Failure(val failure: TmdbSearchFailure) : SearchBranchResult
+    }
+
+    private fun httpSearchFailure(code: Int): TmdbSearchFailure = when (code) {
+        401, 403 -> TmdbSearchFailure(
+            reason = TmdbSearchFailureReason.UNAUTHORIZED,
+            statusCode = code,
+            message = "TMDB 认证失败，请检查 API Key 或令牌 (HTTP $code)",
+        )
+        408 -> TmdbSearchFailure(
+            reason = TmdbSearchFailureReason.NETWORK_ERROR,
+            statusCode = code,
+            message = "TMDB 请求超时，请检查网络后重试 (HTTP $code)",
+        )
+        429 -> TmdbSearchFailure(
+            reason = TmdbSearchFailureReason.RATE_LIMITED,
+            statusCode = code,
+            message = "TMDB 请求过于频繁，请稍后重试 (HTTP $code)",
+        )
+        in 500..599 -> TmdbSearchFailure(
+            reason = TmdbSearchFailureReason.SERVICE_UNAVAILABLE,
+            statusCode = code,
+            message = "TMDB 服务暂时不可用，请稍后重试 (HTTP $code)",
+        )
+        else -> TmdbSearchFailure(
+            reason = TmdbSearchFailureReason.HTTP_ERROR,
+            statusCode = code,
+            message = "TMDB 请求异常，请稍后重试 (HTTP $code)",
+        )
+    }
+
+    private fun backoffSearchFailure(e: RequestBackoffException): TmdbSearchFailure {
+        val msg = e.message.orEmpty()
+        return when {
+            "429" in msg || "限流" in msg -> httpSearchFailure(429)
+            "401" in msg || "认证" in msg -> httpSearchFailure(401)
+            "无权限" in msg -> httpSearchFailure(403)
+            else -> TmdbSearchFailure(
+                reason = TmdbSearchFailureReason.SERVICE_UNAVAILABLE,
+                statusCode = null,
+                message = "TMDB 服务暂时不可用，请稍后重试",
+            )
+        }
+    }
+
+    private fun networkSearchFailure(e: IOException): TmdbSearchFailure = TmdbSearchFailure(
+        reason = TmdbSearchFailureReason.NETWORK_ERROR,
+        statusCode = null,
+        message = if (e is SocketTimeoutException) {
+            "TMDB 请求超时，请检查网络后重试"
+        } else {
+            "TMDB 网络错误，请检查网络后重试"
+        },
+    )
+
+    private fun invalidResponseSearchFailure(): TmdbSearchFailure = TmdbSearchFailure(
+        reason = TmdbSearchFailureReason.INVALID_RESPONSE,
+        statusCode = null,
+        message = "TMDB 响应数据异常，请稍后重试",
+    )
+
+    private fun invalidKeyFormatSearchFailure(): TmdbSearchFailure = TmdbSearchFailure(
+        reason = TmdbSearchFailureReason.UNAUTHORIZED,
+        statusCode = null,
+        message = "TMDB 密钥格式无效，请检查 API Key 或令牌",
+    )
+
+    private fun failurePriority(reason: TmdbSearchFailureReason): Int = when (reason) {
+        TmdbSearchFailureReason.UNAUTHORIZED -> 0
+        TmdbSearchFailureReason.RATE_LIMITED -> 1
+        TmdbSearchFailureReason.SERVICE_UNAVAILABLE -> 2
+        TmdbSearchFailureReason.NETWORK_ERROR -> 3
+        TmdbSearchFailureReason.INVALID_RESPONSE -> 4
+        TmdbSearchFailureReason.HTTP_ERROR -> 5
+    }
+
+    private fun selectPrimaryFailure(
+        movieFailure: TmdbSearchFailure,
+        tvFailure: TmdbSearchFailure,
+    ): TmdbSearchFailure {
+        val moviePrio = failurePriority(movieFailure.reason)
+        val tvPrio = failurePriority(tvFailure.reason)
+        return when {
+            tvPrio < moviePrio -> tvFailure
+            moviePrio < tvPrio -> movieFailure
+            movieFailure.statusCode == null && tvFailure.statusCode != null -> tvFailure
+            else -> movieFailure
+        }
+    }
+
     /** 单类型搜索（movie / tv）。 */
-    private suspend fun searchType(query: String, type: String): List<SearchHit> {
-        val apiKey = currentKey()
-        if (apiKey.isEmpty() || query.isBlank()) return emptyList()
-        val sb = StringBuilder("$base/search/$type?api_key=$apiKey&query=")
-            .append(java.net.URLEncoder.encode(query, "UTF-8"))
-        val req = Request.Builder().url(sb.toString()).build()
-        return runCatching {
+    private suspend fun searchType(query: String, type: String, apiKey: String = currentKey()): SearchBranchResult {
+        if (apiKey.isEmpty() || query.isBlank()) return SearchBranchResult.Success(emptyList())
+        val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
+        val req = try {
+            buildTmdbRequest("search/$type?query=$encodedQuery", apiKey)
+        } catch (_: IllegalArgumentException) {
+            return SearchBranchResult.Failure(invalidKeyFormatSearchFailure())
+        }
+        return try {
             http.execute(req) { resp ->
-                if (!resp.isSuccessful) return@execute emptyList()
-                val arr = (json.parseToJsonElement(resp.body!!.string()).jsonObject["results"] as? JsonArray)
-                    ?: return@execute emptyList()
-                arr.mapNotNull { elem ->
+                if (!resp.isSuccessful) {
+                    return@execute SearchBranchResult.Failure(httpSearchFailure(resp.code))
+                }
+                val rawBody = resp.body?.string()?.takeIf { it.isNotBlank() }
+                    ?: return@execute SearchBranchResult.Failure(invalidResponseSearchFailure())
+                val root = json.parseToJsonElement(rawBody) as? JsonObject
+                    ?: return@execute SearchBranchResult.Failure(invalidResponseSearchFailure())
+                val arr = root["results"] as? JsonArray
+                    ?: return@execute SearchBranchResult.Failure(invalidResponseSearchFailure())
+                val hits = arr.mapNotNull { elem ->
                     val o = elem as? JsonObject ?: return@mapNotNull null
                     val title = o.str("title").ifBlank { o.str("name") }.ifBlank { o.str("original_title") }
                     if (title.isBlank()) return@mapNotNull null
@@ -197,8 +345,23 @@ class TmdbProvider(
                         mediaType = if (type == "tv") "tv" else "movie",
                     )
                 }
+                SearchBranchResult.Success(hits)
             }
-        }.getOrDefault(emptyList())
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: RequestBackoffException) {
+            currentCoroutineContext().ensureActive()
+            SearchBranchResult.Failure(backoffSearchFailure(e))
+        } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
+            SearchBranchResult.Failure(networkSearchFailure(e))
+        } catch (_: SerializationException) {
+            currentCoroutineContext().ensureActive()
+            SearchBranchResult.Failure(invalidResponseSearchFailure())
+        } catch (_: IllegalArgumentException) {
+            currentCoroutineContext().ensureActive()
+            SearchBranchResult.Failure(invalidResponseSearchFailure())
+        }
     }
 
     /** 搜索命中摘要。 */

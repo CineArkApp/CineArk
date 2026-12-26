@@ -7,6 +7,8 @@ import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -26,6 +28,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -36,7 +39,12 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.applyIsolatedAccountMode
+import app.cineark.tv.feature.state.applyItemProgressLocally
+import app.cineark.tv.feature.state.applyRouteFailover
+import app.cineark.tv.feature.state.commitHomeSnapshot
 
 class PlaybackSpeedContentionTest {
 
@@ -153,7 +161,7 @@ class PlaybackSpeedContentionTest {
 
         val repo = ServerRepository(InMemoryServerDao(), http)
         val server = MediaServer("s1", "Emby", "https://emby.test", ServerType.EMBY, "tok-1", "u-1")
-        var state = MainUiState(activeServer = server)
+        val store = MainStateStore(MainUiState(activeServer = server))
         val homeCoordinator = HomeAndAccountCoordinator(
             appContext = testApp(dir),
             serverRepository = { repo },
@@ -163,8 +171,18 @@ class PlaybackSpeedContentionTest {
             externalVideoProvider = { ExternalVideoProvider(http) },
             settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readHome = { store.homeState.value },
+            hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+            hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+            updateAccount = store::updateAccount,
+            updateHome = store::updateHome,
+            applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+            commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+            },
+            clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+            applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
             currentEpoch = { 1L },
             onReloadServerHome = {},
             reportError = { _, e -> e.message.orEmpty() },
@@ -180,8 +198,11 @@ class PlaybackSpeedContentionTest {
             settingsState = { AppSettingsStore.Settings(mediaPrefetch = true) },
             onEnableFfmpegAudioDecode = {},
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readDetails = { store.detailsState.value },
+            updateDetails = store::updateDetails,
+            applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = true) },
+            applyItemProgressLocally = store::applyItemProgressLocally,
             currentEpoch = { 1L },
             detailServer = { server },
             onEnsureEpisodesLoaded = { _, _ -> },
@@ -243,7 +264,7 @@ class PlaybackSpeedContentionTest {
         val beforeCount = AtomicInteger(0)
         val trimCount = AtomicInteger(0)
         val server = MediaServer("s1", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u-1")
-        var state = MainUiState(activeServer = server)
+        val store = MainStateStore(MainUiState(activeServer = server))
         val repo = ServerRepository(InMemoryServerDao(), OkHttpClient())
 
         val playback = PlaybackSessionCoordinator(
@@ -257,8 +278,11 @@ class PlaybackSpeedContentionTest {
             settingsState = { AppSettingsStore.Settings() },
             onEnableFfmpegAudioDecode = {},
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readDetails = { store.detailsState.value },
+            updateDetails = store::updateDetails,
+            applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = true) },
+            applyItemProgressLocally = store::applyItemProgressLocally,
             currentEpoch = { 1L },
             detailServer = { server },
             onEnsureEpisodesLoaded = { _, _ -> },
@@ -336,7 +360,7 @@ class PlaybackSpeedContentionTest {
             .build()
         val repo = ServerRepository(InMemoryServerDao(), http)
         val server = MediaServer("s1", "Emby", "https://emby.test", ServerType.EMBY, "tok-1", "u-1")
-        var state = MainUiState(activeServer = server)
+        val store = MainStateStore(MainUiState(activeServer = server))
         val playback = PlaybackSessionCoordinator(
             appContext = testApp(dir),
             httpClient = { http },
@@ -348,8 +372,11 @@ class PlaybackSpeedContentionTest {
             settingsState = { AppSettingsStore.Settings(mediaPrefetch = true) },
             onEnableFfmpegAudioDecode = {},
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readDetails = { store.detailsState.value },
+            updateDetails = store::updateDetails,
+            applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = true) },
+            applyItemProgressLocally = store::applyItemProgressLocally,
             currentEpoch = { 1L },
             detailServer = { server },
             onEnsureEpisodesLoaded = { _, _ -> },
@@ -400,7 +427,7 @@ class PlaybackSpeedContentionTest {
             .build()
         val repo = ServerRepository(InMemoryServerDao(), http)
         val server = MediaServer("s1", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u-1")
-        var state = MainUiState(activeServer = server)
+        val store = MainStateStore(MainUiState(activeServer = server))
         val playback = PlaybackSessionCoordinator(
             appContext = testApp(dir),
             httpClient = { http },
@@ -412,8 +439,11 @@ class PlaybackSpeedContentionTest {
             settingsState = { AppSettingsStore.Settings() },
             onEnableFfmpegAudioDecode = {},
             scope = this,
-            readState = { state },
-            updateState = { state = it(state) },
+            readAccount = { store.accountState.value },
+            readDetails = { store.detailsState.value },
+            updateDetails = store::updateDetails,
+            applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = true) },
+            applyItemProgressLocally = store::applyItemProgressLocally,
             currentEpoch = { 1L },
             detailServer = { server },
             onEnsureEpisodesLoaded = { _, _ -> },
@@ -531,5 +561,63 @@ class PlaybackSpeedContentionTest {
             ctrl.release()
             dir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun shouldForcePcmForSpeedOnBuildAndStageAudioRuntimePreserveSpeedSafety() {
+        // 1.5x + IEC61937/SYSTEM 且编码未知（按直通保守假设）-> 强制 PCM
+        assertTrue(
+            shouldForcePcmForSpeedOnBuild(
+                speed = 1.5f,
+                configuredAudioMode = AudioOutputMode.IEC61937,
+                audioCodec = null,
+                assumePassthroughWhenCodecUnknown = true,
+            ),
+        )
+        assertTrue(
+            shouldForcePcmForSpeedOnBuild(
+                speed = 1.5f,
+                configuredAudioMode = AudioOutputMode.SYSTEM,
+                audioCodec = null,
+                assumePassthroughWhenCodecUnknown = true,
+            ),
+        )
+        // 1.0x 保持原模式，不强制 PCM
+        assertFalse(
+            shouldForcePcmForSpeedOnBuild(
+                speed = 1.0f,
+                configuredAudioMode = AudioOutputMode.IEC61937,
+                audioCodec = "truehd",
+                assumePassthroughWhenCodecUnknown = true,
+            ),
+        )
+        // PCM -> IEC61937/SYSTEM 切换时，1.5x 下 AC3/TrueHD/未知强制 PCM，AAC 或 1.0x 不强制
+        assertTrue(shouldForcePcmForSpeedOnBuild(1.5f, AudioOutputMode.IEC61937, "ac3", assumePassthroughWhenCodecUnknown = true))
+        assertTrue(shouldForcePcmForSpeedOnBuild(1.5f, AudioOutputMode.SYSTEM, "truehd", assumePassthroughWhenCodecUnknown = true))
+        assertTrue(shouldForcePcmForSpeedOnBuild(1.5f, AudioOutputMode.IEC61937, "dts-hd", assumePassthroughWhenCodecUnknown = false))
+        assertFalse(shouldForcePcmForSpeedOnBuild(1.5f, AudioOutputMode.IEC61937, "aac", assumePassthroughWhenCodecUnknown = true))
+        assertFalse(shouldForcePcmForSpeedOnBuild(1.5f, AudioOutputMode.PCM, "truehd", assumePassthroughWhenCodecUnknown = true))
+
+        val outputMode = PlayerOutputModeController()
+        outputMode.resetForPrepare(AudioOutputMode.IEC61937, DolbyVisionCompatMode.NATIVE, null)
+        outputMode.forcePcmAudioForSpeed = shouldForcePcmForSpeedOnBuild(
+            speed = 1.5f,
+            configuredAudioMode = AudioOutputMode.IEC61937,
+            audioCodec = null,
+            assumePassthroughWhenCodecUnknown = true,
+        )
+        val (effectiveMode, _) = outputMode.stageAudioRuntimeForBuild(forceFfmpegFallback = false)
+        assertEquals(AudioOutputMode.PCM, effectiveMode)
+        assertEquals(true, outputMode.forcePcmAudioForSpeed)
+
+        // 切回 1.0x 恢复配置的直通模式
+        outputMode.forcePcmAudioForSpeed = shouldForcePcmForSpeedOnBuild(
+            speed = 1.0f,
+            configuredAudioMode = AudioOutputMode.IEC61937,
+            audioCodec = "truehd",
+            assumePassthroughWhenCodecUnknown = true,
+        )
+        val (restoredMode, _) = outputMode.stageAudioRuntimeForBuild(forceFfmpegFallback = false)
+        assertEquals(AudioOutputMode.IEC61937, restoredMode)
     }
 }

@@ -28,32 +28,45 @@ internal class DandanPlayClient(
     internal fun resolvedDandanAppId(): String = dandanAppIdProvider().trim()
     internal fun resolvedDandanAppSecret(): String = dandanAppSecretProvider().trim()
 
+    internal data class V3SearchResult(
+        val matches: List<DanmakuRepository.AnimeMatch>,
+        val hadTransientFailure: Boolean,
+        val hadAuthFailure: Boolean = false,
+    )
+
+    internal data class V3EpisodeResult(
+        val episode: DanmakuEpisode,
+        val hadTransientFailure: Boolean,
+        val hadAuthFailure: Boolean = false,
+    )
+
     internal fun isTransientHttpStatus(code: Int): Boolean =
         code == 401 || code == 403 || code == 408 || code == 429 || code >= 500
 
-    internal suspend fun searchAnimeInternal(keyword: String): Pair<List<DanmakuRepository.AnimeMatch>, Boolean> {
+    internal suspend fun searchAnimeInternal(keyword: String): V3SearchResult {
         val url = "$base/search/animetitle?keyword=${URLEncoder.encode(keyword, "UTF-8")}"
         return try {
             http.execute(get(url)) { resp ->
                 if (!resp.isSuccessful) {
-                    return@execute emptyList<DanmakuRepository.AnimeMatch>() to isTransientHttpStatus(resp.code)
+                    val authFail = resp.code == 401 || resp.code == 403
+                    return@execute V3SearchResult(emptyList(), isTransientHttpStatus(resp.code), authFail)
                 }
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                 if (DanmakuXmlParser.isJsonErrorEnvelope(root, expectedKey = "animas")) {
-                    return@execute emptyList<DanmakuRepository.AnimeMatch>() to true
+                    return@execute V3SearchResult(emptyList(), hadTransientFailure = true)
                 }
-                val arr = root["animas"] as? JsonArray ?: return@execute emptyList<DanmakuRepository.AnimeMatch>() to false
+                val arr = root["animas"] as? JsonArray ?: return@execute V3SearchResult(emptyList(), hadTransientFailure = false)
                 val matches = arr.mapNotNull { elem ->
                     val o = elem as? JsonObject ?: return@mapNotNull null
                     DanmakuRepository.AnimeMatch(o.str("anid"), o.str("animeName"), o.int("episodeCount") ?: 0)
                 }
-                matches to false
+                V3SearchResult(matches, hadTransientFailure = false)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            emptyList<DanmakuRepository.AnimeMatch>() to true
+            V3SearchResult(emptyList(), hadTransientFailure = true)
         }
     }
 
@@ -77,33 +90,38 @@ internal class DandanPlayClient(
 
     /** 拉取某集弹幕（旧版 v3 兼容入口）。[durationMs] 用于服务端裁剪。 */
     suspend fun fetchEpisode(animeName: String, episode: Int, durationMs: Long): DanmakuEpisode =
-        fetchEpisodeInternal(animeName, episode, durationMs).first
+        fetchEpisodeInternal(animeName, episode, durationMs).episode
 
     internal suspend fun fetchEpisodeInternal(
         animeName: String,
         episode: Int,
         durationMs: Long,
-    ): Pair<DanmakuEpisode, Boolean> {
+    ): V3EpisodeResult {
         val url = "$base/danmuInfo?aniname=${URLEncoder.encode(animeName, "UTF-8")}" +
             "&episodenums=$episode&duration=$durationMs"
         return try {
             http.execute(get(url)) { resp ->
                 if (!resp.isSuccessful) {
-                    return@execute DanmakuEpisode("", episode, emptyList()) to isTransientHttpStatus(resp.code)
+                    val authFail = resp.code == 401 || resp.code == 403
+                    return@execute V3EpisodeResult(
+                        DanmakuEpisode("", episode, emptyList()),
+                        isTransientHttpStatus(resp.code),
+                        authFail,
+                    )
                 }
                 val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                 if (DanmakuXmlParser.isJsonErrorEnvelope(root, expectedKey = "danmakuInfo")) {
-                    return@execute DanmakuEpisode("", episode, emptyList()) to true
+                    return@execute V3EpisodeResult(DanmakuEpisode("", episode, emptyList()), hadTransientFailure = true)
                 }
                 val arr = root["danmakuInfo"] as? JsonArray ?: JsonArray(emptyList())
                 val items = arr.mapNotNull { DanmakuXmlParser.mapDanmaku(it as? JsonObject ?: return@mapNotNull null) }
-                DanmakuEpisode("", episode, items) to false
+                V3EpisodeResult(DanmakuEpisode("", episode, items), hadTransientFailure = false)
             }
         } catch (ce: CancellationException) {
             throw ce
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            DanmakuEpisode("", episode, emptyList()) to true
+            V3EpisodeResult(DanmakuEpisode("", episode, emptyList()), hadTransientFailure = true)
         }
     }
 
@@ -159,16 +177,23 @@ internal class DandanPlayClient(
             seasonName = seasonName,
             searchFn = { q -> searchAnimeInternal(q) },
             fetchFn = { name ->
-                val (ep, failed) = fetchEpisodeInternal(name, episode, durationMs)
-                OnlineFetchResult(ep.items, hadTransientFailure = failed, matchedTitle = name)
+                val epRes = fetchEpisodeInternal(name, episode, durationMs)
+                OnlineFetchResult(
+                    epRes.episode.items,
+                    hadTransientFailure = epRes.hadTransientFailure,
+                    hadAuthFailure = epRes.hadAuthFailure,
+                    matchedTitle = name,
+                )
             },
         )
-        if (v3Res.items.isNotEmpty()) return v3Res.copy(hadTransientFailure = false)
-        if (v3Res.hadTransientFailure) {
+        if (v3Res.items.isNotEmpty()) return v3Res.copy(hadTransientFailure = false, hadAuthFailure = false)
+        val v3HadTransient = v3Res.hadTransientFailure
+        val v3HadAuth = v3Res.hadAuthFailure
+        if (v3HadTransient && (hasCreds || !v3HadAuth)) {
             return OnlineFetchResult(
                 emptyList(),
                 hadTransientFailure = true,
-                hadAuthFailure = v3Res.hadAuthFailure,
+                hadAuthFailure = v3HadAuth,
             )
         }
         if (!hasCreds) {
@@ -186,20 +211,24 @@ internal class DandanPlayClient(
                     originalTitle = originalTitle,
                     seasonName = seasonName,
                 )
-                if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false)
+                if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false, hadAuthFailure = false)
                 if (v2.hadTransientFailure) {
                     return OnlineFetchResult(
                         emptyList(),
                         hadTransientFailure = true,
-                        hadAuthFailure = v2.hadAuthFailure,
+                        hadAuthFailure = v2.hadAuthFailure || v3HadAuth,
                     )
                 }
             }
         }
-        return OnlineFetchResult(emptyList(), hadTransientFailure = false)
+        return OnlineFetchResult(
+            emptyList(),
+            hadTransientFailure = v3HadTransient,
+            hadAuthFailure = v3HadAuth,
+        )
     }
 
-    /** 自定义弹幕服务：优先按弹弹play v2 调用（支持季名/原片名变体与严格匹配过滤），404/空结果回退旧版 /api/v3。 */
+    /** 自定义弹幕服务：优先按弹弹play v2 调用（支持季名/原片名变体与严格匹配过滤），瞬态失败/鉴权失败立即短路；仅 404/空结果回退旧版 /api/v3。 */
     internal suspend fun fetchFromCustomBase(
         customBaseUrl: String,
         keyword: String,
@@ -227,7 +256,7 @@ internal class DandanPlayClient(
                 originalTitle = originalTitle,
                 seasonName = seasonName,
             )
-            if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false)
+            if (v2.items.isNotEmpty()) return v2.copy(hadTransientFailure = false, hadAuthFailure = false)
             if (v2.hadTransientFailure) {
                 return OnlineFetchResult(
                     emptyList(),
@@ -248,7 +277,7 @@ internal class DandanPlayClient(
             originalTitle = originalTitle,
             seasonName = seasonName,
         )
-        if (v3.items.isNotEmpty()) return v3.copy(hadTransientFailure = false)
+        if (v3.items.isNotEmpty()) return v3.copy(hadTransientFailure = false, hadAuthFailure = false)
         return OnlineFetchResult(
             emptyList(),
             hadTransientFailure = v3.hadTransientFailure,
@@ -471,7 +500,7 @@ internal class DandanPlayClient(
         isMovie: Boolean?,
         originalTitle: String? = null,
         seasonName: String? = null,
-        searchFn: suspend (String) -> Pair<List<DanmakuRepository.AnimeMatch>, Boolean>,
+        searchFn: suspend (String) -> V3SearchResult,
         fetchFn: suspend (String) -> OnlineFetchResult,
     ): OnlineFetchResult {
         val searchQueries = buildList {
@@ -494,8 +523,15 @@ internal class DandanPlayClient(
         }.distinct()
         var sawNonEmptyCandidates = false
         for (q in searchQueries) {
-            val (matches, searchFailed) = searchFn(q)
-            if (searchFailed) return OnlineFetchResult(emptyList(), hadTransientFailure = true)
+            val searchRes = searchFn(q)
+            if (searchRes.hadTransientFailure) {
+                return OnlineFetchResult(
+                    emptyList(),
+                    hadTransientFailure = true,
+                    hadAuthFailure = searchRes.hadAuthFailure,
+                )
+            }
+            val matches = searchRes.matches
             if (matches.isNotEmpty()) {
                 sawNonEmptyCandidates = true
                 val picked = DanmakuTitleMatcher.pickBestV3AnimeMatch(
@@ -549,25 +585,26 @@ internal class DandanPlayClient(
                 try {
                     http.execute(get(searchUrl)) { resp ->
                         if (!resp.isSuccessful) {
-                            return@execute emptyList<DanmakuRepository.AnimeMatch>() to isTransientHttpStatus(resp.code)
+                            val authFail = resp.code == 401 || resp.code == 403
+                            return@execute V3SearchResult(emptyList(), isTransientHttpStatus(resp.code), authFail)
                         }
                         val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                         if (DanmakuXmlParser.isJsonErrorEnvelope(root, expectedKey = "animas")) {
-                            return@execute emptyList<DanmakuRepository.AnimeMatch>() to true
+                            return@execute V3SearchResult(emptyList(), hadTransientFailure = true)
                         }
-                        val arr = root["animas"] as? JsonArray ?: return@execute emptyList<DanmakuRepository.AnimeMatch>() to false
+                        val arr = root["animas"] as? JsonArray ?: return@execute V3SearchResult(emptyList(), hadTransientFailure = false)
                         val list = arr.mapNotNull { elem ->
                             val o = elem as? JsonObject ?: return@mapNotNull null
                             val name = o.str("animeName").trim()
                             if (name.isEmpty()) null else DanmakuRepository.AnimeMatch(o.str("anid"), name, o.int("episodeCount") ?: 0)
                         }
-                        list to false
+                        V3SearchResult(list, hadTransientFailure = false)
                     }
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {
                     currentCoroutineContext().ensureActive()
-                    emptyList<DanmakuRepository.AnimeMatch>() to true
+                    V3SearchResult(emptyList(), hadTransientFailure = true)
                 }
             },
             fetchFn = { matched ->
@@ -576,7 +613,12 @@ internal class DandanPlayClient(
                 try {
                     http.execute(get(epUrl)) { resp ->
                         if (!resp.isSuccessful) {
-                            return@execute OnlineFetchResult(emptyList(), hadTransientFailure = isTransientHttpStatus(resp.code))
+                            val authFail = resp.code == 401 || resp.code == 403
+                            return@execute OnlineFetchResult(
+                                emptyList(),
+                                hadTransientFailure = isTransientHttpStatus(resp.code),
+                                hadAuthFailure = authFail,
+                            )
                         }
                         val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
                         if (DanmakuXmlParser.isJsonErrorEnvelope(root, expectedKey = "danmakuInfo")) {

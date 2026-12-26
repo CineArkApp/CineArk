@@ -4,7 +4,7 @@ import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PersonDetailsState
 
 /** 单级详情页快照（保留原始可空 detailServer，不经过 activeServer 回退）。 */
@@ -31,7 +31,7 @@ internal class DetailsSnapshotStack {
     private val personBackStack = ArrayDeque<PersonDetailsState>()
 
     /** 若当前状态具备有效详情（条目或元数据非空），按原样压入详情快照与可空 detailServer。 */
-    fun pushDetail(state: MainUiState, detailServer: MediaServer?): Boolean {
+    fun pushDetail(state: DetailsUiState, detailServer: MediaServer?): Boolean {
         if (state.currentItem == null && state.metadata == null) return false
         detailBackStack.addLast(
             DetailSnapshot(
@@ -55,7 +55,7 @@ internal class DetailsSnapshotStack {
     fun popDetail(): DetailSnapshot? = detailBackStack.removeLastOrNull()
 
     /** 若当前存在演职员详情状态则压入人物栈。 */
-    fun pushPerson(state: MainUiState): Boolean {
+    fun pushPerson(state: DetailsUiState): Boolean {
         val cur = state.personDetails ?: return false
         personBackStack.addLast(cur)
         return true
@@ -78,7 +78,7 @@ internal class DetailsSnapshotStack {
 
     companion object {
         /** 纯状态恢复函数：仅写回快照字段并清空跨服版本、加载和错误，保留当前账号的新首页数据。 */
-        fun restoreDetailState(current: MainUiState, snapshot: DetailSnapshot): MainUiState =
+        fun restoreDetailState(current: DetailsUiState, snapshot: DetailSnapshot): DetailsUiState =
             current.copy(
                 detailServer = snapshot.detailServer,
                 currentItem = snapshot.currentItem,
@@ -100,7 +100,7 @@ internal class DetailsSnapshotStack {
             )
 
         /** 纯状态恢复函数：独立恢复演职员详情状态，不影响当前详情或首页字段。 */
-        fun restorePersonState(current: MainUiState, snapshot: PersonDetailsState): MainUiState =
+        fun restorePersonState(current: DetailsUiState, snapshot: PersonDetailsState): DetailsUiState =
             current.copy(personDetails = snapshot)
     }
 }

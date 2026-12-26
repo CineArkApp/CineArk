@@ -26,6 +26,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -109,6 +112,64 @@ internal fun ColumnScope.MobileOsdFloatingPills(
     }
 }
 
+internal class MobileScrubGestureController(
+    private val durationProvider: () -> Long,
+    private val trackWidthPxProvider: () -> Float,
+    private val seekTo: (Long) -> Unit,
+    private val onUserInteraction: () -> Unit,
+    private val onScrubStateChange: (Boolean) -> Unit,
+    private val onSetScrubbingPosMs: (Long?) -> Unit,
+    private val onSetScrubLastPosMs: (Long) -> Unit,
+) {
+    private var activeDragPosMs: Long? = null
+
+    private fun resolveTarget(x: Float, fallbackWidthPx: Float): Long? {
+        val dur = durationProvider()
+        val width = trackWidthPxProvider().takeIf { it > 0f } ?: fallbackWidthPx
+        if (dur <= 0L || width <= 0f) return null
+        return resolveTouchScrubTargetMs(x, width, dur)
+    }
+
+    fun onTap(x: Float, fallbackWidthPx: Float = 0f) {
+        val target = resolveTarget(x, fallbackWidthPx) ?: return
+        seekTo(target)
+        onUserInteraction()
+    }
+
+    fun onDragStart(x: Float, fallbackWidthPx: Float = 0f) {
+        val target = resolveTarget(x, fallbackWidthPx) ?: return
+        onScrubStateChange(true)
+        activeDragPosMs = target
+        onSetScrubLastPosMs(target)
+        onSetScrubbingPosMs(target)
+        onUserInteraction()
+    }
+
+    fun onDrag(x: Float, fallbackWidthPx: Float = 0f): Boolean {
+        val target = resolveTarget(x, fallbackWidthPx) ?: return false
+        activeDragPosMs = target
+        onSetScrubLastPosMs(target)
+        onSetScrubbingPosMs(target)
+        onUserInteraction()
+        return true
+    }
+
+    fun onDragEnd() {
+        val finalPos = activeDragPosMs ?: return
+        activeDragPosMs = null
+        seekTo(finalPos)
+        onSetScrubbingPosMs(null)
+        onScrubStateChange(false)
+        onUserInteraction()
+    }
+
+    fun onDragCancel() {
+        activeDragPosMs = null
+        onSetScrubbingPosMs(null)
+        onScrubStateChange(false)
+    }
+}
+
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun MobileOsdScrubBarRow(
@@ -129,6 +190,24 @@ internal fun MobileOsdScrubBarRow(
     onSetScrubLastPosMs: (Long) -> Unit,
     onSetTrackWidthPx: (Float) -> Unit,
 ) {
+    val latestDuration by rememberUpdatedState(curDuration)
+    val latestTrackWidthPx by rememberUpdatedState(trackWidthPx)
+    val latestPlayer by rememberUpdatedState(curPlayer)
+    val latestOnUserInteraction by rememberUpdatedState(curOnUserInteraction)
+    val latestOnScrubStateChange by rememberUpdatedState(curOnScrubStateChange)
+    val latestOnSetScrubbingPosMs by rememberUpdatedState(onSetScrubbingPosMs)
+    val latestOnSetScrubLastPosMs by rememberUpdatedState(onSetScrubLastPosMs)
+    val scrubGesture = remember {
+        MobileScrubGestureController(
+            durationProvider = { latestDuration },
+            trackWidthPxProvider = { latestTrackWidthPx },
+            seekTo = { target -> latestPlayer?.seekTo(target) },
+            onUserInteraction = { latestOnUserInteraction() },
+            onScrubStateChange = { active -> latestOnScrubStateChange(active) },
+            onSetScrubbingPosMs = { pos -> latestOnSetScrubbingPosMs(pos) },
+            onSetScrubLastPosMs = { pos -> latestOnSetScrubLastPosMs(pos) },
+        )
+    }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -150,47 +229,24 @@ internal fun MobileOsdScrubBarRow(
                 .onSizeChanged { onSetTrackWidthPx(it.width.toFloat()) }
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
-                        val dur = curDuration
-                        if (dur > 0L) {
-                            val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, dur)
-                            curPlayer?.seekTo(target)
-                            curOnUserInteraction()
-                        }
+                        scrubGesture.onTap(offset.x, size.width.toFloat())
                     }
                 }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            val dur = curDuration
-                            if (dur > 0L) {
-                                curOnScrubStateChange(true)
-                                val target = resolveTouchScrubTargetMs(offset.x, trackWidthPx, dur)
-                                onSetScrubLastPosMs(target)
-                                onSetScrubbingPosMs(target)
-                                curOnUserInteraction()
-                            }
+                            scrubGesture.onDragStart(offset.x, size.width.toFloat())
                         },
                         onHorizontalDrag = { change, _ ->
-                            val dur = curDuration
-                            if (dur > 0L) {
+                            if (scrubGesture.onDrag(change.position.x, size.width.toFloat())) {
                                 change.consume()
-                                val target = resolveTouchScrubTargetMs(change.position.x, trackWidthPx, dur)
-                                onSetScrubLastPosMs(target)
-                                onSetScrubbingPosMs(target)
-                                curOnUserInteraction()
                             }
                         },
                         onDragEnd = {
-                            if (scrubbingPosMs != null) {
-                                curPlayer?.seekTo(scrubLastPosMs)
-                                onSetScrubbingPosMs(null)
-                                curOnScrubStateChange(false)
-                                curOnUserInteraction()
-                            }
+                            scrubGesture.onDragEnd()
                         },
                         onDragCancel = {
-                            onSetScrubbingPosMs(null)
-                            curOnScrubStateChange(false)
+                            scrubGesture.onDragCancel()
                         },
                     )
                 },

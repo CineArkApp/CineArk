@@ -108,9 +108,16 @@ private fun scoreResolution(ver: MediaVersion, pref: String): Int {
     }
 }
 
+private val DV_STRICT_TOKEN_REGEX = Regex(
+    """(?i)(?:DOVI|DOLBY[\s._-]*VISION|(?<![A-Z0-9])(?:DV|DVHE|DVH1|DVAV|DVA1|DAV1)(?![A-Z0-9]))""",
+)
+
+internal fun hasDolbyVisionToken(rawText: String): Boolean =
+    DV_STRICT_TOKEN_REGEX.containsMatchIn(rawText)
+
 internal fun resolveVersionRangeTag(ver: MediaVersion): String {
     val raw = listOfNotNull(ver.videoRange, ver.name).joinToString(" ").uppercase()
-    val hasDv = "DOVI" in raw || "DOLBY" in raw || "DV" in raw
+    val hasDv = ver.dvProfile != null || hasDolbyVisionToken(raw)
     val hasHdr10Plus = "HDR10+" in raw || "HDR10PLUS" in raw
     val hasHdr = hasHdr10Plus || "HDR10" in raw || "HDR" in raw || "HLG" in raw
     return when {

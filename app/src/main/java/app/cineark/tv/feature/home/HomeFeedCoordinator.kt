@@ -3,9 +3,8 @@ package app.cineark.tv.feature.home
 import android.app.Application
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.CachedHome
-import app.cineark.tv.core.data.cache.LibraryCache
-import app.cineark.tv.core.data.home.HomeChartsRepository
+import app.cineark.tv.feature.server.CachedHome
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
@@ -28,7 +27,8 @@ import java.time.LocalDate
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import app.cineark.tv.feature.library.LibraryBrowseCoordinator
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.HomeUiState
 import app.cineark.tv.feature.server.computeExcludedViewItemIds
 import app.cineark.tv.feature.server.filterHeroCandidates
 import app.cineark.tv.core.data.net.forEachConcurrentResult
@@ -47,8 +47,14 @@ internal class HomeFeedCoordinator(
     private val homeChartsRepository: () -> HomeChartsRepository,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readHome: () -> HomeUiState,
+    private val hasLibraryViewItems: () -> Boolean,
+    private val hasCurrentDetailItem: () -> Boolean,
+    private val updateHome: ((HomeUiState) -> HomeUiState) -> Unit,
+    private val commitHomeSnapshot: (activeServer: MediaServer?, items: List<LibraryItem>, heroItems: List<LibraryItem>, resumeItems: List<LibraryItem>, libraryViews: List<MediaLibraryView>, librarySections: List<HomeLibrarySection>, silentLoading: Boolean, clearLibraryViewItems: Boolean, loading: Boolean?, error: String?) -> Unit,
+    private val clearLibraryViewItems: () -> Unit,
+    private val applyRouteFailover: (updatedServer: MediaServer, updatedServers: List<MediaServer>?) -> Unit,
     private val currentEpoch: () -> Long,
     private val reportError: (String, Throwable) -> String,
     private val clockMs: () -> Long,
@@ -111,7 +117,7 @@ internal class HomeFeedCoordinator(
         interruptedHomeSkipCacheRead = false
         homeJob?.cancel()
         homeJob = null
-        if (hadActive && !wasSilent) updateState { it.copy(loading = false) }
+        if (hadActive && !wasSilent) updateHome { it.copy(loading = false) }
     }
 
 
@@ -130,7 +136,7 @@ internal class HomeFeedCoordinator(
         activeHomeSkipCacheRead = false
         homeJob?.cancel()
         homeJob = null
-        if (hadActive && !wasSilent) updateState { it.copy(loading = false) }
+        if (hadActive && !wasSilent) updateHome { it.copy(loading = false) }
     }
 
 
@@ -143,12 +149,12 @@ internal class HomeFeedCoordinator(
         interruptedHomeScope = null
         interruptedHomeSkipCacheRead = false
         if (homeJob?.isActive == true && activeHomeLoadScope == scopeKey) return false
-        val cur = readState()
-        if (cur.activeServer?.cacheScope() != scopeKey) return false
+        val cur = readHome()
+        if (readAccount().activeServer?.cacheScope() != scopeKey) return false
         val keepSilent = cur.items.isNotEmpty() ||
             cur.librarySections.isNotEmpty() ||
-            cur.libraryViewItems != null ||
-            cur.currentItem != null
+            hasLibraryViewItems() ||
+            hasCurrentDetailItem()
         startHomeLoad(
             server = server,
             skipCacheRead = skipCache,
@@ -162,7 +168,7 @@ internal class HomeFeedCoordinator(
     /** 拉取首页 TMDB / 豆瓣公共影视榜单（SWR：先秒出硬过期内缓存，仅后台静默刷新软过期榜单）。 */
     fun loadHomeCharts(forceRefresh: Boolean = false) {
         if (!settingsState().homeRankings) {
-            updateState { it.copy(homeCharts = emptyList()) }
+            updateHome { it.copy(homeCharts = emptyList()) }
             return
         }
         chartsJob?.cancel()
@@ -171,14 +177,14 @@ internal class HomeFeedCoordinator(
             if (!forceRefresh) {
                 val swr = chartsRepo.readCachedSnapshot()
                 if (swr != null) {
-                    updateState { it.copy(homeCharts = swr.rows) }
+                    updateHome { it.copy(homeCharts = swr.rows) }
                     if (swr.staleCharts.isEmpty()) return@launch
                 }
             }
             val rows = runCatching { chartsRepo.loadCharts(forceRefresh = forceRefresh) }
                 .getOrDefault(emptyList())
             if (settingsState().homeRankings && rows.isNotEmpty()) {
-                updateState { it.copy(homeCharts = rows) }
+                updateHome { it.copy(homeCharts = rows) }
             }
         }
     }
@@ -201,7 +207,7 @@ internal class HomeFeedCoordinator(
         interruptedHomeSkipCacheRead = false
         homeJob = scope.launch {
             try {
-                fetchServerHome(server, skipCacheRead, epoch, silentLoading)
+                fetchServerHome(server, skipCacheRead, epoch, silentLoading, seq = seq)
             } finally {
                 if (homeLoadSeq == seq) {
                     activeHomeLoadScope = null
@@ -218,6 +224,7 @@ internal class HomeFeedCoordinator(
         epoch: Long,
         silentLoading: Boolean,
         allowRouteFailover: Boolean = true,
+        seq: Long = homeLoadSeq,
     ) {
         val st = settingsState()
         val repo = serverRepository()
@@ -239,19 +246,10 @@ internal class HomeFeedCoordinator(
             }
             if (cached != null && (cached.items.isNotEmpty() || cached.librarySections.isNotEmpty())) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
-                updateState {
-                    it.copy(
-                        activeServer = server,
-                        items = cached.items,
-                        heroItems = cachedHero,
-                        resumeItems = cached.resumeItems,
-                        libraryViews = cached.libraryViews,
-                        librarySections = cached.librarySections,
-                        loading = if (silentLoading) it.loading else false,
-                        error = if (silentLoading) it.error else null,
-                        libraryViewItems = if (silentLoading) it.libraryViewItems else null,
-                    )
-                }
+                commitHomeSnapshot(
+                    server, cached.items, cachedHero, cached.resumeItems, cached.libraryViews, cached.librarySections,
+                    silentLoading, true, false, null,
+                )
                 if (!silentLoading && !st.hideHomeRecommendations) {
                     cachedHero.firstOrNull()?.let { onHeroItemFocused(it, false) }
                 }
@@ -260,30 +258,27 @@ internal class HomeFeedCoordinator(
                     return
                 }
             } else {
-                val curState = readState()
+                val curHome = readHome()
                 val preservePartialForSameScope = silentLoading &&
-                    curState.activeServer?.cacheScope() == server.cacheScope() &&
-                    (curState.items.isNotEmpty() || curState.heroItems.isNotEmpty() || curState.librarySections.isNotEmpty())
+                    readAccount().activeServer?.cacheScope() == server.cacheScope() &&
+                    (curHome.items.isNotEmpty() || curHome.heroItems.isNotEmpty() || curHome.librarySections.isNotEmpty())
                 if (!preservePartialForSameScope) {
                     onClearHeroPresentation()
                 }
-                updateState {
-                    it.copy(
-                        loading = if (silentLoading) it.loading else true,
-                        error = if (silentLoading) it.error else null,
-                        activeServer = server,
-                        heroItems = if (preservePartialForSameScope) it.heroItems else emptyList(),
-                        librarySections = if (preservePartialForSameScope) it.librarySections else emptyList(),
-                        libraryViewItems = if (silentLoading) it.libraryViewItems else null,
-                    )
-                }
+                commitHomeSnapshot(
+                    server, curHome.items, if (preservePartialForSameScope) curHome.heroItems else emptyList(),
+                    curHome.resumeItems, curHome.libraryViews,
+                    if (preservePartialForSameScope) curHome.librarySections else emptyList(),
+                    silentLoading, true, true, null,
+                )
             }
-        } else if (!silentLoading && readState().items.isEmpty()) {
+        } else if (!silentLoading && readHome().items.isEmpty()) {
             if (epoch != currentEpoch()) return
-            updateState { it.copy(loading = true, error = null, activeServer = server) }
+            applyRouteFailover(server, null)
+            updateHome { it.copy(loading = true, error = null) }
         }
         coroutineScope {
-            val previous = readState()
+            val previous = readHome()
             // 即使首页响应很慢，也要给起播和用户操作保留一个同主机 API 槽位。
             val slots = Semaphore(2)
             fun <T> homeRequest(block: suspend () -> T) = async { slots.withPermit { block() } }
@@ -321,8 +316,8 @@ internal class HomeFeedCoordinator(
                     .filter { !it.userDataPlayed && (it.playbackPositionTicks ?: 0) > 0 }
                     .sortedByDescending { it.playbackPositionTicks ?: 0 }
                     .take(20)
-                val dailyHero = buildDailyHeroItems(combined, settingsState().homeRecFilter, readState().librarySections)
-                updateState {
+                val dailyHero = buildDailyHeroItems(combined, settingsState().homeRecFilter, readHome().librarySections)
+                updateHome {
                     it.copy(
                         items = combined,
                         heroItems = dailyHero,
@@ -337,7 +332,7 @@ internal class HomeFeedCoordinator(
                 var fetchedViews = viewsDeferred.await()?.distinctBy { it.id }
                 ensureActive()
                 if (epoch != currentEpoch()) return@coroutineScope
-                fun stillCurrent() = epoch == currentEpoch() && readState().activeServer?.id == server.id
+                fun stillCurrent() = epoch == currentEpoch() && readAccount().activeServer?.id == server.id
                 // 初始四路并发若触发瞬态错误或 RequestBackoff 3s 冷却导致 /Views 失败，等待冷却窗口后重试一次，避免首页丢失全部媒体库。
                 if (fetchedViews == null && stillCurrent()) {
                     if (sectionRetryDelayMs > 0L) delay(sectionRetryDelayMs)
@@ -355,7 +350,7 @@ internal class HomeFeedCoordinator(
                 if (!stillCurrent()) return@coroutineScope
                 val views = fetchedViews ?: previous.libraryViews.distinctBy { it.id }
                 val resume = enrichResumeRatings(apiResume ?: previous.resumeItems.ifEmpty { fallbackResume }, combined, previous.librarySections)
-                updateState {
+                updateHome {
                     it.copy(
                         resumeItems = resume,
                         libraryViews = views,
@@ -377,7 +372,7 @@ internal class HomeFeedCoordinator(
                         latest.isEmpty() -> sections.remove(view.id)
                         else -> sections[view.id] = HomeLibrarySection(view, latest)
                     }
-                    updateState { it.copy(librarySections = mergeHomeLibrarySections(effectiveViews, sections)) }
+                    updateHome { it.copy(librarySections = mergeHomeLibrarySections(effectiveViews, sections)) }
                 }
                 ensureActive()
                 // 若部分媒体库因短时网络抖动或同主机 RequestBackoff 3s 冷却而级联失败，冷却结束后自动补拉失败分库（最多 2 轮，无进展即止），确保展示全部媒体库。
@@ -408,7 +403,7 @@ internal class HomeFeedCoordinator(
                                 sections[view.id] = HomeLibrarySection(view, latest)
                             }
                         }
-                        updateState { it.copy(librarySections = mergeHomeLibrarySections(effectiveViews, sections)) }
+                        updateHome { it.copy(librarySections = mergeHomeLibrarySections(effectiveViews, sections)) }
                     }
                     pendingRetry = nextFailed
                     if (!progressed) break
@@ -422,7 +417,7 @@ internal class HomeFeedCoordinator(
                     mergeHomeLibrarySections(effectiveViews, sections)
                 }
                 val filter = settingsState().homeRecFilter
-                updateState { cur ->
+                updateHome { cur ->
                     cur.copy(
                         librarySections = finalSections,
                         heroItems = if (filter != "未设置") buildDailyHeroItems(combined, filter, finalSections) else cur.heroItems,
@@ -434,7 +429,7 @@ internal class HomeFeedCoordinator(
                 recordHomeCacheTimestamp(server, stamp)
                 LibraryCache.write(
                     appContext, server.id,
-                    CachedHome(combined, readState().resumeItems, views, finalSections, stamp, server.cacheScope()),
+                    CachedHome(combined, readHome().resumeItems, views, finalSections, stamp, server.cacheScope()),
                 )
             } else {
                 resumeDeferred.cancel()
@@ -445,9 +440,9 @@ internal class HomeFeedCoordinator(
                 if (authFailed) {
                     fullHomeCachedAtMs.remove(server.cacheScope())
                     LibraryCache.clearServer(appContext, server.id)
-                    if (!silentLoading && epoch == currentEpoch() && readState().activeServer?.id == server.id) {
+                    if (!silentLoading && epoch == currentEpoch() && readAccount().activeServer?.id == server.id) {
                         onClearHeroPresentation()
-                        updateState { cur ->
+                        updateHome { cur ->
                             cur.copy(
                                 items = emptyList(),
                                 heroItems = emptyList(),
@@ -465,11 +460,10 @@ internal class HomeFeedCoordinator(
                     val failedOver = runCatching { repo.tryFailoverRoute(server) }.getOrNull()
                     if (failedOver != null && epoch == currentEpoch()) {
                         val updatedList = runCatching { repo.servers() }.getOrNull()
-                        updateState { cur ->
-                            cur.copy(
-                                servers = updatedList ?: cur.servers.map { if (it.id == failedOver.id) failedOver else it },
-                                activeServer = if (cur.activeServer?.id == failedOver.id) failedOver else cur.activeServer,
-                            )
+                        applyRouteFailover(failedOver, updatedList)
+                        if (homeLoadSeq == seq) {
+                            activeHomeLoadScope = failedOver.cacheScope()
+                            activeHomeSkipCacheRead = true
                         }
                         fetchServerHome(
                             server = failedOver,
@@ -477,12 +471,13 @@ internal class HomeFeedCoordinator(
                             epoch = epoch,
                             silentLoading = silentLoading,
                             allowRouteFailover = false,
+                            seq = seq,
                         )
                         return@coroutineScope
                     }
                 }
                 if (!silentLoading && epoch == currentEpoch()) {
-                    updateState { cur ->
+                    updateHome { cur ->
                         if (cur.items.isEmpty()) {
                             cur.copy(loading = false, error = reportError("openServer", e ?: RuntimeException("browse failed")))
                         } else {
@@ -559,7 +554,7 @@ internal class HomeFeedCoordinator(
     suspend fun refreshResumeFromServer(server: MediaServer) {
         val epoch = currentEpoch()
         val accountScope = server.cacheScope()
-        if (readState().activeServer?.cacheScope() != accountScope) return
+        if (readAccount().activeServer?.cacheScope() != accountScope) return
         val apiResume = try {
             serverRepository().resumeItems(server, 20)
         } catch (ce: CancellationException) {
@@ -568,11 +563,11 @@ internal class HomeFeedCoordinator(
             return
         }
         currentCoroutineContext().ensureActive()
-        val snapshot = readState()
-        if (epoch != currentEpoch() || snapshot.activeServer?.cacheScope() != accountScope) return
+        val snapshot = readHome()
+        if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) return
         val enrichedResume = enrichResumeRatings(apiResume, snapshot.items, snapshot.librarySections)
-        updateState { cur ->
-            if (epoch != currentEpoch() || cur.activeServer?.cacheScope() != accountScope) cur
+        updateHome { cur ->
+            if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) cur
             else cur.copy(resumeItems = enrichedResume)
         }
         val preservedCachedAtMs = fullHomeCachedAtMs[accountScope]
@@ -581,8 +576,8 @@ internal class HomeFeedCoordinator(
             }
             ?: 1L
         currentCoroutineContext().ensureActive()
-        val latest = readState()
-        if (epoch != currentEpoch() || latest.activeServer?.cacheScope() != accountScope) return
+        val latest = readHome()
+        if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) return
         val finalCachedAtMs = fullHomeCachedAtMs[accountScope] ?: preservedCachedAtMs
         LibraryCache.write(
             appContext,
@@ -606,7 +601,7 @@ internal class HomeFeedCoordinator(
     fun buildDailyHeroItems(
         pool: List<LibraryItem>,
         filter: String = settingsState().homeRecFilter,
-        sections: List<HomeLibrarySection> = readState().librarySections,
+        sections: List<HomeLibrarySection> = readHome().librarySections,
     ): List<LibraryItem> {
         val excludedIds = computeExcludedViewItemIds(sections, filter)
         val filtered = filterHeroCandidates(pool, filter, excludedIds)

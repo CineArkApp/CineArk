@@ -2,11 +2,12 @@ package app.cineark.tv.feature.home
 
 import android.app.Application
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
+import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.core.data.home.ChartMediaType
 import app.cineark.tv.core.data.home.ChartSource
 import app.cineark.tv.core.data.home.ChartWork
@@ -37,7 +38,14 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.main.hasRenderableStartupHomeCache
+import app.cineark.tv.feature.state.StartupSessionSnapshot
+import app.cineark.tv.feature.state.applyIsolatedAccountMode
+import app.cineark.tv.feature.state.applyRouteFailover
+import app.cineark.tv.feature.state.applyStartupSnapshot
+import app.cineark.tv.feature.state.commitHomeSnapshot
 import app.cineark.tv.feature.server.cacheScope
 
 class HomeLibrarySectionsTest {
@@ -88,7 +96,7 @@ class HomeLibrarySectionsTest {
         val dir = Files.createTempDirectory("home_all_libs").toFile()
         try {
             val server = MediaServer("s1", "Emby", "https://emby.test", ServerType.EMBY, "tok", "u1")
-            var state = MainUiState(activeServer = server)
+            val store = MainStateStore(MainUiState(activeServer = server))
             val viewDefs = listOf(
                 Triple("v1", "华语电影", "movies"),
                 Triple("v2", "外语电影", "movies"),
@@ -156,8 +164,18 @@ class HomeLibrarySectionsTest {
                 externalVideoProvider = { ExternalVideoProvider(http) },
                 settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
                 scope = this,
-                readState = { state },
-                updateState = { state = it(state) },
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = store::updateHome,
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = {},
                 reportError = { _, e -> error(e) },
@@ -167,9 +185,9 @@ class HomeLibrarySectionsTest {
             coordinator.startHomeLoad(server, skipCacheRead = false, epoch = 1L)
             coroutineContext.job.children.toList().joinAll()
 
-            assertEquals(viewDefs.map { it.first }, state.libraryViews.map { it.id })
-            assertEquals(viewDefs.map { it.first }, state.librarySections.map { it.view.id })
-            assertEquals("最后媒体库", state.librarySections.last().view.name)
+            assertEquals(viewDefs.map { it.first }, store.value.libraryViews.map { it.id })
+            assertEquals(viewDefs.map { it.first }, store.value.librarySections.map { it.view.id })
+            assertEquals("最后媒体库", store.value.librarySections.last().view.name)
         } finally {
             dir.deleteRecursively()
         }
@@ -181,7 +199,7 @@ class HomeLibrarySectionsTest {
         try {
             val nowMs = AtomicLong(100_000L)
             val server = MediaServer("s1", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u1")
-            var state = MainUiState(activeServer = server)
+            val store = MainStateStore(MainUiState(activeServer = server))
             val ids = (1..8).map { "v$it" }
             val viewsJson = ids.joinToString(",") { """{"Id":"$it","Name":"库 $it","CollectionType":"movies"}""" }
             val v3Attempts = AtomicInteger(0)
@@ -210,15 +228,25 @@ class HomeLibrarySectionsTest {
                 externalVideoProvider = { ExternalVideoProvider(http) },
                 settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
                 scope = this,
-                readState = { state },
-                updateState = { transform ->
-                    val prevViews = state.libraryViews
-                    state = transform(state)
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = { fn ->
+                    val prevViews = store.value.libraryViews
+                    store.updateHome(fn)
                     // 首轮 8 个分库回调全部结束后，模拟 3.2s 冷却期流逝以越过 RequestBackoff 3s 窗口。
                     if (prevViews.size == ids.size && sectionUpdates.incrementAndGet() == ids.size) {
                         nowMs.addAndGet(4_000L)
                     }
                 },
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = {},
                 reportError = { _, e -> error(e) },
@@ -229,7 +257,7 @@ class HomeLibrarySectionsTest {
             coordinator.startHomeLoad(server, skipCacheRead = false, epoch = 1L)
             coroutineContext.job.children.toList().joinAll()
 
-            assertEquals("首轮触发 RequestBackoff 冷却后，补拉应完整恢复全部 8 个媒体库", ids, state.librarySections.map { it.view.id })
+            assertEquals("首轮触发 RequestBackoff 冷却后，补拉应完整恢复全部 8 个媒体库", ids, store.value.librarySections.map { it.view.id })
             val cached = LibraryCache.read(testApp(dir), server.id, server.cacheScope(), nowMs = nowMs.get())
             assertEquals(ids, cached?.librarySections?.map { it.view.id })
             assertTrue("全部恢复后快照应标记完整缓存时间戳", (cached?.cachedAtMs ?: 0L) > 1L)
@@ -244,7 +272,7 @@ class HomeLibrarySectionsTest {
         try {
             val nowMs = AtomicLong(50_000L)
             val server = MediaServer("s1", "JF", "https://jf.test", ServerType.JELLYFIN, "tok", "u1")
-            var state = MainUiState(activeServer = server)
+            val store = MainStateStore(MainUiState(activeServer = server))
             val viewsHits = AtomicInteger(0)
             val http = mockHttp { req ->
                 val path = req.url.encodedPath
@@ -270,8 +298,18 @@ class HomeLibrarySectionsTest {
                 externalVideoProvider = { ExternalVideoProvider(http) },
                 settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
                 scope = this,
-                readState = { state },
-                updateState = { state = it(state) },
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = store::updateHome,
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = {},
                 reportError = { _, e -> error(e) },
@@ -283,8 +321,8 @@ class HomeLibrarySectionsTest {
             coroutineContext.job.children.toList().joinAll()
 
             assertEquals(2, viewsHits.get())
-            assertEquals(listOf("v1", "v2"), state.libraryViews.map { it.id })
-            assertEquals(listOf("v1", "v2"), state.librarySections.map { it.view.id })
+            assertEquals(listOf("v1", "v2"), store.value.libraryViews.map { it.id })
+            assertEquals(listOf("v1", "v2"), store.value.librarySections.map { it.view.id })
         } finally {
             dir.deleteRecursively()
         }
@@ -420,11 +458,15 @@ class HomeLibrarySectionsTest {
         try {
             val server = MediaServer("s2", "Secondary", "https://s2.test", ServerType.JELLYFIN, "tok", "u2")
             val activeLibraryItem = LibraryItem("opened-1", "Opened Film", ItemType.MOVIE)
-            var state = MainUiState(
-                activeServer = server,
-                libraryViewItems = listOf(activeLibraryItem),
-                loading = true,
-                error = null,
+            val store = MainStateStore(
+                MainUiState(
+                    activeServer = server,
+                    libraryViewItems = listOf(activeLibraryItem),
+                    loading = true,
+                    error = null,
+                    libraryLoading = true,
+                    libraryError = null,
+                ),
             )
             var failAll = false
             val http = mockHttp { req ->
@@ -448,8 +490,18 @@ class HomeLibrarySectionsTest {
                 externalVideoProvider = { ExternalVideoProvider(http) },
                 settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
                 scope = this,
-                readState = { state },
-                updateState = { state = it(state) },
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = store::updateHome,
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = {},
                 reportError = { _, e -> e.message.orEmpty() },
@@ -460,20 +512,25 @@ class HomeLibrarySectionsTest {
             coordinator.startHomeLoad(server, skipCacheRead = false, epoch = 1L, silentLoading = true)
             coroutineContext.job.children.toList().joinAll()
 
-            assertEquals(listOf("opened-1"), state.libraryViewItems?.map { it.id })
-            assertTrue("silentLoading 不得把正在加载的媒体库状态提前翻成 loading=false", state.loading)
-            assertNull(state.error)
-            assertEquals(listOf("v1"), state.librarySections.map { it.view.id })
+            assertEquals(listOf("opened-1"), store.value.libraryViewItems?.map { it.id })
+            assertTrue("silentLoading 不得把正在加载的状态提前翻成 loading=false", store.value.loading)
+            assertTrue(store.value.libraryLoading)
+            assertNull(store.value.error)
+            assertNull(store.value.libraryError)
+            assertEquals(listOf("v1"), store.value.librarySections.map { it.view.id })
 
-            // 2) silentLoading=true 失败路径：不得把错误写入共享 error 或抹掉已加载的媒体库列表。
+            // 2) silentLoading=true 失败路径：不得把错误写入首页或媒体库 error，也不抹掉已加载的媒体库列表。
             failAll = true
-            state = state.copy(items = emptyList(), librarySections = emptyList(), loading = false, error = null)
+            store.updateHome { it.copy(items = emptyList(), librarySections = emptyList(), loading = false, error = null) }
+            store.updateLibrary { it.copy(loading = false, error = null) }
             coordinator.startHomeLoad(server, skipCacheRead = true, epoch = 1L, silentLoading = true)
             coroutineContext.job.children.toList().joinAll()
 
-            assertEquals(listOf("opened-1"), state.libraryViewItems?.map { it.id })
-            assertEquals(false, state.loading)
-            assertNull("silentLoading 失败不得污染共享 error", state.error)
+            assertEquals(listOf("opened-1"), store.value.libraryViewItems?.map { it.id })
+            assertEquals(false, store.value.loading)
+            assertEquals(false, store.value.libraryLoading)
+            assertNull("silentLoading 失败不得污染共享 error", store.value.error)
+            assertNull(store.value.libraryError)
         } finally {
             dir.deleteRecursively()
         }
@@ -485,11 +542,13 @@ class HomeLibrarySectionsTest {
         try {
             val server = MediaServer("s-rec", "ServerB", "https://sb.test", ServerType.JELLYFIN, "tok", "u2")
             val activeLibraryItem = LibraryItem("opened-b", "Opened B", ItemType.MOVIE)
-            var state = MainUiState(
-                activeServer = server,
-                libraryViewItems = listOf(activeLibraryItem),
-                loading = false,
-                error = null,
+            val store = MainStateStore(
+                MainUiState(
+                    activeServer = server,
+                    libraryViewItems = listOf(activeLibraryItem),
+                    loading = false,
+                    error = null,
+                ),
             )
             val blockFirstHome = java.util.concurrent.atomic.AtomicBoolean(true)
             val firstRequestEntered = java.util.concurrent.CountDownLatch(1)
@@ -532,8 +591,18 @@ class HomeLibrarySectionsTest {
                 externalVideoProvider = { ExternalVideoProvider(http) },
                 settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
                 scope = this,
-                readState = { state },
-                updateState = { state = it(state) },
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = store::updateHome,
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = {},
                 reportError = { _, e -> e.message.orEmpty() },
@@ -548,15 +617,15 @@ class HomeLibrarySectionsTest {
             coordinator.cancelHomeLoadForPlayback()
             // 播放期间切集/切版再次调用 cancelHomeLoadForPlayback() 不得抹掉已记录的首页断点。
             coordinator.cancelHomeLoadForPlayback()
-            assertTrue("中断时尚未加载完首页", state.librarySections.isEmpty())
+            assertTrue("中断时尚未加载完首页", store.value.librarySections.isEmpty())
 
             // 2. 退出播放后自动续拉被中断的首页，完整恢复全部媒体库，同时绝不清空 libraryViewItems。
             blockFirstHome.set(false)
             assertTrue(coordinator.resumeInterruptedHomeLoadIfNeeded(server, epoch = 1L))
             coroutineContext.job.children.toList().joinAll()
 
-            assertEquals(listOf("v1", "v2"), state.librarySections.map { it.view.id })
-            assertEquals(listOf("opened-b"), state.libraryViewItems?.map { it.id })
+            assertEquals(listOf("v1", "v2"), store.value.librarySections.map { it.view.id })
+            assertEquals(listOf("opened-b"), store.value.libraryViewItems?.map { it.id })
             // 完整恢复后再调用不应重复拉取
             assertEquals(false, coordinator.resumeInterruptedHomeLoadIfNeeded(server, epoch = 1L))
 
@@ -584,11 +653,13 @@ class HomeLibrarySectionsTest {
                 MediaLibraryView("v1", "电影", "movies"),
                 listOf(partialMovie),
             )
-            var state = MainUiState(
-                activeServer = server,
-                items = listOf(partialMovie),
-                heroItems = listOf(partialMovie),
-                librarySections = listOf(partialSection),
+            val store = MainStateStore(
+                MainUiState(
+                    activeServer = server,
+                    items = listOf(partialMovie),
+                    heroItems = listOf(partialMovie),
+                    librarySections = listOf(partialSection),
+                ),
             )
             val observedEmptyHeroOrSections = java.util.concurrent.atomic.AtomicBoolean(false)
             val blockSecondSection = java.util.concurrent.atomic.AtomicBoolean(true)
@@ -633,13 +704,26 @@ class HomeLibrarySectionsTest {
                 externalVideoProvider = { ExternalVideoProvider(http) },
                 settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
                 scope = this,
-                readState = { state },
-                updateState = { transform ->
-                    state = transform(state)
-                    if (state.heroItems.isEmpty() || state.librarySections.isEmpty()) {
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = { fn ->
+                    store.updateHome(fn)
+                    if (store.value.heroItems.isEmpty() || store.value.librarySections.isEmpty()) {
                         observedEmptyHeroOrSections.set(true)
                     }
                 },
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                    if (store.value.heroItems.isEmpty() || store.value.librarySections.isEmpty()) {
+                        observedEmptyHeroOrSections.set(true)
+                    }
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
                 currentEpoch = { 1L },
                 onReloadServerHome = {},
                 reportError = { _, e -> e.message.orEmpty() },
@@ -659,8 +743,178 @@ class HomeLibrarySectionsTest {
             coroutineContext.job.children.toList().joinAll()
 
             assertEquals(false, observedEmptyHeroOrSections.get())
-            assertEquals(listOf("v1", "v2"), state.librarySections.map { it.view.id })
-            assertTrue(state.heroItems.isNotEmpty())
+            assertEquals(listOf("v1", "v2"), store.value.librarySections.map { it.view.id })
+            assertTrue(store.value.heroItems.isNotEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun hasRenderableStartupHomeCacheAcceptsSectionsOnlyAndAppliesWithLoadingFalse() {
+        val sec = HomeLibrarySection(
+            MediaLibraryView("v1", "电影库", "movies"),
+            listOf(LibraryItem("m1", "Movie 1", ItemType.MOVIE)),
+        )
+        val sectionsOnly = app.cineark.tv.feature.server.CachedHome(
+            items = emptyList(),
+            resumeItems = emptyList(),
+            libraryViews = listOf(sec.view),
+            librarySections = listOf(sec),
+            cachedAtMs = 1_000L,
+            accountScope = "scope-1",
+        )
+        assertTrue(hasRenderableStartupHomeCache(sectionsOnly))
+        assertEquals(
+            false,
+            hasRenderableStartupHomeCache(sectionsOnly.copy(librarySections = emptyList())),
+        )
+        assertEquals(false, hasRenderableStartupHomeCache(null))
+
+        val srv = MediaServer("s-startup", "NAS", "https://nas.test", ServerType.JELLYFIN, "tok", "u1")
+        val store = MainStateStore(MainUiState(loading = true))
+        store.applyStartupSnapshot(
+            StartupSessionSnapshot(
+                servers = listOf(srv),
+                activeServer = srv,
+                isolatedAccountMode = false,
+                items = sectionsOnly.items,
+                libraryViews = sectionsOnly.libraryViews,
+                librarySections = sectionsOnly.librarySections,
+                loading = false,
+                clearLibraryViewItems = true,
+            ),
+        )
+        assertEquals(false, store.value.loading)
+        assertEquals(listOf("v1"), store.value.librarySections.map { it.view.id })
+    }
+
+    @Test
+    fun homeFeedFailoverUpdatesActiveHomeLoadScopeSoPlaybackResumeWorks() = runBlocking {
+        val dir = Files.createTempDirectory("home_failover_scope").toFile()
+        try {
+            val dao = InMemoryServerDao()
+            dao.upsert(
+                ServerAccount(
+                    serverId = "s-fo",
+                    userId = "u1",
+                    name = "Failover",
+                    baseUrl = "https://primary.test",
+                    defaultBaseUrl = "https://primary.test",
+                    accessToken = "tok",
+                    type = ServerType.JELLYFIN,
+                    physicalServerId = "phys-fo",
+                    routesJson = """[{"id":"r2","name":"Backup","url":"https://backup.test"}]""",
+                ),
+            )
+            val initialServer = MediaServer(
+                id = "s-fo",
+                name = "Failover",
+                baseUrl = "https://primary.test",
+                defaultBaseUrl = "https://primary.test",
+                type = ServerType.JELLYFIN,
+                accessToken = "tok",
+                userId = "u1",
+                physicalServerId = "phys-fo",
+                routes = listOf(ServerRoute("r2", "Backup", "https://backup.test")),
+            )
+            val store = MainStateStore(MainUiState(servers = listOf(initialServer), activeServer = initialServer))
+            val blockBackup = java.util.concurrent.atomic.AtomicBoolean(true)
+            val backupEntered = java.util.concurrent.CountDownLatch(1)
+            val http = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    val req = chain.request()
+                    val host = req.url.host
+                    val path = req.url.encodedPath
+                    val parent = req.url.queryParameter("ParentId")
+                    when {
+                        host == "primary.test" ->
+                            Response.Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(503)
+                                .message("Down")
+                                .body("{}".toResponseBody("application/json".toMediaType()))
+                                .build()
+                        host == "backup.test" && path.endsWith("/System/Info/Public") ->
+                            Response.Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body("""{"Id":"phys-fo","ProductName":"Jellyfin Server"}""".toResponseBody("application/json".toMediaType()))
+                                .build()
+                        host == "backup.test" && blockBackup.get() -> {
+                            backupEntered.countDown()
+                            val deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5)
+                            while (!chain.call().isCanceled() && System.nanoTime() < deadline) {
+                                Thread.sleep(10)
+                            }
+                            throw java.io.IOException("Canceled")
+                        }
+                        host == "backup.test" -> {
+                            val body = when {
+                                path.endsWith("/Views") -> """{"Items":[{"Id":"v1","Name":"电影","CollectionType":"movies"}]}"""
+                                path.endsWith("/Resume") -> """{"Items":[]}"""
+                                parent != null -> """{"Items":[{"Id":"m-fo","Name":"Recovered","Type":"Movie"}]}"""
+                                else -> """{"Items":[{"Id":"m-fo","Name":"Recovered","Type":"Movie"}]}"""
+                            }
+                            Response.Builder()
+                                .request(req)
+                                .protocol(Protocol.HTTP_1_1)
+                                .code(200)
+                                .message("OK")
+                                .body(body.toResponseBody("application/json".toMediaType()))
+                                .build()
+                        }
+                        else -> error("unexpected host $host")
+                    }
+                })
+                .build()
+            val repo = ServerRepository(dao, http)
+            val coordinator = HomeAndAccountCoordinator(
+                appContext = testApp(dir),
+                serverRepository = { repo },
+                accountIconCatalogRepository = { AccountIconCatalogRepository(http, dir) },
+                homeChartsRepository = { error("unused") },
+                metadataRepository = { error("unused") },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings(hideHomeRecommendations = true) },
+                scope = this,
+                readAccount = { store.accountState.value },
+                readHome = { store.homeState.value },
+                hasLibraryViewItems = { store.libraryState.value.libraryViewItems != null },
+                hasCurrentDetailItem = { store.detailsState.value.currentItem != null },
+                updateAccount = store::updateAccount,
+                updateHome = store::updateHome,
+                applyIsolatedAccountMode = store::applyIsolatedAccountMode,
+                commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+                    store.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+                },
+                clearLibraryViewItems = { store.updateLibrary { it.copy(libraryViewItems = null) } },
+                applyRouteFailover = { srv, srvs -> store.applyRouteFailover(srv, srvs, syncDetailServer = false) },
+                currentEpoch = { 1L },
+                onReloadServerHome = {},
+                reportError = { _, e -> e.message.orEmpty() },
+                sectionRetryDelayMs = 10L,
+            )
+
+            coordinator.startHomeLoad(initialServer, skipCacheRead = true, epoch = 1L)
+            kotlinx.coroutines.withTimeout(3_000L) {
+                while (backupEntered.count > 0L) kotlinx.coroutines.delay(5)
+            }
+            val failedOverServer = store.accountState.value.activeServer!!
+            assertEquals("https://backup.test", failedOverServer.baseUrl)
+
+            // 在容灾线路加载过程中起播中断，退出播放后必须能匹配容灾线路 scope 续拉成功
+            coordinator.cancelHomeLoadForPlayback()
+            blockBackup.set(false)
+            assertTrue(
+                "容灾后中断断点应更新为 backup.test 的 cacheScope",
+                coordinator.resumeInterruptedHomeLoadIfNeeded(failedOverServer, epoch = 1L),
+            )
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf("v1"), store.value.librarySections.map { it.view.id })
         } finally {
             dir.deleteRecursively()
         }

@@ -11,11 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvHints
-import app.cineark.tv.feature.server.ItemType
 
 internal val CineArkGoldBrush = Brush.horizontalGradient(
     listOf(CineArkGoldLight, CineArkPrimary),
@@ -29,15 +27,6 @@ internal val DashboardLibraryTileBrush = Brush.linearGradient(
 internal val ResumePillShape = RoundedCornerShape(percent = 50)
 
 private val GlobalHintShape = RoundedCornerShape(percent = 50)
-
-internal fun placeholderColor(t: ItemType): Color = when (t) {
-    ItemType.MOVIE -> CineArkPalette.MediaPlaceholders.Movie
-    ItemType.EPISODE -> CineArkPalette.MediaPlaceholders.Episode
-    ItemType.SEASON -> CineArkPalette.MediaPlaceholders.Season
-    ItemType.SERIES -> CineArkPalette.MediaPlaceholders.Series
-    ItemType.MUSIC -> CineArkPalette.MediaPlaceholders.Music
-    ItemType.OTHER -> CineArkPalette.MediaPlaceholders.Other
-}
 
 /** 右下角 CineArk 遥控键位提示胶囊。 */
 @Composable

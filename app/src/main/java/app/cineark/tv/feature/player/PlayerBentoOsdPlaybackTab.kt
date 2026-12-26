@@ -31,9 +31,9 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
-import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
-import app.cineark.tv.feature.server.isDolbyVisionRange
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
+import app.cineark.tv.core.model.isDolbyVisionRange
+import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.state.PlayerSession
 
 @Composable

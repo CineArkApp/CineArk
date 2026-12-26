@@ -85,7 +85,7 @@
             android:exported="false"
             tools:node="merge">
             <meta-data
-                android:name="app.cineark.tv.core.startup.ServerDiscoveryInitializer"
+                android:name="app.cineark.tv.feature.server.discovery.ServerDiscoveryInitializer"
                 android:value="androidx.startup" />
         </provider>
 

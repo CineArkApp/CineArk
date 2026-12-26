@@ -1,11 +1,12 @@
 package app.cineark.tv.feature.player.dv
 
 import androidx.annotation.OptIn
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
-import app.cineark.tv.feature.server.extractDvProfileFromCodecs
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.model.extractDvProfileFromCodecs
+import app.cineark.tv.core.model.normalizeDvProfile
 
 private val DV_P7_CODEC_REGEX = Regex("""(?i)\b(dvhe|dvh1)\.0?7(?:\.(\d{1,2}))?\b""")
 

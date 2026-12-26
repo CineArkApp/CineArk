@@ -5,8 +5,10 @@ import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.PlayerMediaStats
 import app.cineark.tv.feature.player.formatHudVideoCodec
+import app.cineark.tv.feature.player.resolveDvInputBufferRewriteAction
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -310,6 +312,46 @@ class DolbyVisionCompatTest {
                     dvRuntimeState = DolbyVisionRuntimeState(activePath = ActiveDvOutputPath.FALLBACK_HDR10),
                 ),
                 serverDvProfile = "7.6",
+            ),
+        )
+    }
+
+    @Test
+    fun resolveDvInputBufferRewriteActionSkipsNonHevcDvStreams() {
+        assertEquals(
+            BitstreamRewriteAction.STRIP_TO_HDR10,
+            resolveDvInputBufferRewriteAction(
+                streamIsOriginalDv = true,
+                streamIsHevcDv = true,
+                codecMime = MimeTypes.VIDEO_H265,
+                activePath = ActiveDvOutputPath.FALLBACK_HDR10,
+            ),
+        )
+        assertEquals(
+            BitstreamRewriteAction.CONVERT_P7_TO_P81,
+            resolveDvInputBufferRewriteAction(
+                streamIsOriginalDv = true,
+                streamIsHevcDv = true,
+                codecMime = MimeTypes.VIDEO_DOLBY_VISION,
+                activePath = ActiveDvOutputPath.CONVERTED_P81,
+            ),
+        )
+        assertEquals(
+            BitstreamRewriteAction.PASS_THROUGH,
+            resolveDvInputBufferRewriteAction(
+                streamIsOriginalDv = true,
+                streamIsHevcDv = false,
+                codecMime = MimeTypes.VIDEO_AV1,
+                activePath = ActiveDvOutputPath.FALLBACK_HDR10,
+            ),
+        )
+        assertEquals(
+            BitstreamRewriteAction.PASS_THROUGH,
+            resolveDvInputBufferRewriteAction(
+                streamIsOriginalDv = true,
+                streamIsHevcDv = false,
+                codecMime = MimeTypes.VIDEO_H264,
+                activePath = ActiveDvOutputPath.FALLBACK_HDR10,
             ),
         )
     }

@@ -2,6 +2,7 @@ package app.cineark.tv.feature.search
 
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.metadata.MetadataRepository
+import app.cineark.tv.feature.metadata.providers.TmdbSearchException
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
@@ -17,7 +18,9 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import app.cineark.tv.feature.server.CrossServerSearchGroup
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DetailsUiState
+import app.cineark.tv.feature.state.SearchUiState
 import app.cineark.tv.feature.server.buildCrossServerCandidates
 import app.cineark.tv.feature.server.buildProviderIdQueries
 import app.cineark.tv.feature.server.cacheScope
@@ -33,8 +36,11 @@ internal class CrossServerAndSearchCoordinator(
     private val metadataRepository: () -> MetadataRepository,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readSearch: () -> SearchUiState,
+    private val readDetails: () -> DetailsUiState,
+    private val updateSearch: ((SearchUiState) -> SearchUiState) -> Unit,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
     private val currentEpoch: () -> Long,
     private val searchHistoryStorage: SearchHistoryStorage = NoOpSearchHistoryStorage,
     private val serverTimeoutMs: Long = 8_000L,
@@ -66,7 +72,7 @@ internal class CrossServerAndSearchCoordinator(
         synchronized(historyLock) {
             if (historyLoaded) return
             val loaded = ensureHistoryLoadedLocked()
-            updateState { cur ->
+            updateSearch { cur ->
                 if (cur.searchHistory == loaded) cur else cur.copy(searchHistory = loaded)
             }
         }
@@ -80,7 +86,7 @@ internal class CrossServerAndSearchCoordinator(
             val updated = SearchHistoryStore.recordSearchHistoryEntry(base, normalized)
             historyCache = updated
             searchHistoryStorage.save(updated)
-            updateState { cur ->
+            updateSearch { cur ->
                 if (cur.searchHistory == updated) cur else cur.copy(searchHistory = updated)
             }
         }
@@ -94,7 +100,7 @@ internal class CrossServerAndSearchCoordinator(
             val updated = SearchHistoryStore.removeSearchHistoryEntry(base, normalized)
             historyCache = updated
             searchHistoryStorage.save(updated)
-            updateState { cur ->
+            updateSearch { cur ->
                 if (cur.searchHistory == updated) cur else cur.copy(searchHistory = updated)
             }
         }
@@ -105,29 +111,29 @@ internal class CrossServerAndSearchCoordinator(
             historyLoaded = true
             historyCache = emptyList()
             searchHistoryStorage.save(emptyList())
-            updateState { cur ->
+            updateSearch { cur ->
                 if (cur.searchHistory.isEmpty()) cur else cur.copy(searchHistory = emptyList())
             }
         }
     }
 
-    private fun currentScopeKey(state: MainUiState, settings: AppSettingsStore.Settings): String =
-        "${settings.crossServerSearch}|${settings.isolatedAccountMode}|${state.searchServerScopeId.orEmpty()}|${state.activeServer?.cacheScope().orEmpty()}"
+    private fun currentScopeKey(search: SearchUiState, account: AccountUiState, settings: AppSettingsStore.Settings): String =
+        "${settings.crossServerSearch}|${settings.isolatedAccountMode}|${search.searchServerScopeId.orEmpty()}|${account.activeServer?.cacheScope().orEmpty()}"
 
     fun cancelSearch() {
         pendingSearch?.cancel()
         searchJob?.cancel()
         runningQuery = null
         runningScopeKey = null
-        updateState { if (it.searchLoading) it.copy(searchLoading = false, lastSearchQuery = "") else it }
+        updateSearch { if (it.searchLoading) it.copy(searchLoading = false, lastSearchQuery = "") else it }
     }
 
     fun scheduleSearch(query: String) {
         val q = query.trim()
         if (q.isEmpty()) return clearSearch()
         pendingSearch?.cancel()
-        val state = readState()
-        val scopeKey = currentScopeKey(state, settingsState())
+        val state = readSearch()
+        val scopeKey = currentScopeKey(state, readAccount(), settingsState())
         if (runningQuery == q && runningScopeKey == scopeKey && searchJob?.isActive == true) return
         cancelSearch()
         if (state.lastSearchQuery == q && lastCompletedScopeKey == scopeKey &&
@@ -159,20 +165,19 @@ internal class CrossServerAndSearchCoordinator(
         runningScopeKey = null
         lastCompletedScopeKey = null
         crossServerVersionJob?.cancel()
-        updateState { cur ->
+        val removedActive = readAccount().activeServer?.id == serverId
+        updateSearch { cur ->
             val hadRemovedGroup = cur.crossServerSearchGroups.any { it.server.id == serverId }
             val nextGroups = if (hadRemovedGroup) {
                 cur.crossServerSearchGroups.filterNot { it.server.id == serverId }
             } else {
                 cur.crossServerSearchGroups
             }
-            val removedActive = cur.activeServer?.id == serverId
             val nextServerResults = when {
                 removedActive -> emptyList()
                 hadRemovedGroup -> nextGroups.flatMap { it.items }
                 else -> cur.serverSearchResults
             }
-            val nextVersions = cur.crossServerVersions.filterNot { it.server.id == serverId }
             val clearedInFlight = cur.searchLoading || removedActive
             val noResultsLeft = nextServerResults.isEmpty() && cur.searchResults.isEmpty()
             cur.copy(
@@ -180,11 +185,15 @@ internal class CrossServerAndSearchCoordinator(
                 searchError = if (clearedInFlight || hadRemovedGroup) null else cur.searchError,
                 failedSearchServers = cur.failedSearchServers - serverId,
                 searchServerScopeId = if (cur.searchServerScopeId == serverId) null else cur.searchServerScopeId,
-                failedVersionServers = cur.failedVersionServers - serverId,
                 lastSearchQuery = if (clearedInFlight || (hadRemovedGroup && noResultsLeft)) "" else cur.lastSearchQuery,
                 serverSearchResults = nextServerResults,
                 crossServerSearchGroups = nextGroups,
-                crossServerVersions = nextVersions,
+            )
+        }
+        updateDetails { cur ->
+            cur.copy(
+                failedVersionServers = cur.failedVersionServers - serverId,
+                crossServerVersions = cur.crossServerVersions.filterNot { it.server.id == serverId },
                 crossServerSearching = false,
             )
         }
@@ -197,7 +206,7 @@ internal class CrossServerAndSearchCoordinator(
         runningQuery = null
         runningScopeKey = null
         lastCompletedScopeKey = null
-        updateState {
+        updateSearch {
             it.copy(
                 searchLoading = false,
                 searchError = null,
@@ -223,15 +232,16 @@ internal class CrossServerAndSearchCoordinator(
         }
         pendingSearch?.cancel()
         val st = settingsState()
-        val snapshot = readState()
-        val scopeKey = currentScopeKey(snapshot, st)
+        val searchSnapshot = readSearch()
+        val accountSnapshot = readAccount()
+        val scopeKey = currentScopeKey(searchSnapshot, accountSnapshot, st)
         if (!force && runningQuery == q && runningScopeKey == scopeKey && searchJob?.isActive == true) return
         runningQuery = q
         runningScopeKey = scopeKey
         val (useLibrarySearch, useTmdbSearch) = AppSettingsStore.parseSearchTargets(st.searchSource)
         val crossServer = if (st.isolatedAccountMode) false else st.crossServerSearch
-        val active = snapshot.activeServer
-        val allServers = snapshot.servers
+        val active = accountSnapshot.activeServer
+        val allServers = accountSnapshot.servers
         val authed = allServers.filter { !it.accessToken.isNullOrBlank() }
         val ordered = if (active != null) {
             listOf(active) + authed.filterNot { it.id == active.id }
@@ -239,7 +249,7 @@ internal class CrossServerAndSearchCoordinator(
         val scopedServer = if (st.isolatedAccountMode) {
             active
         } else {
-            snapshot.searchServerScopeId?.let { scopeId ->
+            searchSnapshot.searchServerScopeId?.let { scopeId ->
                 ordered.firstOrNull { it.id == scopeId }
             }
         }
@@ -255,7 +265,7 @@ internal class CrossServerAndSearchCoordinator(
             var libraryError: String? = null
             val failures = mutableListOf<String>()
             var tmdbError: String? = null
-            updateState { cur ->
+            updateSearch { cur ->
                 cur.copy(
                     searchLoading = true,
                     searchError = null,
@@ -288,7 +298,7 @@ internal class CrossServerAndSearchCoordinator(
                                     synchronized(publishLock) {
                                         if (branchScope.isActive && epoch == currentEpoch()) {
                                             libraryPublished = true
-                                            updateState { cur ->
+                                            updateSearch { cur ->
                                                 cur.copy(
                                                     serverSearchResults = merged,
                                                     crossServerSearchGroups = if (useCrossServerGroups) groups else emptyList(),
@@ -315,7 +325,7 @@ internal class CrossServerAndSearchCoordinator(
                         synchronized(publishLock) {
                             if (branchScope.isActive && epoch == currentEpoch()) {
                                 libraryPublished = true
-                                updateState { cur ->
+                                updateSearch { cur ->
                                     cur.copy(
                                         serverSearchResults = emptyList(),
                                         crossServerSearchGroups = emptyList(),
@@ -333,8 +343,10 @@ internal class CrossServerAndSearchCoordinator(
                         SearchFetchResult.Success(metadataRepository().search(q))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
-                    } catch (e: Exception) {
-                        SearchFetchResult.Failure(e.message?.takeIf { it.isNotBlank() } ?: "外部搜索失败，请稍后重试")
+                    } catch (e: TmdbSearchException) {
+                        SearchFetchResult.Failure(e.message)
+                    } catch (_: Exception) {
+                        SearchFetchResult.Failure("外部搜索失败，请稍后重试")
                     }
                     ensureActive()
                     val hits = when (tmdbResult) {
@@ -347,7 +359,7 @@ internal class CrossServerAndSearchCoordinator(
                     synchronized(publishLock) {
                         if (branchScope.isActive && epoch == currentEpoch()) {
                             tmdbPublished = true
-                            updateState { cur ->
+                            updateSearch { cur ->
                                 cur.copy(
                                     searchResults = hits,
                                     serverSearchResults = if (libraryPublished) cur.serverSearchResults else emptyList(),
@@ -362,7 +374,7 @@ internal class CrossServerAndSearchCoordinator(
             ensureActive()
             if (epoch != currentEpoch()) return@launch
             lastCompletedScopeKey = scopeKey
-            updateState { cur ->
+            updateSearch { cur ->
                 val hasResults = cur.serverSearchResults.isNotEmpty() || cur.searchResults.isNotEmpty()
                 val finalError = if (!hasResults) libraryError ?: tmdbError else null
                 cur.copy(
@@ -377,13 +389,14 @@ internal class CrossServerAndSearchCoordinator(
 
     /** 跨服务器 + 同服务器其它媒体库「搜索其它版本」：按 ProviderIds + 标题/年份匹配同源可播副本。 */
     fun searchCrossServerVersions(currentSrv: MediaServer?) {
-        val snapshot = readState()
+        val snapshot = readDetails()
+        val account = readAccount()
         val item = snapshot.currentItem
         val md = snapshot.metadata
         val otherServers = if (settingsState().isolatedAccountMode) {
             emptyList()
         } else {
-            snapshot.servers.filter { !it.accessToken.isNullOrBlank() && it.id != currentSrv?.id }
+            account.servers.filter { !it.accessToken.isNullOrBlank() && it.id != currentSrv?.id }
         }
         val targets = buildList {
             if (currentSrv != null && !currentSrv.accessToken.isNullOrBlank()) add(currentSrv to true)
@@ -391,7 +404,7 @@ internal class CrossServerAndSearchCoordinator(
         }
         crossServerVersionJob?.cancel()
         if (targets.isEmpty() || (item == null && md == null)) {
-            updateState {
+            updateDetails {
                 it.copy(
                     crossServerVersions = emptyList(),
                     crossServerSearching = false,
@@ -402,7 +415,7 @@ internal class CrossServerAndSearchCoordinator(
             return
         }
         val epoch = currentEpoch()
-        updateState {
+        updateDetails {
             it.copy(
                 crossServerVersions = emptyList(),
                 crossServerSearching = true,
@@ -448,7 +461,7 @@ internal class CrossServerAndSearchCoordinator(
                     year = year,
                     tmdbId = if (isEpisode) null else (item?.tmdbId ?: md?.externalIds?.tmdb),
                     imdbId = if (isEpisode) null else (item?.imdbId ?: md?.externalIds?.imdb),
-                    expectedType = queryTypes.firstOrNull(),
+                    expectedType = queryTypes.singleOrNull(),
                     candidates = candidates,
                 ) ?: return emptyList()
 
@@ -473,8 +486,10 @@ internal class CrossServerAndSearchCoordinator(
             }
             val results = MutableList<List<CrossServerVersionCandidate>>(targets.size) { emptyList() }
             val failed = mutableListOf<String>()
-            fun stillCurrent() = epoch == currentEpoch() && readState().let {
-                it.currentItem?.id == item?.id && it.detailServer?.id == snapshot.detailServer?.id
+            fun stillCurrent() = epoch == currentEpoch() && readDetails().let {
+                it.currentItem?.id == item?.id &&
+                    it.detailServer?.id == snapshot.detailServer?.id &&
+                    (item != null || it.metadata === md)
             }
             targets.forEachConcurrentResult(3, request = { target ->
                 fetchServerSearch { queryVersions(target) }
@@ -483,12 +498,12 @@ internal class CrossServerAndSearchCoordinator(
                     is SearchFetchResult.Failure -> failed += targets[index].first.id
                     is SearchFetchResult.Success -> if (stillCurrent() && result.items.isNotEmpty()) {
                         results[index] = result.items
-                        updateState { it.copy(crossServerVersions = results.flatten()) }
+                        updateDetails { it.copy(crossServerVersions = results.flatten()) }
                     }
                 }
             }
             ensureActive()
-            if (stillCurrent()) updateState {
+            if (stillCurrent()) updateDetails {
                 it.copy(crossServerSearching = false, failedVersionServers = failed.toList())
             }
         }

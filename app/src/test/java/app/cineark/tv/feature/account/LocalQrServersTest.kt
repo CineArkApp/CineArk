@@ -300,4 +300,82 @@ class LocalQrServersTest {
             restoreServer.shutdown()
         }
     }
+
+    @Test
+    fun backupTransferServerHandlesShutdownStopsStaleEventsAndDefers100Continue() {
+        val server = BackupTransferServer(callbackDispatcher = Dispatchers.Unconfined)
+        try {
+            val events = java.util.concurrent.CopyOnWriteArrayList<BackupTransferServer.Event>()
+            val validatingLatch = CountDownLatch(1)
+            val url = server.startRestore { ev ->
+                events += ev
+                if (ev is BackupTransferServer.Event.ValidatingUpload) validatingLatch.countDown()
+            }
+            val token = url.substringAfterLast('/')
+            val port = server.port
+
+            // 1) 错误 token + Expect: 100-continue：绝不提前回 100 Continue，直接返回 404
+            val wrongTokenResp = java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "POST /upload/wrong-token HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Expect: 100-continue\r\n" +
+                    "Content-Length: 10\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+            }
+            assertTrue("错误 token 不得发送 100 Continue 且应返回 404：$wrongTokenResp", wrongTokenResp.contains("404"))
+
+            // 2) 超大 Content-Length + Expect: 100-continue：绝不提前回 100 Continue，直接返回 413
+            val oversizeResp = java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "POST /upload/$token HTTP/1.1\r\n" +
+                    "Host: 127.0.0.1\r\n" +
+                    "Expect: 100-continue\r\n" +
+                    "Content-Length: 9999999999\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+            }
+            assertTrue("超大 Content-Length 不得发送 100 Continue 且应返回 413：$oversizeResp", oversizeResp.contains("413"))
+
+            // 3) 在途上传收到头进入校验后调用 stop()，再写入合法备份体不得返回 200 或派发 Uploaded / 新事件
+            val validBody = BackupManager.encodeSnapshot(
+                accounts = emptyList(),
+                prefsMap = mapOf("danmaku_enabled" to true),
+                appVersion = "0.1.0",
+                createdAtUtc = "2026-12-20T08:00:00Z",
+            ).toByteArray(Charsets.UTF_8)
+            java.net.Socket("127.0.0.1", port).use { sock ->
+                sock.soTimeout = 3_000
+                val req = "POST /upload/$token HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${validBody.size}\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                assertTrue("应先收到 ValidatingUpload 事件", validatingLatch.await(3, TimeUnit.SECONDS))
+                server.stop()
+                val countAfterStop = events.size
+                runCatching {
+                    sock.getOutputStream().write(validBody)
+                    sock.getOutputStream().flush()
+                }
+                val respLine = runCatching {
+                    sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine()
+                }.getOrNull()
+                assertTrue("stop() 后的在途上传不得返回 200：$respLine", respLine == null || !respLine.contains("200"))
+                Thread.sleep(50)
+                assertTrue("stop() 后不得派发 Uploaded：$events", events.none { it is BackupTransferServer.Event.Uploaded })
+                assertEquals("stop() 后不得再派发任何旧世代事件：$events", countAfterStop, events.size)
+            }
+
+            // 4) shutdown() 后再次启动返回空字符串且 port == -1
+            server.shutdown()
+            assertEquals("", server.startExport(snapshotProvider = { "{}" }, onEvent = {}))
+            assertEquals(-1, server.port)
+            assertEquals("", server.startRestore(onEvent = {}))
+            assertEquals(-1, server.port)
+        } finally {
+            server.shutdown()
+        }
+    }
 }

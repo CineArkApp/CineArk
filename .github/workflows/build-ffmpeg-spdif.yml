@@ -1,6 +1,16 @@
 name: Build FFmpeg spdif JNI
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'native/ffmpeg-spdif/**'
+      - '.github/workflows/build-ffmpeg-spdif.yml'
+  pull_request:
+    paths:
+      - 'native/ffmpeg-spdif/**'
+      - '.github/workflows/build-ffmpeg-spdif.yml'
   workflow_dispatch:
     inputs:
       abis:
@@ -18,6 +28,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ffmpeg-spdif-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-spdif:
@@ -37,10 +51,11 @@ jobs:
 
       - name: Install Android NDK
         id: ndk
+        env:
+          NDK_VER: ${{ inputs.ndk_version || '27.2.12479018' }}
         run: |
           set -euo pipefail
           SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          NDK_VER="${{ inputs.ndk_version || '27.2.12479018' }}"
           NDK_DIR="${SDK_ROOT}/ndk/${NDK_VER}"
           if [ ! -d "${NDK_DIR}" ]; then
             set +o pipefail

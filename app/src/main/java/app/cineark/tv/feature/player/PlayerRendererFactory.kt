@@ -20,10 +20,10 @@ import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.SubtitleParser
 import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
 import app.cineark.tv.feature.player.ass.CineArkAssSubtitleParserFactory
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.audio.Iec61937AudioOutputProvider
-import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.player.dv.LibDoviRpuConverter
 import app.cineark.tv.feature.server.IntroSegment
@@ -35,16 +35,17 @@ import io.github.peerless2012.ass.media.factory.AssRenderersFactory
 internal fun buildCineArkCodecSelector(
     forceDvFallback: Boolean,
     excludedVideoDecoders: Set<String>,
+    baseSelector: MediaCodecSelector = MediaCodecSelector.DEFAULT,
 ): MediaCodecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
     val rawCandidates = if (forceDvFallback && mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
-        val hevc = MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
-        if (hevc.isNotEmpty()) hevc else MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H264, requiresSecureDecoder, requiresTunnelingDecoder)
+        val hevc = baseSelector.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
+        if (hevc.isNotEmpty()) hevc else baseSelector.getDecoderInfos(MimeTypes.VIDEO_H264, requiresSecureDecoder, requiresTunnelingDecoder)
     } else {
-        val primary = MediaCodecSelector.DEFAULT.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
+        val primary = baseSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
         if (primary.isNotEmpty() || !mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
             primary
         } else {
-            MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
+            baseSelector.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
         }
     }
     if (excludedVideoDecoders.isNotEmpty() && MimeTypes.isVideo(mimeType)) {
@@ -53,6 +54,11 @@ internal fun buildCineArkCodecSelector(
         rawCandidates
     }
 }
+
+internal data class DvMediaItemTag(
+    val mediaItemGen: Long,
+    val sourceDvProfile: String? = null,
+)
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun buildCineArkRenderersFactory(
@@ -63,7 +69,7 @@ internal fun buildCineArkRenderersFactory(
     dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
     forceDvFallback: Boolean = false,
     sourceDvProfileProvider: () -> String? = { null },
-    onDvRuntimeStateChanged: (DolbyVisionRuntimeState) -> Unit = {},
+    onDvRuntimeStateChanged: (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = { _, _ -> },
     onAudioOutputRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit = {},
 ): AssRenderersFactory {
     val rpuConverter = LibDoviRpuConverter()
@@ -199,8 +205,12 @@ internal fun buildCineArkExtractorsFactory(
     return assParserFactory to extractorsFactory
 }
 
-internal fun buildCineArkMediaItem(source: PlaySource): MediaItem {
+internal fun buildCineArkMediaItem(
+    source: PlaySource,
+    dvMediaItemTag: DvMediaItemTag? = null,
+): MediaItem {
     val builder = MediaItem.Builder().setUri(source.streamUrl)
+    if (dvMediaItemTag != null) builder.setTag(dvMediaItemTag)
     if (isHlsPlaySource(source)) builder.setMimeType(MimeTypes.APPLICATION_M3U8)
     val realSubtitles = source.externalSubtitles.filterNot(::isExternalDanmakuTrack)
     if (realSubtitles.isNotEmpty()) {

@@ -20,6 +20,7 @@ import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.IntroLookupRequest
 import app.cineark.tv.feature.server.IntroMap
 import app.cineark.tv.feature.intro.IntroRepository
+import app.cineark.tv.feature.intro.toIntroSegments
 import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.PlaySource
 import kotlinx.coroutines.CancellationException
@@ -109,6 +110,10 @@ internal class PlayerIntroDanmakuController(
         drawOps = emptyList()
         danmakuState = DanmakuLoadState()
         danmakuOffsetMsState = 0L
+        danmakuSearchLoading = false
+        danmakuSearchQuery = ""
+        danmakuSearchError = null
+        danmakuCandidates = emptyList()
     }
 
     fun resetActiveIntro() {
@@ -393,15 +398,17 @@ internal class PlayerIntroDanmakuController(
         danmakuSearchError = null
         danmakuSearchJob = scope.launch {
             val list = withContext(Dispatchers.Default) {
-                runCatching {
+                try {
                     danmakuRepo.searchCandidates(
                         keyword = q,
                         sourceSetting = sourceSetting,
                         customBaseUrl = customBaseUrl,
                         episodeHint = episodeHint,
                     )
-                }.getOrElse {
-                    android.util.Log.w("CineArkPlayer", "Manual danmaku search failed for $q", it)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    android.util.Log.w("CineArkPlayer", "Manual danmaku search failed for $q", t)
                     emptyList()
                 }
             }

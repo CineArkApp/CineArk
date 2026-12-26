@@ -5,7 +5,7 @@ import android.net.Uri
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.server.PlaySource
 import io.github.peerless2012.ass.media.AssHandler
 import java.util.concurrent.ConcurrentHashMap
@@ -25,6 +25,8 @@ internal class PlayerSessionResources {
     var activeBandwidthMeter: RealtimeBandwidthMeter? = null
     var activeBufferSlot: SessionDirectBufferSlot? = null
     var activeCallRegistry: SessionCallRegistry? = null
+    var activePipelineConfig: PlayerPipelineConfig? = null
+        private set
     val sessionSlowFailoverCount = AtomicInteger(0)
     @Volatile var detectedBitrateBps: Long? = null
     val sessionRedirectCache = ConcurrentHashMap<String, Uri>()
@@ -52,11 +54,16 @@ internal class PlayerSessionResources {
         pendingPrefetchedHead = prefetchedHead
     }
 
+    fun recordBuiltPipelineConfig(config: PlayerPipelineConfig) {
+        activePipelineConfig = config
+    }
+
     fun resetTransportForBuild() {
         sessionRedirectCache.clear()
         sessionSlowFailoverCount.set(0)
         activeCallRegistry?.cancelAll()
         activeCallRegistry = null
+        activePipelineConfig = null
         detectedBitrateBps = null
         activeBufferSlot?.dispose()
         lastTelemetryAtMs = 0L
@@ -77,11 +84,13 @@ internal class PlayerSessionResources {
         activeCallRegistry = pipeline.callRegistry
         activeBandwidthMeter = pipeline.bandwidthMeter
         activeBufferSlot = pipeline.bufferSlot
+        activePipelineConfig = pipeline.config
     }
 
     fun disposeActiveSession() {
         activeCallRegistry?.cancelAll()
         activeCallRegistry = null
+        activePipelineConfig = null
         activeBufferSlot?.dispose()
         activeBufferSlot = null
         activeBandwidthMeter = null
@@ -132,6 +141,21 @@ internal class PlayerSessionResources {
     }
 }
 
+internal fun shouldForcePcmForSpeedOnBuild(
+    speed: Float,
+    configuredAudioMode: AudioOutputMode,
+    audioCodec: String? = null,
+    assumePassthroughWhenCodecUnknown: Boolean = false,
+): Boolean {
+    if (configuredAudioMode == AudioOutputMode.PCM) return false
+    if (kotlin.math.abs(speed - 1f) <= 0.01f) return false
+    return if (audioCodec.isNullOrBlank()) {
+        assumePassthroughWhenCodecUnknown
+    } else {
+        audioCodecLikelyPassthrough(audioCodec)
+    }
+}
+
 internal fun resolveAssFontScale(sizeLabel: String): Float = when (sizeLabel) {
     "小" -> 0.85f
     "大" -> 1.15f
@@ -139,14 +163,30 @@ internal fun resolveAssFontScale(sizeLabel: String): Float = when (sizeLabel) {
     else -> 0.96f
 }
 
+internal data class DecoderRecoveryRebuildTarget(
+    val source: PlaySource,
+    val resumePosMs: Long,
+)
+
+internal fun resolveDecoderRecoveryRebuildTarget(
+    currentSource: PlaySource?,
+    playbackReadySeen: Boolean,
+    currentPositionMs: Long,
+    currentInitialResumeMs: Long,
+): DecoderRecoveryRebuildTarget? {
+    val src = currentSource ?: return null
+    val pos = if (playbackReadySeen) currentPositionMs.coerceAtLeast(0L) else currentInitialResumeMs.coerceAtLeast(0L)
+    return DecoderRecoveryRebuildTarget(src, pos)
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun createControllerPlayerListener(
     exoPlayer: ExoPlayer,
     newAssHandler: AssHandler,
-    resumeFromMs: Long,
     forceDvFallback: Boolean,
     usePreferFfmpeg: Boolean,
     isCurrentPlayer: () -> Boolean,
+    currentSource: () -> PlaySource?,
     currentVideoCodecLabel: () -> String?,
     retriedWithFfmpegFallback: () -> Boolean,
     alreadyAtDvBaseLayer: () -> Boolean,
@@ -155,7 +195,7 @@ internal fun createControllerPlayerListener(
     onMarkFfmpegFallback: () -> Unit,
     progressReporter: PlayerProgressReporter,
     trackManager: PlayerTrackManager,
-    onReleaseAndRebuild: (nextForceDv: Boolean, nextForceFfmpeg: Boolean, resumePosMs: Long, autoPlay: Boolean) -> Unit,
+    onReleaseAndRebuild: (targetSource: PlaySource, nextForceDv: Boolean, nextForceFfmpeg: Boolean, resumePosMs: Long, autoPlay: Boolean) -> Unit,
     onError: (PlaybackFailureInfo, String) -> Unit,
     onRenderedFirstFrame: () -> Unit,
     onIsPlayingChanged: (Boolean) -> Unit,
@@ -185,12 +225,17 @@ internal fun createControllerPlayerListener(
             onRebuild = { nextForceDv, nextForceFfmpeg ->
                 val wasPlaying = exoPlayer.playWhenReady
                 val hadReady = progressReporter.playbackReadySeen
-                val pos = if (hadReady) exoPlayer.currentPosition.coerceAtLeast(0L) else resumeFromMs.coerceAtLeast(0L)
+                val target = resolveDecoderRecoveryRebuildTarget(
+                    currentSource = currentSource(),
+                    playbackReadySeen = hadReady,
+                    currentPositionMs = exoPlayer.currentPosition,
+                    currentInitialResumeMs = progressReporter.initialResumeMs,
+                ) ?: return@handleDecoderFallback
                 if (hadReady) {
                     val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
                     trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
                 }
-                onReleaseAndRebuild(nextForceDv, nextForceFfmpeg, pos, wasPlaying)
+                onReleaseAndRebuild(target.source, nextForceDv, nextForceFfmpeg, target.resumePosMs, wasPlaying)
                 if (hadReady) trackManager.applyPendingTrackRestores()
             },
         )

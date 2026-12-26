@@ -77,7 +77,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
-import app.cineark.tv.core.ui.theme.placeholderColor
 
 /**
  * 两段式 TV 输入框：

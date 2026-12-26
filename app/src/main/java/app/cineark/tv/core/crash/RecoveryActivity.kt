@@ -22,9 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.app.MainActivity
 import androidx.lifecycle.lifecycleScope
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.core.data.cache.LibraryCacheStorage
 import app.cineark.tv.core.data.cache.db.ContentCacheDatabase
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import kotlinx.coroutines.Dispatchers
@@ -48,16 +47,15 @@ class RecoveryActivity : ComponentActivity() {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
                 runCatching { ContentCacheDatabase.get(this@RecoveryActivity).metadataCacheDao().clearAllTables() }
-                runCatching { LibraryCache.clearAll(this@RecoveryActivity) }
+                runCatching { LibraryCacheStorage.clearAll(this@RecoveryActivity) }
                 runCatching { File(cacheDir, "danmaku_cache").deleteRecursively() }
                 runCatching { File(cacheDir, "bif_cache").deleteRecursively() }
             }
-            StartupGuard.recoveryMode = false
-            StartupGuard.recoveryCount = 0
-            StartupGuard.write(this@RecoveryActivity, 0)
-            val i = Intent(this@RecoveryActivity, MainActivity::class.java)
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            startActivity(i)
+            StartupGuard.markOk(this@RecoveryActivity)
+            val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            if (launchIntent != null) startActivity(launchIntent)
             finish()
         }
     }

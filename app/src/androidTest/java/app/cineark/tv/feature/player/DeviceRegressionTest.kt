@@ -24,13 +24,13 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.app.MainActivity
-import app.cineark.tv.core.data.cache.CachedHome
-import app.cineark.tv.core.data.cache.LibraryCache
+import app.cineark.tv.feature.server.CachedHome
+import app.cineark.tv.feature.server.LibraryCache
 import app.cineark.tv.core.data.cache.db.MetadataCache
 import app.cineark.tv.core.data.home.ChartMediaType
 import app.cineark.tv.core.data.home.ChartSource
 import app.cineark.tv.core.data.home.ChartWork
-import app.cineark.tv.core.di.AppGraph
+import app.cineark.tv.core.settings.resolveTmdbLanguage
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.PlaybackPosition
@@ -568,7 +568,7 @@ class DeviceRegressionTest {
                 val empty = open(requireNotNull(MainActivity.itemId(intent)))
                 runBlocking { withTimeout(10_000) { empty.join() } }
                 assertNull(vm.currentSession.value)
-                assertEquals("无可播分集", vm.uiState.value.error)
+                assertEquals("无可播分集", vm.detailsState.value.error)
                 assertEquals(1, vm.navigateToPlayer.value)
             } finally {
                 release.countDown()
@@ -937,7 +937,7 @@ class DeviceRegressionTest {
         val prevRatingSources = graph.settingsStore.state.value.ratingSources
 
         // 预写入负缓存并关闭外部评分拉取，确保测试完全离线且快速执行到 prefetch 阶段。
-        val lang = AppGraph.resolveTmdbLanguage(graph.settingsStore.state.value.preferredMetadataLang)
+        val lang = resolveTmdbLanguage(graph.settingsStore.state.value.preferredMetadataLang)
         val now = System.currentTimeMillis()
         runBlocking {
             for (mode in listOf("wiki", "tmdb")) {
@@ -1050,7 +1050,7 @@ class DeviceRegressionTest {
                         )
                     }
                     compose.waitUntil(10_000) {
-                        vm.uiState.value.currentItem?.id == "finalB" && !vm.uiState.value.loading
+                        vm.uiState.value.currentItem?.id == "finalB" && !vm.detailsState.value.loading
                     }
                     assertTrue("未触发目标服 B 的媒体预取", serverBPrefetchDone.await(10, TimeUnit.SECONDS))
                     releaseOldDetail.countDown()

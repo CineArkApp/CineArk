@@ -125,6 +125,11 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+        window.decorView.post {
+            if (!isFinishing && !isDestroyed) {
+                StartupGuard.markOk(applicationContext)
+            }
+        }
         if (savedInstanceState == null) {
             itemId(intent)?.let(vm::deepLinkOpen)
         }

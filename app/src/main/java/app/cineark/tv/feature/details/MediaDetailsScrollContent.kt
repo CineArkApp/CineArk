@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -36,6 +38,75 @@ import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.isDetailFavorite
 
+@Immutable
+internal data class DetailsScrollData(
+    val detailsState: DetailsUiState,
+    val activeServer: MediaServer?,
+    val favorites: List<LibraryItem>,
+    val item: LibraryItem?,
+    val md: AggregatedMetadata?,
+    val backdrop: String?,
+    val displayTitle: String,
+    val eyebrowText: String?,
+    val ratingBadges: List<RatingBadgeModel>,
+    val metaTextLine: String,
+    val overview: String?,
+    val mediaOwner: LibraryItem?,
+    val activeVersion: MediaVersion?,
+    val activeAudio: MediaAudioTrack?,
+    val hasMultiVersion: Boolean,
+    val hasMultiAudio: Boolean,
+    val currentWatchingEpisode: LibraryItem?,
+    val showCrossServerPanel: Boolean,
+    val isCompactMobile: Boolean,
+    val sideMargin: Dp,
+    val episodeViewMode: EpisodeViewMode,
+    val showCardWatchIndicators: Boolean,
+    val showCardRatings: Boolean,
+    val cardGlowEnabled: Boolean,
+    val cardBorderBreathingEnabled: Boolean,
+)
+
+@Stable
+internal data class DetailsScrollFocusState(
+    val hasSideOverlay: Boolean,
+    val pendingOverlayReturnFocus: FocusRequester?,
+    val playFocus: FocusRequester,
+    val versionCapsuleFocus: FocusRequester,
+    val audioCapsuleFocus: FocusRequester,
+    val crossServerButtonFocus: FocusRequester,
+    val overviewBoxFocus: FocusRequester,
+    val episodeEntryFocus: FocusRequester,
+    val menuReturnEpisodeFocus: FocusRequester,
+    val lastMenuEpisodeId: String?,
+    val episodeRowFocused: Boolean,
+    val unpinLeftFocus: Boolean,
+)
+
+@Immutable
+internal data class DetailsScrollActions(
+    val onHeroFocusChanged: (Boolean) -> Unit,
+    val onOpenOverviewReader: () -> Unit,
+    val onOpenVersionPanel: () -> Unit,
+    val onOpenAudioPanel: () -> Unit,
+    val onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
+    val onToggleFavorite: () -> Unit,
+    val onTogglePlayed: () -> Unit,
+    val onOpenCrossServer: () -> Unit,
+    val onJumpDownToEpisodes: () -> Unit,
+    val onJumpUpToHeroPlay: () -> Unit,
+    val onSelectSeason: (String) -> Unit,
+    val onEpisodeViewModeChange: (EpisodeViewMode) -> Unit,
+    val onPlayEpisode: (LibraryItem) -> Unit,
+    val onLongClickEpisode: (LibraryItem) -> Unit,
+    val onEpisodeRowFocusChanged: (Boolean) -> Unit,
+    val onEpisodeSectionPositioned: (Int) -> Unit,
+    val onPersonClick: (CastMember) -> Unit,
+    val onTrailerClick: (Trailer) -> Unit,
+    val onPlayExternal: (String) -> Unit,
+    val onSimilarClick: (LibraryItem) -> Unit,
+)
+
 /**
  * 媒体详情主滚动区：
  * CRITICAL: `LocalBringIntoViewSpec` 必须严格仅包裹本主列表 `Column`，绝不能包裹外层或 `MediaDetailsPanelHost`。
@@ -46,64 +117,17 @@ internal fun MediaDetailsScrollContent(
     profile: ArkUiProfile,
     scrollState: ScrollState,
     verticalKeepInBoundsSpec: BringIntoViewSpec,
-    hasSideOverlay: Boolean,
-    pendingOverlayReturnFocus: FocusRequester?,
-    detailsState: DetailsUiState,
-    activeServer: MediaServer?,
-    favorites: List<LibraryItem>,
-    item: LibraryItem?,
-    md: AggregatedMetadata?,
-    backdrop: String?,
-    displayTitle: String,
-    eyebrowText: String?,
-    ratingBadges: List<RatingBadgeModel>,
-    metaTextLine: String,
-    overview: String?,
-    mediaOwner: LibraryItem?,
-    activeVersion: MediaVersion?,
-    activeAudio: MediaAudioTrack?,
-    hasMultiVersion: Boolean,
-    hasMultiAudio: Boolean,
-    currentWatchingEpisode: LibraryItem?,
-    showCrossServerPanel: Boolean,
-    isCompactMobile: Boolean,
-    sideMargin: Dp,
-    playFocus: FocusRequester,
-    versionCapsuleFocus: FocusRequester,
-    audioCapsuleFocus: FocusRequester,
-    crossServerButtonFocus: FocusRequester,
-    overviewBoxFocus: FocusRequester,
-    episodeEntryFocus: FocusRequester,
-    menuReturnEpisodeFocus: FocusRequester,
-    lastMenuEpisodeId: String?,
-    episodeViewMode: EpisodeViewMode,
-    episodeRowFocused: Boolean,
-    unpinLeftFocus: Boolean,
-    showCardWatchIndicators: Boolean,
-    showCardRatings: Boolean,
-    cardGlowEnabled: Boolean,
-    cardBorderBreathingEnabled: Boolean,
-    onHeroFocusChanged: (Boolean) -> Unit,
-    onOpenOverviewReader: () -> Unit,
-    onOpenVersionPanel: () -> Unit,
-    onOpenAudioPanel: () -> Unit,
-    onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
-    onToggleFavorite: () -> Unit,
-    onTogglePlayed: () -> Unit,
-    onOpenCrossServer: () -> Unit,
-    onJumpDownToEpisodes: () -> Unit,
-    onJumpUpToHeroPlay: () -> Unit,
-    onSelectSeason: (String) -> Unit,
-    onEpisodeViewModeChange: (EpisodeViewMode) -> Unit,
-    onPlayEpisode: (LibraryItem) -> Unit,
-    onLongClickEpisode: (LibraryItem) -> Unit,
-    onEpisodeRowFocusChanged: (Boolean) -> Unit,
-    onEpisodeSectionPositioned: (Int) -> Unit,
-    onPersonClick: (CastMember) -> Unit,
-    onTrailerClick: (Trailer) -> Unit,
-    onPlayExternal: (String) -> Unit,
-    onSimilarClick: (LibraryItem) -> Unit,
+    data: DetailsScrollData,
+    focus: DetailsScrollFocusState,
+    actions: DetailsScrollActions,
 ) {
+    val detailsState = data.detailsState
+    val item = data.item
+    val md = data.md
+    val sideMargin = data.sideMargin
+    val cardGlowEnabled = data.cardGlowEnabled
+    val cardBorderBreathingEnabled = data.cardBorderBreathingEnabled
+    val unpinLeftFocus = focus.unpinLeftFocus
     CompositionLocalProvider(LocalBringIntoViewSpec provides verticalKeepInBoundsSpec) {
         Column(
             Modifier
@@ -112,8 +136,8 @@ internal fun MediaDetailsScrollContent(
                 .focusProperties {
                     enter = {
                         when {
-                            hasSideOverlay -> FocusRequester.Cancel
-                            pendingOverlayReturnFocus != null -> pendingOverlayReturnFocus
+                            focus.hasSideOverlay -> FocusRequester.Cancel
+                            focus.pendingOverlayReturnFocus != null -> focus.pendingOverlayReturnFocus
                             else -> FocusRequester.Default
                         }
                     }
@@ -121,58 +145,58 @@ internal fun MediaDetailsScrollContent(
                 .focusGroup()
                 .verticalScroll(scrollState),
         ) {
-            val isFavorite = item?.let { detailsState.isDetailFavorite(it, activeServer, favorites) } ?: false
+            val isFavorite = item?.let { detailsState.isDetailFavorite(it, data.activeServer, data.favorites) } ?: false
             val isPlayed = item?.userDataPlayed == true
 
             DetailsHeroSection(
-                item = item, md = md, displayTitle = displayTitle, eyebrowText = eyebrowText,
-                ratingBadges = ratingBadges, metaTextLine = metaTextLine, overview = overview,
-                mediaOwner = mediaOwner, activeVersion = activeVersion, activeAudio = activeAudio,
-                hasMultiVersion = hasMultiVersion, hasMultiAudio = hasMultiAudio,
-                currentWatchingEpisode = currentWatchingEpisode,
+                item = item, md = md, displayTitle = data.displayTitle, eyebrowText = data.eyebrowText,
+                ratingBadges = data.ratingBadges, metaTextLine = data.metaTextLine, overview = data.overview,
+                mediaOwner = data.mediaOwner, activeVersion = data.activeVersion, activeAudio = data.activeAudio,
+                hasMultiVersion = data.hasMultiVersion, hasMultiAudio = data.hasMultiAudio,
+                currentWatchingEpisode = data.currentWatchingEpisode,
                 detailsPreviewEpisode = detailsState.detailsPreviewEpisode,
                 hasEpisodes = detailsState.episodes.isNotEmpty(),
                 isFavorite = isFavorite, isPlayed = isPlayed,
-                showCrossServerPanel = showCrossServerPanel,
-                isCompactMobile = isCompactMobile, sideMargin = sideMargin,
-                playFocus = playFocus, versionCapsuleFocus = versionCapsuleFocus,
-                audioCapsuleFocus = audioCapsuleFocus, crossServerButtonFocus = crossServerButtonFocus,
-                overviewBoxFocus = overviewBoxFocus,
-                onHeroFocusChanged = onHeroFocusChanged,
-                onOpenOverviewReader = onOpenOverviewReader,
-                onOpenVersionPanel = onOpenVersionPanel,
-                onOpenAudioPanel = onOpenAudioPanel,
-                onPlay = onPlay, onToggleFavorite = onToggleFavorite, onTogglePlayed = onTogglePlayed,
-                onOpenCrossServer = onOpenCrossServer, onJumpDownToEpisodes = onJumpDownToEpisodes,
-                crossServerOriginLabel = formatDetailsCrossServerOriginLabel(detailsState.detailServer, activeServer),
+                showCrossServerPanel = data.showCrossServerPanel,
+                isCompactMobile = data.isCompactMobile, sideMargin = sideMargin,
+                playFocus = focus.playFocus, versionCapsuleFocus = focus.versionCapsuleFocus,
+                audioCapsuleFocus = focus.audioCapsuleFocus, crossServerButtonFocus = focus.crossServerButtonFocus,
+                overviewBoxFocus = focus.overviewBoxFocus,
+                onHeroFocusChanged = actions.onHeroFocusChanged,
+                onOpenOverviewReader = actions.onOpenOverviewReader,
+                onOpenVersionPanel = actions.onOpenVersionPanel,
+                onOpenAudioPanel = actions.onOpenAudioPanel,
+                onPlay = actions.onPlay, onToggleFavorite = actions.onToggleFavorite, onTogglePlayed = actions.onTogglePlayed,
+                onOpenCrossServer = actions.onOpenCrossServer, onJumpDownToEpisodes = actions.onJumpDownToEpisodes,
+                crossServerOriginLabel = formatDetailsCrossServerOriginLabel(detailsState.detailServer, data.activeServer),
             )
 
             if (detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty()) {
                 SegmentedEpisodePicker(
                     episodes = detailsState.episodes,
-                    currentItemId = currentWatchingEpisode?.id ?: item?.id,
+                    currentItemId = data.currentWatchingEpisode?.id ?: item?.id,
                     seasons = detailsState.seasons,
                     selectedSeasonId = detailsState.selectedSeasonId,
-                    onSelectSeason = onSelectSeason,
-                    viewMode = episodeViewMode,
-                    onViewModeChange = onEpisodeViewModeChange,
-                    onSelectEpisode = onPlayEpisode,
-                    onLongClickEpisode = onLongClickEpisode,
+                    onSelectSeason = actions.onSelectSeason,
+                    viewMode = data.episodeViewMode,
+                    onViewModeChange = actions.onEpisodeViewModeChange,
+                    onSelectEpisode = actions.onPlayEpisode,
+                    onLongClickEpisode = actions.onLongClickEpisode,
                     horizontalPadding = sideMargin,
                     badgeTextForCurrent = "当前在看",
-                    hintText = if (profile.isTv && episodeRowFocused) "长按确定更多选项" else null,
+                    hintText = if (profile.isTv && focus.episodeRowFocused) "长按确定更多选项" else null,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,
                     compactDrawerStyle = false,
-                    externalEntryFocusRequester = episodeEntryFocus,
-                    returnFocusItemId = lastMenuEpisodeId,
-                    returnFocusRequester = menuReturnEpisodeFocus,
-                    onMoveUpOut = onJumpUpToHeroPlay,
-                    onUserFocusChanged = onEpisodeRowFocusChanged,
+                    externalEntryFocusRequester = focus.episodeEntryFocus,
+                    returnFocusItemId = focus.lastMenuEpisodeId,
+                    returnFocusRequester = focus.menuReturnEpisodeFocus,
+                    onMoveUpOut = actions.onJumpUpToHeroPlay,
+                    onUserFocusChanged = actions.onEpisodeRowFocusChanged,
                     modifier = Modifier
                         .padding(top = 6.dp)
-                        .onGloballyPositioned { onEpisodeSectionPositioned(it.positionInParent().y.toInt()) },
+                        .onGloballyPositioned { actions.onEpisodeSectionPositioned(it.positionInParent().y.toInt()) },
                 )
             }
 
@@ -181,22 +205,22 @@ internal fun MediaDetailsScrollContent(
             }
             if (cast.isNotEmpty()) {
                 DetailsCastRow(
-                    cast = cast, onPersonClick = onPersonClick, sideMargin = sideMargin,
+                    cast = cast, onPersonClick = actions.onPersonClick, sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
                 )
             }
 
-            val trailerItems = remember(detailsState.externalVideos, md?.trailers, backdrop) {
+            val trailerItems = remember(detailsState.externalVideos, md?.trailers, data.backdrop) {
                 buildDetailsTrailerItems(
                     externalVideos = detailsState.externalVideos,
                     trailers = md?.trailers.orEmpty(),
-                    fallbackBackdropUrl = backdrop,
+                    fallbackBackdropUrl = data.backdrop,
                 )
             }
             if (trailerItems.isNotEmpty()) {
                 DetailsTrailerRow(
-                    items = trailerItems, onTrailerClick = onTrailerClick, onPlayExternal = onPlayExternal,
+                    items = trailerItems, onTrailerClick = actions.onTrailerClick, onPlayExternal = actions.onPlayExternal,
                     sideMargin = sideMargin, cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
@@ -205,8 +229,8 @@ internal fun MediaDetailsScrollContent(
 
             if (detailsState.similarItems.isNotEmpty()) {
                 DetailsSimilarRow(
-                    items = detailsState.similarItems, onClick = onSimilarClick, sideMargin = sideMargin,
-                    showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
+                    items = detailsState.similarItems, onClick = actions.onSimilarClick, sideMargin = sideMargin,
+                    showCardWatchIndicators = data.showCardWatchIndicators, showCardRatings = data.showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 10.dp),
                 )

@@ -5,12 +5,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.feature.player.audio.ActiveAudioOutputPath
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
-import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 音频输出模式与杜比视界兼容模式运行时状态控制器：
@@ -31,10 +32,21 @@ internal class PlayerOutputModeController {
     var forcePcmAudioForSpeed: Boolean = false
     var dvCompatMode: DolbyVisionCompatMode by mutableStateOf(DolbyVisionCompatMode.DEFAULT)
     var dvRuntimeState: DolbyVisionRuntimeState by mutableStateOf(DolbyVisionRuntimeState())
-    var currentSourceDvProfile: String? = null
+    @Volatile var currentSourceDvProfile: String? = null
 
     private val audioRuntimeGeneration = AtomicInteger(0)
-    private val dvRuntimeGeneration = AtomicInteger(0)
+    /** 管线/渲染器生命周期代次：仅在重建或释放播放器时递增，预加载切集复用渲染器时保持不变。 */
+    private val dvPipelineGeneration = AtomicInteger(0)
+    /** 单集/媒体项代次分配器：全局单调递增且永不复用，确保同 Profile 或 A→B→A 切集旧回调均失效。 */
+    private val dvMediaItemTokenAllocator = AtomicLong(0L)
+    /** 当前激活媒体项代次：仅在发布新管线/新集初始状态前推进，或释放/失效时推进。 */
+    private val activeDvMediaItemGeneration = AtomicLong(0L)
+
+    fun allocateDvMediaItemGeneration(): Long = dvMediaItemTokenAllocator.incrementAndGet()
+
+    fun currentDvPipelineGeneration(): Int = dvPipelineGeneration.get()
+
+    fun currentDvMediaItemGeneration(): Long = activeDvMediaItemGeneration.get()
 
     fun resetForPrepare(
         configuredAudioMode: AudioOutputMode,
@@ -67,7 +79,8 @@ internal class PlayerOutputModeController {
     }
 
     fun stageDvRuntimeForBuild(forceDvFallback: Boolean): Int {
-        val gen = dvRuntimeGeneration.incrementAndGet()
+        val gen = dvPipelineGeneration.incrementAndGet()
+        activeDvMediaItemGeneration.set(dvMediaItemTokenAllocator.incrementAndGet())
         dvRuntimeState = DolbyVisionRuntimeState(
             configuredMode = dvCompatMode,
             activePath = if (forceDvFallback) ActiveDvOutputPath.FALLBACK_HDR10 else ActiveDvOutputPath.NATIVE,
@@ -77,14 +90,26 @@ internal class PlayerOutputModeController {
         return gen
     }
 
-    fun resetDvForNextEpisode(sourceDvProfile: String?) {
+    fun resetDvForNextEpisode(sourceDvProfile: String?, targetMediaItemGen: Long? = null): Long {
+        val currentActive = activeDvMediaItemGeneration.get()
+        val maxAllocated = dvMediaItemTokenAllocator.get()
+        val nextMediaItemGen = if (
+            targetMediaItemGen != null &&
+            targetMediaItemGen > currentActive &&
+            targetMediaItemGen <= maxAllocated
+        ) {
+            targetMediaItemGen
+        } else {
+            dvMediaItemTokenAllocator.incrementAndGet()
+        }
+        activeDvMediaItemGeneration.set(nextMediaItemGen)
         currentSourceDvProfile = sourceDvProfile
-        dvRuntimeGeneration.incrementAndGet()
         dvRuntimeState = DolbyVisionRuntimeState(
             configuredMode = dvCompatMode,
             activePath = ActiveDvOutputPath.NATIVE,
             sourceProfile = sourceDvProfile,
         )
+        return nextMediaItemGen
     }
 
     fun applyAudioRuntimeIfCurrent(gen: Int, state: AudioOutputRuntimeState): Boolean {
@@ -93,14 +118,20 @@ internal class PlayerOutputModeController {
         return true
     }
 
-    fun applyDvRuntimeIfCurrent(gen: Int, state: DolbyVisionRuntimeState): Boolean {
-        if (dvRuntimeGeneration.get() != gen) return false
+    fun applyDvRuntimeIfCurrent(pipelineGen: Int, mediaItemGen: Long, state: DolbyVisionRuntimeState): Boolean {
+        if (dvPipelineGeneration.get() != pipelineGen) return false
+        if (activeDvMediaItemGeneration.get() != mediaItemGen) return false
         dvRuntimeState = state
         return true
     }
 
     fun invalidateAudioRuntime() {
         audioRuntimeGeneration.incrementAndGet()
+    }
+
+    fun invalidateDvRuntime() {
+        dvPipelineGeneration.incrementAndGet()
+        activeDvMediaItemGeneration.set(dvMediaItemTokenAllocator.incrementAndGet())
     }
 
     fun formatCurrentAudioOutputSummary(

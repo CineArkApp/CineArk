@@ -1830,4 +1830,65 @@ class DanmakuRepositoryTest {
         assertNull(authed.statusMessage)
         assertTrue(seenHeaders.any { !it.isNullOrBlank() })
     }
+
+    @Test
+    fun officialDandanV3AuthFailureFallsThroughToUnsignedV2AndReportsMissingCredentialsWhenEmpty() = runBlocking {
+        var now = 1_700_010_000_000L
+        val v2ReturnsComments = java.util.concurrent.atomic.AtomicBoolean(true)
+        val repo = DanmakuRepository(
+            http = mockHttp { req ->
+                val u = req.url.toString()
+                when {
+                    u.contains("/api/v3/") -> 401 to """{"error":"unauthorized"}"""
+                    u.contains("/api/v2/search/episodes") && v2ReturnsComments.get() ->
+                        200 to """{"animes":[{"animeId":9,"animeTitle":"无凭据回退番","type":"tvseries","episodes":[{"episodeId":901,"episodeTitle":"第1话"}]}]}"""
+                    u.contains("/api/v2/comment/901") && v2ReturnsComments.get() ->
+                        200 to """{"count":1,"comments":[{"cid":1,"p":"1.0,1,16777215,u","m":"v2无签名成功"}]}"""
+                    u.contains("/api/v2/search/episodes") -> 200 to """{"animes":[]}"""
+                    else -> 404 to "{}"
+                }
+            },
+            clockMs = { now },
+        )
+
+        val ok = repo.fetchForTitle("无凭据回退番", episode = 1, durationMs = 1_400_000L, sourceSetting = "弹弹play")
+        assertEquals(listOf("v2无签名成功"), ok.items.map { it.text })
+        assertEquals("弹弹play", ok.sourceLabel)
+        assertNull(ok.statusMessage)
+
+        v2ReturnsComments.set(false)
+        now += 60_000L
+        val miss = repo.fetchForTitle(
+            "无凭据回退番",
+            episode = 1,
+            durationMs = 1_400_000L,
+            sourceSetting = "弹弹play",
+            forceRefresh = true,
+        )
+        assertTrue(miss.items.isEmpty())
+        assertEquals("弹弹play 需配置 AppId/Secret 或启用自定义源", miss.statusMessage)
+    }
+
+    @Test
+    fun customServerV2NotFoundAndV3AuthFailureReportsAuthErrorMessage() = runBlocking {
+        val repo = DanmakuRepository(
+            http = mockHttp { req ->
+                val u = req.url.toString()
+                when {
+                    u.contains("/api/v2/") -> 404 to "{}"
+                    u.contains("/api/v3/") -> 403 to """{"error":"forbidden"}"""
+                    else -> 404 to "{}"
+                }
+            },
+        )
+        val res = repo.fetchForTitle(
+            keyword = "鉴权测试番",
+            episode = 1,
+            durationMs = 1_400_000L,
+            sourceSetting = "自定义",
+            customBaseUrl = "https://custom-auth.test",
+        )
+        assertTrue(res.items.isEmpty())
+        assertEquals("弹幕源鉴权失败（401/403），请检查配置", res.statusMessage)
+    }
 }

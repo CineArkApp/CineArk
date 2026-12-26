@@ -44,7 +44,7 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 
 @Composable
 internal fun BentoDanmakuRootTab(

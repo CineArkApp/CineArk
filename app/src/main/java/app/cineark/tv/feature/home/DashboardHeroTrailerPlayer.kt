@@ -144,6 +144,7 @@ internal fun rememberHeroTrailerPlayer(
     return activeTrailerPlayer to trailerReady
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun DashboardHeroTrailerView(
     player: ExoPlayer,

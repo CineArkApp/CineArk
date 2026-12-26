@@ -181,4 +181,64 @@ class PlayerTouchGestureLogicTest {
         assertEquals(MobilePortraitFeatureLayout.GRID, resolveMobilePortraitFeatureLayout(4))
         assertEquals(MobilePortraitFeatureLayout.GRID, resolveMobilePortraitFeatureLayout(5))
     }
+
+    @Test
+    fun mobileScrubGestureControllerUsesLiveProvidersAndHandlesDragLifecycle() {
+        var durationMs = 0L
+        var trackWidthPx = 0f
+        val seeks = mutableListOf<Long>()
+        val scrubStates = mutableListOf<Boolean>()
+        var scrubbingPosMs: Long? = null
+        var scrubLastPosMs = -1L
+        var interactions = 0
+        val controller = MobileScrubGestureController(
+            durationProvider = { durationMs },
+            trackWidthPxProvider = { trackWidthPx },
+            seekTo = { seeks += it },
+            onUserInteraction = { interactions++ },
+            onScrubStateChange = { scrubStates += it },
+            onSetScrubbingPosMs = { scrubbingPosMs = it },
+            onSetScrubLastPosMs = { scrubLastPosMs = it },
+        )
+
+        // 初始 duration=0 / width=0 时忽略点击与拖拽
+        controller.onTap(200f)
+        controller.onDragStart(200f)
+        assertTrue(seeks.isEmpty())
+        assertTrue(scrubStates.isEmpty())
+
+        // 后续尺寸与时长就绪：读取最新值而不是构造时快照
+        durationMs = 100_000L
+        trackWidthPx = 400f
+        controller.onTap(200f)
+        assertEquals(listOf(50_000L), seeks)
+        assertEquals(1, interactions)
+
+        // trackWidthPxProvider 返回 0 时使用 fallbackWidthPx
+        trackWidthPx = 0f
+        controller.onTap(100f, fallbackWidthPx = 400f)
+        assertEquals(listOf(50_000L, 25_000L), seeks)
+
+        // 拖拽 start -> move -> end 提交最终位置并清理状态
+        trackWidthPx = 400f
+        controller.onDragStart(80f)
+        assertEquals(20_000L, scrubbingPosMs)
+        assertEquals(20_000L, scrubLastPosMs)
+        assertEquals(listOf(true), scrubStates)
+        assertTrue(controller.onDrag(300f))
+        assertEquals(75_000L, scrubbingPosMs)
+        assertEquals(75_000L, scrubLastPosMs)
+        controller.onDragEnd()
+        assertEquals(listOf(50_000L, 25_000L, 75_000L), seeks)
+        assertEquals(null, scrubbingPosMs)
+        assertEquals(listOf(true, false), scrubStates)
+
+        // 拖拽 cancel 重置状态且不调用 seekTo
+        controller.onDragStart(160f)
+        assertEquals(40_000L, scrubbingPosMs)
+        controller.onDragCancel()
+        assertEquals(null, scrubbingPosMs)
+        assertEquals(listOf(50_000L, 25_000L, 75_000L), seeks)
+        assertEquals(listOf(true, false, true, false), scrubStates)
+    }
 }

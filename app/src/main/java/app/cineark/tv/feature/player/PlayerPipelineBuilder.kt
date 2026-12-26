@@ -17,10 +17,11 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.feature.player.ass.createCineArkAssHandler
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
-import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.PlaySource
@@ -29,12 +30,46 @@ import okhttp3.OkHttpClient
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+internal data class PlayerPipelineConfig(
+    val dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
+    val forceDvFallback: Boolean = false,
+    val excludedVideoDecoders: Set<String> = emptySet(),
+    val configuredAudioOutputMode: AudioOutputMode = AudioOutputMode.defaultForPlatform(BuildConfig.IS_TV_FLAVOR),
+    val effectiveAudioOutputMode: AudioOutputMode = configuredAudioOutputMode,
+    val forceFfmpegFallback: Boolean = false,
+    val forcePcmAudioForSpeed: Boolean = false,
+) {
+    val hasFaultDegradation: Boolean
+        get() = forceDvFallback ||
+            excludedVideoDecoders.isNotEmpty() ||
+            (forceFfmpegFallback && configuredAudioOutputMode != AudioOutputMode.PCM)
+
+    fun isCompatibleForPreloadedNextEpisode(
+        targetAudioOutputMode: AudioOutputMode,
+        targetDvCompatMode: DolbyVisionCompatMode,
+        currentForcePcmAudioForSpeed: Boolean = forcePcmAudioForSpeed,
+    ): Boolean {
+        if (hasFaultDegradation) return false
+        if (dvCompatMode != targetDvCompatMode) return false
+        if (configuredAudioOutputMode != targetAudioOutputMode) return false
+        val expectedEffectiveAudio = if (
+            targetAudioOutputMode == AudioOutputMode.PCM || currentForcePcmAudioForSpeed
+        ) {
+            AudioOutputMode.PCM
+        } else {
+            targetAudioOutputMode
+        }
+        return effectiveAudioOutputMode == expectedEffectiveAudio
+    }
+}
+
 internal class BuiltPlayerPipeline(
     val exoPlayer: ExoPlayer,
     val assHandler: AssHandler,
     val callRegistry: SessionCallRegistry,
     val bandwidthMeter: RealtimeBandwidthMeter,
     val bufferSlot: SessionDirectBufferSlot?,
+    val config: PlayerPipelineConfig,
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -60,8 +95,11 @@ internal fun buildCineArkPlayerPipeline(
     onVideoFrameRateDetected: (Float) -> Unit,
     onFormatChanged: () -> Unit,
     dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
+    configuredAudioOutputMode: AudioOutputMode = audioOutputMode,
+    forceFfmpegFallback: Boolean = false,
+    forcePcmAudioForSpeed: Boolean = false,
     sourceDvProfileProvider: () -> String? = { null },
-    onDvRuntimeStateChanged: (DolbyVisionRuntimeState) -> Unit = {},
+    onDvRuntimeStateChanged: (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = { _, _ -> },
     onAudioOutputRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit = {},
     listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
 ): BuiltPlayerPipeline {
@@ -90,17 +128,26 @@ internal fun buildCineArkPlayerPipeline(
         prefetchedHead = prefetchedHead,
     )
     val loadControl = buildAdaptiveLoadControl(effectiveBufferConfig)
-    val codecSelector = buildCineArkCodecSelector(forceDvFallback, excludedVideoDecoders)
+    val pipelineConfig = PlayerPipelineConfig(
+        dvCompatMode = dvCompatMode,
+        forceDvFallback = forceDvFallback,
+        excludedVideoDecoders = excludedVideoDecoders.toSet(),
+        configuredAudioOutputMode = configuredAudioOutputMode,
+        effectiveAudioOutputMode = audioOutputMode,
+        forceFfmpegFallback = forceFfmpegFallback,
+        forcePcmAudioForSpeed = forcePcmAudioForSpeed,
+    )
+    val codecSelector = buildCineArkCodecSelector(pipelineConfig.forceDvFallback, pipelineConfig.excludedVideoDecoders)
     val newAssHandler = createCineArkAssHandler().also { h ->
         h.renderCallback = { r -> r?.setFontScale(assFontScale) }
     }
     val renderersFactory = buildCineArkRenderersFactory(
         context = context,
-        audioOutputMode = audioOutputMode,
+        audioOutputMode = pipelineConfig.effectiveAudioOutputMode,
         codecSelector = codecSelector,
         assHandler = newAssHandler,
-        dvCompatMode = dvCompatMode,
-        forceDvFallback = forceDvFallback,
+        dvCompatMode = pipelineConfig.dvCompatMode,
+        forceDvFallback = pipelineConfig.forceDvFallback,
         sourceDvProfileProvider = sourceDvProfileProvider,
         onDvRuntimeStateChanged = onDvRuntimeStateChanged,
         onAudioOutputRuntimeStateChanged = onAudioOutputRuntimeStateChanged,
@@ -142,7 +189,7 @@ internal fun buildCineArkPlayerPipeline(
             prepare()
             playWhenReady = autoPlay
         }
-    return BuiltPlayerPipeline(exoPlayer, newAssHandler, callRegistry, bandwidthMeter, bufferSlot)
+    return BuiltPlayerPipeline(exoPlayer, newAssHandler, callRegistry, bandwidthMeter, bufferSlot, pipelineConfig)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

@@ -2,6 +2,7 @@ package app.cineark.tv.feature.player.audio
 
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.AudioOutputMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

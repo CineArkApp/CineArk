@@ -8,7 +8,10 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
-import app.cineark.tv.feature.state.MainUiState
+import java.util.concurrent.ConcurrentHashMap
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.core.data.net.forEachConcurrentResult
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.filterAndSortResumeItems
@@ -41,14 +44,15 @@ internal suspend fun <T> fetchWithPersonalTimeout(
 internal suspend fun observePersonalShelf(
     tab: DashboardTab,
     repo: ServerRepository,
-    read: () -> MainUiState,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
     revisionDebounceMs: Long = PERSONAL_REVISION_COALESCE_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
 ) {
     when (tab) {
-        DashboardTab.HISTORY -> observePersonalHistory(repo, read, timeoutMs, revisionDebounceMs, update)
-        DashboardTab.FAVORITES -> observePersonalFavorites(repo, read, timeoutMs, revisionDebounceMs, update)
+        DashboardTab.HISTORY -> observePersonalHistory(repo, readAccount, readPersonal, timeoutMs, revisionDebounceMs, updatePersonal)
+        DashboardTab.FAVORITES -> observePersonalFavorites(repo, readAccount, readPersonal, timeoutMs, revisionDebounceMs, updatePersonal)
         DashboardTab.HOME, DashboardTab.LIBRARY -> return
     }
 }
@@ -56,30 +60,30 @@ internal suspend fun observePersonalShelf(
 /** 历史页观测器：并发拉取所有已登录服务器的 /Items/Resume（严禁拉取 IsPlayed）；后续仅针对变更服做防抖增量刷新，不打断其它服或清除失败服重试入口。 */
 internal suspend fun observePersonalHistory(
     repo: ServerRepository,
-    read: () -> MainUiState,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
     revisionDebounceMs: Long = PERSONAL_REVISION_COALESCE_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
 ) {
-    val servers = read().personalServers()
+    val servers = readAccount().personalServers()
     if (servers.isEmpty()) return
     val serverScopes = servers.associate { it.id to it.cacheScope() }
-    var committedRevisions: Map<String, Long>? = null
+    val committedRevisions = ConcurrentHashMap<String, Long>()
+    var hasStarted = false
     repo.libraryRevisions
         .map { revs -> servers.associate { it.id to (revs[it.id] ?: 0L) } }
         .distinctUntilChanged()
         .collectLatest { currentRevs ->
-            val prevRevs = committedRevisions
-            val targetServers = if (prevRevs == null) {
-                servers
-            } else {
-                if (revisionDebounceMs > 0L) delay(revisionDebounceMs)
-                servers.filter { srv -> currentRevs[srv.id] != prevRevs[srv.id] }
+            val isInitial = !hasStarted
+            hasStarted = true
+            if (!isInitial && revisionDebounceMs > 0L) delay(revisionDebounceMs)
+            val targetServers = servers.filter { srv ->
+                committedRevisions[srv.id] != currentRevs[srv.id]
             }
-            committedRevisions = currentRevs
             if (targetServers.isEmpty()) return@collectLatest
             val targetIds = targetServers.mapTo(HashSet(targetServers.size)) { it.id }
-            update { cur ->
+            updatePersonal { cur ->
                 val currentMap = cur.personal.historyByServer
                 val nextMap = buildMap {
                     servers.forEach { server ->
@@ -109,9 +113,9 @@ internal suspend fun observePersonalHistory(
             }) { index, result ->
                 val server = targetServers[index]
                 val scope = serverScopes.getValue(server.id)
-                update { cur ->
-                    val curSrv = cur.personalServers().firstOrNull { it.id == server.id }
-                    if (curSrv == null || curSrv.cacheScope() != scope) return@update cur
+                val curSrv = readAccount().personalServers().firstOrNull { it.id == server.id }
+                if (curSrv == null || curSrv.cacheScope() != scope) return@forEachConcurrentResult
+                updatePersonal { cur ->
                     val nextEntry = when (result) {
                         is PersonalFetchResult.Success -> PersonalServerFeedState(
                             items = result.data,
@@ -136,6 +140,7 @@ internal suspend fun observePersonalHistory(
                         ),
                     )
                 }
+                committedRevisions[server.id] = currentRevs.getValue(server.id)
             }
         }
 }
@@ -144,13 +149,14 @@ internal suspend fun observePersonalHistory(
 internal suspend fun performRetryPersonalHistoryServer(
     serverId: String,
     repo: ServerRepository,
-    read: () -> MainUiState,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
 ) {
-    val server = read().personalServers().firstOrNull { it.id == serverId } ?: return
+    val server = readAccount().personalServers().firstOrNull { it.id == serverId } ?: return
     val scope = server.cacheScope()
-    update { cur ->
+    updatePersonal { cur ->
         val prev = cur.personal.historyByServer[serverId]?.takeIf { it.scope == scope }
         val retryingEntry = (prev ?: PersonalServerFeedState(errorMessage = "连接超时", scope = scope)).copy(
             loading = true,
@@ -166,9 +172,9 @@ internal suspend fun performRetryPersonalHistoryServer(
     val result = fetchWithPersonalTimeout(timeoutMs) {
         filterAndSortResumeItems(repo.resumeItems(server, PERSONAL_RESUME_LIMIT))
     }
-    update { cur ->
-        val curSrv = cur.personalServers().firstOrNull { it.id == serverId }
-        if (curSrv == null || curSrv.cacheScope() != scope) return@update cur
+    val curSrv = readAccount().personalServers().firstOrNull { it.id == serverId }
+    if (curSrv == null || curSrv.cacheScope() != scope) return
+    updatePersonal { cur ->
         val nextEntry = when (result) {
             is PersonalFetchResult.Success -> PersonalServerFeedState(
                 items = result.data,
@@ -198,30 +204,30 @@ internal suspend fun performRetryPersonalHistoryServer(
 /** 收藏页观测器：并发拉取所有已登录服务器的收藏列表，同步当前服 `favorites`；后续仅针对变更服增量刷新，不打断其它服或清除失败服重试入口。 */
 internal suspend fun observePersonalFavorites(
     repo: ServerRepository,
-    read: () -> MainUiState,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
     revisionDebounceMs: Long = PERSONAL_REVISION_COALESCE_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
 ) {
-    val servers = read().personalServers()
+    val servers = readAccount().personalServers()
     if (servers.isEmpty()) return
     val serverScopes = servers.associate { it.id to it.cacheScope() }
-    var committedRevisions: Map<String, Long>? = null
+    val committedRevisions = ConcurrentHashMap<String, Long>()
+    var hasStarted = false
     repo.libraryRevisions
         .map { revs -> servers.associate { it.id to (revs[it.id] ?: 0L) } }
         .distinctUntilChanged()
         .collectLatest { currentRevs ->
-            val prevRevs = committedRevisions
-            val targetServers = if (prevRevs == null) {
-                servers
-            } else {
-                if (revisionDebounceMs > 0L) delay(revisionDebounceMs)
-                servers.filter { srv -> currentRevs[srv.id] != prevRevs[srv.id] }
+            val isInitial = !hasStarted
+            hasStarted = true
+            if (!isInitial && revisionDebounceMs > 0L) delay(revisionDebounceMs)
+            val targetServers = servers.filter { srv ->
+                committedRevisions[srv.id] != currentRevs[srv.id]
             }
-            committedRevisions = currentRevs
             if (targetServers.isEmpty()) return@collectLatest
             val targetIds = targetServers.mapTo(HashSet(targetServers.size)) { it.id }
-            update { cur ->
+            updatePersonal { cur ->
                 val currentMap = cur.personal.favoritesByServer
                 val nextMap = buildMap {
                     servers.forEach { server ->
@@ -251,10 +257,11 @@ internal suspend fun observePersonalFavorites(
             }) { index, result ->
                 val server = targetServers[index]
                 val scope = serverScopes.getValue(server.id)
-                update { cur ->
-                    val curSrv = cur.personalServers().firstOrNull { it.id == server.id }
-                    if (curSrv == null || curSrv.cacheScope() != scope) return@update cur
-                    val isActive = cur.activeServer?.id == server.id
+                val account = readAccount()
+                val curSrv = account.personalServers().firstOrNull { it.id == server.id }
+                if (curSrv == null || curSrv.cacheScope() != scope) return@forEachConcurrentResult
+                val isActive = account.activeServer?.id == server.id
+                updatePersonal { cur ->
                     val nextEntry = when (result) {
                         is PersonalFetchResult.Success -> PersonalServerFeedState(
                             items = result.data,
@@ -280,6 +287,7 @@ internal suspend fun observePersonalFavorites(
                         ),
                     )
                 }
+                committedRevisions[server.id] = currentRevs.getValue(server.id)
             }
         }
 }
@@ -288,13 +296,14 @@ internal suspend fun observePersonalFavorites(
 internal suspend fun performRetryPersonalFavoritesServer(
     serverId: String,
     repo: ServerRepository,
-    read: () -> MainUiState,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
 ) {
-    val server = read().personalServers().firstOrNull { it.id == serverId } ?: return
+    val server = readAccount().personalServers().firstOrNull { it.id == serverId } ?: return
     val scope = server.cacheScope()
-    update { cur ->
+    updatePersonal { cur ->
         val prev = cur.personal.favoritesByServer[serverId]?.takeIf { it.scope == scope }
         val retryingEntry = (prev ?: PersonalServerFeedState(errorMessage = "连接超时", scope = scope)).copy(
             loading = true,
@@ -310,10 +319,11 @@ internal suspend fun performRetryPersonalFavoritesServer(
     val result = fetchWithPersonalTimeout(timeoutMs) {
         repo.favorites(server, forceRefresh = true)
     }
-    update { cur ->
-        val curSrv = cur.personalServers().firstOrNull { it.id == serverId }
-        if (curSrv == null || curSrv.cacheScope() != scope) return@update cur
-        val isActive = cur.activeServer?.id == serverId
+    val account = readAccount()
+    val curSrv = account.personalServers().firstOrNull { it.id == serverId }
+    if (curSrv == null || curSrv.cacheScope() != scope) return
+    val isActive = account.activeServer?.id == serverId
+    updatePersonal { cur ->
         val nextEntry = when (result) {
             is PersonalFetchResult.Success -> PersonalServerFeedState(
                 items = result.data,
@@ -344,24 +354,29 @@ internal suspend fun performRetryPersonalFavoritesServer(
 /** 左侧抽屉并发加载并缓存全部已登录服务器的媒体库视图列表。 */
 internal suspend fun performLoadAllServerLibraries(
     repo: ServerRepository,
-    read: () -> MainUiState,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
+    readHomeLibraryViews: () -> List<MediaLibraryView>,
     forceRefresh: Boolean = false,
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
+    updateHomeLibraryViews: (List<MediaLibraryView>) -> Unit,
 ) {
-    val snapshot = read()
-    val servers = snapshot.personalServers()
+    val account = readAccount()
+    val personal = readPersonal()
+    val homeViews = readHomeLibraryViews()
+    val servers = account.personalServers()
     if (servers.isEmpty()) return
     val serverScopes = servers.associate { it.id to it.cacheScope() }
     val targets = mutableListOf<MediaServer>()
     val seeded = mutableMapOf<String, ServerLibrariesState>()
     servers.forEach { server ->
         val scope = serverScopes.getValue(server.id)
-        val existing = snapshot.allServerLibraries[server.id]?.takeIf { it.scope == scope }
+        val existing = personal.allServerLibraries[server.id]?.takeIf { it.scope == scope }
         when {
-            !forceRefresh && server.id == snapshot.activeServer?.id && snapshot.libraryViews.isNotEmpty() -> {
+            !forceRefresh && server.id == account.activeServer?.id && homeViews.isNotEmpty() -> {
                 seeded[server.id] = ServerLibrariesState(
-                    views = snapshot.libraryViews,
+                    views = homeViews,
                     loading = false,
                     error = null,
                     scope = scope,
@@ -380,7 +395,7 @@ internal suspend fun performLoadAllServerLibraries(
             }
         }
     }
-    update { cur ->
+    updatePersonal { cur ->
         val activeIds = servers.mapTo(HashSet(servers.size)) { it.id }
         val kept = cur.allServerLibraries.filterKeys { it in activeIds }
         cur.copy(allServerLibraries = kept + seeded)
@@ -393,63 +408,9 @@ internal suspend fun performLoadAllServerLibraries(
     }) { index, result ->
         val server = targets[index]
         val scope = serverScopes.getValue(server.id)
-        update { cur ->
-            val curSrv = cur.personalServers().firstOrNull { it.id == server.id }
-            if (curSrv == null || curSrv.cacheScope() != scope) return@update cur
-            val nextEntry = when (result) {
-                is PersonalFetchResult.Success -> ServerLibrariesState(
-                    views = result.data,
-                    loading = false,
-                    error = null,
-                    scope = scope,
-                )
-                is PersonalFetchResult.Failure -> ServerLibrariesState(
-                    views = emptyList(),
-                    loading = false,
-                    error = result.message,
-                    scope = scope,
-                )
-            }
-            cur.copy(
-                allServerLibraries = cur.allServerLibraries + (server.id to nextEntry),
-                libraryViews = if (cur.activeServer?.id == server.id && result is PersonalFetchResult.Success && cur.libraryViews.isEmpty()) {
-                    result.data
-                } else {
-                    cur.libraryViews
-                },
-            )
-        }
-    }
-}
-
-/** 左侧抽屉单服媒体库重试。 */
-internal suspend fun performRetryServerLibraries(
-    serverId: String,
-    repo: ServerRepository,
-    read: () -> MainUiState,
-    timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
-    update: ((MainUiState) -> MainUiState) -> Unit,
-) {
-    val server = read().personalServers().firstOrNull { it.id == serverId } ?: return
-    val scope = server.cacheScope()
-    update { cur ->
-        val prev = cur.allServerLibraries[serverId]?.takeIf { it.scope == scope }
-        cur.copy(
-            allServerLibraries = cur.allServerLibraries + (
-                serverId to (prev ?: ServerLibrariesState(scope = scope)).copy(
-                    loading = true,
-                    error = null,
-                    scope = scope,
-                )
-            ),
-        )
-    }
-    val result = fetchWithPersonalTimeout(timeoutMs) {
-        repo.userViews(server, forceRefresh = true)
-    }
-    update { cur ->
-        val curSrv = cur.personalServers().firstOrNull { it.id == serverId }
-        if (curSrv == null || curSrv.cacheScope() != scope) return@update cur
+        val curAccount = readAccount()
+        val curSrv = curAccount.personalServers().firstOrNull { it.id == server.id }
+        if (curSrv == null || curSrv.cacheScope() != scope) return@forEachConcurrentResult
         val nextEntry = when (result) {
             is PersonalFetchResult.Success -> ServerLibrariesState(
                 views = result.data,
@@ -464,13 +425,64 @@ internal suspend fun performRetryServerLibraries(
                 scope = scope,
             )
         }
+        updatePersonal { cur ->
+            cur.copy(allServerLibraries = cur.allServerLibraries + (server.id to nextEntry))
+        }
+        if (curAccount.activeServer?.id == server.id && result is PersonalFetchResult.Success && readHomeLibraryViews().isEmpty()) {
+            updateHomeLibraryViews(result.data)
+        }
+    }
+}
+
+/** 左侧抽屉单服媒体库重试。 */
+internal suspend fun performRetryServerLibraries(
+    serverId: String,
+    repo: ServerRepository,
+    readAccount: () -> AccountUiState,
+    readPersonal: () -> PersonalShelfUiState,
+    readHomeLibraryViews: () -> List<MediaLibraryView>,
+    timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,
+    updatePersonal: ((PersonalShelfUiState) -> PersonalShelfUiState) -> Unit,
+    updateHomeLibraryViews: (List<MediaLibraryView>) -> Unit,
+) {
+    val server = readAccount().personalServers().firstOrNull { it.id == serverId } ?: return
+    val scope = server.cacheScope()
+    updatePersonal { cur ->
+        val prev = cur.allServerLibraries[serverId]?.takeIf { it.scope == scope }
         cur.copy(
-            allServerLibraries = cur.allServerLibraries + (serverId to nextEntry),
-            libraryViews = if (cur.activeServer?.id == serverId && result is PersonalFetchResult.Success && cur.libraryViews.isEmpty()) {
-                result.data
-            } else {
-                cur.libraryViews
-            },
+            allServerLibraries = cur.allServerLibraries + (
+                serverId to (prev ?: ServerLibrariesState(scope = scope)).copy(
+                    loading = true,
+                    error = null,
+                    scope = scope,
+                )
+            ),
         )
+    }
+    val result = fetchWithPersonalTimeout(timeoutMs) {
+        repo.userViews(server, forceRefresh = true)
+    }
+    val curAccount = readAccount()
+    val curSrv = curAccount.personalServers().firstOrNull { it.id == serverId }
+    if (curSrv == null || curSrv.cacheScope() != scope) return
+    val nextEntry = when (result) {
+        is PersonalFetchResult.Success -> ServerLibrariesState(
+            views = result.data,
+            loading = false,
+            error = null,
+            scope = scope,
+        )
+        is PersonalFetchResult.Failure -> ServerLibrariesState(
+            views = emptyList(),
+            loading = false,
+            error = result.message,
+            scope = scope,
+        )
+    }
+    updatePersonal { cur ->
+        cur.copy(allServerLibraries = cur.allServerLibraries + (serverId to nextEntry))
+    }
+    if (curAccount.activeServer?.id == serverId && result is PersonalFetchResult.Success && readHomeLibraryViews().isEmpty()) {
+        updateHomeLibraryViews(result.data)
     }
 }

@@ -36,9 +36,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.state.PersonalServerFeedState
 import app.cineark.tv.feature.state.PersonalState
+import app.cineark.tv.feature.state.applyItemFavoriteLocally
+import app.cineark.tv.feature.state.applyItemPlayedLocally
+import app.cineark.tv.feature.state.applyResumeRemovedLocally
 import app.cineark.tv.feature.main.RecordingTestScope
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.state.isDetailFavorite
@@ -162,17 +166,23 @@ class DetailsActionHandlerTest {
             }
         })
         val servers = listOf(serverA, serverB.copy(type = ServerType.EMBY))
-        var state = MainUiState(activeServer = serverA, servers = servers)
+        val store = MainStateStore(MainUiState(activeServer = serverA, servers = servers))
         val job = launch {
-            observePersonalShelf(DashboardTab.HISTORY, repo, { state }) { state = it(state) }
+            observePersonalShelf(
+                tab = DashboardTab.HISTORY,
+                repo = repo,
+                readAccount = { store.accountState.value },
+                readPersonal = { store.personalState.value },
+                updatePersonal = store::updatePersonal,
+            )
         }
         try {
             withTimeout(5_000) {
-                while (state.personal.historyByServer.size < 2 ||
-                    state.personal.historyByServer.values.any { it.loading }
+                while (store.value.personal.historyByServer.size < 2 ||
+                    store.value.personal.historyByServer.values.any { it.loading }
                 ) yield()
             }
-            val shelf = state.personalHistoryShelf()
+            val shelf = store.value.personalHistoryShelf()
             assertEquals(listOf(serverA.id, serverB.id), shelf.sections.map { it.server.id })
             assertEquals(listOf("42"), shelf.sections[0].cards.map { it.item.id })
             assertTrue(shelf.sections[0].cards.all { it.item.lastPlayedMs != null && !it.item.userDataPlayed })
@@ -232,15 +242,16 @@ class DetailsActionHandlerTest {
             userDataPlayed = false,
             playbackPositionTicks = 200_000_000L,
         )
-        var state = MainUiState(
-            activeServer = serverA,
-            items = listOf(homeItem),
-            detailServer = serverB,
-            itemFavoriteOverrides = mapOf((serverA.id to homeItem.id) to true),
-            currentItem = remoteItem,
-            currentItemFavoriteOverride = false,
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                items = listOf(homeItem),
+                detailServer = serverB,
+                itemFavoriteOverrides = mapOf((serverA.id to homeItem.id) to true),
+                currentItem = remoteItem,
+                currentItemFavoriteOverride = false,
+            ),
         )
-        val stateLock = Any()
         val loadFavoritesCount = AtomicInteger(0)
         val refreshResumeCount = AtomicInteger(0)
         val scope = RecordingTestScope()
@@ -249,8 +260,16 @@ class DetailsActionHandlerTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { 1L },
                 detailServer = { serverB },
                 onLoadFavorites = { loadFavoritesCount.incrementAndGet() },
@@ -261,13 +280,12 @@ class DetailsActionHandlerTest {
             val favEvents = CopyOnWriteArrayList<String>()
             val favJob = scope.captureLaunch {
                 handler.toggleFavorite { ok ->
-                    val notice = synchronized(stateLock) { state.detailsNotice?.second }
-                    favEvents += "onResult:$ok:notice=$notice"
+                    favEvents += "onResult:$ok:notice=${store.value.detailsNotice?.second}"
                 }
             }
             runBlocking { withTimeout(5_000) { favJob.join() } }
 
-            val afterFav = synchronized(stateLock) { state }
+            val afterFav = store.value
             assertEquals(true, afterFav.currentItem?.userDataFavorite)
             assertEquals(true, afterFav.currentItemFavoriteOverride)
             assertEquals(true, afterFav.itemFavoriteOverrides[serverB.id to remoteItem.id])
@@ -279,13 +297,12 @@ class DetailsActionHandlerTest {
             val playedEvents = CopyOnWriteArrayList<String>()
             val playedJob = scope.captureLaunch {
                 handler.togglePlayed { ok ->
-                    val notice = synchronized(stateLock) { state.detailsNotice?.second }
-                    playedEvents += "onResult:$ok:notice=$notice"
+                    playedEvents += "onResult:$ok:notice=${store.value.detailsNotice?.second}"
                 }
             }
             runBlocking { withTimeout(5_000) { playedJob.join() } }
 
-            val afterPlayed = synchronized(stateLock) { state }
+            val afterPlayed = store.value
             assertEquals(true, afterPlayed.currentItem?.userDataPlayed)
             assertNull(afterPlayed.currentItem?.playbackPositionTicks)
             assertFalse("跨服标已看不应修改主服 items 列表", afterPlayed.items.single().userDataPlayed)
@@ -318,12 +335,13 @@ class DetailsActionHandlerTest {
             initial = listOf(PlaybackPosition(itemId = "m1", serverId = serverA.id, positionMs = 10_000L, durationMs = 600_000L)),
         )
         val movie = LibraryItem(id = "m1", name = "测试电影", type = ItemType.MOVIE)
-        var state = MainUiState(
-            activeServer = serverA,
-            items = listOf(movie),
-            currentItem = movie,
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                items = listOf(movie),
+                currentItem = movie,
+            ),
         )
-        val stateLock = Any()
         val epoch = AtomicInteger(1)
         val events = CopyOnWriteArrayList<String>()
         val scope = RecordingTestScope()
@@ -332,8 +350,16 @@ class DetailsActionHandlerTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { epoch.get().toLong() },
                 detailServer = { serverA },
                 onLoadFavorites = { events += "loadFavorites" },
@@ -344,37 +370,37 @@ class DetailsActionHandlerTest {
             // 1) 同服收藏成功：状态更新 → 刷新收藏 → 提示 → onResult(true)
             val favOkJob = scope.captureLaunch {
                 handler.toggleFavorite { ok ->
-                    events += "favResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
+                    events += "favResult:$ok:${store.value.detailsNotice?.second}"
                 }
             }
             runBlocking { withTimeout(5_000) { favOkJob.join() } }
             assertEquals(listOf("loadFavorites", "favResult:true:已加入收藏"), events)
-            assertTrue(synchronized(stateLock) { state.items.single().userDataFavorite })
-            assertEquals(true, synchronized(stateLock) { state.itemFavoriteOverrides[serverA.id to "m1"] })
+            assertTrue(store.value.items.single().userDataFavorite)
+            assertEquals(true, store.value.itemFavoriteOverrides[serverA.id to "m1"])
 
             // 2) 收藏失败：不刷新收藏、发失败提示并回调 onResult(false)
             events.clear()
             shouldFail.set(1)
             val favFailJob = scope.captureLaunch {
                 handler.toggleFavorite { ok ->
-                    events += "favResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
+                    events += "favResult:$ok:${store.value.detailsNotice?.second}"
                 }
             }
             runBlocking { withTimeout(5_000) { favFailJob.join() } }
             assertEquals(listOf("favResult:false:收藏失败"), events)
-            assertTrue(synchronized(stateLock) { state.currentItem?.userDataFavorite == true })
+            assertTrue(store.value.currentItem?.userDataFavorite == true)
 
             // 3) 已看失败：不删除本地进度、不刷新续播、发失败提示并回调 onResult(false)
             events.clear()
             val playedFailJob = scope.captureLaunch {
                 handler.togglePlayed { ok ->
-                    events += "playedResult:$ok:${synchronized(stateLock) { state.detailsNotice?.second }}"
+                    events += "playedResult:$ok:${store.value.detailsNotice?.second}"
                 }
             }
             runBlocking { withTimeout(5_000) { playedFailJob.join() } }
             assertEquals(listOf("playedResult:false:状态更新失败"), events)
             assertTrue(dao.deletedKeys.isEmpty())
-            assertFalse(synchronized(stateLock) { state.currentItem?.userDataPlayed == true })
+            assertFalse(store.value.currentItem?.userDataPlayed == true)
 
             // 4) 请求途中切号（epoch 变化）：不写回状态、不弹提示、不触发 onResult
             events.clear()
@@ -388,7 +414,7 @@ class DetailsActionHandlerTest {
             releaseReq.countDown()
             runBlocking { withTimeout(5_000) { staleJob.join() } }
             assertTrue(events.isEmpty())
-            assertFalse(synchronized(stateLock) { state.currentItem?.userDataPlayed == true })
+            assertFalse(store.value.currentItem?.userDataPlayed == true)
         } finally {
             releaseReq.countDown()
             scope.cancel()
@@ -423,15 +449,16 @@ class DetailsActionHandlerTest {
         val series = LibraryItem(id = "ser-1", name = "测试剧集", type = ItemType.SERIES)
         val ep1 = LibraryItem(id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "sea-1", playbackPositionTicks = 100_000_000L)
         val ep2 = LibraryItem(id = "ep-2", name = "第2集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "sea-1", playbackPositionTicks = 200_000_000L)
-        var state = MainUiState(
-            activeServer = serverA,
-            items = listOf(series),
-            currentItem = series,
-            selectedSeasonId = "sea-1",
-            episodes = listOf(ep1, ep2),
-            detailsPreviewEpisode = ep1,
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                items = listOf(series),
+                currentItem = series,
+                selectedSeasonId = "sea-1",
+                episodes = listOf(ep1, ep2),
+                detailsPreviewEpisode = ep1,
+            ),
         )
-        val stateLock = Any()
         val refreshResumeCalls = CopyOnWriteArrayList<String>()
         val scope = RecordingTestScope()
         try {
@@ -442,8 +469,16 @@ class DetailsActionHandlerTest {
                 externalVideoProvider = { error("unused") },
                 settingsState = { AppSettingsStore.Settings() },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { 1L },
                 currentSessionItemSeriesId = { null },
                 onLoadFavorites = {},
@@ -465,7 +500,7 @@ class DetailsActionHandlerTest {
                 }
             }
 
-            val finalState = synchronized(stateLock) { state }
+            val finalState = store.value
             assertEquals(1, seasonReloadCount.get())
             assertEquals(listOf(serverA.id), refreshResumeCalls)
             assertEquals(setOf(serverA.id to "ep-1", serverA.id to "ep-2"), dao.deletedKeys.toSet())
@@ -483,16 +518,23 @@ class DetailsActionHandlerTest {
         val repo = ServerRepository(FakeServerAccountDao(), http)
         val dao = FakePlaybackPositionDao()
         val movie = LibraryItem(id = "m1", name = "电影", type = ItemType.MOVIE)
-        var state = MainUiState(activeServer = serverA, currentItem = movie)
-        val stateLock = Any()
+        val store = MainStateStore(MainUiState(activeServer = serverA, currentItem = movie))
         val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 onLoadFavorites = {},
@@ -502,21 +544,21 @@ class DetailsActionHandlerTest {
 
             val job1 = scope.captureLaunch { handler.toggleFavorite() }
             runBlocking { withTimeout(5_000) { job1.join() } }
-            val firstNotice = synchronized(stateLock) { state.detailsNotice }
+            val firstNotice = store.value.detailsNotice
             assertEquals(1 to "已加入收藏", firstNotice)
 
             val job2 = scope.captureLaunch { handler.togglePlayed() }
             runBlocking { withTimeout(5_000) { job2.join() } }
-            val secondNotice = synchronized(stateLock) { state.detailsNotice }
+            val secondNotice = store.value.detailsNotice
             assertEquals(2 to "已标为已看", secondNotice)
 
             // 消费旧 tick 不应清掉新提示
             handler.consumeDetailsNotice(1)
-            assertEquals(2 to "已标为已看", synchronized(stateLock) { state.detailsNotice })
+            assertEquals(2 to "已标为已看", store.value.detailsNotice)
 
             // 消费当前 tick 后正常清空
             handler.consumeDetailsNotice(2)
-            assertNull(synchronized(stateLock) { state.detailsNotice })
+            assertNull(store.value.detailsNotice)
         } finally {
             scope.cancel()
         }
@@ -540,8 +582,7 @@ class DetailsActionHandlerTest {
         val dao = FakePlaybackPositionDao()
         val item1 = LibraryItem(id = "r1", name = "续播1", type = ItemType.MOVIE, runTicks = 12_000_000_000L)
         val item2 = LibraryItem(id = "r2", name = "续播2", type = ItemType.MOVIE, runTicks = 6_000_000_000L)
-        var state = MainUiState(activeServer = serverA, resumeItems = listOf(item1, item2))
-        val stateLock = Any()
+        val store = MainStateStore(MainUiState(activeServer = serverA, resumeItems = listOf(item1, item2)))
         val epoch = AtomicInteger(1)
         val refreshedServers = CopyOnWriteArrayList<String>()
         val scope = RecordingTestScope()
@@ -550,8 +591,16 @@ class DetailsActionHandlerTest {
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { epoch.get().toLong() },
                 detailServer = { serverA },
                 onLoadFavorites = {},
@@ -561,7 +610,7 @@ class DetailsActionHandlerTest {
 
             val job1 = scope.captureLaunch { handler.removeFromResume(item1) }
             // 同步乐观移除
-            assertEquals(listOf("r2"), synchronized(stateLock) { state.resumeItems.map { it.id } })
+            assertEquals(listOf("r2"), store.value.resumeItems.map { it.id })
             runBlocking { withTimeout(5_000) { job1.join() } }
 
             assertEquals(
@@ -579,7 +628,7 @@ class DetailsActionHandlerTest {
             val remote = scope.captureLaunch { handler.removeFromResume(item2, serverB) }
             runBlocking { withTimeout(5_000) { remote.join() } }
             assertEquals(listOf("POST:/Users/ub/PlayedItems/r2", "DELETE:/Users/ub/PlayedItems/r2"), calls.takeLast(2))
-            assertEquals(listOf(item2), state.resumeItems)
+            assertEquals(listOf(item2), store.value.resumeItems)
             assertEquals(0L, dao.rows[serverB.id to "r2"]?.positionMs)
             assertNull(dao.rows[serverA.id to "r2"])
             assertEquals(listOf(serverA.id), refreshedServers)
@@ -615,42 +664,49 @@ class DetailsActionHandlerTest {
             view = app.cineark.tv.feature.server.MediaLibraryView("v1", "电影", "movies", null),
             items = listOf(movie),
         )
-        var state = MainUiState(
-            activeServer = serverA,
-            currentItem = movie,
-            items = listOf(movie),
-            resumeItems = listOf(movie),
-            favorites = emptyList(),
-            librarySections = listOf(section),
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                currentItem = movie,
+                items = listOf(movie),
+                resumeItems = listOf(movie),
+                favorites = emptyList(),
+                librarySections = listOf(section),
+            ),
         )
-        val stateLock = Any()
         val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 onLoadFavorites = {
-                    synchronized(stateLock) {
-                        state = state.copy(favorites = listOf(movie.copy(userDataFavorite = true)))
-                    }
+                    store.updatePersonal { it.copy(favorites = listOf(movie.copy(userDataFavorite = true))) }
                 },
                 onRefreshResumeFromServer = {},
                 onReloadSelectedSeason = {},
             )
             val favJob = scope.captureLaunch { handler.toggleFavorite() }
             runBlocking { withTimeout(5_000) { favJob.join() } }
-            val afterFav = synchronized(stateLock) { state }
+            val afterFav = store.value
             assertTrue(afterFav.librarySections.single().items.single().userDataFavorite)
             assertTrue(afterFav.resumeItems.single().userDataFavorite)
 
             val playedJob = scope.captureLaunch { handler.togglePlayed() }
             runBlocking { withTimeout(5_000) { playedJob.join() } }
-            val afterPlayed = synchronized(stateLock) { state }
+            val afterPlayed = store.value
             assertTrue(afterPlayed.librarySections.single().items.single().userDataPlayed)
             assertNull(afterPlayed.librarySections.single().items.single().playbackPositionTicks)
             assertTrue(afterPlayed.favorites.single().userDataPlayed)
@@ -671,26 +727,35 @@ class DetailsActionHandlerTest {
         )
         val localItem = LibraryItem("r-local", "主服续播", ItemType.MOVIE, playbackPositionTicks = 300_000_000L, runTicks = 6_000_000_000L, lastPlayedMs = 200L)
         val remoteItem = LibraryItem("r-remote", "跨服续播", ItemType.MOVIE, playbackPositionTicks = 450_000_000L, runTicks = 6_000_000_000L, lastPlayedMs = 300L)
-        var state = MainUiState(
-            activeServer = serverA,
-            servers = listOf(serverA, serverB),
-            resumeItems = listOf(localItem),
-            personal = PersonalState(
-                historyByServer = mapOf(
-                    serverA.id to PersonalServerFeedState(items = listOf(localItem), loaded = true, scope = serverA.cacheScope()),
-                    serverB.id to PersonalServerFeedState(items = listOf(remoteItem), loaded = true, scope = serverB.cacheScope()),
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                servers = listOf(serverA, serverB),
+                resumeItems = listOf(localItem),
+                personal = PersonalState(
+                    historyByServer = mapOf(
+                        serverA.id to PersonalServerFeedState(items = listOf(localItem), loaded = true, scope = serverA.cacheScope()),
+                        serverB.id to PersonalServerFeedState(items = listOf(remoteItem), loaded = true, scope = serverB.cacheScope()),
+                    ),
                 ),
             ),
         )
-        val stateLock = Any()
         val scope = RecordingTestScope()
         try {
             val handler = DetailsActionHandler(
                 serverRepository = { repo },
                 playbackPositionDao = { dao },
                 scope = scope,
-                readState = { synchronized(stateLock) { state } },
-                updateState = { transform -> synchronized(stateLock) { state = transform(state) } },
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
                 currentEpoch = { 1L },
                 detailServer = { serverA },
                 onLoadFavorites = {},
@@ -700,22 +765,22 @@ class DetailsActionHandlerTest {
 
             // 非当前服移除失败：乐观移除后自动回滚，且不清本地进度
             val remoteJob = scope.captureLaunch { handler.removeFromResume(remoteItem, serverB) }
-            assertTrue(synchronized(stateLock) { state.personal.historyByServer[serverB.id]?.items.orEmpty().isEmpty() })
+            assertTrue(store.value.personal.historyByServer[serverB.id]?.items.orEmpty().isEmpty())
             runBlocking { withTimeout(5_000) { remoteJob.join() } }
             assertEquals(
                 listOf("r-remote"),
-                synchronized(stateLock) { state.personal.historyByServer[serverB.id]?.items?.map { it.id } },
+                store.value.personal.historyByServer[serverB.id]?.items?.map { it.id },
             )
             assertEquals(45_000L, dao.rows[serverB.id to "r-remote"]?.positionMs)
 
             // 当前服移除失败：同样回滚 resumeItems 与 historyByServer
             val localJob = scope.captureLaunch { handler.removeFromResume(localItem, serverA) }
-            assertTrue(synchronized(stateLock) { state.resumeItems.isEmpty() })
+            assertTrue(store.value.resumeItems.isEmpty())
             runBlocking { withTimeout(5_000) { localJob.join() } }
-            assertEquals(listOf("r-local"), synchronized(stateLock) { state.resumeItems.map { it.id } })
+            assertEquals(listOf("r-local"), store.value.resumeItems.map { it.id })
             assertEquals(
                 listOf("r-local"),
-                synchronized(stateLock) { state.personal.historyByServer[serverA.id]?.items?.map { it.id } },
+                store.value.personal.historyByServer[serverA.id]?.items?.map { it.id },
             )
             assertEquals(30_000L, dao.rows[serverA.id to "r-local"]?.positionMs)
         } finally {

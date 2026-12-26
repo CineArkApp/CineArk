@@ -41,8 +41,8 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.feature.server.IntroSegment
-import app.cineark.tv.feature.server.isDolbyVisionRange
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.model.isDolbyVisionRange
+import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat

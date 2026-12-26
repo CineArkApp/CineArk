@@ -18,8 +18,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PersonDetailsState
+import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.feature.metadata.isWikipediaDisambiguation
 import app.cineark.tv.feature.server.mergeLibraryItemPreservingExisting
 import app.cineark.tv.feature.server.resolveSimilarTargetId
@@ -40,8 +42,14 @@ internal class DetailsNavigationCoordinator(
     private val externalVideoProvider: () -> ExternalVideoProvider,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
-    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val readAccount: () -> AccountUiState,
+    private val readDetails: () -> DetailsUiState,
+    private val readPersonal: () -> PersonalShelfUiState,
+    private val readResumeItems: () -> List<LibraryItem>,
+    private val updateDetails: ((DetailsUiState) -> DetailsUiState) -> Unit,
+    private val applyFavoriteLocally: (serverId: String, item: LibraryItem, nextFav: Boolean, sameDetailServer: Boolean, isActiveServer: Boolean) -> Unit,
+    private val applyPlayedLocally: (serverId: String, item: LibraryItem, nextPlayed: Boolean, isSeries: Boolean, sameDetailServer: Boolean, sameSeries: Boolean) -> Unit,
+    private val applyResumeRemovedLocally: (serverId: String, item: LibraryItem, isActiveServer: Boolean, rollback: Boolean, restoreInResume: Boolean, restoreInHistory: Boolean) -> Unit,
     private val currentEpoch: () -> Long,
     private val currentSessionItemSeriesId: () -> String?,
     private val onLoadFavorites: () -> Unit,
@@ -56,8 +64,8 @@ internal class DetailsNavigationCoordinator(
         serverRepository = serverRepository,
         playbackPositionDao = playbackPositionDao,
         scope = scope,
-        readState = readState,
-        updateState = updateState,
+        readDetails = readDetails,
+        updateDetails = updateDetails,
         currentEpoch = currentEpoch,
         detailServer = ::detailServer,
         currentSessionItemSeriesId = currentSessionItemSeriesId,
@@ -66,8 +74,14 @@ internal class DetailsNavigationCoordinator(
         serverRepository = serverRepository,
         playbackPositionDao = playbackPositionDao,
         scope = scope,
-        readState = readState,
-        updateState = updateState,
+        readAccount = readAccount,
+        readDetails = readDetails,
+        readPersonal = readPersonal,
+        readResumeItems = readResumeItems,
+        updateDetails = updateDetails,
+        applyFavoriteLocally = applyFavoriteLocally,
+        applyPlayedLocally = applyPlayedLocally,
+        applyResumeRemovedLocally = applyResumeRemovedLocally,
         currentEpoch = currentEpoch,
         detailServer = ::detailServer,
         onLoadFavorites = onLoadFavorites,
@@ -75,12 +89,12 @@ internal class DetailsNavigationCoordinator(
         onReloadSelectedSeason = episodeLoader::reloadSelectedSeason,
     )
 
-    fun detailServer(): MediaServer? = readState().let { it.detailServer ?: it.activeServer }
+    fun detailServer(): MediaServer? = readDetails().detailServer ?: readAccount().activeServer
 
     /** 其他版本使用独立的季集上下文，退出播放时不消耗详情页的导航栈。 */
     fun beginCandidatePlayback(server: MediaServer, item: LibraryItem) {
         cancelPendingDetailLoad()
-        val previous = readState()
+        val previous = readDetails()
         prepareItem(server, item)
         playbackReturn.pushDetail(previous, previous.detailServer)
     }
@@ -88,24 +102,24 @@ internal class DetailsNavigationCoordinator(
     fun finishCandidatePlayback() {
         val previous = playbackReturn.popDetail() ?: return
         cancelPendingDetailLoad()
-        updateState { DetailsSnapshotStack.restoreDetailState(it, previous) }
+        updateDetails { DetailsSnapshotStack.restoreDetailState(it, previous) }
     }
 
     fun onAccountSwitched() {
         clearNavigationSnapshots()
-        updateState { it.copy(detailServer = null) }
+        updateDetails { it.copy(detailServer = null) }
     }
 
     /** 移除非当前账号时，清理指向该账号的详情/演职员状态与快照栈，避免残留隐私数据。 */
     fun onServerRemoved(serverId: String) {
         snapshotStack.removeServerSnapshots(serverId)
         playbackReturn.removeServerSnapshots(serverId)
-        updateState { cur ->
+        updateDetails { cur ->
             cur.copy(itemFavoriteOverrides = cur.itemFavoriteOverrides.filterKeys { it.first != serverId })
         }
-        if (readState().detailServer?.id == serverId) {
+        if (readDetails().detailServer?.id == serverId) {
             cancelPendingDetailLoad()
-            updateState { cur ->
+            updateDetails { cur ->
                 cur.copy(
                     detailServer = null,
                     currentItem = null,
@@ -127,9 +141,9 @@ internal class DetailsNavigationCoordinator(
                 )
             }
         }
-        if (readState().personDetails?.server?.id == serverId) {
+        if (readDetails().personDetails?.server?.id == serverId) {
             personJob?.cancel()
-            updateState { cur ->
+            updateDetails { cur ->
                 if (cur.personDetails?.server?.id == serverId) cur.copy(personDetails = null) else cur
             }
         }
@@ -137,7 +151,7 @@ internal class DetailsNavigationCoordinator(
 
     /** 压入当前详情页快照（从详情跳转相似影片/演员作品前调用）。 */
     fun pushDetailSnapshot() {
-        val state = readState()
+        val state = readDetails()
         snapshotStack.pushDetail(state, state.detailServer)
     }
 
@@ -146,20 +160,20 @@ internal class DetailsNavigationCoordinator(
         cancelPendingDetailLoad()
         val snap = snapshotStack.popDetail() ?: return false
         playbackReturn.clear()
-        updateState { DetailsSnapshotStack.restoreDetailState(it, snap) }
+        updateDetails { DetailsSnapshotStack.restoreDetailState(it, snap) }
         return true
     }
 
     /** 压入当前演职员页快照（避免二级人物跳转丢失上级状态）。 */
     fun pushPersonSnapshot() {
-        snapshotStack.pushPerson(readState())
+        snapshotStack.pushPerson(readDetails())
     }
 
     /** 弹出并恢复上一级演职员页快照；栈空返回 false。 */
     fun popPersonSnapshot(): Boolean {
         personJob?.cancel()
         val snap = snapshotStack.popPerson() ?: return false
-        updateState { DetailsSnapshotStack.restorePersonState(it, snap) }
+        updateDetails { DetailsSnapshotStack.restorePersonState(it, snap) }
         return true
     }
 
@@ -177,7 +191,7 @@ internal class DetailsNavigationCoordinator(
         detailJob?.cancel()
         episodeLoader.cancelEpisodes()
         if (hadActive) {
-            updateState { it.copy(loading = false) }
+            updateDetails { it.copy(loading = false) }
         }
     }
 
@@ -186,7 +200,7 @@ internal class DetailsNavigationCoordinator(
         val hadActive = detailJob?.isActive == true
         detailJob?.cancel()
         if (hadActive) {
-            updateState { it.copy(loading = false) }
+            updateDetails { it.copy(loading = false) }
         }
     }
 
@@ -209,7 +223,7 @@ internal class DetailsNavigationCoordinator(
     /** 详情页和深链共用目标切换，避免将上一个条目的季集或版本带入新播放。 */
     fun prepareItem(server: MediaServer?, item: LibraryItem) {
         playbackReturn.clear()
-        updateState {
+        updateDetails {
             it.copy(
                 detailServer = server,
                 currentItem = item,
@@ -239,13 +253,13 @@ internal class DetailsNavigationCoordinator(
         item: LibraryItem,
         fromCrossServer: Boolean = true,
     ) {
-        val server = targetServer ?: readState().activeServer
+        val server = targetServer ?: readAccount().activeServer
         val epoch = currentEpoch()
         prepareItem(server, item)
         detailJob = scope.launch {
             val repo = serverRepository()
             val metaRepo = metadataRepository()
-            val isRemoteServer = fromCrossServer && server != null && server.id != readState().activeServer?.id
+            val isRemoteServer = fromCrossServer && server != null && server.id != readAccount().activeServer?.id
             coroutineScope {
                 val detailDef = async {
                     if (server != null) runCatching { repo.itemDetail(server, item.id) }.getOrNull() else null
@@ -294,8 +308,8 @@ internal class DetailsNavigationCoordinator(
                     finalItem
                 }
                 if (epoch != currentEpoch()) return@coroutineScope
-                if (readState().currentItem?.id == item.id) {
-                    updateState { it.copy(currentItem = finalWithLocal) }
+                if (readDetails().currentItem?.id == item.id) {
+                    updateDetails { it.copy(currentItem = finalWithLocal) }
                 }
                 if (server != null && finalItem.type == ItemType.EPISODE) {
                     launch { ensureEpisodesLoadedForEpisode(server, finalItem) }
@@ -324,8 +338,8 @@ internal class DetailsNavigationCoordinator(
                                 limit = 12,
                             )
                         }
-                        if (epoch == currentEpoch() && readState().currentItem?.id == item.id) {
-                            updateState { it.copy(similarItems = similar) }
+                        if (epoch == currentEpoch() && readDetails().currentItem?.id == item.id) {
+                            updateDetails { it.copy(similarItems = similar) }
                         }
                     }
                 } else {
@@ -393,8 +407,8 @@ internal class DetailsNavigationCoordinator(
                     )
                     else -> null
                 }
-                if (readState().currentItem?.id == item.id) {
-                    updateState {
+                if (readDetails().currentItem?.id == item.id) {
+                    updateDetails {
                         it.copy(
                             currentItemFavoriteOverride = favOverride,
                             metadata = md,
@@ -422,7 +436,7 @@ internal class DetailsNavigationCoordinator(
         val server = detailServer()
         val epoch = currentEpoch()
         personJob?.cancel()
-        updateState {
+        updateDetails {
             it.copy(
                 personDetails = PersonDetailsState(
                     member = member,
@@ -466,7 +480,7 @@ internal class DetailsNavigationCoordinator(
                     serverPersonId = member.serverPersonId ?: pid,
                     tmdbPersonId = member.tmdbPersonId ?: tmdbDetail?.id,
                 )
-                updateState {
+                updateDetails {
                     it.copy(
                         personDetails = PersonDetailsState(
                             member = updatedMember,
@@ -501,23 +515,30 @@ internal class DetailsNavigationCoordinator(
     fun loadSearchHit(hit: TmdbProvider.SearchHit) {
         val epoch = currentEpoch()
         playbackReturn.clear()
+        // 搜索结果无服务器流：同步清 currentItem 与跨服/分集残留，避免旧任务或旧状态串入新条目。
+        updateDetails {
+            it.copy(
+                metadata = null,
+                detailServer = readAccount().activeServer,
+                currentItem = null,
+                currentItemFavoriteOverride = null,
+                similarItems = emptyList(),
+                seasons = emptyList(),
+                episodes = emptyList(),
+                selectedSeasonId = null,
+                lastPlayedEpisodeId = null,
+                detailsPreviewEpisode = null,
+                detailsNotice = null,
+                externalVideos = emptyList(),
+                crossServerVersions = emptyList(),
+                crossServerSearching = false,
+                crossServerServerCount = 0,
+                failedVersionServers = emptyList(),
+                loading = true,
+                error = null,
+            )
+        }
         detailJob = scope.launch {
-            // 搜索结果无服务器流：清 currentItem，避免详情页误用上一个库条目的播放目标。
-            updateState {
-                it.copy(
-                    metadata = null,
-                    detailServer = it.activeServer,
-                    currentItem = null,
-                    currentItemFavoriteOverride = null,
-                    similarItems = emptyList(),
-                    seasons = emptyList(),
-                    episodes = emptyList(),
-                    selectedSeasonId = null,
-                    detailsNotice = null,
-                    externalVideos = emptyList(),
-                    loading = true,
-                )
-            }
             val metaRepo = metadataRepository()
             runCatching {
                 val enabledSources = AppSettingsStore.parseRatingSources(settingsState().ratingSources)
@@ -548,8 +569,8 @@ internal class DetailsNavigationCoordinator(
                 .onSuccess { md ->
                     ensureActive()
                     if (epoch != currentEpoch()) return@onSuccess
-                    val active = readState().activeServer
-                    updateState {
+                    val active = readAccount().activeServer
+                    updateDetails {
                         it.copy(
                             metadata = md,
                             loading = false,
@@ -570,15 +591,15 @@ internal class DetailsNavigationCoordinator(
                             excludeIds = emptySet(),
                             limit = 12,
                         )
-                        if (epoch == currentEpoch() && readState().currentItem == null && readState().metadata === md) {
-                            updateState { it.copy(similarItems = sim) }
+                        if (epoch == currentEpoch() && readDetails().currentItem == null && readDetails().metadata === md) {
+                            updateDetails { it.copy(similarItems = sim) }
                         }
                     }
                 }
                 .onFailure { e ->
                     ensureActive()
                     if (epoch == currentEpoch()) {
-                        updateState { it.copy(loading = false, error = e.message) }
+                        updateDetails { it.copy(loading = false, error = e.message) }
                     }
                 }
         }
@@ -590,8 +611,9 @@ internal class DetailsNavigationCoordinator(
         externalVideoProvider = externalVideoProvider,
         settingsState = settingsState,
         scope = scope,
-        readState = readState,
-        updateState = updateState,
+        readAccount = readAccount,
+        readDetails = readDetails,
+        updateDetails = updateDetails,
         currentEpoch = currentEpoch,
         playbackReturn = playbackReturn,
         onSchedulePrefetch = onSchedulePrefetch,

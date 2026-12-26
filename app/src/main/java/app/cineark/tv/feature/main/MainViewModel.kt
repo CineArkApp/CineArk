@@ -9,18 +9,19 @@ import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.data.home.ChartWork
-import app.cineark.tv.core.startup.ServerDiscoveryInitializer
+import app.cineark.tv.feature.server.discovery.ServerDiscoveryInitializer
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
-import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.state.clearItemFavoriteOverride
 import app.cineark.tv.feature.state.forAccount
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -51,6 +52,14 @@ import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.LibraryUiState
 import app.cineark.tv.feature.state.SearchUiState
 import app.cineark.tv.feature.state.MaintenanceUiState
+import app.cineark.tv.feature.state.applyIsolatedAccountMode
+import app.cineark.tv.feature.state.applyItemFavoriteLocally
+import app.cineark.tv.feature.state.applyItemPlayedLocally
+import app.cineark.tv.feature.state.applyItemProgressLocally
+import app.cineark.tv.feature.state.applyResumeRemovedLocally
+import app.cineark.tv.feature.state.applyRouteFailover
+import app.cineark.tv.feature.state.applyStartupSnapshot
+import app.cineark.tv.feature.state.commitHomeSnapshot
 
 /**
  * 主 ViewModel 门面：统一对外暴露 7 个按领域拆分的只读状态流与兼容全量 [uiState]，
@@ -81,14 +90,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var homeEpoch = 0L
     private var accountEpoch = 0L
 
-    private fun updateUiState(transform: (MainUiState) -> MainUiState) = stateStore.update(transform)
-
     private val personalShelfCoordinator = PersonalShelfCoordinator(
         appContext = app,
         serverRepository = { graph.serverRepository },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readAccount = { stateStore.accountState.value },
+        readPersonal = { stateStore.personalState.value },
+        readHomeLibraryViews = { stateStore.homeState.value.libraryViews },
+        updatePersonal = stateStore::updatePersonal,
+        updateHomeLibraryViews = { views -> stateStore.updateHome { it.copy(libraryViews = views) } },
+        applyFavoriteRemovedLocally = { serverId, item, isActive ->
+            stateStore.applyItemFavoriteLocally(
+                serverId = serverId,
+                item = item,
+                nextFav = false,
+                sameDetailServer = (stateStore.detailsState.value.detailServer ?: stateStore.accountState.value.activeServer)?.id == serverId,
+                isActiveServer = isActive,
+                insertIfMissingInPersonal = false,
+                removeFromTopLevelFavoritesWhenUnfavorited = true,
+            )
+        },
+        revertFavoriteOverrideLocally = stateStore::clearItemFavoriteOverride,
         currentAccountEpoch = { accountEpoch },
     )
 
@@ -97,8 +119,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         serverRepository = graph.serverRepository,
         settingsState = { settingsStore.state.value },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readAccount = { stateStore.accountState.value },
+        readHomeLibraryViews = { stateStore.homeState.value.libraryViews },
+        readLibrary = { stateStore.libraryState.value },
+        updateLibrary = stateStore::updateLibrary,
+        updateFavorites = { fav -> stateStore.updatePersonal { it.copy(favorites = fav) } },
+        updateHomeLibraryViews = { views -> stateStore.updateHome { it.copy(libraryViews = views) } },
         currentEpoch = { accountEpoch },
         reportError = ::reportError,
     )
@@ -115,8 +141,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         bifDiskCache = { graph.bifDiskCache },
         settingsState = { settingsStore.state.value },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readMaintenance = { stateStore.maintenanceState.value },
+        updateMaintenance = stateStore::updateMaintenance,
     )
 
     private val crossServerAndSearchCoordinator = CrossServerAndSearchCoordinator(
@@ -124,8 +150,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         metadataRepository = { graph.metadataRepository },
         settingsState = { settingsStore.state.value },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readAccount = { stateStore.accountState.value },
+        readSearch = { stateStore.searchState.value },
+        readDetails = { stateStore.detailsState.value },
+        updateSearch = stateStore::updateSearch,
+        updateDetails = stateStore::updateDetails,
         currentEpoch = { accountEpoch },
         searchHistoryStorage = searchHistoryStore,
     )
@@ -139,8 +168,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         externalVideoProvider = { externalVideoProvider },
         settingsState = { settingsStore.state.value },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readAccount = { stateStore.accountState.value },
+        readHome = { stateStore.homeState.value },
+        hasLibraryViewItems = { stateStore.libraryState.value.libraryViewItems != null },
+        hasCurrentDetailItem = { stateStore.detailsState.value.currentItem != null },
+        updateAccount = stateStore::updateAccount,
+        updateHome = stateStore::updateHome,
+        applyIsolatedAccountMode = stateStore::applyIsolatedAccountMode,
+        commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+            stateStore.commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+        },
+        clearLibraryViewItems = { stateStore.updateLibrary { it.copy(libraryViewItems = null) } },
+        applyRouteFailover = { srv, srvs -> stateStore.applyRouteFailover(srv, srvs, syncDetailServer = false) },
         currentEpoch = { homeEpoch },
         onReloadServerHome = { server -> loadServerHome(server) },
         reportError = ::reportError,
@@ -160,8 +199,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         externalVideoProvider = { externalVideoProvider },
         settingsState = { settingsStore.state.value },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readAccount = { stateStore.accountState.value },
+        readDetails = { stateStore.detailsState.value },
+        readPersonal = { stateStore.personalState.value },
+        readResumeItems = { stateStore.homeState.value.resumeItems },
+        updateDetails = stateStore::updateDetails,
+        applyFavoriteLocally = { serverId, item, nextFav, sameDetailServer, isActive ->
+            stateStore.applyItemFavoriteLocally(
+                serverId = serverId,
+                item = item,
+                nextFav = nextFav,
+                sameDetailServer = sameDetailServer,
+                isActiveServer = isActive,
+                insertIfMissingInPersonal = true,
+            )
+        },
+        applyPlayedLocally = stateStore::applyItemPlayedLocally,
+        applyResumeRemovedLocally = stateStore::applyResumeRemovedLocally,
         currentEpoch = { accountEpoch },
         currentSessionItemSeriesId = { playbackSessionCoordinator.currentSession.value?.item?.seriesId },
         onLoadFavorites = { libraryBrowseCoordinator.loadFavorites() },
@@ -180,8 +234,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settingsState = { settingsStore.state.value },
         onEnableFfmpegAudioDecode = { settingsStore.setAudioOutputMode(AudioOutputMode.PCM) },
         scope = viewModelScope,
-        readState = { stateStore.value },
-        updateState = ::updateUiState,
+        readAccount = { stateStore.accountState.value },
+        readDetails = { stateStore.detailsState.value },
+        updateDetails = stateStore::updateDetails,
+        applyRouteFailover = { srv, srvs -> stateStore.applyRouteFailover(srv, srvs, syncDetailServer = true) },
+        applyItemProgressLocally = stateStore::applyItemProgressLocally,
         currentEpoch = { accountEpoch },
         detailServer = { detailsNavigationCoordinator.detailServer() },
         onEnsureEpisodesLoaded = { server, ep -> detailsNavigationCoordinator.ensureEpisodesLoadedForEpisode(server, ep) },
@@ -202,7 +259,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         settingsState = { settingsStore.state.value },
         scope = viewModelScope,
         currentHomeEpoch = { homeEpoch },
-        updateState = ::updateUiState,
+        applyStartupSnapshot = stateStore::applyStartupSnapshot,
         hydrateSearchHistory = { crossServerAndSearchCoordinator.hydrateSearchHistory() },
         finishAccountCleanup = { graph.finishAccountCleanup() },
         readRecentLibraryViewIds = personalShelfCoordinator::readRecentLibraryViewIds,
@@ -222,7 +279,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
     private val progressNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
-            graph.serverRepository.progressSync.scheduleRetry()
+            graph.serverRepository.progressSync.scheduleRetry(immediate = true)
         }
     }
 
@@ -250,8 +307,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             homeAndAccountCoordinator.onAccountSwitched()
             playbackSessionCoordinator.onAccountSwitched()
             detailsNavigationCoordinator.onAccountSwitched()
-            val reset = previous.forAccount(server)
-            stateStore.replace(if (silentLoading) reset.copy(loading = false) else reset)
+            stateStore.update { cur ->
+                val reset = cur.forAccount(server)
+                if (silentLoading) reset.copy(loading = false) else reset
+            }
         }
         if (server == null) return
         activeAccountStore.setActiveAccountId(server.id)
@@ -309,7 +368,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openServerLibrary(server: MediaServer, view: MediaLibraryView) {
         personalShelfCoordinator.recordRecentLibraryView(server.id, view.id)
         if (stateStore.value.allLibrariesGridServer != null) {
-            updateUiState { it.copy(allLibrariesGridServer = null) }
+            stateStore.updatePersonal { it.copy(allLibrariesGridServer = null) }
         }
         if (server.cacheScope() != stateStore.value.activeServer?.cacheScope()) {
             loadServerHome(server, skipCacheRead = false, silentLoading = true)
@@ -353,8 +412,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun onBackupRestored(res: BackupManager.BackupResult) {
         settingsStore.reload()
         val servers = graph.serverRepository.servers()
-        updateUiState {
-            it.copy(servers = servers, backupStatus = "已恢复 ${res.accountCount} 账号 · ${res.settingCount} 设置")
+        stateStore.updateAccount { it.copy(servers = servers) }
+        stateStore.updateMaintenance {
+            it.copy(backupStatus = "已恢复 ${res.accountCount} 账号 · ${res.settingCount} 设置")
         }
         loadServerHome(servers.firstOrNull())
     }
@@ -381,6 +441,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openSearchHit(hit: TmdbProvider.SearchHit) {
         crossServerAndSearchCoordinator.cancelSearch()
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
         detailsNavigationCoordinator.cancelPendingDetailLoad()
         playbackSessionCoordinator.cancelPrefetch()
         detailsNavigationCoordinator.loadSearchHit(hit)
@@ -403,14 +464,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setCrossServerSearch(enabled: Boolean, currentQuery: String = stateStore.value.lastSearchQuery) {
         settingsStore.setCrossServerSearch(enabled)
-        updateUiState { it.copy(searchServerScopeId = null) }
+        stateStore.updateSearch { it.copy(searchServerScopeId = null) }
         val q = currentQuery.trim()
         if (q.isNotEmpty()) crossServerAndSearchCoordinator.search(q, force = true)
     }
 
     fun selectSearchServerScope(serverId: String?, currentQuery: String = stateStore.value.lastSearchQuery) {
         if (serverId == null && !settingsStore.state.value.crossServerSearch) settingsStore.setCrossServerSearch(true)
-        updateUiState { it.copy(searchServerScopeId = serverId) }
+        stateStore.updateSearch { it.copy(searchServerScopeId = serverId) }
         val q = currentQuery.trim()
         if (q.isNotEmpty()) crossServerAndSearchCoordinator.search(q, force = true)
     }

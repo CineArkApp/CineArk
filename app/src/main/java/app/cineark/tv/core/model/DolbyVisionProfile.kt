@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.server
+package app.cineark.tv.core.model
 
 /** 杜比视界 Profile 的电视盒子兼容性风险分级（仅用于视觉提示，不改变自动选流规则）。 */
 enum class DvProfileRisk {

@@ -23,8 +23,9 @@ import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import app.cineark.tv.BuildConfig
-import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.MediaBrowserApiClient
 import app.cineark.tv.feature.server.PlaySource
@@ -222,7 +223,19 @@ internal fun canReusePlayerForPreloadedNextEpisode(
     nextSource: PlaySource,
     currentAssLikely: Boolean,
     nextAssLikely: Boolean,
+    pipelineConfig: PlayerPipelineConfig? = null,
+    targetAudioOutputMode: AudioOutputMode? = null,
+    targetDvCompatMode: DolbyVisionCompatMode? = null,
+    currentForcePcmAudioForSpeed: Boolean? = null,
 ): Boolean {
+    if (pipelineConfig != null && !pipelineConfig.isCompatibleForPreloadedNextEpisode(
+            targetAudioOutputMode = targetAudioOutputMode ?: pipelineConfig.configuredAudioOutputMode,
+            targetDvCompatMode = targetDvCompatMode ?: pipelineConfig.dvCompatMode,
+            currentForcePcmAudioForSpeed = currentForcePcmAudioForSpeed ?: pipelineConfig.forcePcmAudioForSpeed,
+        )
+    ) {
+        return false
+    }
     if (currentAssLikely || nextAssLikely) return false
     if (isHlsPlaySource(currentSource) || isHlsPlaySource(nextSource)) return false
     if (!currentSource.directPlay || !nextSource.directPlay ||

@@ -1,8 +1,7 @@
-package app.cineark.tv.core.startup
+package app.cineark.tv.feature.server.discovery
 
 import android.content.Context
 import androidx.startup.Initializer
-import app.cineark.tv.feature.server.discovery.LanServerDiscovery
 
 /**
  * androidx.startup 初始化器（清单 InitializationProvider meta-data 注册）。

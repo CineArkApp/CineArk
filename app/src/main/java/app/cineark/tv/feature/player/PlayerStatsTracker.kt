@@ -7,8 +7,8 @@ import androidx.media3.exoplayer.ExoPlayer
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.server.PlaySource
-import app.cineark.tv.feature.server.extractDvProfileFromCodecs
-import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.core.model.extractDvProfileFromCodecs
+import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.server.formatTrackLanguageName
 
 /** 播放中实时媒体信息（供左上角播放信息 HUD 与 OSD 技术徽章展示）。 */

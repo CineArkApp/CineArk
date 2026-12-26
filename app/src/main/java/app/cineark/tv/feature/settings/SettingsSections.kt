@@ -10,8 +10,8 @@ import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
-import app.cineark.tv.feature.player.audio.AudioOutputMode
-import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
+import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import kotlin.math.abs
 
 // —— 6 大分类内容区（全部仅展示真实已接线的设置项）——

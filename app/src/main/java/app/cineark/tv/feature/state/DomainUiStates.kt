@@ -71,6 +71,8 @@ data class DetailsUiState(
     val crossServerServerCount: Int = 0,
     val failedVersionServers: List<String> = emptyList(),
     val personDetails: PersonDetailsState? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
 )
 
 @Immutable
@@ -79,6 +81,8 @@ data class LibraryUiState(
     val libraryTotalCount: Int = 0,
     val libraryHasMore: Boolean = false,
     val libraryLoadingMore: Boolean = false,
+    val loading: Boolean = false,
+    val error: String? = null,
 )
 
 @Immutable
@@ -157,6 +161,8 @@ internal fun MainUiState.toDetailsState() = DetailsUiState(
     crossServerServerCount = crossServerServerCount,
     failedVersionServers = failedVersionServers,
     personDetails = personDetails,
+    loading = detailsLoading,
+    error = detailsError,
 )
 
 internal fun MainUiState.toLibraryState() = LibraryUiState(
@@ -164,6 +170,8 @@ internal fun MainUiState.toLibraryState() = LibraryUiState(
     libraryTotalCount = libraryTotalCount,
     libraryHasMore = libraryHasMore,
     libraryLoadingMore = libraryLoadingMore,
+    loading = libraryLoading,
+    error = libraryError,
 )
 
 internal fun MainUiState.toSearchState() = SearchUiState(
@@ -184,6 +192,93 @@ internal fun MainUiState.toMaintenanceState() = MaintenanceUiState(
     cacheStatus = cacheStatus,
     tmdbTestStatus = tmdbTestStatus,
     backupStatus = backupStatus,
+)
+
+internal fun MainUiState.withAccount(slice: AccountUiState) = copy(
+    servers = slice.servers,
+    serversLoaded = slice.serversLoaded,
+    activeServer = slice.activeServer,
+    loginLoading = slice.loginLoading,
+    loginError = slice.loginError,
+    routeError = slice.routeError,
+    avatarCatalog = slice.avatarCatalog,
+    avatarCatalogLoading = slice.avatarCatalogLoading,
+    avatarCatalogError = slice.avatarCatalogError,
+    isolatedAccountMode = slice.isolatedAccountMode,
+)
+
+internal fun MainUiState.withHome(slice: HomeUiState) = copy(
+    items = slice.items,
+    resumeItems = slice.resumeItems,
+    heroItems = slice.heroItems,
+    heroMetadata = slice.heroMetadata,
+    heroTrailerUrl = slice.heroTrailerUrl,
+    homeCharts = slice.homeCharts,
+    libraryViews = slice.libraryViews,
+    librarySections = slice.librarySections,
+    loading = slice.loading,
+    error = slice.error,
+)
+
+internal fun MainUiState.withPersonal(slice: PersonalShelfUiState) = copy(
+    favorites = slice.favorites,
+    personal = slice.personal,
+    personalExpandedGrid = slice.personalExpandedGrid,
+    allServerLibraries = slice.allServerLibraries,
+    recentLibraryViewIds = slice.recentLibraryViewIds,
+    allLibrariesGridServer = slice.allLibrariesGridServer,
+)
+
+internal fun MainUiState.withDetails(slice: DetailsUiState) = copy(
+    detailServer = slice.detailServer,
+    currentItem = slice.currentItem,
+    currentItemFavoriteOverride = slice.currentItemFavoriteOverride,
+    itemFavoriteOverrides = slice.itemFavoriteOverrides,
+    metadata = slice.metadata,
+    seasons = slice.seasons,
+    episodes = slice.episodes,
+    selectedSeasonId = slice.selectedSeasonId,
+    lastPlayedEpisodeId = slice.lastPlayedEpisodeId,
+    detailsPreviewEpisode = slice.detailsPreviewEpisode,
+    detailsNotice = slice.detailsNotice,
+    externalVideos = slice.externalVideos,
+    similarItems = slice.similarItems,
+    crossServerVersions = slice.crossServerVersions,
+    crossServerSearching = slice.crossServerSearching,
+    crossServerServerCount = slice.crossServerServerCount,
+    failedVersionServers = slice.failedVersionServers,
+    personDetails = slice.personDetails,
+    detailsLoading = slice.loading,
+    detailsError = slice.error,
+)
+
+internal fun MainUiState.withLibrary(slice: LibraryUiState) = copy(
+    libraryViewItems = slice.libraryViewItems,
+    libraryTotalCount = slice.libraryTotalCount,
+    libraryHasMore = slice.libraryHasMore,
+    libraryLoadingMore = slice.libraryLoadingMore,
+    libraryLoading = slice.loading,
+    libraryError = slice.error,
+)
+
+internal fun MainUiState.withSearch(slice: SearchUiState) = copy(
+    searchLoading = slice.searchLoading,
+    searchError = slice.searchError,
+    failedSearchServers = slice.failedSearchServers,
+    searchServerScopeId = slice.searchServerScopeId,
+    lastSearchQuery = slice.lastSearchQuery,
+    searchHistory = slice.searchHistory,
+    searchResults = slice.searchResults,
+    serverSearchResults = slice.serverSearchResults,
+    crossServerSearchGroups = slice.crossServerSearchGroups,
+)
+
+internal fun MainUiState.withMaintenance(slice: MaintenanceUiState) = copy(
+    updateStatus = slice.updateStatus,
+    availableUpdateTag = slice.availableUpdateTag,
+    cacheStatus = slice.cacheStatus,
+    tmdbTestStatus = slice.tmdbTestStatus,
+    backupStatus = slice.backupStatus,
 )
 
 /** 详情页与菜单共用同一判定（领域切片版）。首页收藏列表只属于当前账号。 */

@@ -9,7 +9,6 @@ import app.cineark.tv.core.crash.CrashHandler
 import app.cineark.tv.core.crash.StartupGuard
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.MediaImageCacheKeyInterceptor
-import app.cineark.tv.core.di.AppGraph
 import app.cineark.tv.core.ui.theme.EmojiAvatarFetcher
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -75,13 +74,14 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
         if (isCrashProcess) return
         StartupGuard.recoveryCount = StartupGuard.read(this)
         StartupGuard.recoveryMode = StartupGuard.recoveryCount >= 2
+        StartupGuard.startupCompleted = false
         CrashHandler.install(this)
     }
 
     override fun onCreate() {
         super.onCreate()
         if (isCrashProcess || StartupGuard.recoveryMode) return
-        StartupGuard.markOk(this)
+        StartupGuard.write(this, StartupGuard.recoveryCount)
     }
 
     private fun detectCrashProcess(): Boolean {

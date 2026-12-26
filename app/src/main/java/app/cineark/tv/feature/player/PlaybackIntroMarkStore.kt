@@ -3,9 +3,10 @@ package app.cineark.tv.feature.player
 import android.app.Application
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.IntroManualMarkDao
-import app.cineark.tv.core.player.db.buildIntroMarkScopeKey
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.intro.ChapterIntroParser
+import app.cineark.tv.feature.intro.buildIntroMarkScopeKey
+import app.cineark.tv.feature.intro.toIntroSegments
 import app.cineark.tv.feature.server.IntroLookupRequest
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -17,7 +18,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.server.resolveDanmakuMeta
 
@@ -26,7 +27,7 @@ internal class PlaybackIntroMarkStore(
     private val introManualMarkDao: () -> IntroManualMarkDao,
     private val settingsState: () -> AppSettingsStore.Settings,
     private val scope: CoroutineScope,
-    private val readState: () -> MainUiState,
+    private val readDetails: () -> DetailsUiState,
     private val currentEpoch: () -> Long,
     private val currentEpisodeGen: () -> Long,
     private val activeController: () -> PlayerController?,
@@ -115,7 +116,7 @@ internal class PlaybackIntroMarkStore(
             }
             val seriesDetailDeferred = async {
                 if (item.type == ItemType.EPISODE && !item.seriesId.isNullOrBlank()) {
-                    val cur = readState().currentItem
+                    val cur = readDetails().currentItem
                     if (cur != null && cur.id == item.seriesId &&
                         (!cur.tvdbId.isNullOrBlank() || !cur.tmdbId.isNullOrBlank() || !cur.imdbId.isNullOrBlank())
                     ) cur else runCatching { repo.itemDetail(server, item.seriesId) }.getOrNull()
@@ -189,7 +190,7 @@ internal class PlaybackIntroMarkStore(
                 ) return@launch
                 val resolvedOrig = seriesDetail?.originalTitle?.takeIf { it.isNotBlank() }
                 val resolvedSeason = initialSeasonName
-                    ?: resolveDanmakuMeta(item, seriesDetail ?: readState().currentItem, readState().seasons).second
+                    ?: resolveDanmakuMeta(item, seriesDetail ?: readDetails().currentItem, readDetails().seasons).second
                 if (resolvedOrig != null || resolvedSeason != initialSeasonName) {
                     val cur = activeSession()
                     if (cur != null && cur.item.id == item.id) {

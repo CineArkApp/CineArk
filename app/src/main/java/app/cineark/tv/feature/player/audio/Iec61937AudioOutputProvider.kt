@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player.audio
 
 import android.content.Context
+import app.cineark.tv.core.settings.AudioOutputMode
 import android.media.AudioAttributes as AndroidAudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
@@ -52,6 +53,7 @@ internal class Iec61937AudioOutputProvider(
     )
 
     private val failedIecEncodings: MutableSet<Int> = Collections.newSetFromMap(ConcurrentHashMap())
+    private val routeBlockedEncodings: MutableSet<Int> = Collections.newSetFromMap(ConcurrentHashMap())
     private val pendingIecPlans = ConcurrentHashMap<PlanKey, PendingIecPlan>()
     private val listeners = CopyOnWriteArraySet<AudioOutputProvider.Listener>()
     private var unregisterRouteListener: (() -> Unit)? = null
@@ -164,7 +166,8 @@ internal class Iec61937AudioOutputProvider(
                         PlayerDiagnosticLogger.TAG_AUDIO,
                         "onRoutingBecameUnsafe device=${PlayerDiagnosticLogger.formatAudioDeviceTypeName(deviceType)} encoding=${PlayerDiagnosticLogger.formatAudioEncodingName(plan.spec.sourceEncoding)}",
                     )
-                    failedIecEncodings.add(plan.spec.sourceEncoding)
+                    routeBlockedEncodings.add(plan.spec.sourceEncoding)
+                    pendingIecPlans.remove(planKey(outputConfig))
                     reportState(ActiveAudioOutputPath.SYSTEM_PASSTHROUGH, null, "IEC 路由变更，已自动避让")
                     notifyFormatSupportChanged()
                 },
@@ -220,6 +223,7 @@ internal class Iec61937AudioOutputProvider(
         delegate.addListener(listener)
         if (unregisterRouteListener == null && !released) {
             unregisterRouteListener = routingGuard.registerListener {
+                routeBlockedEncodings.clear()
                 notifyFormatSupportChanged()
             }
         }
@@ -253,6 +257,9 @@ internal class Iec61937AudioOutputProvider(
     private fun evaluateIecEligibility(spec: Iec61937StreamSpec): EligibilityResult {
         if (spec.sourceEncoding in failedIecEncodings) {
             return EligibilityResult(null, "本场次 IEC 异常已降级")
+        }
+        if (spec.sourceEncoding in routeBlockedEncodings) {
+            return EligibilityResult(null, "IEC 路由变更，已自动避让")
         }
         if (!nativeAvailableProvider()) {
             return EligibilityResult(null, "未打包 spdif 组件")

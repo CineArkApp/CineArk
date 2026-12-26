@@ -289,52 +289,86 @@ fun MediaDetailsScreen(
             }
         }
         MediaDetailsScrollContent(
-            profile = profile, scrollState = scrollState, verticalKeepInBoundsSpec = verticalKeepInBoundsSpec,
-            hasSideOverlay = hasSideOverlay, pendingOverlayReturnFocus = pendingOverlayReturnFocus,
-            detailsState = detailsState, activeServer = activeServer, favorites = favorites,
-            item = item, md = md, backdrop = backdrop, displayTitle = displayTitle, eyebrowText = eyebrowText,
-            ratingBadges = ratingBadges, metaTextLine = metaTextLine, overview = overview,
-            mediaOwner = mediaOwner, activeVersion = activeVersion, activeAudio = activeAudio,
-            hasMultiVersion = availableVersions.size > 1, hasMultiAudio = availableAudioTracks.size > 1,
-            currentWatchingEpisode = currentWatchingEpisode, showCrossServerPanel = showCrossServerPanel,
-            isCompactMobile = isCompactMobile, sideMargin = sideMargin,
-            playFocus = playFocus, versionCapsuleFocus = versionCapsuleFocus,
-            audioCapsuleFocus = audioCapsuleFocus, crossServerButtonFocus = crossServerButtonFocus,
-            overviewBoxFocus = overviewBoxFocus, episodeEntryFocus = episodeEntryFocus,
-            menuReturnEpisodeFocus = menuReturnEpisodeFocus, lastMenuEpisodeId = lastMenuEpisodeId,
-            episodeViewMode = episodeViewMode, episodeRowFocused = episodeRowFocused,
-            unpinLeftFocus = appSettings.expUnpinLeftFocus,
-            showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
-            cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-            onHeroFocusChanged = { heroHasFocus = it },
-            onOpenOverviewReader = { showOverviewReader = true },
-            onOpenVersionPanel = { showVersionPanel = true },
-            onOpenAudioPanel = { showAudioPanel = true },
-            onPlay = onPlay, onToggleFavorite = onToggleFavorite, onTogglePlayed = onTogglePlayed,
-            onOpenCrossServer = { onSearchCrossServerVersions(); showCrossServerPanel = true },
-            onJumpDownToEpisodes = {
-                coroutineScope.launch {
-                    if (episodeSectionTopPx > 0) scrollState.animateScrollTo((episodeSectionTopPx - episodeTopPadPx).coerceAtLeast(0))
-                    for (attempt in 0 until 10) {
-                        yield(); if (runCatching { episodeEntryFocus.requestFocus() }.isSuccess) break; delay(30)
+            profile = profile,
+            scrollState = scrollState,
+            verticalKeepInBoundsSpec = verticalKeepInBoundsSpec,
+            data = DetailsScrollData(
+                detailsState = detailsState,
+                activeServer = activeServer,
+                favorites = favorites,
+                item = item,
+                md = md,
+                backdrop = backdrop,
+                displayTitle = displayTitle,
+                eyebrowText = eyebrowText,
+                ratingBadges = ratingBadges,
+                metaTextLine = metaTextLine,
+                overview = overview,
+                mediaOwner = mediaOwner,
+                activeVersion = activeVersion,
+                activeAudio = activeAudio,
+                hasMultiVersion = availableVersions.size > 1,
+                hasMultiAudio = availableAudioTracks.size > 1,
+                currentWatchingEpisode = currentWatchingEpisode,
+                showCrossServerPanel = showCrossServerPanel,
+                isCompactMobile = isCompactMobile,
+                sideMargin = sideMargin,
+                episodeViewMode = episodeViewMode,
+                showCardWatchIndicators = showCardWatchIndicators,
+                showCardRatings = showCardRatings,
+                cardGlowEnabled = cardGlowEnabled,
+                cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            ),
+            focus = DetailsScrollFocusState(
+                hasSideOverlay = hasSideOverlay,
+                pendingOverlayReturnFocus = pendingOverlayReturnFocus,
+                playFocus = playFocus,
+                versionCapsuleFocus = versionCapsuleFocus,
+                audioCapsuleFocus = audioCapsuleFocus,
+                crossServerButtonFocus = crossServerButtonFocus,
+                overviewBoxFocus = overviewBoxFocus,
+                episodeEntryFocus = episodeEntryFocus,
+                menuReturnEpisodeFocus = menuReturnEpisodeFocus,
+                lastMenuEpisodeId = lastMenuEpisodeId,
+                episodeRowFocused = episodeRowFocused,
+                unpinLeftFocus = appSettings.expUnpinLeftFocus,
+            ),
+            actions = DetailsScrollActions(
+                onHeroFocusChanged = { heroHasFocus = it },
+                onOpenOverviewReader = { showOverviewReader = true },
+                onOpenVersionPanel = { showVersionPanel = true },
+                onOpenAudioPanel = { showAudioPanel = true },
+                onPlay = onPlay,
+                onToggleFavorite = onToggleFavorite,
+                onTogglePlayed = onTogglePlayed,
+                onOpenCrossServer = { onSearchCrossServerVersions(); showCrossServerPanel = true },
+                onJumpDownToEpisodes = {
+                    coroutineScope.launch {
+                        if (episodeSectionTopPx > 0) scrollState.animateScrollTo((episodeSectionTopPx - episodeTopPadPx).coerceAtLeast(0))
+                        for (attempt in 0 until 10) {
+                            yield(); if (runCatching { episodeEntryFocus.requestFocus() }.isSuccess) break; delay(30)
+                        }
                     }
-                }
-            },
-            onJumpUpToHeroPlay = {
-                coroutineScope.launch {
-                    scrollState.animateScrollTo(0)
-                    for (attempt in 0 until 8) {
-                        yield(); if (runCatching { playFocus.requestFocus() }.isSuccess) break; delay(30)
+                },
+                onJumpUpToHeroPlay = {
+                    coroutineScope.launch {
+                        scrollState.animateScrollTo(0)
+                        for (attempt in 0 until 8) {
+                            yield(); if (runCatching { playFocus.requestFocus() }.isSuccess) break; delay(30)
+                        }
                     }
-                }
-            },
-            onSelectSeason = onSelectSeason, onEpisodeViewModeChange = { episodeViewMode = it },
-            onPlayEpisode = onPlayEpisode,
-            onLongClickEpisode = { ep -> lastMenuEpisodeId = ep.id; menuEpisodeSubVersions = false; menuEpisode = ep },
-            onEpisodeRowFocusChanged = { episodeRowFocused = it },
-            onEpisodeSectionPositioned = { episodeSectionTopPx = it },
-            onPersonClick = onPersonClick, onTrailerClick = onTrailerClick,
-            onPlayExternal = onPlayExternal, onSimilarClick = onSimilarClick,
+                },
+                onSelectSeason = onSelectSeason,
+                onEpisodeViewModeChange = { episodeViewMode = it },
+                onPlayEpisode = onPlayEpisode,
+                onLongClickEpisode = { ep -> lastMenuEpisodeId = ep.id; menuEpisodeSubVersions = false; menuEpisode = ep },
+                onEpisodeRowFocusChanged = { episodeRowFocused = it },
+                onEpisodeSectionPositioned = { episodeSectionTopPx = it },
+                onPersonClick = onPersonClick,
+                onTrailerClick = onTrailerClick,
+                onPlayExternal = onPlayExternal,
+                onSimilarClick = onSimilarClick,
+            ),
         )
         if (resolveShouldShowPageBackButton(profile) && !hasSideOverlay) {
             ArkCompactBackButton(

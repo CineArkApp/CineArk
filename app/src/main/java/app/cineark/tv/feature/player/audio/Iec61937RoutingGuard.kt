@@ -34,13 +34,17 @@ internal interface Iec61937RoutingGuard {
 
 internal object Iec61937RoutePolicy {
     // Use raw integer constants matching android.media.AudioDeviceInfo to satisfy minSdk=24 Lint checks.
+    const val TYPE_BUILTIN_SPEAKER = 2
     const val TYPE_WIRED_HEADSET = 3
     const val TYPE_WIRED_HEADPHONES = 4
+    const val TYPE_LINE_ANALOG = 5
     const val TYPE_LINE_DIGITAL = 6
     const val TYPE_BLUETOOTH_SCO = 7
     const val TYPE_BLUETOOTH_A2DP = 8
     const val TYPE_HDMI = 9
     const val TYPE_HDMI_ARC = 10
+    const val TYPE_USB_DEVICE = 11
+    const val TYPE_AUX_LINE = 19
     const val TYPE_USB_HEADSET = 22        // API 26
     const val TYPE_HEARING_AID = 23        // API 28
     const val TYPE_BUILTIN_SPEAKER_SAFE = 24 // API 28
@@ -69,6 +73,12 @@ internal object Iec61937RoutePolicy {
     )
 
     fun isUnsafeOutputType(deviceType: Int): Boolean = deviceType in UNSAFE_OUTPUT_TYPES
+
+    fun isDigitalPassthroughType(deviceType: Int): Boolean = deviceType in DIGITAL_PASSTHROUGH_TYPES
+
+    /** 对正在输出 IEC61937 的活跃 AudioTrack 而言，任何非 HDMI/SPDIF 的已知输出设备（含内置扬声器/模拟输出/USB DAC）都会产生白噪音，必须避让。 */
+    fun isUnsafeForActiveIecTrack(deviceType: Int): Boolean =
+        deviceType > 0 && deviceType !in DIGITAL_PASSTHROUGH_TYPES
 
     fun evaluateIec61937Route(
         activeDevices: List<AudioRouteDeviceInfo>,

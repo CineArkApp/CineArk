@@ -39,13 +39,12 @@ internal fun DetailsRouteHost(
 ) {
     val detailsState by vm.detailsState.collectAsStateWithLifecycle()
     val personalState by vm.personalState.collectAsStateWithLifecycle()
-    val homeState by vm.homeState.collectAsStateWithLifecycle()
     MediaDetailsScreen(
         detailsState = detailsState,
         servers = accountState.servers,
         activeServer = accountState.activeServer,
         favorites = personalState.favorites,
-        loading = homeState.loading,
+        loading = detailsState.loading,
         onPlay = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio); nav.navigateTo(Route.Player, hasServers) },
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         onLoadExternal = { vm.loadExternalVideos() },
@@ -200,7 +199,10 @@ internal fun LoginRouteHost(
 ) {
     val srv = nav.pendingLogin
     if (srv == null) {
-        nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null)
+        LaunchedEffect(hasServers) {
+            nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null)
+        }
+        return
     } else {
         DisposableEffect(srv.id) {
             vm.clearLoginState()
