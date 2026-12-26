@@ -2,40 +2,24 @@ package app.cineark.tv.feature.server
 
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.model.AccountAvatar
-import app.cineark.tv.core.auth.model.AccountAvatarPresets
-import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
-import app.cineark.tv.core.auth.store.db.matchesIdentity
-import app.cineark.tv.core.auth.store.db.newAccountId
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
-import app.cineark.tv.core.data.cache.CoalescingTtlCache
 import app.cineark.tv.core.data.cache.TimedValue
-import app.cineark.tv.core.data.net.RequestBackoff
-import app.cineark.tv.core.data.net.credentialFingerprint
-import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.core.data.net.withRequestBackoff
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import app.cineark.tv.feature.intro.IntroSegment
-import app.cineark.tv.feature.server.MediaBrowserApiClient.Companion.applyMediaBrowserHeaders
 import app.cineark.tv.feature.server.emby.EmbyClient
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
 import app.cineark.tv.feature.server.jellyfin.MediaSegmentsEndpointMode
 import app.cineark.tv.feature.server.jellyfin.MediaSegmentsProbeResult
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
+import kotlinx.coroutines.CancellationException
 import okhttp3.OkHttpClient
-import okhttp3.Request
 import java.io.File
 
 /**
- * 服务器仓库：账号持久化、Jellyfin / Emby 客户端分发与只读接口短周期缓存/并发请求合并。
+ * 服务器仓库门面：协调 [ServerAccountRouteStore]、[ServerAuthService]、[ServerLibraryCacheStore] 与协议客户端。
  */
 class ServerRepository(
     private val dao: ServerAccountDao,
@@ -54,6 +38,7 @@ class ServerRepository(
         val resolvedBaseUrl: String,
         val definitive: Boolean = true,
     )
+
     private val http = http.withRequestBackoff(clockMs).newBuilder()
         .addNetworkInterceptor { chain ->
             val original = chain.call().request()
@@ -69,320 +54,73 @@ class ServerRepository(
             chain.proceed(request)
         }
         .build()
-    private data class NullableItem(val item: LibraryItem?)
 
-    // 分页、搜索与继续观看随服务端状态变化，只复用正在进行的读取。
-    private val pageLoads = CoalescingTtlCache.inFlightOnly<LibraryPage>()
-    private val listLoads = CoalescingTtlCache.inFlightOnly<List<LibraryItem>>()
-
-    private val itemDetailCache = CoalescingTtlCache<NullableItem>(
-        maxEntries = 128,
-        ttlMs = CachePolicy.SERVER_ITEM_DETAIL_TTL_MS,
-        clockMs = clockMs,
+    private val cacheStore = ServerLibraryCacheStore(clockMs)
+    private val accountStore = ServerAccountRouteStore(
+        dao = dao,
+        http = this.http,
+        filesDir = filesDir,
+        deleteAccount = deleteAccount,
+        deviceIdProvider = deviceIdProvider,
+        routeHealth = routeHealth,
+        onInvalidateServerCache = cacheStore::invalidateServerCache,
     )
-    private val seasonsCache = CoalescingTtlCache<List<LibraryItem>>(
-        maxEntries = 64,
-        ttlMs = CachePolicy.SERVER_SEASONS_TTL_MS,
-        clockMs = clockMs,
+    private val authService = ServerAuthService(
+        dao = dao,
+        http = this.http,
+        deviceIdProvider = deviceIdProvider,
+        toServer = { with(accountStore) { it.toServer() } },
+        effectiveDefaultBaseUrl = { with(accountStore) { it.effectiveDefaultBaseUrl() } },
+        onInvalidateServerCache = cacheStore::invalidateServerCache,
     )
-    private val episodesCache = CoalescingTtlCache<List<LibraryItem>>(
-        maxEntries = 64,
-        ttlMs = CachePolicy.SERVER_EPISODES_TTL_MS,
-        clockMs = clockMs,
-    )
-    private val userViewsCache = CoalescingTtlCache<List<MediaLibraryView>>(
-        maxEntries = 32,
-        ttlMs = CachePolicy.SERVER_VIEWS_TTL_MS,
-        clockMs = clockMs,
-    )
-    private val favoritesCache = CoalescingTtlCache<List<LibraryItem>>(
-        maxEntries = 16,
-        ttlMs = CachePolicy.SERVER_FAVORITES_TTL_MS,
-        clockMs = clockMs,
-    )
-    private val similarCache = CoalescingTtlCache<List<LibraryItem>>(
-        maxEntries = 64,
-        ttlMs = CachePolicy.SERVER_SIMILAR_TTL_MS,
-        clockMs = clockMs,
-    )
-    private val localTrailersCache = CoalescingTtlCache<List<LibraryItem>>(
-        maxEntries = 64,
-        ttlMs = CachePolicy.SERVER_LOCAL_TRAILERS_TTL_MS,
-        clockMs = clockMs,
-    )
-    private val mediaSegmentsCache = CoalescingTtlCache<MediaSegmentsProbeResult>(
-        maxEntries = 128,
-        ttlMs = CachePolicy.SERVER_MEDIA_SEGMENTS_TTL_MS,
-        clockMs = clockMs,
-    )
-    private val jellyfinSegmentsModeCache = BoundedLruMap<String, TimedValue<MediaSegmentsEndpointMode>>(32)
 
-    private val revisions = MutableStateFlow<Map<String, Long>>(emptyMap())
-    internal val libraryRevisions = revisions.asStateFlow()
+    internal val libraryRevisions get() = cacheStore.libraryRevisions
+    fun invalidateServerCache(serverId: String) = cacheStore.invalidateServerCache(serverId)
+    fun clearMemoryCache() = cacheStore.clearMemoryCache()
+    private fun invalidatePlaybackAndItemState(server: MediaServer, itemId: String) =
+        cacheStore.invalidatePlaybackAndItemState(server, itemId)
+    private fun serverScopeKey(server: MediaServer): String = cacheStore.serverScopeKey(server)
 
-    private fun bumpLibraryRevision(serverId: String) {
-        revisions.update { it + (serverId to ((it[serverId] ?: 0L) + 1L)) }
-    }
-
-    private fun serverScopeKey(server: MediaServer): String =
-        "${server.id}|${server.type}|${server.userId.orEmpty()}|${normalizeBaseUrl(server.baseUrl)}|${server.accessToken.orEmpty().credentialFingerprint()}"
-
-    /** 清理指定服务器的全部内存缓存（线路变更、账号重登/删除时调用）。 */
-    fun invalidateServerCache(serverId: String) {
-        val prefix = "$serverId|"
-        pageLoads.invalidateIf { it.startsWith(prefix) }
-        listLoads.invalidateIf { it.startsWith(prefix) }
-        itemDetailCache.invalidateIf { it.startsWith(prefix) }
-        seasonsCache.invalidateIf { it.startsWith(prefix) }
-        episodesCache.invalidateIf { it.startsWith(prefix) }
-        userViewsCache.invalidateIf { it.startsWith(prefix) }
-        favoritesCache.invalidateIf { it.startsWith(prefix) }
-        similarCache.invalidateIf { it.startsWith(prefix) }
-        localTrailersCache.invalidateIf { it.startsWith(prefix) }
-        mediaSegmentsCache.invalidateIf { it.startsWith(prefix) }
-        jellyfinSegmentsModeCache.removeIf { it.startsWith(prefix) }
-        bumpLibraryRevision(serverId)
-    }
-
-    /** 清空所有只读内存缓存（响应「清除本地缓存」）。 */
-    fun clearMemoryCache() {
-        pageLoads.clear()
-        listLoads.clear()
-        itemDetailCache.clear()
-        seasonsCache.clear()
-        episodesCache.clear()
-        userViewsCache.clear()
-        favoritesCache.clear()
-        similarCache.clear()
-        localTrailersCache.clear()
-        mediaSegmentsCache.clear()
-        jellyfinSegmentsModeCache.clear()
-    }
-
-    private fun invalidatePlaybackAndItemState(server: MediaServer, itemId: String) {
-        val scope = serverScopeKey(server)
-        pageLoads.invalidateIf { it.startsWith("$scope|") }
-        listLoads.invalidateIf { it.startsWith("$scope|") }
-        itemDetailCache.invalidate("$scope|$itemId")
-        episodesCache.invalidateIf { it.startsWith("$scope|") }
-        favoritesCache.invalidateIf { it.startsWith("$scope|") }
-        seasonsCache.invalidateIf { it.startsWith("$scope|") }
-        bumpLibraryRevision(server.id)
-    }
-
-    suspend fun servers(): List<MediaServer> = dao.all().map { it.toServer() }
-
-    suspend fun activeServer(): MediaServer? = dao.active()?.toServer()
-
-    suspend fun addServer(account: ServerAccount): Long {
-        val norm = normalizeBaseUrl(account.baseUrl)
-        return dao.upsert(
-            account.copy(
-                baseUrl = norm,
-                defaultBaseUrl = account.defaultBaseUrl.ifBlank { norm },
-            ),
-        )
-    }
-
-    suspend fun remove(id: Long) {
-        val serverId = dao.all().firstOrNull { it.id == id }?.serverId
-        if (serverId != null) removeByServerId(serverId)
-    }
-
-    suspend fun removeByServerId(serverId: String) {
-        if (deleteAccount != null) deleteAccount.invoke(serverId) else dao.deleteByServerId(serverId)
-        invalidateServerCache(serverId)
-    }
-
-    /** 更新服务器显示名称、用户昵称与可选头像覆盖（谁在看长按菜单「编辑显示资料」）。 */
+    suspend fun servers(): List<MediaServer> = accountStore.servers()
+    suspend fun activeServer(): MediaServer? = accountStore.activeServer()
+    suspend fun addServer(account: ServerAccount): Long = accountStore.addServer(account)
+    suspend fun remove(id: Long) = accountStore.remove(id)
+    suspend fun removeByServerId(serverId: String) = accountStore.removeByServerId(serverId)
     suspend fun updateProfile(
         serverId: String,
         displayName: String,
         username: String,
         avatarOverride: AccountAvatar? = null,
         updateAvatar: Boolean = false,
-    ): MediaServer? {
-        val existing = dao.byServerId(serverId) ?: return null
-        val updated = existing.copy(
-            name = displayName.trim().ifBlank { existing.name },
-            username = username.trim(),
-            avatarOverrideJson = if (updateAvatar) {
-                AccountAvatarPresets.encodeAvatarOverride(avatarOverride)
-            } else {
-                existing.avatarOverrideJson
-            },
-        )
-        if (!dao.replaceExisting(existing, updated)) return null
-        return updated.toServer()
-    }
+    ): MediaServer? = accountStore.updateProfile(serverId, displayName, username, avatarOverride, updateAvatar)
+    suspend fun updateBaseUrl(serverId: String, newBaseUrl: String): MediaServer? =
+        accountStore.updateBaseUrl(serverId, newBaseUrl)
+    suspend fun addServerRoute(serverId: String, routeName: String, routeUrl: String, select: Boolean = true): MediaServer? =
+        accountStore.addServerRoute(serverId, routeName, routeUrl, select)
+    suspend fun selectServerRoute(serverId: String, routeUrl: String?): MediaServer? =
+        accountStore.selectServerRoute(serverId, routeUrl)
+    suspend fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String): MediaServer? =
+        accountStore.updateServerRoute(serverId, routeId, routeName, routeUrl)
+    internal suspend fun verifyRouteIdentity(serverId: String, candidateUrl: String): RouteProbeResult =
+        accountStore.verifyRouteIdentity(serverId, candidateUrl)
+    internal suspend fun tryFailoverRoute(server: MediaServer, failedUrl: String = server.baseUrl): MediaServer? =
+        accountStore.tryFailoverRoute(server, failedUrl)
+    suspend fun deleteServerRoute(serverId: String, routeId: String): MediaServer? =
+        accountStore.deleteServerRoute(serverId, routeId)
+    suspend fun promoteToTop(serverId: String) = accountStore.promoteToTop(serverId)
 
-    /** 更新服务器线路地址（谁在看长按菜单「服务器线路」直接修改）。 */
-    suspend fun updateBaseUrl(serverId: String, newBaseUrl: String): MediaServer? {
-        val existing = dao.byServerId(serverId) ?: return null
-        val cleaned = normalizeRouteUrl(newBaseUrl)
-        if (cleaned.isBlank()) return existing.toServer()
-        val updated = existing.copy(
-            baseUrl = cleaned,
-            selectedUrl = if (existing.selectedUrl != null) cleaned else null,
-            defaultBaseUrl = if (existing.selectedUrl == null) cleaned else existing.effectiveDefaultBaseUrl(),
-        )
-        if (!dao.replaceExisting(existing, updated)) return null
-        invalidateServerCache(serverId)
-        return updated.toServer()
-    }
-
-    /** 新增自定义服务器线路并可选立即切换为当前生效线路。 */
-    suspend fun addServerRoute(
-        serverId: String,
-        routeName: String,
-        routeUrl: String,
-        select: Boolean = true,
-    ): MediaServer? {
-        val existing = dao.byServerId(serverId) ?: return null
-        val cleanedUrl = normalizeRouteUrl(routeUrl)
-        if (cleanedUrl.isBlank()) return existing.toServer()
-        val cleanedName = routeName.trim().ifBlank { cleanedUrl }
-        val defUrl = existing.effectiveDefaultBaseUrl()
-        val currentRoutes = AccountAvatarPresets.decodeRoutes(existing.routesJson).toMutableList()
-        val duplicateIdx = currentRoutes.indexOfFirst { it.url.equals(cleanedUrl, ignoreCase = true) }
-        if (duplicateIdx >= 0) {
-            currentRoutes[duplicateIdx] = currentRoutes[duplicateIdx].copy(name = cleanedName, url = cleanedUrl)
-        } else {
-            currentRoutes.add(
-                ServerRoute(
-                    id = "route-${System.currentTimeMillis()}-${currentRoutes.size}",
-                    name = cleanedName,
-                    url = cleanedUrl,
-                ),
-            )
-        }
-        val updated = existing.copy(
-            baseUrl = if (select) cleanedUrl else existing.baseUrl,
-            defaultBaseUrl = defUrl,
-            routesJson = AccountAvatarPresets.encodeRoutes(currentRoutes),
-            selectedUrl = if (select) cleanedUrl else existing.selectedUrl,
-        )
-        if (!dao.replaceExisting(existing, updated)) return null
-        if (select) invalidateServerCache(serverId)
-        return updated.toServer()
-    }
-
-    /** 切换生效线路：`routeUrl == null` 切回「默认线路」，否则切换到对应自定义线路。 */
-    suspend fun selectServerRoute(serverId: String, routeUrl: String?): MediaServer? {
-        val existing = dao.byServerId(serverId) ?: return null
-        val defUrl = existing.effectiveDefaultBaseUrl()
-        val target = routeUrl?.let(::normalizeRouteUrl)?.takeIf { it.isNotBlank() }
-        val updated = if (target == null) {
-            existing.copy(
-                baseUrl = defUrl,
-                defaultBaseUrl = defUrl,
-                selectedUrl = null,
-            )
-        } else {
-            existing.copy(
-                baseUrl = target,
-                defaultBaseUrl = defUrl,
-                selectedUrl = target,
-            )
-        }
-        if (!dao.replaceExisting(existing, updated)) return null
-        invalidateServerCache(serverId)
-        return updated.toServer()
-    }
-
-    /** 编辑自定义服务器线路（若该线路当前正被选中，同步更新激活地址）。 */
-    suspend fun updateServerRoute(
-        serverId: String,
-        routeId: String,
-        routeName: String,
-        routeUrl: String,
-    ): MediaServer? {
-        val existing = dao.byServerId(serverId) ?: return null
-        val cleanedUrl = normalizeRouteUrl(routeUrl)
-        if (cleanedUrl.isBlank()) return existing.toServer()
-        val cleanedName = routeName.trim().ifBlank { cleanedUrl }
-        val defUrl = existing.effectiveDefaultBaseUrl()
-        val currentRoutes = AccountAvatarPresets.decodeRoutes(existing.routesJson)
-        val oldRoute = currentRoutes.firstOrNull { it.id == routeId } ?: return existing.toServer()
-        val wasActive = existing.selectedUrl != null &&
-            existing.selectedUrl.equals(oldRoute.url, ignoreCase = true)
-        val nextRoutes = currentRoutes.map {
-            if (it.id == routeId) it.copy(name = cleanedName, url = cleanedUrl) else it
-        }
-        val updated = existing.copy(
-            baseUrl = if (wasActive) cleanedUrl else existing.baseUrl,
-            defaultBaseUrl = defUrl,
-            routesJson = AccountAvatarPresets.encodeRoutes(nextRoutes),
-            selectedUrl = if (wasActive) cleanedUrl else existing.selectedUrl,
-        )
-        if (!dao.replaceExisting(existing, updated)) return null
-        if (wasActive) invalidateServerCache(serverId)
-        return updated.toServer()
-    }
-
-    /** 验证候选线路地址的物理服务器身份（全程不携带账号令牌）。 */
-    internal suspend fun verifyRouteIdentity(serverId: String, candidateUrl: String): RouteProbeResult {
-        val existing = dao.byServerId(serverId)
-            ?: return RouteProbeResult(
-                url = normalizeRouteUrl(candidateUrl),
-                reachable = false,
-                errorMessage = "未找到账号记录",
-            )
-        return ServerRouteFailover.probeRouteIdentity(
-            http = http,
-            rawUrl = candidateUrl,
-            expectedType = existing.type,
-            expectedPhysicalServerId = existing.physicalServerId.ifBlank { null },
-            deviceId = deviceIdProvider(),
-        )
-    }
-
-    /** 自动探测并切换到已验证物理服务器身份的健康备用线路（内网优先、低延迟优先）。 */
-    internal suspend fun tryFailoverRoute(
+    suspend fun login(
         server: MediaServer,
-        failedUrl: String = server.baseUrl,
-    ): MediaServer? {
-        val expectedPid = server.physicalServerId.ifBlank {
-            dao.byServerId(server.id)?.physicalServerId.orEmpty()
-        }
-        val healthy = ServerRouteFailover.findHealthyBackupRoute(
-            server = server,
-            failedUrl = failedUrl,
-            expectedPhysicalServerId = expectedPid.ifBlank { null },
-            http = http,
-            tracker = routeHealth,
-            deviceId = deviceIdProvider(),
-        ) ?: return null
-        val defaultNorm = normalizeRouteUrl(server.defaultBaseUrl)
-        val targetRouteUrl = if (healthy.url.equals(defaultNorm, ignoreCase = true)) null else healthy.url
-        return selectServerRoute(server.id, targetRouteUrl)
-    }
+        username: String,
+        password: String,
+        allowTypeFallback: Boolean = false,
+    ): MediaServer = authService.login(server, username, password, allowTypeFallback)
 
-    /** 删除自定义服务器线路（若删掉的是当前选中线路，自动回退到默认线路）。 */
-    suspend fun deleteServerRoute(serverId: String, routeId: String): MediaServer? {
-        val existing = dao.byServerId(serverId) ?: return null
-        val defUrl = existing.effectiveDefaultBaseUrl()
-        val currentRoutes = AccountAvatarPresets.decodeRoutes(existing.routesJson)
-        val removed = currentRoutes.firstOrNull { it.id == routeId } ?: return existing.toServer()
-        val nextRoutes = currentRoutes.filterNot { it.id == routeId }
-        val wasActive = existing.selectedUrl != null &&
-            existing.selectedUrl.equals(removed.url, ignoreCase = true)
-        val updated = existing.copy(
-            baseUrl = if (wasActive) defUrl else existing.baseUrl,
-            defaultBaseUrl = defUrl,
-            routesJson = AccountAvatarPresets.encodeRoutes(nextRoutes),
-            selectedUrl = if (wasActive) null else existing.selectedUrl,
-        )
-        if (!dao.replaceExisting(existing, updated)) return null
-        if (wasActive) invalidateServerCache(serverId)
-        return updated.toServer()
-    }
+    suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType =
+        authService.detectServerType(baseUrl, fallback)
 
-    /** 置顶账号（更新 lastUsed 使其在谁在看列表中排首位）。 */
-    suspend fun promoteToTop(serverId: String) {
-        val existing = dao.byServerId(serverId) ?: return
-        dao.touch(existing.id, System.currentTimeMillis())
-    }
+    suspend fun resolveServerEndpoint(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerEndpointProbe =
+        authService.resolveServerEndpoint(baseUrl, fallback)
 
     private fun client(server: MediaServer): MediaBrowserApiClient {
         val deviceId = deviceIdProvider()
@@ -394,7 +132,7 @@ class ServerRepository(
 
     /** 收藏列表（短周期缓存 + 并发合并，收藏变更后自动失效）。 */
     suspend fun favorites(server: MediaServer, limit: Int = 100, forceRefresh: Boolean = false): List<LibraryItem> =
-        favoritesCache.getOrLoad(
+        cacheStore.favoritesCache.getOrLoad(
             key = "${serverScopeKey(server)}|$limit",
             forceRefresh = forceRefresh,
             shouldCache = { true },
@@ -414,7 +152,7 @@ class ServerRepository(
         seriesId: String,
         forPlaybackSetup: Boolean = false,
     ): List<LibraryItem> =
-        seasonsCache.getOrLoad(
+        cacheStore.seasonsCache.getOrLoad(
             key = "${serverScopeKey(server)}|$seriesId",
         ) {
             client(server).seasons(seriesId, forPlaybackSetup = forPlaybackSetup)
@@ -427,109 +165,12 @@ class ServerRepository(
         seriesId: String? = null,
         forPlaybackSetup: Boolean = false,
     ): List<LibraryItem> =
-        episodesCache.getOrLoad(
+        cacheStore.episodesCache.getOrLoad(
             key = "${serverScopeKey(server)}|${seriesId.orEmpty()}|$seasonId",
         ) {
             client(server).episodes(seasonId, seriesId, forPlaybackSetup = forPlaybackSetup)
         }
 
-    /**
-     * 登录：按类型分发到 Jellyfin / Emby 客户端，并持久化重定向落地后的真实服务器地址。
-     * 当 [allowTypeFallback] 为 true（自动探测无明确结论）且首选协议因 403/404/405 路径不匹配失败时，
-     * 自动双向兜底另一种协议端点（`/Users/AuthenticateByName` ↔ `/emby/Users/AuthenticateByName`）。
-     */
-    suspend fun login(
-        server: MediaServer,
-        username: String,
-        password: String,
-        allowTypeFallback: Boolean = false,
-    ): MediaServer {
-        val deviceId = deviceIdProvider()
-        val initialCleanUrl = normalizeRouteUrl(server.baseUrl)
-        val normalizedServer = server.copy(baseUrl = initialCleanUrl)
-
-        var effectiveType = server.type
-        var physicalId = ""
-        suspend fun authenticateAs(type: ServerType, allowUnprefixedEmbyFallback: Boolean): Triple<String, String, String> =
-            when (type) {
-                ServerType.JELLYFIN -> {
-                    val r = JellyfinClient(normalizedServer.copy(type = ServerType.JELLYFIN), http, deviceId)
-                        .authenticate(username, password)
-                    physicalId = r.serverId.trim()
-                    Triple(r.userId, r.accessToken, r.resolvedBaseUrl.ifBlank { initialCleanUrl })
-                }
-                ServerType.EMBY -> {
-                    val r = EmbyClient(normalizedServer.copy(type = ServerType.EMBY), http, deviceId)
-                        .authenticateWithResolvedBase(
-                            username = username,
-                            password = password,
-                            allowUnprefixedFallback = allowUnprefixedEmbyFallback,
-                        )
-                    physicalId = r.serverId.trim()
-                    Triple(r.userId, r.accessToken, r.resolvedBaseUrl.ifBlank { initialCleanUrl })
-                }
-            }
-
-        val (uid, tok, resolvedBaseRaw) = try {
-            authenticateAs(effectiveType, allowUnprefixedEmbyFallback = true)
-        } catch (primaryError: IllegalStateException) {
-            if (!allowTypeFallback || !isEndpointMismatchAuthError(primaryError.message)) {
-                throw primaryError
-            }
-            val alternateType = if (effectiveType == ServerType.JELLYFIN) ServerType.EMBY else ServerType.JELLYFIN
-            try {
-                // 若首选 Jellyfin 已打过 /Users/AuthenticateByName，回退 Emby 时仅尝试 /emby 前缀，避免重复提交密码。
-                authenticateAs(alternateType, allowUnprefixedEmbyFallback = false).also {
-                    effectiveType = alternateType
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                throw primaryError
-            }
-        }
-        val cleanUser = username.trim()
-        // 局域网发现的物理服务器 ID 可能相同，不允许用另一个用户覆盖已有账号和缓存。
-        val cleanUrl = normalizeRouteUrl(resolvedBaseRaw)
-        require(uid.isNotBlank() && tok.isNotBlank()) { "服务器未返回有效的用户或令牌" }
-        val updated = dao.saveLogin { rows ->
-            val incoming = ServerAccount(
-                serverId = newAccountId(), userId = uid, name = server.name,
-                baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = tok, type = effectiveType,
-                username = cleanUser, physicalServerId = physicalId,
-            )
-            val local = rows.firstOrNull { it.serverId == server.id }
-            fun matches(row: ServerAccount): Boolean =
-                row.matchesIdentity(incoming) ||
-                    row.matchesIdentity(incoming.copy(defaultBaseUrl = initialCleanUrl)) ||
-                    (row.type == effectiveType && row.userId == uid && row.physicalServerId.isBlank() &&
-                        physicalId.isNotBlank() && row.serverId == physicalId)
-            val sameAccount = local?.takeIf { matches(it) } ?: rows.singleOrNull { matches(it) }
-                ?: local?.takeIf { it.userId.isBlank() && it.baseUrl.trimEnd('/') == initialCleanUrl }
-            val nextDefaultUrl = when {
-                sameAccount == null || sameAccount.selectedUrl == null -> cleanUrl
-                else -> sameAccount.effectiveDefaultBaseUrl()
-            }
-            val nextSelectedUrl = when {
-                sameAccount?.selectedUrl == null -> null
-                cleanUrl.equals(nextDefaultUrl, ignoreCase = true) -> null
-                else -> cleanUrl
-            }
-            (sameAccount ?: incoming).copy(
-                baseUrl = cleanUrl,
-                defaultBaseUrl = nextDefaultUrl,
-                selectedUrl = nextSelectedUrl,
-                type = effectiveType,
-                userId = uid,
-                accessToken = tok,
-                physicalServerId = physicalId.ifBlank { sameAccount?.physicalServerId.orEmpty() },
-                username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
-                lastUsed = System.currentTimeMillis(),
-            )
-        }
-        invalidateServerCache(updated.serverId)
-        return updated.toServer()
-    }
 
     suspend fun browse(
         server: MediaServer,
@@ -550,7 +191,7 @@ class ServerRepository(
 
     /** 查询服务器本地预告片列表（含空结果短周期负缓存 + 并发合并）。 */
     suspend fun localTrailers(server: MediaServer, itemId: String): List<LibraryItem> =
-        localTrailersCache.getOrLoad(
+        cacheStore.localTrailersCache.getOrLoad(
             key = "${serverScopeKey(server)}|$itemId",
             shouldCache = { true },
         ) {
@@ -572,7 +213,7 @@ class ServerRepository(
     ): LibraryPage {
         val options = listOf(parentId, sortBy, sortOrder, filters).joinToString("|") { "${it?.length}:$it" }
         val key = "${serverScopeKey(server)}|$start|$limit|$types|$collapseBoxSetItems|$includeHeroFields|$options"
-        return pageLoads.getOrLoad(key) {
+        return cacheStore.pageLoads.getOrLoad(key) {
             client(server).browseLibraryPage(
                 parentId = parentId,
                 types = types,
@@ -593,43 +234,32 @@ class ServerRepository(
         itemId: String,
         forPlaybackSetup: Boolean = false,
     ): LibraryItem? =
-        itemDetailCache.getOrLoad(
+        cacheStore.itemDetailCache.getOrLoad(
             key = "${serverScopeKey(server)}|$itemId",
             shouldCache = { it.item != null },
         ) {
-            NullableItem(client(server).itemDetail(itemId, forPlaybackSetup = forPlaybackSetup))
+            ServerLibraryCacheStore.NullableItem(client(server).itemDetail(itemId, forPlaybackSetup = forPlaybackSetup))
         }.item
-
-    private fun currentJellyfinSegmentsMode(scope: String): MediaSegmentsEndpointMode {
-        val hit = jellyfinSegmentsModeCache[scope] ?: return MediaSegmentsEndpointMode.UNKNOWN
-        val age = clockMs() - hit.storedAtMs
-        return if (age in 0L until CachePolicy.SERVER_CAPABILITY_NEGATIVE_TTL_MS) {
-            hit.value
-        } else {
-            jellyfinSegmentsModeCache.remove(scope)
-            MediaSegmentsEndpointMode.UNKNOWN
-        }
-    }
 
     /** 拉取服务端原生片头片尾片段（Jellyfin 10.10+ MediaSegments 或插件兜底；按服能力负缓存避免每集重复 404）。 */
     suspend fun mediaSegments(server: MediaServer, itemId: String, durationMs: Long = 0L): List<IntroSegment> = when (server.type) {
         ServerType.JELLYFIN -> {
             val scope = serverScopeKey(server)
-            val cachedMode = currentJellyfinSegmentsMode(scope)
+            val cachedMode = cacheStore.currentJellyfinSegmentsMode(scope)
             if (cachedMode == MediaSegmentsEndpointMode.UNSUPPORTED) {
                 emptyList()
             } else {
-                mediaSegmentsCache.getOrLoad(
+                cacheStore.mediaSegmentsCache.getOrLoad(
                     key = "$scope|$itemId|$durationMs",
                     shouldCache = { it.authoritative },
                 ) { isStale ->
-                    val mode = currentJellyfinSegmentsMode(scope)
+                    val mode = cacheStore.currentJellyfinSegmentsMode(scope)
                     if (mode == MediaSegmentsEndpointMode.UNSUPPORTED) {
                         MediaSegmentsProbeResult(emptyList(), MediaSegmentsEndpointMode.UNSUPPORTED, authoritative = false)
                     } else {
                         val probe = JellyfinClient(server, http, deviceIdProvider()).mediaSegmentsWithProbe(itemId, durationMs, mode)
                         if (!isStale() && probe.authoritative && probe.mode != MediaSegmentsEndpointMode.UNKNOWN) {
-                            jellyfinSegmentsModeCache[scope] = TimedValue(probe.mode, clockMs())
+                            cacheStore.jellyfinSegmentsModeCache[scope] = TimedValue(probe.mode, clockMs())
                         }
                         probe
                     }
@@ -644,7 +274,7 @@ class ServerRepository(
         val remote = client(server).fetchAccountProfile() ?: return null
         return dao.mergeProfile(server.id) { current ->
             if (current.userId != server.userId || current.accessToken != server.accessToken ||
-                current.type != server.type || normalizeBaseUrl(current.baseUrl) != normalizeBaseUrl(server.baseUrl)
+                current.type != server.type || ServerAuthService.normalizeBaseUrl(current.baseUrl) != ServerAuthService.normalizeBaseUrl(server.baseUrl)
             ) return@mergeProfile null
             val useRemoteName = current.name.isBlank() || current.name.startsWith("http://", ignoreCase = true) ||
                 current.name.startsWith("https://", ignoreCase = true)
@@ -654,18 +284,18 @@ class ServerRepository(
                 username = remote.username?.takeIf { current.username.isBlank() && it.isNotBlank() } ?: current.username,
                 avatarTag = remote.avatarTag?.takeIf { it.isNotBlank() } ?: current.avatarTag,
             )
-        }?.toServer()
+        }?.let { with(accountStore) { it.toServer() } }
     }
 
     /** 专用继续观看列表（/Users/{uid}/Items/Resume）。 */
     suspend fun resumeItems(server: MediaServer, limit: Int = 20): List<LibraryItem> =
-        listLoads.getOrLoad("${serverScopeKey(server)}|resume|$limit") {
+        cacheStore.listLoads.getOrLoad("${serverScopeKey(server)}|resume|$limit") {
             client(server).resumeItems(limit)
         }
 
     /** 用户媒体库分类视图（/Users/{uid}/Views；短周期缓存 + 并发合并）。 */
     suspend fun userViews(server: MediaServer, forceRefresh: Boolean = false): List<MediaLibraryView> =
-        userViewsCache.getOrLoad(
+        cacheStore.userViewsCache.getOrLoad(
             key = serverScopeKey(server),
             forceRefresh = forceRefresh,
         ) {
@@ -679,7 +309,7 @@ class ServerRepository(
         limit: Int = 14,
         fallbackTypes: List<ItemType> = listOf(ItemType.MOVIE, ItemType.SERIES),
     ): List<LibraryItem> {
-        return listLoads.getOrLoad("${serverScopeKey(server)}|latest|$limit|$fallbackTypes|${parentId.orEmpty()}") {
+        return cacheStore.listLoads.getOrLoad("${serverScopeKey(server)}|latest|$limit|$fallbackTypes|${parentId.orEmpty()}") {
             client(server).latestItems(parentId, limit).ifEmpty {
                 browse(server, parentId = parentId, limit = limit, types = fallbackTypes)
             }
@@ -688,7 +318,7 @@ class ServerRepository(
 
     /** 相似影视推荐（/Items/{id}/Similar；短周期缓存 + 并发合并）。 */
     suspend fun similarItems(server: MediaServer, itemId: String, limit: Int = 12): List<LibraryItem> =
-        similarCache.getOrLoad(
+        cacheStore.similarCache.getOrLoad(
             key = "${serverScopeKey(server)}|direct|$itemId|$limit",
         ) {
             client(server).similarItems(itemId, limit)
@@ -716,7 +346,7 @@ class ServerRepository(
         val cleanGenres = genres.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
         val key = "${serverScopeKey(server)}|fallback|$itemId|$cleanGenres|$types|${excludeIds.sorted()}|$limit"
         return try {
-            similarCache.getOrLoad(key) {
+            cacheStore.similarCache.getOrLoad(key) {
                 if (itemId.isNotBlank()) {
                     val direct = similarItems(server, itemId, limit).filterNot { it.id in excludeIds }.distinctBy { it.id }
                     if (direct.isNotEmpty()) return@getOrLoad direct.take(limit)
@@ -740,7 +370,7 @@ class ServerRepository(
 
     /** 媒体库站内搜索（/Users/{uid}/Items?SearchTerm=...）。 */
     suspend fun search(server: MediaServer, query: String, limit: Int = 30): List<LibraryItem> =
-        listLoads.getOrLoad("${serverScopeKey(server)}|search|$limit|${query.trim()}") {
+        cacheStore.listLoads.getOrLoad("${serverScopeKey(server)}|search|$limit|${query.trim()}") {
             client(server).searchItems(query, limit)
         }
 
@@ -770,190 +400,6 @@ class ServerRepository(
     ): List<LibraryItem> =
         client(server).personItems(personId, personName, limit)
 
-    /** 自动探测服务器类型（Emby vs Jellyfin），免去手动选型错配。 */
-    suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType =
-        resolveServerEndpoint(baseUrl, fallback).type
-
-    /**
-     * 登录前自动探测协议（公网无协议域名优先试 HTTPS 再回退 HTTP）、跟随重定向提取真实落地 baseUrl，
-     * 并识别服务器类型（Emby vs Jellyfin），避免 POST 301/302 变 GET 或跨主机丢鉴权头。
-     */
-    suspend fun resolveServerEndpoint(
-        baseUrl: String,
-        fallback: ServerType = ServerType.JELLYFIN,
-    ): ServerEndpointProbe {
-        val urlHintsEmby = MediaBrowserApiClient.hasExplicitEmbySuffix(baseUrl)
-        val effectiveFallback = if (urlHintsEmby) ServerType.EMBY else fallback
-        val candidates = probeBaseUrlCandidates(baseUrl)
-        if (candidates.isEmpty()) return ServerEndpointProbe(effectiveFallback, normalizeRouteUrl(baseUrl), definitive = false)
-        val deviceId = deviceIdProvider()
-        // 探测请求独立于主 RequestBackoff，避免探测 5xx/超时阻塞 /emby 二次探测或登录后首页加载。
-        val probeHttp = http.newBuilder()
-            .apply { interceptors().removeAll { it is RequestBackoff } }
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
-
-        for (candidate in candidates) {
-            val pubReq = Request.Builder()
-                .url("$candidate/System/Info/Public")
-                .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
-                .build()
-            var pubResponded = false
-            var pubFinalBase: String? = null
-            var pubRedirectedToEmby = false
-            val pubBody = try {
-                probeHttp.execute(pubReq) { resp ->
-                    pubResponded = true
-                    val finalUrlStr = resp.request.url.toString()
-                    val rawBody = if (resp.isSuccessful) resp.body?.string() else null
-                    val validJsonBody = rawBody?.takeIf { isLikelyPublicInfoJson(it, resp.header("Content-Type")) }
-                    pubRedirectedToEmby = validJsonBody != null &&
-                        resp.request.url.encodedPath.endsWith("/emby/System/Info/Public", ignoreCase = true)
-                    pubFinalBase = MediaBrowserApiClient.extractBaseUrlFromEndpoint(
-                        finalUrlStr,
-                        PUBLIC_INFO_SUFFIXES,
-                    )
-                    validJsonBody
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                null
-            }
-            val effectiveBase = pubFinalBase ?: candidate
-            productType(pubBody)?.let { return ServerEndpointProbe(it, effectiveBase, definitive = true) }
-            if (pubRedirectedToEmby) {
-                return ServerEndpointProbe(ServerType.EMBY, effectiveBase, definitive = true)
-            }
-            // 主机在传输层不可达时：若还有下一个候选协议（如 https -> http 回退），继续尝试，否则立即短路。
-            if (!pubResponded) continue
-
-            val embyReq = Request.Builder()
-                .url("$effectiveBase/emby/System/Info/Public")
-                .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
-                .build()
-            var embyFinalBase: String? = null
-            val embyOk = try {
-                probeHttp.execute(embyReq) { resp ->
-                    embyFinalBase = MediaBrowserApiClient.extractBaseUrlFromEndpoint(
-                        resp.request.url.toString(),
-                        PUBLIC_INFO_SUFFIXES,
-                    )
-                    resp.isSuccessful && isLikelyPublicInfoJson(resp.body?.string().orEmpty(), resp.header("Content-Type"))
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                false
-            }
-            val resolvedBase = embyFinalBase ?: effectiveBase
-            return if (embyOk) {
-                ServerEndpointProbe(ServerType.EMBY, resolvedBase, definitive = true)
-            } else {
-                ServerEndpointProbe(effectiveFallback, resolvedBase, definitive = false)
-            }
-        }
-        return ServerEndpointProbe(effectiveFallback, normalizeRouteUrl(baseUrl), definitive = false)
-    }
-
-    companion object {
-        private val PUBLIC_INFO_SUFFIXES = listOf("/emby/System/Info/Public", "/System/Info/Public")
-        private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
-        private val ENDPOINT_MISMATCH_STATUS_REGEX = Regex("^(?:Emby 认证失败 HTTP |认证失败 )(403|404|405)(?:\\b|$)")
-
-        internal fun isEndpointMismatchAuthError(message: String?): Boolean =
-            !message.isNullOrBlank() && ENDPOINT_MISMATCH_STATUS_REGEX.containsMatchIn(message)
-
-        /** 规范化服务器地址：剥离尾部的 `/web`、`/web/index.html` 与 `/emby` 路径并小写化 scheme。 */
-        internal fun normalizeBaseUrl(url: String): String =
-            MediaBrowserApiClient.normalizeScheme(url)
-
-        /** 规范化线路地址：无 scheme 时按主机/端口特征自动补全 `https://` 或 `http://`。 */
-        internal fun normalizeRouteUrl(url: String): String {
-            val cleaned = normalizeBaseUrl(url)
-            if (cleaned.isBlank()) return ""
-            return if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
-                cleaned
-            } else if (shouldPreferHttps(cleaned)) {
-                "https://$cleaned"
-            } else {
-                "http://$cleaned"
-            }
-        }
-
-        /** 生成登录前探测候选地址：无 scheme 的公网域名（或 443/8920/8443 端口）优先试 https 再回退 http。 */
-        internal fun probeBaseUrlCandidates(rawUrl: String): List<String> {
-            val cleaned = normalizeBaseUrl(rawUrl)
-            if (cleaned.isBlank()) return emptyList()
-            if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
-                return listOf(cleaned)
-            }
-            return if (shouldPreferHttps(cleaned) || extractExplicitPort(cleaned) == 8443) {
-                listOf("https://$cleaned", "http://$cleaned")
-            } else {
-                listOf("http://$cleaned")
-            }
-        }
-
-        internal fun extractExplicitPort(hostPortAndPath: String): Int? {
-            val authority = hostPortAndPath.substringBefore('/').substringBefore('?').trim()
-            if (authority.isEmpty()) return null
-            return if (authority.startsWith("[")) {
-                val close = authority.indexOf(']')
-                if (close > 0 && close + 1 < authority.length && authority[close + 1] == ':') {
-                    authority.substring(close + 2).toIntOrNull()
-                } else {
-                    null
-                }
-            } else {
-                val colon = authority.lastIndexOf(':')
-                if (colon > 0 && authority.indexOf(':') == colon) {
-                    authority.substring(colon + 1).toIntOrNull()
-                } else {
-                    null
-                }
-            }
-        }
-
-        internal fun shouldPreferHttps(hostPortAndPath: String): Boolean {
-            val authority = hostPortAndPath.substringBefore('/').substringBefore('?').trim()
-            if (authority.isEmpty()) return false
-            val hostRaw = if (authority.startsWith("[")) {
-                val close = authority.indexOf(']')
-                if (close > 0) authority.substring(1, close) else authority
-            } else {
-                val colon = authority.lastIndexOf(':')
-                if (colon > 0 && authority.indexOf(':') == colon) authority.substring(0, colon) else authority
-            }
-            val port = extractExplicitPort(hostPortAndPath)
-            if (port == 443 || port == 8920) return true
-            if (port != null) return false
-            val host = hostRaw.lowercase()
-            if (host == "localhost" || host == "::1" || host.endsWith(".local") || host.endsWith(".lan") || host.endsWith(".internal")) {
-                return false
-            }
-            if (IPV4_REGEX.matches(host) || ':' in host) return false
-            return '.' in host
-        }
-
-        private fun isLikelyPublicInfoJson(rawBody: String, contentType: String?): Boolean {
-            val lowerType = contentType?.lowercase().orEmpty()
-            if ("text/html" in lowerType || "application/xhtml" in lowerType) return false
-            val trimmed = rawBody.trim()
-            if (trimmed.isEmpty() || !trimmed.startsWith("{") || !trimmed.endsWith("}")) return false
-            return runCatching { Json.parseToJsonElement(trimmed) is JsonObject }.getOrDefault(false)
-        }
-
-        private fun productType(publicInfoJson: String?): ServerType? {
-            val lower = publicInfoJson?.lowercase().orEmpty()
-            return when {
-                "\"productname\":\"jellyfin" in lower.replace(" ", "") || "jellyfin" in lower -> ServerType.JELLYFIN
-                "\"productname\":\"emby" in lower.replace(" ", "") || "emby" in lower -> ServerType.EMBY
-                else -> null
-            }
-        }
-    }
 
     suspend fun playSource(
         server: MediaServer,
@@ -978,7 +424,7 @@ class ServerRepository(
     internal suspend fun freshPlaybackState(server: MediaServer, itemId: String): LibraryItem? =
         client(server).itemDetail(itemId)
 
-    internal suspend fun account(id: String): MediaServer? = dao.byServerId(id)?.toServer()
+    internal suspend fun account(id: String): MediaServer? = accountStore.toServerOrNull(id)
 
     /** 上报开始播放。 */
     suspend fun reportPlaybackStart(
@@ -1010,43 +456,24 @@ class ServerRepository(
         invalidatePlaybackAndItemState(server, itemId)
     }
 
-    private fun ServerAccount.effectiveDefaultBaseUrl(): String =
-        normalizeBaseUrl(defaultBaseUrl).ifBlank { normalizeBaseUrl(baseUrl) }
 
-    private fun ServerAccount.toServer(): MediaServer {
-        val cleanBase = normalizeBaseUrl(baseUrl)
-        val serverDefaultAvatar = userId.takeIf { it.isNotBlank() }?.let { uid ->
-            val pathPrefix = if (type == ServerType.EMBY) "$cleanBase/emby" else cleanBase
-            val tagPart = avatarTag.takeIf { it.isNotBlank() }?.let { "&tag=${java.net.URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-            val tokPart = if (type == ServerType.EMBY) {
-                accessToken.takeIf { it.isNotBlank() }?.let { "&api_key=${java.net.URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
-            } else {
-                ""
-            }
-            "$pathPrefix/Users/$uid/Images/Primary?maxWidth=256&quality=85$tagPart$tokPart"
-        }
-        val avatarOverride = AccountAvatarPresets.decodeAvatarOverride(avatarOverrideJson)
-        val effectiveAvatar = AccountAvatarPresets.resolveEffectiveAvatarUrl(
-            serverAvatarUrl = serverDefaultAvatar,
-            avatarOverride = avatarOverride,
-            filesDir = filesDir,
-        )
-        val routes = AccountAvatarPresets.decodeRoutes(routesJson)
-        return MediaServer(
-            id = serverId,
-            name = name,
-            baseUrl = cleanBase,
-            type = type,
-            accessToken = accessToken,
-            userId = userId,
-            username = username.takeIf { it.isNotBlank() },
-            avatarUrl = effectiveAvatar,
-            defaultAvatarUrl = serverDefaultAvatar,
-            avatarOverride = avatarOverride,
-            routes = routes,
-            selectedRouteUrl = selectedUrl,
-            defaultBaseUrl = effectiveDefaultBaseUrl(),
-            physicalServerId = physicalServerId,
-        )
+    companion object {
+        internal fun isEndpointMismatchAuthError(message: String?): Boolean =
+            ServerAuthService.isEndpointMismatchAuthError(message)
+
+        internal fun normalizeBaseUrl(url: String): String =
+            ServerAuthService.normalizeBaseUrl(url)
+
+        internal fun normalizeRouteUrl(url: String): String =
+            ServerAuthService.normalizeRouteUrl(url)
+
+        internal fun probeBaseUrlCandidates(rawUrl: String): List<String> =
+            ServerAuthService.probeBaseUrlCandidates(rawUrl)
+
+        internal fun extractExplicitPort(hostPortAndPath: String): Int? =
+            ServerAuthService.extractExplicitPort(hostPortAndPath)
+
+        internal fun shouldPreferHttps(hostPortAndPath: String): Boolean =
+            ServerAuthService.shouldPreferHttps(hostPortAndPath)
     }
 }
