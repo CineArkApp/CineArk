@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -21,9 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
@@ -32,9 +29,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,8 +45,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -64,21 +56,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
-import app.cineark.tv.core.ui.theme.ArkFocusBg
-import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
-import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
-import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkSuccess
-import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
@@ -90,13 +76,13 @@ import app.cineark.tv.feature.server.MediaVersion
 import coil3.compose.AsyncImage
 
 internal val DetailsSideMargin = 56.dp
-private val DetailsGlassBg = CineArkGlassHighlight
-private val DetailsGlassBorder = CineArkGlassBorderStrong
+internal val DetailsGlassBg = CineArkGlassHighlight
+internal val DetailsGlassBorder = CineArkGlassBorderStrong
 internal val DetailsAccentGold = ArkAccentGold
 internal val DetailsBgBrush = Brush.verticalGradient(
     colors = listOf(CineArkSurfaceElevated, ArkBgDeep),
 )
-private val DetailsLeftScrimBrush = Brush.horizontalGradient(
+internal val DetailsLeftScrimBrush = Brush.horizontalGradient(
     colorStops = arrayOf(
         0f to ArkBgDeep.copy(alpha = 0.92f),
         0.44f to ArkBgDeep.copy(alpha = 0.72f),
@@ -104,7 +90,7 @@ private val DetailsLeftScrimBrush = Brush.horizontalGradient(
         1f to Color.Transparent,
     ),
 )
-private val DetailsBottomScrimBrush = Brush.verticalGradient(
+internal val DetailsBottomScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
         0f to Color.Transparent,
         0.55f to ArkBgDeep.copy(alpha = 0.60f),
@@ -113,7 +99,7 @@ private val DetailsBottomScrimBrush = Brush.verticalGradient(
 )
 internal val DetailsPillShape = RoundedCornerShape(50)
 internal val DetailsCardShape10 = RoundedCornerShape(10.dp)
-private val DetailsFocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
+internal val DetailsFocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
 
 @Composable
 internal fun BoxScope.DetailsBackdropLayer(
@@ -504,204 +490,3 @@ internal fun DetailsHeroSection(
     }
 }
 
-@Composable
-private fun CreditMiniRow(label: String, value: String) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = ArkTextSecondary,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = CineArkTextBody,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-/** 方案 B 起播前预选毛玻璃胶囊（高 34dp，左侧图标 + 规格文案 + 右侧下拉三角）。 */
-@Composable
-private fun DetailsSelectorCapsule(
-    icon: ImageVector,
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
-        animationSpec = DetailsFocusScaleSpec,
-        label = "detailsSelScale",
-    )
-    Row(
-        modifier = modifier
-            .height(34.dp)
-            .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(DetailsPillShape)
-            .background(if (focused) ArkFocusBg else CineArkGlassFill)
-            .border(
-                width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) Color.White else CineArkGlassBorderStrong,
-                shape = DetailsPillShape,
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(start = 12.dp, end = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (focused) ArkFocusText else ArkTextPrimary,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else ArkTextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-            imageVector = Icons.Rounded.KeyboardArrowDown,
-            contentDescription = null,
-            tint = if (focused) ArkFocusText else ArkTextSecondary,
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
-/** 主按钮药丸：矢量 Play 图标；聚焦=纯白发光底+深黑字，未聚焦=通透毛玻璃底+白字。 */
-@Composable
-private fun DetailsPrimaryPill(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused && enabled) 1.06f else 1f,
-        animationSpec = DetailsFocusScaleSpec,
-        label = "detailsPrimaryScale",
-    )
-    Row(
-        modifier = modifier
-            .height(46.dp)
-            .zIndex(if (focused && enabled) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(DetailsPillShape)
-            .background(
-                when {
-                    !enabled -> CineArkSurfaceDisabled
-                    focused -> ArkFocusBg
-                    else -> CineArkGlassHighlightStrong
-                },
-            )
-            .border(
-                width = if (focused && enabled) 2.dp else 1.dp,
-                color = if (focused && enabled) Color.White else CineArkGlassBorderStrong,
-                shape = DetailsPillShape,
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                enabled = enabled,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 24.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.PlayArrow,
-            contentDescription = null,
-            tint = when {
-                !enabled -> ArkTextSecondary
-                focused -> ArkFocusText
-                else -> Color.White
-            },
-            modifier = Modifier.size(22.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp),
-            fontWeight = FontWeight.Bold,
-            color = when {
-                !enabled -> ArkTextSecondary
-                focused -> ArkFocusText
-                else -> Color.White
-            },
-        )
-    }
-}
-
-/** 毛玻璃圆形图标键（收藏/已看/跨服搜源）。 */
-@Composable
-private fun DetailsIconButton(
-    icon: ImageVector,
-    contentDescription: String,
-    activeTint: Color? = null,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.10f else 1f,
-        animationSpec = DetailsFocusScaleSpec,
-        label = "detailsIconScale",
-    )
-    Box(
-        modifier
-            .size(46.dp)
-            .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(CircleShape)
-            .background(if (focused) ArkFocusBg else DetailsGlassBg)
-            .border(1.dp, if (focused) Color.White else DetailsGlassBorder, CircleShape)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = contentDescription,
-            tint = when {
-                focused -> ArkFocusText
-                activeTint != null -> activeTint
-                else -> Color.White
-            },
-            modifier = Modifier.size(21.dp),
-        )
-    }
-}

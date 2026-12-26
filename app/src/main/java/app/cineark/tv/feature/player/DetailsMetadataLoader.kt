@@ -1,0 +1,210 @@
+package app.cineark.tv.feature.player
+
+import app.cineark.tv.core.data.home.ChartMediaType
+import app.cineark.tv.core.data.home.ChartSource
+import app.cineark.tv.core.data.home.ChartWork
+import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.metadata.AggregatedMetadata
+import app.cineark.tv.feature.metadata.ExternalIds
+import app.cineark.tv.feature.metadata.MetadataRepository
+import app.cineark.tv.feature.metadata.Ratings
+import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.ServerRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+
+internal class DetailsMetadataLoader(
+    private val serverRepository: () -> ServerRepository,
+    private val metadataRepository: () -> MetadataRepository,
+    private val externalVideoProvider: () -> ExternalVideoProvider,
+    private val settingsState: () -> AppSettingsStore.Settings,
+    private val scope: CoroutineScope,
+    private val readState: () -> MainUiState,
+    private val updateState: ((MainUiState) -> MainUiState) -> Unit,
+    private val currentEpoch: () -> Long,
+    private val playbackReturn: DetailsSnapshotStack,
+    private val onSchedulePrefetch: (MediaServer, LibraryItem) -> Unit,
+    private val onSetDetailJob: (Job?) -> Unit,
+) {
+    /**
+     * 加载首页 TMDB / 豆瓣公共榜单条目详情（调用前由门面取消搜索/预取/跨服/详情任务）：
+     * 1) 立即展示榜单基础元信息，2) 并发拉取完整 TMDB/豆瓣/维基详情，3) 自动在已配置服务器中匹配可播放条目。
+     */
+    fun loadChartWork(work: ChartWork) {
+        val snapshot = readState()
+        val active = snapshot.activeServer
+        val epoch = currentEpoch()
+        playbackReturn.clear()
+        val initialMd = AggregatedMetadata(
+            title = work.title,
+            year = work.year,
+            overview = work.overview,
+            posterUrl = work.posterUrl,
+            backdropUrl = work.backdropUrl ?: work.posterUrl,
+            ratings = Ratings(
+                tmdb = if (work.source == ChartSource.TMDB) work.rating else null,
+                douban = if (work.source == ChartSource.DOUBAN) work.rating else null,
+            ),
+            externalIds = ExternalIds(
+                tmdb = work.tmdbId?.toString(),
+                douban = work.doubanId,
+            ),
+        )
+        updateState {
+            it.copy(
+                currentItem = null,
+                detailServer = active,
+                currentItemFavoriteOverride = null,
+                metadata = initialMd,
+                similarItems = emptyList(),
+                seasons = emptyList(),
+                episodes = emptyList(),
+                selectedSeasonId = null,
+                lastPlayedEpisodeId = null,
+                detailsPreviewEpisode = null,
+                detailsNotice = null,
+                externalVideos = emptyList(),
+                crossServerVersions = emptyList(),
+                crossServerSearching = false,
+                crossServerServerCount = 0,
+                failedVersionServers = emptyList(),
+                loading = true,
+                error = null,
+            )
+        }
+        val allServers = snapshot.servers
+        val crossServer = settingsState().crossServerSearch
+        onSetDetailJob(scope.launch {
+            val repo = serverRepository()
+            val metaRepo = metadataRepository()
+            coroutineScope {
+                val mdDef = async {
+                    val enabledSources = AppSettingsStore.parseRatingSources(settingsState().ratingSources)
+                    val fetched = runCatching {
+                        metaRepo.fetchForItem(
+                            title = work.title,
+                            year = work.year,
+                            isTv = work.mediaType == ChartMediaType.SERIES,
+                            tmdbId = work.tmdbId,
+                            doubanId = work.doubanId,
+                            enabledRatingSources = enabledSources,
+                        )
+                    }.getOrNull()
+                    if (fetched != null) {
+                        fetched.copy(
+                            overview = fetched.overview ?: work.overview,
+                            posterUrl = fetched.posterUrl ?: work.posterUrl,
+                            backdropUrl = fetched.backdropUrl ?: work.backdropUrl ?: fetched.posterUrl ?: work.posterUrl,
+                            ratings = fetched.ratings.copy(
+                                tmdb = fetched.ratings.tmdb ?: if (work.source == ChartSource.TMDB) work.rating else null,
+                                douban = fetched.ratings.douban ?: if (work.source == ChartSource.DOUBAN) work.rating else null,
+                            ),
+                            externalIds = fetched.externalIds.copy(
+                                tmdb = fetched.externalIds.tmdb ?: work.tmdbId?.toString(),
+                                douban = fetched.externalIds.douban ?: work.doubanId,
+                            ),
+                        )
+                    } else initialMd
+                }
+                val matchDef = async {
+                    val searchServers = if (crossServer) {
+                        val authed = allServers.filter { !it.accessToken.isNullOrBlank() }
+                        if (active != null) listOf(active) + authed.filterNot { it.id == active.id } else authed
+                    } else listOfNotNull(active)
+                    var hitPair: Pair<MediaServer, LibraryItem>? = null
+                    for (srv in searchServers) {
+                        val candidates = runCatching { repo.search(srv, work.title, 15) }
+                            .getOrDefault(emptyList())
+                        val matched = matchServerItemForChartWork(work, candidates)
+                        if (matched != null) {
+                            val detail = runCatching { repo.itemDetail(srv, matched.id) }.getOrNull() ?: matched
+                            hitPair = srv to detail
+                            break
+                        }
+                    }
+                    hitPair
+                }
+
+                val matchedPair = matchDef.await()
+                ensureActive()
+                if (epoch != currentEpoch()) return@coroutineScope
+                if (matchedPair != null) {
+                    val (matchedSrv, fullItem) = matchedPair
+                    val favOverride = if (matchedSrv.id != active?.id) fullItem.userDataFavorite else null
+                    val similar = repo.similarItemsWithFallback(
+                        server = matchedSrv,
+                        itemId = resolveSimilarTargetId(fullItem),
+                        genres = fullItem.genres,
+                        types = resolveSimilarFallbackTypes(fullItem.type),
+                        excludeIds = setOfNotNull(fullItem.id, fullItem.seriesId),
+                        limit = 12,
+                    )
+                    ensureActive()
+                    if (epoch != currentEpoch()) return@coroutineScope
+                    updateState {
+                        it.copy(
+                            currentItem = fullItem,
+                            detailServer = matchedSrv,
+                            currentItemFavoriteOverride = favOverride,
+                            similarItems = similar,
+                        )
+                    }
+                    if (settingsState().mediaPrefetch) {
+                        onSchedulePrefetch(matchedSrv, fullItem)
+                    }
+                }
+                val md = mdDef.await()
+                ensureActive()
+                if (epoch != currentEpoch()) return@coroutineScope
+                updateState {
+                    it.copy(
+                        metadata = md,
+                        loading = false,
+                        error = null,
+                    )
+                }
+                if (matchedPair == null && active != null) {
+                    val chartTypes = if (work.mediaType == ChartMediaType.SERIES) {
+                        listOf(ItemType.SERIES)
+                    } else {
+                        listOf(ItemType.MOVIE)
+                    }
+                    val fallbackSimilar = repo.similarItemsWithFallback(
+                        server = active,
+                        itemId = "",
+                        genres = md.genres,
+                        types = chartTypes,
+                        excludeIds = emptySet(),
+                        limit = 12,
+                    )
+                    if (epoch == currentEpoch() && readState().currentItem == null && readState().metadata === md) {
+                        updateState { it.copy(similarItems = fallbackSimilar) }
+                    }
+                }
+            }
+        })
+    }
+
+    /** 载入外部视频（当前条目的 IMDb tt 播放源 / 豆瓣预告片）。 */
+    fun loadExternalVideos() {
+        val md = readState().metadata ?: return
+        val epoch = currentEpoch()
+        scope.launch {
+            updateState { it.copy(externalVideos = emptyList()) }
+            val tt = md.externalIds.imdb
+            val list = mutableListOf<ExternalVideoProvider.ExternalVideo>()
+            if (tt != null) list += runCatching { externalVideoProvider().imdbPlayback(tt) }.getOrDefault(emptyList())
+            if (epoch == currentEpoch() && readState().metadata === md) {
+                updateState { it.copy(externalVideos = list) }
+            }
+        }
+    }
+
+}

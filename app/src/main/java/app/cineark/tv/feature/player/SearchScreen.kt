@@ -1,6 +1,5 @@
 package app.cineark.tv.feature.player
 
-import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
@@ -10,19 +9,13 @@ import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.interaction.MutableInteractionSource
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,21 +33,13 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DeleteOutline
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -77,29 +62,20 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
-import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
-import app.cineark.tv.core.ui.theme.ArkMediaBookshelfRow
-import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CardIdleBg
-import app.cineark.tv.core.ui.theme.CineArkBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
-import app.cineark.tv.core.ui.theme.CineArkControlHover
-import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
@@ -107,8 +83,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
-import app.cineark.tv.core.ui.theme.CineArkTextDim
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -118,10 +92,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
-private val SearchFieldShape = RoundedCornerShape(10.dp)
-private val SearchPillShape = RoundedCornerShape(50)
-private val SearchServerBadgeShape = RoundedCornerShape(6.dp)
-private val SearchFocusScaleSpec = spring<Float>(
+internal val SearchFieldShape = RoundedCornerShape(10.dp)
+internal val SearchPillShape = RoundedCornerShape(50)
+internal val SearchServerBadgeShape = RoundedCornerShape(6.dp)
+internal val SearchFocusScaleSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = 700f,
 )
@@ -556,7 +530,7 @@ fun SearchScreen(
 
 /** 多服务器模式下搜索框下方的紧凑磨砂控制行：跨服开关 + 服务器范围胶囊（单服模式隐藏）。 */
 @Composable
-private fun SearchMultiServerControlRow(
+internal fun SearchMultiServerControlRow(
     servers: List<MediaServer>,
     activeServerId: String?,
     crossServerSearch: Boolean,
@@ -622,7 +596,7 @@ private fun SearchMultiServerControlRow(
 
 /** 紧凑磨砂范围胶囊（纯文案+可选低调重试图标，零彩色圆点）。 */
 @Composable
-private fun SearchScopePill(
+internal fun SearchScopePill(
     text: String,
     selected: Boolean,
     showRetryIcon: Boolean,
@@ -691,7 +665,7 @@ private fun SearchScopePill(
 
 /** 跨服全部结果卡片左上角磨砂纯文字服务器徽标（仅展示服务器名，零彩色圆点）。 */
 @Composable
-private fun SearchCardServerBadge(
+internal fun SearchCardServerBadge(
     serverName: String,
     modifier: Modifier = Modifier,
 ) {
@@ -714,764 +688,3 @@ private fun SearchCardServerBadge(
     }
 }
 
-/** 两段式全宽搜索输入框：浏览态不弹输入法，按确认键进入编辑态并唤起输入法；支持右侧搜索/清除按钮。 */
-@Composable
-private fun ArkSearchField(
-    query: String,
-    searching: Boolean = false,
-    focusRequester: FocusRequester,
-    onValueChange: (String) -> Unit,
-    onSearch: () -> Unit,
-    onClear: () -> Unit,
-    onMoveUp: () -> Unit = {},
-    onMoveDown: () -> Unit = {},
-    modifier: Modifier = Modifier,
-) {
-    val useDeferred = LocalArkUiProfile.current.useDeferredTextInput
-    val inputFocus = remember { FocusRequester() }
-    var containerFocused by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf(false) }
-    var inputEverFocused by remember(editing) { mutableStateOf(false) }
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val scope = rememberCoroutineScope()
-
-    fun exitEditing(afterExit: (() -> Unit)? = null) {
-        editing = false
-        keyboardController?.hide()
-        scope.launch {
-            yield()
-            runCatching {
-                if (afterExit != null) afterExit() else focusRequester.requestFocus()
-            }
-        }
-    }
-
-    if (!useDeferred) {
-        Row(
-            modifier
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(SearchFieldShape)
-                .background(if (containerFocused) CineArkControlHover else CineArkControlIdle)
-                .border(
-                    width = if (containerFocused) 1.5.dp else 1.dp,
-                    color = if (containerFocused) ArkAccentGold else CineArkBorderStrong,
-                    shape = SearchFieldShape,
-                )
-                .padding(start = 14.dp, end = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = null,
-                tint = if (containerFocused) ArkAccentGold else ArkTextSecondary,
-                modifier = Modifier.size(20.dp),
-            )
-            Spacer(Modifier.width(10.dp))
-            BasicTextField(
-                value = query,
-                onValueChange = onValueChange,
-                singleLine = true,
-                cursorBrush = SolidColor(ArkAccentGold),
-                textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { onSearch() },
-                    onDone = { onSearch() },
-                ),
-                decorationBox = { inner ->
-                    Box(contentAlignment = Alignment.CenterStart) {
-                        if (query.isEmpty()) {
-                            Text(
-                                "搜索电影、剧集...",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = CineArkTextDim,
-                            )
-                        }
-                        inner()
-                    }
-                },
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester)
-                    .onFocusChanged { containerFocused = it.isFocused },
-            )
-            if (searching) {
-                CircularProgressIndicator(
-                    color = ArkAccentGold,
-                    strokeWidth = 2.dp,
-                    modifier = Modifier
-                        .padding(horizontal = 6.dp)
-                        .size(16.dp),
-                )
-            }
-            if (query.isNotEmpty()) {
-                Box(
-                    Modifier
-                        .padding(horizontal = 4.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(CineArkBorderStrong)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = onClear,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        Icons.Filled.Close,
-                        contentDescription = "清除",
-                        tint = Color.White,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
-        }
-        return
-    }
-
-    ArkBackHandler(enabled = editing) { exitEditing() }
-
-    LaunchedEffect(editing) {
-        if (editing) {
-            yield()
-            runCatching { inputFocus.requestFocus() }
-            keyboardController?.show()
-        }
-    }
-
-    val highlighted = editing || containerFocused
-    Row(
-        modifier
-            .fillMaxWidth()
-            .height(47.dp)
-            .clip(SearchFieldShape)
-            .background(if (highlighted) CineArkControlHover else CineArkControlIdle)
-            .border(
-                width = if (highlighted) 2.dp else 1.dp,
-                color = when {
-                    editing -> ArkAccentGold
-                    containerFocused -> ArkFocusBg
-                    else -> CineArkBorderStrong
-                },
-                shape = SearchFieldShape,
-            )
-            .padding(start = 16.dp, end = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Search,
-            contentDescription = null,
-            tint = if (highlighted) ArkAccentGold else ArkTextSecondary,
-            modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(12.dp))
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(focusRequester)
-                .onFocusChanged { containerFocused = it.isFocused }
-                .onPreviewKeyEvent { event ->
-                    if (!editing && event.type == KeyEventType.KeyDown) {
-                        when (event.key) {
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> {
-                                editing = true
-                                true
-                            }
-                            Key.DirectionUp -> {
-                                onMoveUp()
-                                true
-                            }
-                            Key.DirectionDown -> {
-                                onMoveDown()
-                                true
-                            }
-                            else -> false
-                        }
-                    } else false
-                }
-                .clickable(
-                    enabled = !editing,
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                ) { editing = true }
-                .focusable(enabled = !editing),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!editing) {
-                Text(
-                    text = query.ifEmpty { "搜索电影、剧集..." },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (query.isEmpty()) CineArkTextDim else ArkTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                if (containerFocused && LocalArkUiProfile.current.isTv) {
-                    Text(
-                        text = "确定输入",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = ArkHintGrey,
-                    )
-                }
-            } else {
-                BasicTextField(
-                    value = query,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    cursorBrush = SolidColor(ArkAccentGold),
-                    textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = { exitEditing(afterExit = onSearch) },
-                        onDone = { exitEditing(afterExit = onSearch) },
-                    ),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) {
-                                Text(
-                                    "搜索电影、剧集...",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = CineArkTextDim,
-                                )
-                            }
-                            inner()
-                        }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(inputFocus)
-                        .onFocusChanged { st ->
-                            if (st.isFocused) {
-                                inputEverFocused = true
-                            } else if (inputEverFocused) {
-                                editing = false
-                                keyboardController?.hide()
-                            }
-                        }
-                        .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when {
-                                (event.key == Key.Enter || event.key == Key.NumPadEnter) && query.isNotBlank() -> {
-                                    exitEditing(afterExit = onSearch)
-                                    true
-                                }
-                                event.key == Key.DirectionUp -> {
-                                    exitEditing(afterExit = onMoveUp)
-                                    true
-                                }
-                                event.key == Key.DirectionDown -> {
-                                    exitEditing(afterExit = onMoveDown)
-                                    true
-                                }
-                                event.key == Key.Escape -> {
-                                    exitEditing()
-                                    true
-                                }
-                                else -> false
-                            }
-                        },
-                )
-            }
-        }
-        if (searching) {
-            CircularProgressIndicator(
-                color = ArkAccentGold,
-                strokeWidth = 2.dp,
-                modifier = Modifier
-                    .padding(horizontal = 6.dp)
-                    .size(16.dp),
-            )
-        }
-        if (query.isNotEmpty()) {
-            var searchBtnFocused by remember { mutableStateOf(false) }
-            val searchBtnScaleState = animateFloatAsState(
-                targetValue = if (searchBtnFocused) 1.06f else 1f,
-                animationSpec = SearchFocusScaleSpec,
-                label = "searchBtnScale",
-            )
-            Box(
-                Modifier
-                    .padding(start = 6.dp)
-                    .height(30.dp)
-                    .graphicsLayer {
-                        val s = searchBtnScaleState.value
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .clip(SearchPillShape)
-                    .background(if (searchBtnFocused) ArkFocusBg else CineArkControlHover)
-                    .onFocusChanged { searchBtnFocused = it.isFocused || it.hasFocus }
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown) {
-                            when (ev.key) {
-                                Key.DirectionUp -> { onMoveUp(); true }
-                                Key.DirectionDown -> { onMoveDown(); true }
-                                else -> false
-                            }
-                        } else false
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {
-                            keyboardController?.hide()
-                            onSearch()
-                        },
-                    )
-                    .padding(horizontal = 12.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "搜索",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = if (searchBtnFocused) FontWeight.Bold else FontWeight.Medium,
-                    color = if (searchBtnFocused) ArkFocusText else ArkTextPrimary,
-                )
-            }
-            var clearFocused by remember { mutableStateOf(false) }
-            val clearScaleState = animateFloatAsState(
-                targetValue = if (clearFocused) 1.10f else 1f,
-                animationSpec = SearchFocusScaleSpec,
-                label = "searchClearScale",
-            )
-            Box(
-                Modifier
-                    .padding(horizontal = 6.dp)
-                    .size(30.dp)
-                    .graphicsLayer {
-                        val s = clearScaleState.value
-                        scaleX = s
-                        scaleY = s
-                    }
-                    .clip(CircleShape)
-                    .background(if (clearFocused) ArkFocusBg else CineArkBorderStrong)
-                    .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
-                    .onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown) {
-                            when (ev.key) {
-                                Key.DirectionUp -> { onMoveUp(); true }
-                                Key.DirectionDown -> { onMoveDown(); true }
-                                else -> false
-                            }
-                        } else false
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onClear,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    Icons.Filled.Close,
-                    contentDescription = "清除",
-                    tint = if (clearFocused) ArkFocusText else Color.White,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-    }
-}
-
-/** 空态：正中大号暗灰放大镜 + 提示文字。 */
-@Composable
-private fun SearchEmptyState(bottomPadding: androidx.compose.ui.unit.Dp = 0.dp) {
-    Box(Modifier.fillMaxSize().padding(bottom = bottomPadding), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(
-                Icons.Filled.Search,
-                contentDescription = null,
-                tint = CineArkBorderSubtle,
-                modifier = Modifier.size(96.dp),
-            )
-            Spacer(Modifier.height(18.dp))
-            Text(
-                "搜索电影、剧集...",
-                style = MaterialTheme.typography.titleMedium,
-                color = CineArkTextDim,
-            )
-        }
-    }
-}
-
-/** 空态下的共享搜索历史区：展示最近确认搜索的关键词，支持点击重搜、单条删除与一键清空。 */
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SearchHistorySection(
-    history: List<String>,
-    isCompactMobile: Boolean,
-    isTv: Boolean,
-    firstItemFocus: FocusRequester,
-    bottomPadding: androidx.compose.ui.unit.Dp,
-    onSelect: (String) -> Unit,
-    onRemove: (String) -> Unit,
-    onClearAll: () -> Unit,
-    onMoveUpFromHeader: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val dimens = LocalArkDimens.current
-    val scope = rememberCoroutineScope()
-    val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
-    DisposableEffect(history) {
-        itemFocusRequesters.keys.retainAll(history.toSet())
-        onDispose {}
-    }
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .then(if (isCompactMobile) Modifier.horizontalDisplayCutoutPadding() else Modifier)
-            .padding(
-                start = dimens.pageMarginHorizontal,
-                end = dimens.pageMarginHorizontal,
-                bottom = bottomPadding,
-            ),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.History,
-                    contentDescription = null,
-                    tint = ArkTextSecondary,
-                    modifier = Modifier.size(16.dp),
-                )
-                Text(
-                    text = "搜索历史",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = ArkTextSecondary,
-                )
-                if (isTv) {
-                    Text(
-                        text = "长按删除",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CineArkTextDim,
-                    )
-                }
-            }
-            SearchHistoryClearButton(
-                onClick = onClearAll,
-                onMoveUp = onMoveUpFromHeader,
-                onMoveDown = { runCatching { firstItemFocus.requestFocus() } },
-            )
-        }
-        Spacer(Modifier.height(if (isCompactMobile) 12.dp else 14.dp))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactMobile) 8.dp else 10.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 8.dp else 10.dp),
-        ) {
-            history.forEachIndexed { index, term ->
-                val chipFocus = if (index == 0) {
-                    firstItemFocus
-                } else {
-                    itemFocusRequesters.getOrPut(term) { FocusRequester() }
-                }
-                SearchHistoryChip(
-                    term = term,
-                    isTv = isTv,
-                    focusRequester = chipFocus,
-                    onClick = { onSelect(term) },
-                    onRemove = {
-                        val nextTarget = if (isTv) {
-                            val remaining = history.filterNot { it == term }
-                            val nextTerm = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))
-                            if (nextTerm != null) {
-                                if (remaining.firstOrNull() == nextTerm) firstItemFocus
-                                else itemFocusRequesters[nextTerm]
-                            } else null
-                        } else null
-                        onRemove(term)
-                        if (nextTarget != null) {
-                            scope.launch {
-                                yield()
-                                runCatching { nextTarget.requestFocus() }
-                            }
-                        }
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SearchHistoryClearButton(
-    onClick: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.05f else 1f,
-        animationSpec = SearchFocusScaleSpec,
-        label = "searchHistoryClearScale",
-    )
-    Row(
-        modifier = modifier
-            .height(30.dp)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .clip(SearchPillShape)
-            .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
-            .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown) {
-                    when (ev.key) {
-                        Key.DirectionUp -> { onMoveUp(); true }
-                        Key.DirectionDown -> { onMoveDown(); true }
-                        else -> false
-                    }
-                } else false
-            }
-            .arkInteractive(onClick = onClick)
-            .padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Icon(
-            imageVector = Icons.Filled.DeleteOutline,
-            contentDescription = null,
-            tint = if (focused) ArkFocusText else ArkTextSecondary,
-            modifier = Modifier.size(14.dp),
-        )
-        Text(
-            text = "清空",
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else ArkTextSecondary,
-        )
-    }
-}
-
-@Composable
-private fun SearchHistoryChip(
-    term: String,
-    isTv: Boolean,
-    focusRequester: FocusRequester,
-    onClick: () -> Unit,
-    onRemove: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
-        animationSpec = SearchFocusScaleSpec,
-        label = "searchHistoryChipScale",
-    )
-    if (isTv) {
-        Row(
-            modifier = modifier
-                .height(36.dp)
-                .graphicsLayer {
-                    val s = scaleState.value
-                    scaleX = s
-                    scaleY = s
-                }
-                .clip(SearchPillShape)
-                .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
-                .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
-                .focusRequester(focusRequester)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Delete) {
-                        onRemove()
-                        true
-                    } else false
-                }
-                .arkInteractive(
-                    onClick = onClick,
-                    onLongClick = onRemove,
-                    onLongClickLabel = "删除搜索历史",
-                )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = term,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (focused) ArkFocusText else ArkTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp),
-            )
-        }
-        return
-    }
-
-    Row(
-        modifier = modifier
-            .height(34.dp)
-            .clip(SearchPillShape)
-            .background(CineArkGlassFill, SearchPillShape)
-            .border(1.dp, CineArkGlassBorder, SearchPillShape),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier
-                .focusRequester(focusRequester)
-                .arkInteractive(
-                    onClick = onClick,
-                    onLongClick = onRemove,
-                    onLongClickLabel = "删除搜索历史",
-                )
-                .padding(start = 13.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text(
-                text = term,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.Medium,
-                color = ArkTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 200.dp),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .padding(end = 5.dp)
-                .size(24.dp)
-                .clip(CircleShape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onRemove,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "删除 $term",
-                tint = ArkHintGrey,
-                modifier = Modifier.size(14.dp),
-            )
-        }
-    }
-}
-
-private data class SearchPosterCardModel(
-    val key: String,
-    val title: String,
-    val subtitle: String?,
-    val imageUrl: String?,
-    val rating: Double?,
-    val played: Boolean = false,
-    val unplayedCount: Int? = null,
-    val showWatchBadge: Boolean = false,
-    val server: MediaServer? = null,
-    val libraryItem: LibraryItem? = null,
-    val searchHit: TmdbProvider.SearchHit? = null,
-)
-
-private data class SearchPosterRowModel(
-    val key: String,
-    val title: String,
-    val cards: List<SearchPosterCardModel>,
-)
-
-private fun LibraryItem.toSearchCardModel(server: MediaServer?): SearchPosterCardModel = SearchPosterCardModel(
-    key = "${server?.id ?: "local"}:$id",
-    title = cardTitleText(),
-    subtitle = cardSubtitleText(),
-    imageUrl = imageTag,
-    rating = communityRating,
-    played = userDataPlayed,
-    unplayedCount = unplayedItemCount,
-    showWatchBadge = true,
-    server = server,
-    libraryItem = this,
-)
-
-private fun TmdbProvider.SearchHit.toSearchCardModel(): SearchPosterCardModel = SearchPosterCardModel(
-    key = "ext:$mediaType:$id:$title",
-    title = title,
-    subtitle = year?.toString(),
-    imageUrl = posterUrl,
-    rating = tmdbRating,
-    showWatchBadge = false,
-    searchHit = this,
-)
-
-/** 统一懒加载 2:3 搜索海报书架行（合并站内与外部推荐渲染，支持左枢轴固定焦点）。 */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SearchPosterBookshelfRow(
-    title: String,
-    cards: List<SearchPosterCardModel>,
-    showCardServerBadge: Boolean = false,
-    onCardClick: (SearchPosterCardModel) -> Unit,
-    showCardWatchIndicators: Boolean = true,
-    showCardRatings: Boolean = true,
-    cardGlowEnabled: Boolean = true,
-    cardBorderBreathingEnabled: Boolean = true,
-    unpinLeftFocus: Boolean = false,
-    firstCardFocus: FocusRequester? = null,
-    modifier: Modifier = Modifier,
-) {
-    val dimens = LocalArkDimens.current
-    val searchPivot = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = dimens.pageMarginHorizontal,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = dimens.pageMarginHorizontal,
-    )
-    ArkMediaBookshelfRow(
-        title = title,
-        items = cards,
-        itemKey = { it.key },
-        modifier = modifier,
-        spacing = dimens.portraitSpacing,
-        topPadding = 6.dp,
-        pivotSpec = searchPivot,
-        firstCardFocusRequester = firstCardFocus,
-    ) { _, card, rowFocused, entryReq, _ ->
-        val serverBadgeName = if (showCardServerBadge) {
-            card.server?.let { it.name.ifBlank { it.type.name } }
-        } else null
-        ArkMediaCard(
-            title = card.title,
-            subtitle = card.subtitle,
-            imageUrl = card.imageUrl,
-            aspectRatio = 2f / 3f,
-            cardWidth = dimens.portraitCardWidth,
-            placeholderColor = CardIdleBg,
-            optimizeMaxWidth = 400,
-            played = card.played,
-            unplayedCount = card.unplayedCount,
-            rating = card.rating,
-            showWatchIndicators = card.showWatchBadge && showCardWatchIndicators,
-            showRatings = showCardRatings,
-            rowFocused = rowFocused,
-            cardGlowEnabled = cardGlowEnabled,
-            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-            cardFocusRequester = entryReq,
-            onClick = { onCardClick(card) },
-            overlayContent = if (serverBadgeName != null) {
-                {
-                    SearchCardServerBadge(
-                        serverName = serverBadgeName,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(6.dp),
-                    )
-                }
-            } else null,
-        )
-    }
-}

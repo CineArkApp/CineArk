@@ -6,13 +6,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -39,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.key.Key
@@ -63,7 +59,6 @@ import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
-import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.player.ass.CineArkAssOverlayHost
 import app.cineark.tv.feature.server.LibraryItem
@@ -548,77 +543,28 @@ fun PlayerScreen(
                 controller?.setCanvasSize(it.width, it.height)
             }
             .onPreviewKeyEvent { event ->
-                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (event.key) {
-                    Key.Escape -> {
-                        handleBack()
-                        true
-                    }
-                    Key.MediaPlayPause -> {
-                        if (controller?.isWaitingForDisplaySync == true) {
-                            displayRateController?.cancelSyncHoldAndPlay()
-                            true
-                        } else {
-                            val p = controller?.player ?: return@onPreviewKeyEvent false
-                            if (p.playWhenReady) p.pause() else p.play()
-                            true
-                        }
-                    }
-                    Key.MediaPlay -> {
-                        if (controller?.isWaitingForDisplaySync == true) {
-                            displayRateController?.cancelSyncHoldAndPlay()
-                        } else {
-                            controller?.player?.play()
-                        }
-                        true
-                    }
-                    Key.MediaPause -> {
-                        controller?.player?.pause()
-                        true
-                    }
-                    Key.MediaFastForward -> {
-                        if (!episodeDrawerVisible) {
-                            triggerSeekStep(1)
-                            true
-                        } else false
-                    }
-                    Key.MediaRewind -> {
-                        if (!episodeDrawerVisible) {
-                            triggerSeekStep(-1)
-                            true
-                        } else false
-                    }
-                    Key.MediaNext -> {
-                        if (nextEpisode != null) {
-                            onSelectEpisode(nextEpisode)
-                            true
-                        } else false
-                    }
-                    Key.MediaPrevious -> {
-                        val curIdx = episodes.indexOfFirst { it.id == session?.item?.id }
-                        if (curIdx > 0) {
-                            onSelectEpisode(episodes[curIdx - 1])
-                            true
-                        } else false
-                    }
-                    Key.Menu -> {
-                        if (panel != null) {
-                            panel = null
-                            panelSubRoute = null
-                            panelOpenedDirectlyToSub = false
-                            returnToOsdOnOverlayClose = false
-                            osdRestoreFocusTarget = null
-                        } else {
-                            openPanel(OsdPanel.PLAYBACK, null, false, null)
-                        }
-                        true
-                    }
-                    Key.Info -> {
-                        showInfoHud = !showInfoHud
-                        true
-                    }
-                    else -> false
-                }
+                handlePlayerGlobalKeyEvent(
+                    event = event,
+                    controller = controller,
+                    displayRateController = displayRateController,
+                    episodeDrawerVisible = episodeDrawerVisible,
+                    nextEpisode = nextEpisode,
+                    episodes = episodes,
+                    currentItemId = session?.item?.id,
+                    panelOpen = panel != null,
+                    onHandleBack = handleBack,
+                    onTriggerSeekStep = triggerSeekStep,
+                    onSelectEpisode = onSelectEpisode,
+                    onClosePanel = {
+                        panel = null
+                        panelSubRoute = null
+                        panelOpenedDirectlyToSub = false
+                        returnToOsdOnOverlayClose = false
+                        osdRestoreFocusTarget = null
+                    },
+                    onOpenPlaybackPanel = { openPanel(OsdPanel.PLAYBACK, null, false, null) },
+                    onToggleInfoHud = { showInfoHud = !showInfoHud },
+                )
             },
     ) {
         if (session == null) {
@@ -1017,369 +963,62 @@ fun PlayerScreen(
             )
         }
 
-        // 底部播控栏：手机/平板使用方案 B 悬浮磨砂胶囊台；TV 保持现有 6 颗图文胶囊控制栏 V2
-        if (osdVisible && seekPreviewMs == null && !hasModalOverlay && controller != null) {
-            if (isMobileTouch) {
-                MobilePlayerOsdOverlay(
-                    session = session,
-                    title = displayTitle,
-                    controller = controller,
-                    isLandscape = profile.isLandscape,
-                    showInfoHud = showInfoHud,
-                    markIntroOnBar = settings.markIntroOnBar,
-                    hasEpisodes = episodes.size > 1,
-                    hasNextEpisode = nextEpisode != null,
-                    danmakuSourceSetting = settings.danmakuSource,
-                    activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
-                        ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
-                            (promptSeg.kind == IntroKind.ED && settings.skipOutro))
-                    ) promptSeg else null,
-                    onUserInteraction = { osdHideTick += 1 },
-                    onScrubStateChange = { scrubbing ->
-                        isTouchScrubbing = scrubbing
-                        if (scrubbing) osdHideTick += 1
-                    },
-                    onExitPlayer = onBack,
-                    onTogglePlayPause = {
-                        val p = controller.player ?: return@MobilePlayerOsdOverlay
-                        if (p.playWhenReady) p.pause() else p.play()
-                        osdHideTick += 1
-                    },
-                    onQuickSeekDelta = { deltaMs ->
-                        val p = controller.player ?: return@MobilePlayerOsdOverlay
-                        if (p.duration > 0L) {
-                            val target = (p.currentPosition.coerceAtLeast(0L) + deltaMs).coerceIn(0L, p.duration)
-                            p.seekTo(target)
-                        }
-                        osdHideTick += 1
-                    },
-                    onNextEpisode = {
-                        nextEpisode?.let(onSelectEpisode)
-                    },
-                    onOpenEpisodes = {
-                        if (episodes.isNotEmpty()) {
-                            osdRestoreFocusTarget = OsdPillTarget.EPISODES
-                            returnToOsdOnOverlayClose = true
-                            osdVisible = false
-                            episodeDrawerVisible = true
-                        }
-                    },
-                    onSkipIntro = { seg ->
-                        controller.player?.seekTo(seg.endMs)
-                        osdHideTick += 1
-                    },
-                    onOpenPanelTab = { target, sub ->
-                        openPanel(target, sub, true, null)
-                    },
-                    onToggleInfoHud = { showInfoHud = !showInfoHud },
-                    onLockScreen = {
-                        screenLocked = true
-                        osdVisible = false
-                        lockOverlayVisible = true
-                        lockOverlayTick += 1
-                    },
-                    onToggleOrientation = {
-                        windowChrome.requestOrientation(
-                            resolveNextPlayerLandscapeTarget(profile.isLandscape),
-                        )
-                    },
-                )
-            } else {
-                OsdBottomBarV2(
-                    session = session,
-                    title = displayTitle,
-                    controller = controller,
-                    aspectMode = aspectMode,
-                    seekStepMs = if (settings.seekStepMs == 30_000L) 15_000L else settings.seekStepMs,
-                    markIntroOnBar = settings.markIntroOnBar,
-                    hasEpisodes = episodes.size > 1,
-                    danmakuSourceSetting = settings.danmakuSource,
-                    initialFocusTarget = osdRestoreFocusTarget,
-                    activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
-                        ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
-                            (promptSeg.kind == IntroKind.ED && settings.skipOutro))
-                    ) promptSeg else null,
-                    onUserInteraction = { osdHideTick += 1 },
-                    onTogglePlayPause = {
-                        val p = controller.player ?: return@OsdBottomBarV2
-                        if (p.playWhenReady) p.pause() else p.play()
-                        osdHideTick += 1
-                    },
-                    onOpenEpisodes = {
-                        if (episodes.isNotEmpty()) {
-                            osdRestoreFocusTarget = OsdPillTarget.EPISODES
-                            returnToOsdOnOverlayClose = true
-                            osdVisible = false
-                            episodeDrawerVisible = true
-                        } else {
-                            osdVisible = false
-                            osdRestoreFocusTarget = null
-                        }
-                    },
-                    onSkipIntro = { seg ->
-                        controller.player?.seekTo(seg.endMs)
-                        osdHideTick += 1
-                    },
-                    onOpenPanelTab = { target, sub, pill -> openPanel(target, sub, true, pill) },
-                    onDismissOsd = {
-                        osdVisible = false
-                        returnToOsdOnOverlayClose = false
-                        osdRestoreFocusTarget = null
-                    },
-                    modifier = Modifier.align(Alignment.BottomCenter),
-                )
-            }
-        }
-
-        // 分段快翻选集抽屉 V2（触屏模式点空白视频区可关闭）
-        if (episodeDrawerVisible && episodes.isNotEmpty()) {
-            val drawerBody: @Composable () -> Unit = {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .background(PlayerDrawerScrimBrush)
-                        .then(
-                            if (isMobileTouch) {
-                                Modifier
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null,
-                                        onClick = {},
-                                    )
-                                    .displayCutoutPadding()
-                                    .navigationBarsPadding()
-                            } else Modifier,
-                        )
-                        .padding(top = if (isMobileTouch) 18.dp else 52.dp, bottom = if (isMobileTouch) 14.dp else 22.dp),
-                ) {
-                    SegmentedEpisodePicker(
-                        episodes = episodes,
-                        currentItemId = session.item.id,
-                        seasons = seasons,
-                        selectedSeasonId = selectedSeasonId,
-                        onSelectSeason = onSelectSeason,
-                        viewMode = episodeViewMode,
-                        onViewModeChange = { episodeViewMode = it },
-                        onSelectEpisode = { ep ->
-                            returnToOsdOnOverlayClose = false
-                            osdRestoreFocusTarget = null
-                            episodeDrawerVisible = false
-                            if (ep.id != session.item.id) onSelectEpisode(ep)
-                        },
-                        horizontalPadding = if (isMobileTouch) 16.dp else 48.dp,
-                        badgeTextForCurrent = "当前播放",
-                        hintText = when {
-                            isMobileTouch -> null
-                            episodes.size > 15 -> "CH± 翻段 · ↑ 切分段"
-                            returnToOsdOnOverlayClose -> "↑ 返回控制栏"
-                            else -> "↑ 关闭"
-                        },
-                        compactDrawerStyle = true,
-                        unpinLeftFocus = settings.expUnpinLeftFocus,
-                        initialFocusOnCurrent = !isMobileTouch,
-                        initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
-                        onMoveUpOut = closeEpisodeDrawer,
-                    )
-                }
-            }
-            if (isMobileTouch) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = closeEpisodeDrawer,
-                        ),
-                ) {
-                    drawerBody()
-                }
-            } else {
-                drawerBody()
-            }
-        }
-
-        // 方案 C：右下角 Bento 磨砂磁贴浮窗（字幕 | 音轨 | 弹幕 | 设置；触屏模式点空白区关闭）
-        val panelKind = panel
-        if (panelKind != null && controller != null) {
-            val panelProgress by produceState(initialValue = 0L to 0L, player) {
-                if (player == null) return@produceState
-                while (true) {
-                    value = player.currentPosition.coerceAtLeast(0L) to player.duration.coerceAtLeast(0L)
-                    delay(500)
-                }
-            }
-            val panelOverlay: @Composable () -> Unit = {
-                if (isMobileTouch) {
-                    MobilePlayerSheetPanel(
-                        activeTab = panelKind,
-                        onTabChange = { next ->
-                            panel = next
-                            panelSubRoute = null
-                            panelOpenedDirectlyToSub = false
-                        },
-                        subRoute = panelSubRoute,
-                        onSubRouteChange = { next ->
-                            panelSubRoute = next
-                            panelOpenedDirectlyToSub = next == PlaybackSubPanel.SPEED
-                        },
-                        session = session,
-                        controller = controller,
-                        settings = settings,
-                        settingsStore = settingsStore,
-                        isLandscape = profile.isLandscape,
-                        aspectMode = aspectMode,
-                        onAspectModeChange = { next ->
-                            aspectMode = next
-                            statusToast = "画面比例：${next.label}"
-                            statusToastTick += 1
-                        },
-                        onSpeedChanged = { sp ->
-                            statusToast = "播放速度：${formatSpeedLabel(sp)}"
-                            statusToastTick += 1
-                        },
-                        showInfoHud = showInfoHud,
-                        onToggleInfoHud = { showInfoHud = !showInfoHud },
-                        onOpenItemDetails = onOpenItemDetails,
-                        onSwitchVersion = { ver ->
-                            panel = null
-                            panelSubRoute = null
-                            panelOpenedDirectlyToSub = false
-                            returnToOsdOnOverlayClose = false
-                            osdRestoreFocusTarget = null
-                            onSwitchVersion(ver)
-                        },
-                        livePosMs = panelProgress.first,
-                        liveDurMs = panelProgress.second,
-                        onMarkIntroStart = { pos, dur ->
-                            onMarkIntroStart(session.item, pos, dur)
-                            statusToast = if (session.item.seriesId != null) {
-                                "本季片头起点 ${fmtMs(pos)}"
-                            } else "片头起点 ${fmtMs(pos)}"
-                            statusToastTick += 1
-                        },
-                        onMarkIntroEnd = { pos, dur ->
-                            onMarkIntroEnd(session.item, pos, dur)
-                            statusToast = if (session.item.seriesId != null) {
-                                "本季片头结束 ${fmtMs(pos)}"
-                            } else "片头结束 ${fmtMs(pos)}"
-                            statusToastTick += 1
-                        },
-                        onMarkOutroStart = { pos, dur ->
-                            onMarkOutroStart(session.item, pos, dur)
-                            statusToast = if (session.item.seriesId != null) {
-                                "本季片尾开始 ${fmtMs(pos)}"
-                            } else "片尾开始 ${fmtMs(pos)}"
-                            statusToastTick += 1
-                        },
-                        onClearIntroMark = { dur ->
-                            onClearIntroMark(session.item, dur)
-                            statusToast = "已清除手动标记"
-                            statusToastTick += 1
-                        },
-                        onClosePanel = closeSidePanelOneStep,
-                        modifier = Modifier.align(
-                            if (profile.isLandscape) Alignment.CenterEnd else Alignment.BottomCenter,
-                        ),
-                    )
-                } else {
-                    PlayerBentoOsdPanel(
-                        activeTab = panelKind,
-                        onTabChange = { next ->
-                            panel = next
-                            panelSubRoute = null
-                            panelOpenedDirectlyToSub = false
-                        },
-                        subRoute = panelSubRoute,
-                        onSubRouteChange = { next ->
-                            panelSubRoute = next
-                            if (next == null) panelOpenedDirectlyToSub = false
-                        },
-                        openedDirectlyToSub = panelOpenedDirectlyToSub,
-                        returnToOsd = returnToOsdOnOverlayClose,
-                        session = session,
-                        controller = controller,
-                        settings = settings,
-                        settingsStore = settingsStore,
-                        aspectMode = aspectMode,
-                        onAspectModeChange = { next ->
-                            aspectMode = next
-                            statusToast = "画面比例：${next.label}"
-                            statusToastTick += 1
-                        },
-                        onSpeedChanged = { sp ->
-                            statusToast = "播放速度：${formatSpeedLabel(sp)}"
-                            statusToastTick += 1
-                        },
-                        showInfoHud = showInfoHud,
-                        onToggleInfoHud = { showInfoHud = !showInfoHud },
-                        onSwitchVersion = { ver ->
-                            panel = null
-                            panelSubRoute = null
-                            panelOpenedDirectlyToSub = false
-                            returnToOsdOnOverlayClose = false
-                            osdRestoreFocusTarget = null
-                            onSwitchVersion(ver)
-                        },
-                        livePosMs = panelProgress.first,
-                        liveDurMs = panelProgress.second,
-                        onMarkIntroStart = { pos, dur ->
-                            onMarkIntroStart(session.item, pos, dur)
-                            statusToast = if (session.item.seriesId != null) {
-                                "本季片头起点 ${fmtMs(pos)}"
-                            } else "片头起点 ${fmtMs(pos)}"
-                            statusToastTick += 1
-                        },
-                        onMarkIntroEnd = { pos, dur ->
-                            onMarkIntroEnd(session.item, pos, dur)
-                            statusToast = if (session.item.seriesId != null) {
-                                "本季片头结束 ${fmtMs(pos)}"
-                            } else "片头结束 ${fmtMs(pos)}"
-                            statusToastTick += 1
-                        },
-                        onMarkOutroStart = { pos, dur ->
-                            onMarkOutroStart(session.item, pos, dur)
-                            statusToast = if (session.item.seriesId != null) {
-                                "本季片尾开始 ${fmtMs(pos)}"
-                            } else "片尾开始 ${fmtMs(pos)}"
-                            statusToastTick += 1
-                        },
-                        onClearIntroMark = { dur ->
-                            onClearIntroMark(session.item, dur)
-                            statusToast = "已清除手动标记"
-                            statusToastTick += 1
-                        },
-                        onClosePanel = closeSidePanelOneStep,
-                        modifier = Modifier.align(Alignment.BottomEnd),
-                    )
-                }
-            }
-            if (isMobileTouch) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = closeSidePanelOneStep,
-                        ),
-                ) {
-                    panelOverlay()
-                }
-            } else {
-                panelOverlay()
-            }
-        }
+        PlayerPanelHost(
+            session = session,
+            controller = controller,
+            player = player,
+            displayTitle = displayTitle,
+            profile = profile,
+            isMobileTouch = isMobileTouch,
+            windowChrome = windowChrome,
+            settings = settings,
+            settingsStore = settingsStore,
+            aspectMode = aspectMode,
+            showInfoHud = showInfoHud,
+            osdVisible = osdVisible,
+            seekPreviewMs = seekPreviewMs,
+            hasModalOverlay = hasModalOverlay,
+            episodes = episodes,
+            seasons = seasons,
+            selectedSeasonId = selectedSeasonId,
+            nextEpisode = nextEpisode,
+            promptSeg = promptSeg,
+            episodeDrawerVisible = episodeDrawerVisible,
+            episodeViewMode = episodeViewMode,
+            panel = panel,
+            panelSubRoute = panelSubRoute,
+            panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
+            returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,
+            osdRestoreFocusTarget = osdRestoreFocusTarget,
+            onBumpOsdHide = { osdHideTick += 1 },
+            onSetTouchScrubbing = { isTouchScrubbing = it },
+            onSetOsdVisible = { osdVisible = it },
+            onSetEpisodeDrawerVisible = { episodeDrawerVisible = it },
+            onSetEpisodeViewMode = { episodeViewMode = it },
+            onSetPanel = { panel = it },
+            onSetPanelSubRoute = { panelSubRoute = it },
+            onSetPanelOpenedDirectlyToSub = { panelOpenedDirectlyToSub = it },
+            onSetReturnToOsd = { returnToOsdOnOverlayClose = it },
+            onSetOsdRestoreFocusTarget = { osdRestoreFocusTarget = it },
+            onSetShowInfoHud = { showInfoHud = it },
+            onSetScreenLocked = { screenLocked = it },
+            onSetLockOverlayVisible = { lockOverlayVisible = it },
+            onBumpLockOverlay = { lockOverlayTick += 1 },
+            onSetAspectMode = { aspectMode = it },
+            onShowToast = { msg -> statusToast = msg; statusToastTick += 1 },
+            onOpenPanel = openPanel,
+            onCloseEpisodeDrawer = closeEpisodeDrawer,
+            onCloseSidePanelOneStep = closeSidePanelOneStep,
+            onSelectEpisode = onSelectEpisode,
+            onSelectSeason = onSelectSeason,
+            onSwitchVersion = onSwitchVersion,
+            onOpenItemDetails = onOpenItemDetails,
+            onMarkIntroStart = onMarkIntroStart,
+            onMarkIntroEnd = onMarkIntroEnd,
+            onMarkOutroStart = onMarkOutroStart,
+            onClearIntroMark = onClearIntroMark,
+            onBack = onBack,
+        )
     }
 }
 
-private val PlayerDrawerScrimBrush = Brush.verticalGradient(
-    colorStops = arrayOf(
-        0f to Color.Transparent,
-        0.14f to CineArkScrimSolid.copy(alpha = 0.85f),
-        0.42f to CineArkScrimSolid.copy(alpha = 0.95f),
-        1f to CineArkScrimSolid.copy(alpha = 0.99f),
-    ),
-)
