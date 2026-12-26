@@ -71,7 +71,9 @@ import app.cineark.tv.feature.home.DashboardScreen
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.home.DashboardTopBar
 import app.cineark.tv.feature.home.DashboardTopBarGlassPill
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DetailsUiState
+import app.cineark.tv.feature.state.SearchUiState
 import app.cineark.tv.feature.search.SearchScreen
 import app.cineark.tv.feature.home.TOPBAR_IDX_HISTORY
 import app.cineark.tv.feature.home.TOPBAR_IDX_HOME
@@ -236,14 +238,15 @@ class DetailsHardwareBackRegressionTest {
                     onItemClick = { nav = nav.push(Route.Details, true) },
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(
-                        activeServer = server,
+                    detailsState = DetailsUiState(
                         detailServer = server,
                         currentItem = seriesItem,
                         seasons = listOf(seasonItem),
                         selectedSeasonId = seasonItem.id,
                         episodes = listOf(episodeItem),
                     ),
+                    servers = listOf(server),
+                    activeServer = server,
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )
@@ -294,8 +297,7 @@ class DetailsHardwareBackRegressionTest {
                     onItemClick = {},
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(
-                        activeServer = server,
+                    detailsState = DetailsUiState(
                         detailServer = server,
                         currentItem = seriesItem,
                         seasons = listOf(seasonItem),
@@ -303,6 +305,8 @@ class DetailsHardwareBackRegressionTest {
                         episodes = listOf(episodeItem),
                         crossServerServerCount = 1,
                     ),
+                    servers = listOf(server),
+                    activeServer = server,
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )
@@ -351,7 +355,8 @@ class DetailsHardwareBackRegressionTest {
                     onItemClick = {},
                 )
                 Route.Search -> SearchScreen(
-                    state = MainUiState(activeServer = server, servers = listOf(server)),
+                    searchState = SearchUiState(),
+                    accountState = AccountUiState(activeServer = server, servers = listOf(server)),
                     onSearch = {},
                     onQueryEdited = {},
                     onCancelSearch = {},
@@ -465,11 +470,12 @@ class DetailsHardwareBackRegressionTest {
         )
         screen {
             MediaDetailsScreen(
-                state = MainUiState(
-                    activeServer = server,
+                detailsState = DetailsUiState(
                     detailServer = server,
                     currentItem = multiAudioMovie,
                 ),
+                servers = listOf(server),
+                activeServer = server,
                 onPlay = { _, _ -> },
                 onBack = {},
             )

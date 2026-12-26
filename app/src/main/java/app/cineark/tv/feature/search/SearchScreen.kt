@@ -92,14 +92,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.home.DashboardMobileBottomBar
+import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.home.DashboardTopBar
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.SearchUiState
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.home.TOPBAR_IDX_SEARCH
 import app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT
+import app.cineark.tv.feature.state.formatSearchWarning
 import app.cineark.tv.feature.state.personalServers
-import app.cineark.tv.feature.state.searchWarning
 
 internal val SearchFieldShape = RoundedCornerShape(10.dp)
 internal val SearchPillShape = RoundedCornerShape(50)
@@ -128,11 +129,12 @@ internal fun shouldShowSearchCardServerBadge(
  * - 空态：屏幕正中大号暗灰放大镜 + "搜索电影、剧集..."。
  * - 结果态：按类型分组的横向 2:3 海报书架（每行 6 张 248×372px≈124×186dp + 第 7 张探头，
  *   聚焦行才展开片名）。
- * 数据消费 MainUiState.searchResults/loading/error，签名不变。
+ * 数据消费 SearchUiState / AccountUiState 领域切片，避免跨领域无关重组。
  */
 @Composable
 fun SearchScreen(
-    state: MainUiState,
+    searchState: SearchUiState,
+    accountState: AccountUiState,
     onSearch: (String) -> Unit,
     onQueryEdited: (String) -> Unit,
     onCancelSearch: () -> Unit,
@@ -171,12 +173,12 @@ fun SearchScreen(
         localQuery = next
         onQueryChange?.invoke(next)
     }
-    val searchServers = remember(state.activeServer, state.servers, state.isolatedAccountMode) { state.personalServers() }
+    val searchServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) { accountState.personalServers() }
     val showMultiServerControls = shouldShowSearchMultiServerRow(searchServers)
     val showCardServerBadge = shouldShowSearchCardServerBadge(
         servers = searchServers,
         crossServerSearch = crossServerSearch,
-        searchServerScopeId = state.searchServerScopeId,
+        searchServerScopeId = searchState.searchServerScopeId,
     )
     val focusRequester = remember { FocusRequester() }
     val searchControlsFirstFocus = remember { FocusRequester() }
@@ -199,7 +201,7 @@ fun SearchScreen(
     // 首次进入无结果时仅在 TV 端自动聚焦输入框；触屏端由用户点击直输避免突然弹键盘。
     LaunchedEffect(profile.isTv) {
         if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
-        if (query.isBlank() || (state.serverSearchResults.isEmpty() && state.searchResults.isEmpty())) {
+        if (query.isBlank() || (searchState.serverSearchResults.isEmpty() && searchState.searchResults.isEmpty())) {
             runCatching { focusRequester.requestFocus() }
         } else {
             runCatching { firstResultFocus.requestFocus() }
@@ -234,8 +236,8 @@ fun SearchScreen(
             DashboardTopBar(
                 selectedTab = null,
                 searchSelected = true,
-                accountLabel = state.activeServer?.name?.takeIf { it.isNotBlank() },
-                accountAvatarUrl = state.activeServer?.avatarUrl,
+                accountLabel = accountState.activeServer?.name?.takeIf { it.isNotBlank() },
+                accountAvatarUrl = accountState.activeServer?.avatarUrl,
                 canFocus = !hasExternalOverlay,
                 onTabSelected = onTabSelected,
                 onSearchClick = { runCatching { focusRequester.requestFocus() } },
@@ -260,9 +262,9 @@ fun SearchScreen(
                 .padding(top = if (isCompactMobile) 0.dp else 110.dp),
         ) {
             val trimmedQuery = query.trim()
-            val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
-            val hasSearchHistory = trimmedQuery.isEmpty() && state.searchHistory.isNotEmpty()
-            val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
+            val hasResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
+            val hasSearchHistory = trimmedQuery.isEmpty() && searchState.searchHistory.isNotEmpty()
+            val isSearchingCurrent = searchState.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != searchState.lastSearchQuery)
             val moveDownFromSearchField: () -> Unit = {
                 keyboardController?.hide()
                 when {
@@ -290,7 +292,7 @@ fun SearchScreen(
                     }
                     ArkSearchField(
                         query = query,
-                        searching = state.searchLoading,
+                        searching = searchState.searchLoading,
                         focusRequester = focusRequester,
                         onValueChange = setQuery,
                         onSearch = submitSearch,
@@ -306,7 +308,7 @@ fun SearchScreen(
             } else {
                 ArkSearchField(
                     query = query,
-                    searching = state.searchLoading,
+                    searching = searchState.searchLoading,
                     focusRequester = focusRequester,
                     onValueChange = setQuery,
                     onSearch = submitSearch,
@@ -325,11 +327,11 @@ fun SearchScreen(
             if (showMultiServerControls) {
                 SearchMultiServerControlRow(
                     servers = searchServers,
-                    activeServerId = state.activeServer?.id,
+                    activeServerId = accountState.activeServer?.id,
                     crossServerSearch = crossServerSearch,
-                    selectedServerScopeId = state.searchServerScopeId,
+                    selectedServerScopeId = searchState.searchServerScopeId,
                     failedServerIds = if (trimmedQuery.isNotEmpty() && !isSearchingCurrent) {
-                        state.failedSearchServers.toSet()
+                        searchState.failedSearchServers.toSet()
                     } else {
                         emptySet()
                     },
@@ -354,8 +356,8 @@ fun SearchScreen(
             } else {
                 Spacer(Modifier.height(if (isCompactMobile) 10.dp else 26.dp))
             }
-            if (trimmedQuery.isNotEmpty() && !isSearchingCurrent && state.searchError == null) {
-                state.searchWarning(state.failedSearchServers)?.let { warning ->
+            if (trimmedQuery.isNotEmpty() && !isSearchingCurrent && searchState.searchError == null) {
+                formatSearchWarning(accountState.servers, searchState.failedSearchServers)?.let { warning ->
                     Text(
                         warning,
                         modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal, vertical = 4.dp),
@@ -367,8 +369,8 @@ fun SearchScreen(
                 }
             }
             when {
-                trimmedQuery.isEmpty() && state.searchHistory.isNotEmpty() -> SearchHistorySection(
-                    history = state.searchHistory,
+                trimmedQuery.isEmpty() && searchState.searchHistory.isNotEmpty() -> SearchHistorySection(
+                    history = searchState.searchHistory,
                     isCompactMobile = isCompactMobile,
                     isTv = profile.isTv,
                     firstItemFocus = firstHistoryFocus,
@@ -379,7 +381,7 @@ fun SearchScreen(
                         onSearch(term)
                     },
                     onRemove = { term ->
-                        val removingLast = state.searchHistory.size <= 1
+                        val removingLast = searchState.searchHistory.size <= 1
                         onRemoveSearchHistory(term)
                         if (profile.isTv && removingLast) {
                             scope.launch {
@@ -406,14 +408,14 @@ fun SearchScreen(
                     },
                 )
                 trimmedQuery.isEmpty() -> SearchEmptyState(bottomPadding = if (showMobileBottomDock) 94.dp + navBarBottom else 0.dp)
-                state.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                searchState.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
                 }
                 !hasResults && isSearchingCurrent -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
                 }
-                state.searchError != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = dimens.pageMarginHorizontal), contentAlignment = Alignment.Center) {
-                    Text(state.searchError!!, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
+                searchState.searchError != null && !hasResults -> Box(Modifier.fillMaxSize().padding(horizontal = dimens.pageMarginHorizontal), contentAlignment = Alignment.Center) {
+                    Text(searchState.searchError, style = MaterialTheme.typography.bodyMedium, color = CineArkError)
                 }
                 !hasResults -> Box(
                     Modifier
@@ -430,24 +432,24 @@ fun SearchScreen(
                         )
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            if (state.failedSearchServers.isEmpty()) "无匹配结果" else "已响应的服务器中无匹配结果",
+                            if (searchState.failedSearchServers.isEmpty()) "无匹配结果" else "已响应的服务器中无匹配结果",
                             style = MaterialTheme.typography.bodyLarge,
                             color = ArkHintGrey,
                         )
                     }
                 }
                 else -> {
-                    val librarySections = remember(state.crossServerSearchGroups, state.serverSearchResults) {
+                    val librarySections = remember(searchState.crossServerSearchGroups, searchState.serverSearchResults) {
                         buildList {
-                            if (state.crossServerSearchGroups.isNotEmpty()) {
-                                val movies = state.crossServerSearchGroups.flatMap { group ->
+                            if (searchState.crossServerSearchGroups.isNotEmpty()) {
+                                val movies = searchState.crossServerSearchGroups.flatMap { group ->
                                     group.items.filter { it.type == ItemType.MOVIE }.map { it.toSearchCardModel(group.server) }
                                 }
-                                val shows = state.crossServerSearchGroups.flatMap { group ->
+                                val shows = searchState.crossServerSearchGroups.flatMap { group ->
                                     group.items.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
                                         .map { it.toSearchCardModel(group.server) }
                                 }
-                                val others = state.crossServerSearchGroups.flatMap { group ->
+                                val others = searchState.crossServerSearchGroups.flatMap { group ->
                                     group.items.filterNot {
                                         it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE
                                     }.map { it.toSearchCardModel(group.server) }
@@ -462,9 +464,9 @@ fun SearchScreen(
                                     add(SearchPosterRowModel("lib_other", "媒体库其他", others))
                                 }
                             } else {
-                                val movies = state.serverSearchResults.filter { it.type == ItemType.MOVIE }
-                                val shows = state.serverSearchResults.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
-                                val others = state.serverSearchResults.filterNot {
+                                val movies = searchState.serverSearchResults.filter { it.type == ItemType.MOVIE }
+                                val shows = searchState.serverSearchResults.filter { it.type == ItemType.SERIES || it.type == ItemType.EPISODE }
+                                val others = searchState.serverSearchResults.filterNot {
                                     it.type == ItemType.MOVIE || it.type == ItemType.SERIES || it.type == ItemType.EPISODE
                                 }
                                 if (movies.isNotEmpty()) {
@@ -479,11 +481,11 @@ fun SearchScreen(
                             }
                         }
                     }
-                    val externalSections = remember(state.searchResults, state.serverSearchResults.isNotEmpty()) {
+                    val externalSections = remember(searchState.searchResults, searchState.serverSearchResults.isNotEmpty()) {
                         buildList {
-                            val hasLib = state.serverSearchResults.isNotEmpty()
-                            val movies = state.searchResults.filter { it.mediaType != "tv" }
-                            val tvs = state.searchResults.filter { it.mediaType == "tv" }
+                            val hasLib = searchState.serverSearchResults.isNotEmpty()
+                            val movies = searchState.searchResults.filter { it.mediaType != "tv" }
+                            val tvs = searchState.searchResults.filter { it.mediaType == "tv" }
                             if (movies.isNotEmpty()) {
                                 add(SearchPosterRowModel("ext_movie", if (hasLib) "外部推荐 · 电影" else "电影", movies.map { it.toSearchCardModel() }))
                             }

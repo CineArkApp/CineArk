@@ -104,7 +104,6 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.TvCardBorder
-import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.settings.BackupQrMode
 import app.cineark.tv.feature.settings.BackupQrOverlay
 import app.cineark.tv.feature.settings.rememberMobileBackupActions
@@ -132,7 +131,8 @@ internal val AddAccountScaleSpec = spring<Float>(
  */
 @Composable
 fun AddAccountScreen(
-    state: MainUiState,
+    loginLoading: Boolean,
+    loginError: String?,
     onAdd: (name: String, baseUrl: String, type: ServerType) -> Unit,
     onLogin: (name: String, baseUrl: String, type: ServerType, user: String, pass: String) -> Unit,
     onDone: () -> Unit,
@@ -205,7 +205,7 @@ fun AddAccountScreen(
         }
     }
 
-    val submitEnabled = baseUrl.isNotBlank() && user.isNotBlank() && !state.loginLoading
+    val submitEnabled = baseUrl.isNotBlank() && user.isNotBlank() && !loginLoading
 
     // 固定 960×540dp 视口布局：不挂载 verticalScroll，不随焦点或错误文案上下跳动。
     Box(
@@ -368,9 +368,9 @@ fun AddAccountScreen(
                     contentAlignment = Alignment.CenterStart,
                 ) {
                     when {
-                        state.loginLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                        state.loginError != null -> Text(
-                            text = state.loginError,
+                        loginLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                        loginError != null -> Text(
+                            text = loginError,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
@@ -505,9 +505,9 @@ fun AddAccountScreen(
                 contentAlignment = Alignment.CenterStart,
             ) {
                 when {
-                    state.loginLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
-                    state.loginError != null -> Text(
-                        text = state.loginError,
+                    loginLoading -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                    loginError != null -> Text(
+                        text = loginError,
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,

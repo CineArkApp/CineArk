@@ -14,17 +14,18 @@ import app.cineark.tv.feature.account.AccountEditProfileOverlay
 import app.cineark.tv.feature.account.AccountMenuAction
 import app.cineark.tv.feature.account.AccountMenuOverlay
 import app.cineark.tv.feature.account.AccountServerRouteOverlay
+import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
 import app.cineark.tv.feature.home.DashboardLibraryDirectoriesGrid
 import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.account.DrawerServerLibraries
-import app.cineark.tv.feature.state.MainUiState
-import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.account.ServerLibraryDrawerOverlay
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.account.WatchAccount
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.feature.state.orderedServerLibraries
 import app.cineark.tv.feature.state.personalServers
 import app.cineark.tv.feature.state.rawServerLibraries
@@ -102,16 +103,18 @@ internal fun CineArkAccountOverlaysHost(
 internal fun CineArkDrawerAndLibraryGridHost(
     activeRoute: Route,
     hasServers: Boolean,
-    fullState: MainUiState,
     accountState: AccountUiState,
+    personalState: PersonalShelfUiState,
+    homeLibraryViews: List<MediaLibraryView>,
+    hasHomeItems: Boolean,
     appSettings: AppSettingsStore.Settings,
     vm: MainViewModel,
     nav: AppNavigationController,
 ) {
     if (activeRoute != Route.Dashboard && activeRoute != Route.Search) return
-    val allLibServer = fullState.allLibrariesGridServer
+    val allLibServer = personalState.allLibrariesGridServer
     if (allLibServer != null) {
-        val rawLibs = fullState.rawServerLibraries(allLibServer.id)
+        val rawLibs = rawServerLibraries(allLibServer.id, accountState, personalState, homeLibraryViews)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -138,14 +141,14 @@ internal fun CineArkDrawerAndLibraryGridHost(
         }
     }
     val drawerServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
-        fullState.personalServers()
+        accountState.personalServers()
     }
     ServerLibraryDrawerOverlay(
         visible = nav.serverDrawerVisible,
         servers = drawerServers,
         activeServerId = accountState.activeServer?.id,
         librariesForServer = { serverId ->
-            val lib = fullState.orderedServerLibraries(serverId)
+            val lib = orderedServerLibraries(serverId, accountState, personalState, homeLibraryViews)
             DrawerServerLibraries(views = lib.views, loading = lib.loading, error = lib.error)
         },
         onSelectServer = { srv ->
@@ -161,7 +164,7 @@ internal fun CineArkDrawerAndLibraryGridHost(
                 srv.userId == active.userId &&
                 srv.baseUrl == active.baseUrl &&
                 srv.accessToken == active.accessToken &&
-                fullState.items.isNotEmpty()
+                hasHomeItems
             if (!sameActive) {
                 vm.openServer(srv)
                 nav.resetTo(Route.Dashboard, resetScroll = true)

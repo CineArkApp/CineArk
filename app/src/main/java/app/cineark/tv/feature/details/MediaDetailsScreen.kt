@@ -57,7 +57,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlin.math.roundToInt
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.server.VideoVersionRule
 import app.cineark.tv.feature.state.isDetailFavorite
 import app.cineark.tv.feature.metadata.isWikipediaDisambiguation
@@ -74,7 +75,11 @@ import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun MediaDetailsScreen(
-    state: MainUiState,
+    detailsState: DetailsUiState,
+    servers: List<MediaServer> = emptyList(),
+    activeServer: MediaServer? = null,
+    favorites: List<LibraryItem> = emptyList(),
+    loading: Boolean = false,
     onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
     onBack: () -> Unit,
     onLoadExternal: () -> Unit = {},
@@ -106,8 +111,8 @@ fun MediaDetailsScreen(
     val dimens = LocalArkDimens.current
     val sideMargin = if (profile.isTv) DetailsSideMargin else dimens.pageMarginHorizontal
     val isCompactMobile = profile.isMobileLayout
-    val item = state.currentItem
-    val md = state.metadata
+    val item = detailsState.currentItem
+    val md = detailsState.metadata
     val scrollState = rememberScrollState()
 
     var showVersionPanel by remember { mutableStateOf(false) }
@@ -126,7 +131,7 @@ fun MediaDetailsScreen(
     var heroHasFocus by remember { mutableStateOf(false) }
 
     val activeMenuEpisode = menuEpisode?.let { ep ->
-        state.episodes.firstOrNull { it.id == ep.id } ?: ep
+        detailsState.episodes.firstOrNull { it.id == ep.id } ?: ep
     }
     val hasSideOverlay = showVersionPanel || showAudioPanel || showCrossServerPanel ||
         activeMenuEpisode != null || overviewOverride != null || showOverviewReader
@@ -152,10 +157,10 @@ fun MediaDetailsScreen(
         }
     }
 
-    val currentWatchingEpisode = remember(state.episodes, item, state.lastPlayedEpisodeId) {
-        resolveCurrentWatchingEpisode(state.episodes, item, state.lastPlayedEpisodeId)
+    val currentWatchingEpisode = remember(detailsState.episodes, item, detailsState.lastPlayedEpisodeId) {
+        resolveCurrentWatchingEpisode(detailsState.episodes, item, detailsState.lastPlayedEpisodeId)
     }
-    val mediaOwner = if (item?.type == ItemType.SERIES) (state.detailsPreviewEpisode ?: currentWatchingEpisode) else item
+    val mediaOwner = if (item?.type == ItemType.SERIES) (detailsState.detailsPreviewEpisode ?: currentWatchingEpisode) else item
     val availableVersions = mediaOwner?.mediaVersions.orEmpty()
     val defaultVersion = remember(
         availableVersions,
@@ -185,8 +190,8 @@ fun MediaDetailsScreen(
     val hasMultiVersion = availableVersions.size > 1
     val hasMultiAudio = availableAudioTracks.size > 1
 
-    LaunchedEffect(state.detailsNotice?.first) {
-        val current = state.detailsNotice ?: return@LaunchedEffect
+    LaunchedEffect(detailsState.detailsNotice?.first) {
+        val current = detailsState.detailsNotice ?: return@LaunchedEffect
         visibleNotice = current.second
         visibleNoticeTick += 1
         onConsumeNotice(current.first)
@@ -320,7 +325,7 @@ fun MediaDetailsScreen(
         else -> "—"
     }
 
-    val eyebrowText = remember(item, state.seasons.size, state.episodes.size) {
+    val eyebrowText = remember(item, detailsState.seasons.size, detailsState.episodes.size) {
         when {
             item == null -> null
             item.type == ItemType.EPISODE -> buildList {
@@ -328,9 +333,9 @@ fun MediaDetailsScreen(
                 item.indexNumber?.let { add("第 $it 集") }
                 item.name.takeIf { it.isNotBlank() }?.let(::add)
             }.joinToString(" · ").takeIf { it.isNotBlank() }
-            item.type == ItemType.SERIES && (state.seasons.isNotEmpty() || state.episodes.isNotEmpty()) -> buildList {
-                if (state.seasons.isNotEmpty()) add("共 ${state.seasons.size} 季")
-                if (state.episodes.isNotEmpty()) add("${state.episodes.size} 集")
+            item.type == ItemType.SERIES && (detailsState.seasons.isNotEmpty() || detailsState.episodes.isNotEmpty()) -> buildList {
+                if (detailsState.seasons.isNotEmpty()) add("共 ${detailsState.seasons.size} 季")
+                if (detailsState.episodes.isNotEmpty()) add("${detailsState.episodes.size} 集")
             }.joinToString(" · ")
             else -> null
         }
@@ -389,7 +394,7 @@ fun MediaDetailsScreen(
             onBackdropGlowColor = { backdropGlowColor = it },
         )
 
-        if (state.loading) {
+        if (loading) {
             if (item == null) {
                 CircularProgressIndicator(
                     color = Color.White,
@@ -429,7 +434,7 @@ fun MediaDetailsScreen(
                     .focusGroup()
                     .verticalScroll(scrollState),
             ) {
-            val isFavorite = item?.let { state.isDetailFavorite(it) } ?: false
+            val isFavorite = item?.let { detailsState.isDetailFavorite(it, activeServer, favorites) } ?: false
             val isPlayed = item?.userDataPlayed == true
 
             DetailsHeroSection(
@@ -446,8 +451,8 @@ fun MediaDetailsScreen(
                 hasMultiVersion = hasMultiVersion,
                 hasMultiAudio = hasMultiAudio,
                 currentWatchingEpisode = currentWatchingEpisode,
-                detailsPreviewEpisode = state.detailsPreviewEpisode,
-                hasEpisodes = state.episodes.isNotEmpty(),
+                detailsPreviewEpisode = detailsState.detailsPreviewEpisode,
+                hasEpisodes = detailsState.episodes.isNotEmpty(),
                 isFavorite = isFavorite,
                 isPlayed = isPlayed,
                 showCrossServerPanel = showCrossServerPanel,
@@ -470,16 +475,16 @@ fun MediaDetailsScreen(
                     showCrossServerPanel = true
                 },
                 onJumpDownToEpisodes = jumpDownToEpisodes,
-                crossServerOriginLabel = formatDetailsCrossServerOriginLabel(state.detailServer, state.activeServer),
+                crossServerOriginLabel = formatDetailsCrossServerOriginLabel(detailsState.detailServer, activeServer),
             )
 
             // 下半屏模块顺序重构：剧集优先「多季 + 分段区间 + 剧照/数字网格选集」→ 演职员 → 预告片 → 更多类似的
-            if (state.episodes.isNotEmpty() || state.seasons.isNotEmpty()) {
+            if (detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty()) {
                 SegmentedEpisodePicker(
-                    episodes = state.episodes,
+                    episodes = detailsState.episodes,
                     currentItemId = currentWatchingEpisode?.id ?: item?.id,
-                    seasons = state.seasons,
-                    selectedSeasonId = state.selectedSeasonId,
+                    seasons = detailsState.seasons,
+                    selectedSeasonId = detailsState.selectedSeasonId,
                     onSelectSeason = onSelectSeason,
                     viewMode = episodeViewMode,
                     onViewModeChange = { episodeViewMode = it },
@@ -522,9 +527,9 @@ fun MediaDetailsScreen(
                 )
             }
 
-            val trailerItems = remember(state.externalVideos, md?.trailers, backdrop) {
+            val trailerItems = remember(detailsState.externalVideos, md?.trailers, backdrop) {
                 buildDetailsTrailerItems(
-                    externalVideos = state.externalVideos,
+                    externalVideos = detailsState.externalVideos,
                     trailers = md?.trailers.orEmpty(),
                     fallbackBackdropUrl = backdrop,
                 )
@@ -542,9 +547,9 @@ fun MediaDetailsScreen(
                 )
             }
 
-            if (state.similarItems.isNotEmpty()) {
+            if (detailsState.similarItems.isNotEmpty()) {
                 DetailsSimilarRow(
-                    items = state.similarItems,
+                    items = detailsState.similarItems,
                     onClick = onSimilarClick,
                     sideMargin = sideMargin,
                     showCardWatchIndicators = showCardWatchIndicators,
@@ -574,7 +579,10 @@ fun MediaDetailsScreen(
         }
 
         MediaDetailsPanelHost(
-            state = state,
+            detailsState = detailsState,
+            servers = servers,
+            activeServer = activeServer,
+            favorites = favorites,
             item = item,
             md = md,
             profile = profile,

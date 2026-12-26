@@ -60,7 +60,7 @@ import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.home.DashboardScreen
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.library.LibraryScreen
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.LibraryUiState
 
 /**
  * 左侧「服务器与媒体库」抽屉默认折叠与 TV 焦点传递回归测试：
@@ -179,13 +179,11 @@ class ServerDrawerTvFocusRegressionTest {
         var allLibrariesServer by mutableStateOf<MediaServer?>(null)
         var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
         var libraryState by mutableStateOf(
-            MainUiState(
-                activeServer = server,
-                servers = listOf(server),
-                loading = true,
+            LibraryUiState(
                 libraryViewItems = emptyList(),
             ),
         )
+        var libraryLoading by mutableStateOf(true)
         var activeViewId by mutableStateOf<String?>(null)
         var activeTitle by mutableStateOf<String?>(null)
 
@@ -193,9 +191,11 @@ class ServerDrawerTvFocusRegressionTest {
             // 模拟打开媒体库后异步加载到真实列表
             LaunchedEffect(screen, activeViewId) {
                 if (screen == TestScreen.LIBRARY && activeViewId != null) {
-                    libraryState = libraryState.copy(loading = true, libraryViewItems = emptyList())
+                    libraryLoading = true
+                    libraryState = libraryState.copy(libraryViewItems = emptyList())
                     delay(80)
-                    libraryState = libraryState.copy(loading = false, libraryViewItems = sampleLibraryItems)
+                    libraryLoading = false
+                    libraryState = libraryState.copy(libraryViewItems = sampleLibraryItems)
                 }
             }
             val hasRootOverlay = screen == TestScreen.DASHBOARD && (drawerVisible || allLibrariesServer != null)
@@ -222,7 +222,9 @@ class ServerDrawerTvFocusRegressionTest {
                             onReturnFocusConsumed = { returnFocus = null },
                         )
                         TestScreen.LIBRARY -> LibraryScreen(
-                            state = libraryState,
+                            libraryState = libraryState,
+                            activeServer = server,
+                            loading = libraryLoading,
                             onItemClicked = {},
                             onBack = { screen = TestScreen.DASHBOARD },
                             titleOverride = activeTitle,
@@ -241,7 +243,8 @@ class ServerDrawerTvFocusRegressionTest {
                             onAddAccount = { screen = TestScreen.ADD_ACCOUNT },
                         )
                         TestScreen.ADD_ACCOUNT -> AddAccountScreen(
-                            state = MainUiState(servers = listOf(server)),
+                            loginLoading = false,
+                            loginError = null,
                             onAdd = { _, _, _ -> },
                             onLogin = { _, _, _, _, _ -> },
                             onDone = { screen = TestScreen.DASHBOARD },

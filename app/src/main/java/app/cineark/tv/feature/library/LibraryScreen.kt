@@ -63,7 +63,8 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.core.ui.theme.GlobalHintText
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.state.LibraryUiState
 import app.cineark.tv.core.ui.theme.placeholderColor
 
 /**
@@ -75,7 +76,11 @@ import app.cineark.tv.core.ui.theme.placeholderColor
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LibraryScreen(
-    state: MainUiState,
+    libraryState: LibraryUiState,
+    activeServer: MediaServer?,
+    fallbackItems: List<LibraryItem> = emptyList(),
+    loading: Boolean = false,
+    error: String? = null,
     onItemClicked: (LibraryItem) -> Unit,
     onBack: () -> Unit,
     onSearch: () -> Unit = {},
@@ -159,7 +164,7 @@ fun LibraryScreen(
         )
     }
 
-    val sourceItems = state.libraryViewItems ?: state.items
+    val sourceItems = libraryState.libraryViewItems ?: fallbackItems
     val displayed = remember(sourceItems, sortBy, descending, statusFilter, typeFilter, onReloadOptions != null) {
         if (onReloadOptions != null) {
             sourceItems
@@ -176,14 +181,14 @@ fun LibraryScreen(
 
     val internalGridState = rememberLazyGridState()
     val gridState = externalGridState ?: internalGridState
-    val nearBottom by remember(displayed.size, state.libraryHasMore) {
+    val nearBottom by remember(displayed.size, libraryState.libraryHasMore) {
         derivedStateOf {
             val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
-            state.libraryHasMore && displayed.isNotEmpty() && lastVisible >= displayed.size - 12
+            libraryState.libraryHasMore && displayed.isNotEmpty() && lastVisible >= displayed.size - 12
         }
     }
     LaunchedEffect(nearBottom, displayed.size) {
-        if (nearBottom && !state.libraryLoadingMore) onLoadMore()
+        if (nearBottom && !libraryState.libraryLoadingMore) onLoadMore()
     }
 
     val profile = LocalArkUiProfile.current
@@ -191,7 +196,7 @@ fun LibraryScreen(
     val isCompactMobile = profile.isMobileLayout
     val navBarBottom = if (!profile.isTv) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
     val fixedCols = resolveLibraryGridColumns(profile)
-    val headerTitle = titleOverride ?: state.activeServer?.name ?: "媒体库"
+    val headerTitle = titleOverride ?: activeServer?.name ?: "媒体库"
 
     val filterSummary = remember(statusFilter, typeFilter) {
         val parts = buildList {
@@ -245,14 +250,14 @@ fun LibraryScreen(
                     ),
             )
             when {
-                state.loading && sourceItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                loading && sourceItems.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = LibraryFg)
                 }
-                state.error != null && sourceItems.isEmpty() -> Box(
+                error != null && sourceItems.isEmpty() -> Box(
                     Modifier.fillMaxSize().padding(horizontal = 40.dp),
                     contentAlignment = Alignment.CenterStart,
                 ) {
-                    Text(state.error!!, color = CineArkError, style = MaterialTheme.typography.bodyLarge)
+                    Text(error, color = CineArkError, style = MaterialTheme.typography.bodyLarge)
                 }
                 displayed.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
@@ -265,10 +270,10 @@ fun LibraryScreen(
                     var gridFocused by remember { mutableStateOf(false) }
                     val firstGridCardFocus = remember { FocusRequester() }
                     val returnCardFocus = remember { FocusRequester() }
-                    var initialGridFocused by remember(titleOverride, activeLibraryViewId, state.activeServer?.id) {
+                    var initialGridFocused by remember(titleOverride, activeLibraryViewId, activeServer?.id) {
                         mutableStateOf(false)
                     }
-                    var pendingReturnId by remember(titleOverride, activeLibraryViewId, state.activeServer?.id) {
+                    var pendingReturnId by remember(titleOverride, activeLibraryViewId, activeServer?.id) {
                         mutableStateOf(returnFocusItemId)
                     }
                     if (returnFocusItemId != null && returnFocusItemId != pendingReturnId) {
@@ -357,7 +362,7 @@ fun LibraryScreen(
                                     onLongClick = { openPanel = LibrarySidePanel.OPTIONS },
                                 )
                             }
-                            if (state.libraryLoadingMore) {
+                            if (libraryState.libraryLoadingMore) {
                                 item(span = { GridItemSpan(maxLineSpan) }) {
                                     Box(
                                         Modifier

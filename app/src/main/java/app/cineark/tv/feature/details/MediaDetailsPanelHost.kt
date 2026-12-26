@@ -39,14 +39,18 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.server.formatVersionCapsuleLabel
+import app.cineark.tv.feature.state.formatSearchWarning
 import app.cineark.tv.feature.state.isDetailFavorite
-import app.cineark.tv.feature.state.searchWarning
 
 @Composable
 internal fun BoxScope.MediaDetailsPanelHost(
-    state: MainUiState,
+    detailsState: DetailsUiState,
+    servers: List<MediaServer>,
+    activeServer: MediaServer?,
+    favorites: List<LibraryItem>,
     item: LibraryItem?,
     md: AggregatedMetadata?,
     profile: app.cineark.tv.core.ui.adaptive.ArkUiProfile,
@@ -184,10 +188,10 @@ internal fun BoxScope.MediaDetailsPanelHost(
             if (profile.useBottomSheetForPanels) {
                 ArkAdaptiveSheet(visible = true, onDismiss = dismissCrossServer, title = "搜索其它版本") {
                     DetailsCrossServerListContent(
-                        candidates = state.crossServerVersions,
-                        isSearching = state.crossServerSearching,
-                        serverCount = state.crossServerServerCount,
-                        warning = state.searchWarning(state.failedVersionServers),
+                        candidates = detailsState.crossServerVersions,
+                        isSearching = detailsState.crossServerSearching,
+                        serverCount = detailsState.crossServerServerCount,
+                        warning = formatSearchWarning(servers, detailsState.failedVersionServers),
                         firstFocus = null,
                         onSelect = { cand ->
                             onSetShowCrossServerPanel(false)
@@ -203,10 +207,10 @@ internal fun BoxScope.MediaDetailsPanelHost(
                         .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissCrossServer) else Modifier),
                 ) {
                     DetailsCrossServerVersionPanel(
-                        candidates = state.crossServerVersions,
-                        isSearching = state.crossServerSearching,
-                        serverCount = state.crossServerServerCount,
-                        warning = state.searchWarning(state.failedVersionServers),
+                        candidates = detailsState.crossServerVersions,
+                        isSearching = detailsState.crossServerSearching,
+                        serverCount = detailsState.crossServerServerCount,
+                        warning = formatSearchWarning(servers, detailsState.failedVersionServers),
                         onSelect = { cand ->
                             onSetShowCrossServerPanel(false)
                             onPlayCrossServerCandidate(cand)
@@ -220,7 +224,7 @@ internal fun BoxScope.MediaDetailsPanelHost(
         // 右侧单集长按操作菜单 & 多版本子面板
         if (activeMenuEpisode != null) {
             val epLabel = activeMenuEpisode.indexNumber?.let { "第 $it 集" } ?: activeMenuEpisode.name
-            val isEpFavorite = state.isDetailFavorite(activeMenuEpisode)
+            val isEpFavorite = detailsState.isDetailFavorite(activeMenuEpisode, activeServer, favorites)
             val dismissEpMenu: () -> Unit = {
                 onSetMenuEpisodeSubVersions(false)
                 onSetMenuEpisode(null)

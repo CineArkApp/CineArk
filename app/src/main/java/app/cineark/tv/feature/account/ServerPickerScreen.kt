@@ -32,7 +32,6 @@ import app.cineark.tv.core.ui.theme.TvCard
 import app.cineark.tv.core.ui.theme.TvFocusAccent
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.R
-import app.cineark.tv.feature.state.MainUiState
 
 /** 服务器类型品牌矢量图标。 */
 private fun serverTypeIcon(type: app.cineark.tv.core.auth.store.db.ServerType): Int =
@@ -41,7 +40,7 @@ private fun serverTypeIcon(type: app.cineark.tv.core.auth.store.db.ServerType): 
 /** 服务器选择页：列出已配置或局域网发现的 Jellyfin / Emby 服务器。 */
 @Composable
 fun ServerPickerScreen(
-    state: MainUiState,
+    servers: List<MediaServer>,
     onServerPicked: (MediaServer) -> Unit,
     modifier: Modifier = Modifier,
     onAddServer: () -> Unit = {},
@@ -84,7 +83,7 @@ fun ServerPickerScreen(
             modifier = Modifier.weight(1f, fill = false),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(state.servers) { server ->
+            items(servers) { server ->
                 TvCard(onClick = { onServerPicked(server) }, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth().padding(18.dp),
@@ -134,7 +133,7 @@ fun ServerPickerScreen(
                 }
             }
         }
-        if (state.servers.isEmpty() && discovered.isEmpty()) {
+        if (servers.isEmpty() && discovered.isEmpty()) {
             Text(
                 "未发现服务器，请添加服务器",
                 style = MaterialTheme.typography.bodyMedium,

@@ -41,7 +41,6 @@ import app.cineark.tv.core.ui.theme.TvActionPill
 import app.cineark.tv.core.ui.theme.TvButton
 import app.cineark.tv.core.ui.theme.TvTextField
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.state.MainUiState
 
 @Composable
 internal fun PasswordVisibilityButton(visible: Boolean, onClick: () -> Unit) {
@@ -61,7 +60,8 @@ internal fun PasswordVisibilityButton(visible: Boolean, onClick: () -> Unit) {
 @Composable
 fun LoginScreen(
     server: MediaServer,
-    state: MainUiState,
+    loginLoading: Boolean,
+    loginError: String?,
     onLogin: (username: String, password: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -107,10 +107,10 @@ fun LoginScreen(
         TvButton(
             text = "登录",
             onClick = { onLogin(user.trim(), pass) },
-            enabled = user.isNotBlank() && !state.loginLoading,
+            enabled = user.isNotBlank() && !loginLoading,
             modifier = Modifier.fillMaxWidth(),
         )
-        if (state.loginLoading) CircularProgressIndicator()
-        state.loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (loginLoading) CircularProgressIndicator()
+        loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

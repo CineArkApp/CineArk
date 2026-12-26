@@ -36,7 +36,7 @@ import org.junit.Test
 import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.home.DashboardScreen
 import app.cineark.tv.feature.state.DashboardTab
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.details.PersonDetailsScreen
 import app.cineark.tv.feature.state.PersonDetailsState
@@ -134,7 +134,7 @@ class InteractionRegressionTest {
         var searches = 0
         screen {
             MediaDetailsScreen(
-                state = MainUiState(currentItem = movie.copy(mediaVersions = versions)),
+                detailsState = DetailsUiState(currentItem = movie.copy(mediaVersions = versions)),
                 onPlay = { _, _ -> fail("面板不应触发播放") },
                 onBack = { fail("仍有面板时不应退出") },
                 onSearchCrossServerVersions = { searches++ },
@@ -303,8 +303,8 @@ class InteractionRegressionTest {
                     val nested = nav.backStack.lastOrNull() == Route.Details
                     key(nested) {
                         MediaDetailsScreen(
-                            state = if (nested) MainUiState(currentItem = movie)
-                                else MainUiState(currentItem = resume, similarItems = listOf(movie)),
+                            detailsState = if (nested) DetailsUiState(currentItem = movie)
+                                else DetailsUiState(currentItem = resume, similarItems = listOf(movie)),
                             onPlay = { _, _ -> }, onBack = pop,
                             onPersonClick = { nav = nav.push(Route.PersonDetails, true) },
                             onSimilarClick = { nav = nav.push(Route.Details, true, allowSameRoute = true) },
@@ -376,7 +376,7 @@ class InteractionRegressionTest {
     fun episodeLongPressAndNestedOverviewReturnInOrder() {
         screen {
             MediaDetailsScreen(
-                state = MainUiState(
+                detailsState = DetailsUiState(
                     currentItem = LibraryItem(id = "show", name = "回归剧集", type = ItemType.SERIES),
                     selectedSeasonId = "s", episodes = listOf(ep.copy(overview = "第一集的完整简介")),
                     seasons = listOf(LibraryItem(id = "s", name = "第一季", type = ItemType.SEASON)),

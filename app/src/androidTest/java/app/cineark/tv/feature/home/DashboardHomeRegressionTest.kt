@@ -55,7 +55,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.state.DashboardTab
 
@@ -164,7 +164,7 @@ class DashboardHomeRegressionTest {
                     },
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(currentItem = currentDetail ?: s2),
+                    detailsState = DetailsUiState(currentItem = currentDetail ?: s2),
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )
@@ -482,7 +482,7 @@ class DashboardHomeRegressionTest {
                     },
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(currentItem = currentDetail ?: s2),
+                    detailsState = DetailsUiState(currentItem = currentDetail ?: s2),
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )

@@ -348,3 +348,173 @@ internal fun MainUiState.orderedServerLibraries(
     return raw.copy(views = views)
 }
 
+// —— 领域切片版投影（供 UI 页面/宿主脱离全量 MainUiState 使用，避免跨领域无关重组） ——
+
+internal fun AccountUiState.personalServers(): List<MediaServer> {
+    val active = activeServer
+    if (isolatedAccountMode) {
+        return listOfNotNull(active?.takeIf { it.isPersonalAuthed() })
+    }
+    return buildList {
+        if (active != null && active.isPersonalAuthed()) add(active)
+        servers.forEach { srv ->
+            if (srv.isPersonalAuthed() && none { it.id == srv.id }) add(srv)
+        }
+    }
+}
+
+internal fun personalHistoryShelf(
+    accountState: AccountUiState,
+    personalState: PersonalShelfUiState,
+    resumeItems: List<LibraryItem>,
+): PersonalHistoryShelf {
+    val ordered = accountState.personalServers()
+    val sections = ordered.mapNotNull { server ->
+        val scope = server.cacheScope()
+        val entry = personalState.personal.historyByServer[server.id]?.takeIf { it.scope.isEmpty() || it.scope == scope }
+        when {
+            entry != null && entry.errorMessage != null -> PersonalHistoryServerSection(
+                server = server,
+                cards = emptyList(),
+                errorMessage = entry.errorMessage,
+                retrying = entry.retrying,
+            )
+            entry != null && entry.loaded -> {
+                val items = filterAndSortResumeItems(entry.items)
+                if (items.isEmpty()) null
+                else PersonalHistoryServerSection(
+                    server = server,
+                    cards = items.map { PersonalCard(server, it) },
+                )
+            }
+            server.id == accountState.activeServer?.id && resumeItems.isNotEmpty() -> {
+                val warm = filterAndSortResumeItems(resumeItems)
+                if (warm.isEmpty()) null
+                else PersonalHistoryServerSection(
+                    server = server,
+                    cards = warm.map { PersonalCard(server, it) },
+                )
+            }
+            else -> null
+        }
+    }
+    val loading = ordered.any { server ->
+        val scope = server.cacheScope()
+        val entry = personalState.personal.historyByServer[server.id]
+        entry != null && (entry.scope.isEmpty() || entry.scope == scope) && (entry.loading || entry.retrying)
+    }
+    return PersonalHistoryShelf(
+        servers = ordered,
+        sections = sections,
+        loading = loading,
+        isMultiServer = ordered.size > 1,
+    )
+}
+
+internal fun personalFavoritesShelf(
+    accountState: AccountUiState,
+    personalState: PersonalShelfUiState,
+): PersonalFavoritesShelf {
+    val ordered = accountState.personalServers()
+    val sections = ordered.mapNotNull { server ->
+        val scope = server.cacheScope()
+        val entry = personalState.personal.favoritesByServer[server.id]?.takeIf { it.scope.isEmpty() || it.scope == scope }
+        when {
+            entry != null && entry.errorMessage != null -> PersonalFavoritesServerSection(
+                server = server,
+                rows = emptyList(),
+                errorMessage = entry.errorMessage,
+                retrying = entry.retrying,
+            )
+            entry != null && entry.loaded -> {
+                val rows = buildFavoriteTypeRows(server, entry.items)
+                if (rows.isEmpty()) null
+                else PersonalFavoritesServerSection(server = server, rows = rows)
+            }
+            server.id == accountState.activeServer?.id && personalState.favorites.isNotEmpty() -> {
+                val rows = buildFavoriteTypeRows(server, personalState.favorites)
+                if (rows.isEmpty()) null
+                else PersonalFavoritesServerSection(server = server, rows = rows)
+            }
+            else -> null
+        }
+    }
+    val loading = ordered.any { server ->
+        val scope = server.cacheScope()
+        val entry = personalState.personal.favoritesByServer[server.id]
+        entry != null && (entry.scope.isEmpty() || entry.scope == scope) && (entry.loading || entry.retrying)
+    }
+    return PersonalFavoritesShelf(
+        servers = ordered,
+        sections = sections,
+        loading = loading,
+        isMultiServer = ordered.size > 1,
+    )
+}
+
+internal fun personalExpandedGridCards(
+    target: PersonalExpandedGridTarget,
+    accountState: AccountUiState,
+    personalState: PersonalShelfUiState,
+    resumeItems: List<LibraryItem>,
+): List<PersonalCard> =
+    when (target.feed) {
+        PersonalFeed.RESUME -> personalHistoryShelf(accountState, personalState, resumeItems)
+            .sections
+            .firstOrNull { it.server.id == target.server.id }
+            ?.cards
+            .orEmpty()
+        PersonalFeed.FAVORITES -> {
+            val section = personalFavoritesShelf(accountState, personalState)
+                .sections
+                .firstOrNull { it.server.id == target.server.id }
+                ?: return emptyList()
+            if (target.itemType != null) {
+                section.rows.firstOrNull { it.type == target.itemType }?.cards.orEmpty()
+            } else {
+                section.rows.flatMap { it.cards }
+            }
+        }
+    }
+
+internal fun rawServerLibraries(
+    serverId: String,
+    accountState: AccountUiState,
+    personalState: PersonalShelfUiState,
+    fallbackLibraryViews: List<MediaLibraryView>,
+): ServerLibrariesState {
+    val active = accountState.activeServer
+    val server = accountState.servers.firstOrNull { it.id == serverId } ?: active?.takeIf { it.id == serverId }
+    val cached = personalState.allServerLibraries[serverId]?.takeIf {
+        server == null || it.scope.isEmpty() || it.scope == server.cacheScope()
+    }
+    if (cached != null && (cached.views.isNotEmpty() || cached.loading || cached.error != null)) {
+        return cached
+    }
+    if (serverId == active?.id && fallbackLibraryViews.isNotEmpty()) {
+        return ServerLibrariesState(
+            views = fallbackLibraryViews,
+            loading = false,
+            error = null,
+            scope = active.cacheScope(),
+        )
+    }
+    return cached ?: ServerLibrariesState()
+}
+
+internal fun orderedServerLibraries(
+    serverId: String,
+    accountState: AccountUiState,
+    personalState: PersonalShelfUiState,
+    fallbackLibraryViews: List<MediaLibraryView>,
+    promoteThreshold: Int = DRAWER_INLINE_LIBRARY_MAX,
+): ServerLibrariesState {
+    val raw = rawServerLibraries(serverId, accountState, personalState, fallbackLibraryViews)
+    val views = if (raw.views.size > promoteThreshold) {
+        orderLibraryViewsByRecency(raw.views, personalState.recentLibraryViewIds[serverId].orEmpty())
+    } else {
+        raw.views
+    }
+    return raw.copy(views = views)
+}
+

@@ -59,7 +59,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.PersonalFeed
@@ -405,7 +405,7 @@ class DashboardFavoritesRegressionTest {
                     },
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(currentItem = currentDetail ?: s2),
+                    detailsState = DetailsUiState(currentItem = currentDetail ?: s2),
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )
@@ -487,7 +487,7 @@ class DashboardFavoritesRegressionTest {
                     },
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(currentItem = currentDetail ?: s2),
+                    detailsState = DetailsUiState(currentItem = currentDetail ?: s2),
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )
@@ -555,7 +555,7 @@ class DashboardFavoritesRegressionTest {
                     },
                 )
                 Route.Details -> MediaDetailsScreen(
-                    state = MainUiState(currentItem = currentDetail ?: s1),
+                    detailsState = DetailsUiState(currentItem = currentDetail ?: s1),
                     onPlay = { _, _ -> },
                     onBack = pop,
                 )

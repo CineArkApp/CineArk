@@ -185,3 +185,24 @@ internal fun MainUiState.toMaintenanceState() = MaintenanceUiState(
     tmdbTestStatus = tmdbTestStatus,
     backupStatus = backupStatus,
 )
+
+/** 详情页与菜单共用同一判定（领域切片版）。首页收藏列表只属于当前账号。 */
+internal fun DetailsUiState.isDetailFavorite(
+    item: LibraryItem,
+    activeServer: MediaServer?,
+    favorites: List<LibraryItem>,
+    serverId: String? = (detailServer ?: activeServer)?.id,
+): Boolean {
+    if (serverId != null) itemFavoriteOverrides[serverId to item.id]?.let { return it }
+    if (item.id == currentItem?.id) currentItemFavoriteOverride?.let { return it }
+    return item.userDataFavorite || (serverId == activeServer?.id && favorites.any { it.id == item.id })
+}
+
+/** 格式化跨服搜索/找版本失败提示文案（领域切片版）。 */
+internal fun formatSearchWarning(servers: List<MediaServer>, failedIds: List<String>): String? {
+    if (failedIds.isEmpty()) return null
+    val names = servers.filter { it.id in failedIds }.map { it.name }.filter { it.isNotBlank() }
+    val failed = if (names.size == failedIds.size && names.size <= 2) names.joinToString("、")
+        else "${failedIds.size} 个服务器"
+    return "$failed 搜索失败，可重新搜索"
+}
