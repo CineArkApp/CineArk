@@ -1,23 +1,9 @@
 package app.cineark.tv.feature.home
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.animateScrollBy
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -31,32 +17,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
-import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.ArkDashboardNavChrome
-import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveDashboardNavChrome
-import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
-import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.arkVerticalKeyThrottle
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
@@ -64,23 +40,17 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalExpandedGridTarget
+import app.cineark.tv.feature.state.PersonalFavoritesShelf
+import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalHistoryShelf
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
-import app.cineark.tv.feature.state.DashboardTab
-import app.cineark.tv.feature.state.typeGroupLabel
-import app.cineark.tv.feature.state.orderFavoriteDashboardTypes
-import app.cineark.tv.feature.state.PERSONAL_FAVORITES_TYPE_ORDER
-import app.cineark.tv.feature.state.PersonalFeed
-import app.cineark.tv.feature.state.PersonalCard
-import app.cineark.tv.feature.state.PersonalHistoryServerSection
-import app.cineark.tv.feature.state.PersonalHistoryShelf
-import app.cineark.tv.feature.state.PersonalFavoriteTypeRow
-import app.cineark.tv.feature.state.PersonalFavoritesServerSection
-import app.cineark.tv.feature.state.PersonalFavoritesShelf
-import app.cineark.tv.feature.state.PersonalExpandedGridTarget
 
 internal val FallbackSingleServer = MediaServer(
     id = "__local__",
@@ -194,45 +164,17 @@ fun DashboardScreen(
     }
 
     val uiProfile = LocalArkUiProfile.current
-    val dimens = LocalArkDimens.current
-    val navChrome = resolveDashboardNavChrome(uiProfile)
-    val isCompactChrome = navChrome == ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM
+    val isCompactChrome = resolveDashboardNavChrome(uiProfile) == ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM
     val scope = rememberCoroutineScope()
     val contentItems = remember(selectedTab, items, librarySections) {
         dashboardItems(selectedTab, items, librarySections)
     }
 
     val effectiveHistoryShelf = personalHistoryShelf ?: remember(resumeItems, loading) {
-        val unfinished = resumeItems.filter { item ->
-            if (item.userDataPlayed) return@filter false
-            val run = item.runTicks ?: 0L
-            val pos = item.playbackPositionTicks ?: 0L
-            run <= 0L || pos < run
-        }
-        val cards = unfinished.map { PersonalCard(FallbackSingleServer, it) }
-        PersonalHistoryShelf(
-            servers = listOf(FallbackSingleServer),
-            sections = if (cards.isEmpty()) emptyList() else listOf(PersonalHistoryServerSection(FallbackSingleServer, cards)),
-            loading = loading,
-            isMultiServer = false,
-        )
+        buildFallbackPersonalHistoryShelf(resumeItems, loading)
     }
     val effectiveFavoritesShelf = personalFavoritesShelf ?: remember(items, loading) {
-        val groups = groupFavoriteDashboardItems(items)
-        val rows = orderFavoriteDashboardTypes(groups, PERSONAL_FAVORITES_TYPE_ORDER).mapNotNull { type ->
-            val list = groups[type].orEmpty()
-            if (list.isEmpty()) null else PersonalFavoriteTypeRow(
-                type = type,
-                title = typeGroupLabel(type),
-                cards = list.map { PersonalCard(FallbackSingleServer, it) },
-            )
-        }
-        PersonalFavoritesShelf(
-            servers = listOf(FallbackSingleServer),
-            sections = if (rows.isEmpty()) emptyList() else listOf(PersonalFavoritesServerSection(FallbackSingleServer, rows)),
-            loading = loading,
-            isMultiServer = false,
-        )
+        buildFallbackPersonalFavoritesShelf(items, loading)
     }
 
     val hasFocusableContent = when (selectedTab) {
@@ -270,37 +212,18 @@ fun DashboardScreen(
     val effectiveHeroItems = if (selectedTab == DashboardTab.HOME && heroItems.isNotEmpty()) heroItems else contentItems
     val showHero = selectedTab == DashboardTab.HOME && !hideHomeRecommendations && effectiveHeroItems.isNotEmpty()
 
-    LaunchedEffect(returnFocus, selectedTab, isCompactChrome, hasModal) {
-        if (hasModal) return@LaunchedEffect
-        if (returnFocus?.sectionKey != DASHBOARD_RETURN_TOPBAR_SECTION) return@LaunchedEffect
-        if (isCompactChrome) {
-            onReturnFocusConsumed?.invoke()
-            return@LaunchedEffect
-        }
-        val idx = returnFocus.itemKey.toIntOrNull()?.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
-            ?: returnFocus.fallbackIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
-        if (selectedTab == DashboardTab.HOME &&
-            (effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 0)
-        ) {
-            effectiveListState.scrollToItem(0, 0)
-        }
-        requestingTopBarFocus = true
-        try {
-            for (attempt in 0 until 12) {
-                yield()
-                runCatching { topBarRequesters[idx].requestFocus() }
-                yield()
-                if (topBarFocused) {
-                    lastTopBarIndex = idx
-                    break
-                }
-                delay(35)
-            }
-        } finally {
-            requestingTopBarFocus = false
-        }
-        onReturnFocusConsumed?.invoke()
-    }
+    DashboardTopBarReturnFocusEffect(
+        returnFocus = returnFocus,
+        selectedTab = selectedTab,
+        isCompactChrome = isCompactChrome,
+        hasModal = hasModal,
+        effectiveListState = effectiveListState,
+        topBarRequesters = topBarRequesters,
+        topBarFocused = topBarFocused,
+        onSetRequestingTopBarFocus = { requestingTopBarFocus = it },
+        onSetLastTopBarIndex = { lastTopBarIndex = it },
+        onReturnFocusConsumed = onReturnFocusConsumed,
+    )
     val shouldBackToHero by remember(selectedTab, showHero, effectiveListState, uiProfile.isTv) {
         derivedStateOf {
             shouldDashboardBackReturnToHero(
@@ -314,41 +237,24 @@ fun DashboardScreen(
         }
     }
     ArkBackHandler(enabled = !hasModal && shouldBackToHero) {
-        if (selectedTab != DashboardTab.HOME) {
-            onTabSelected(DashboardTab.HOME)
-        }
+        if (selectedTab != DashboardTab.HOME) onTabSelected(DashboardTab.HOME)
         returnToHeroSignal++
     }
     val showAmbientBackdrop by remember(selectedTab, showHero, effectiveListState) {
         derivedStateOf {
-            selectedTab != DashboardTab.HOME ||
-                !showHero ||
-                effectiveListState.firstVisibleItemIndex > 0 ||
-                effectiveListState.firstVisibleItemScrollOffset > 140
+            selectedTab != DashboardTab.HOME || !showHero ||
+                effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 140
         }
     }
     val returnToTopBar: () -> Unit = {
         scope.launch {
-            requestingTopBarFocus = true
-            try {
-                if (selectedTab == DashboardTab.HOME) {
-                    if (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset > 0) {
-                        effectiveListState.animateScrollBy(-effectiveListState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
-                    } else if (effectiveListState.firstVisibleItemIndex > 0) {
-                        effectiveListState.scrollToItem(0, 0)
-                    }
-                }
-                val targetIdx = lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
-                for (attempt in 0 until 8) {
-                    yield()
-                    runCatching { topBarRequesters[targetIdx].requestFocus() }
-                    yield()
-                    if (topBarFocused) break
-                    delay(16)
-                }
-            } finally {
-                requestingTopBarFocus = false
-            }
+            scrollAndFocusDashboardTopBar(
+                selectedTab = selectedTab,
+                effectiveListState = effectiveListState,
+                targetRequester = topBarRequesters[lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)],
+                isTopBarFocused = { topBarFocused },
+                onSetRequestingTopBarFocus = { requestingTopBarFocus = it },
+            )
         }
     }
     val cardAppearance = DashboardCardAppearance(
@@ -461,241 +367,50 @@ fun DashboardScreen(
                     DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, idx.toString(), idx),
                 )
             }
-            if (isCompactChrome) {
-                val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-                val collapseAfter = with(LocalDensity.current) { 24.dp.roundToPx() }
-                val showCompactBar by remember(selectedTab, effectiveListState, collapseAfter) {
-                    derivedStateOf {
-                        selectedTab != DashboardTab.HOME ||
-                            effectiveListState.lastScrolledBackward ||
-                            (effectiveListState.firstVisibleItemIndex == 0 &&
-                                effectiveListState.firstVisibleItemScrollOffset < collapseAfter)
-                    }
-                }
-                AnimatedVisibility(
-                    visible = showCompactBar && personalExpandedGrid == null,
-                    modifier = Modifier.align(Alignment.TopStart),
-                    enter = slideInVertically(tween(200)) { -it } + fadeIn(tween(160)),
-                    exit = slideOutVertically(tween(160)) { -it } + fadeOut(tween(140)),
-                ) {
-                    DashboardCompactTopBar(
-                        accountLabel = accountLabel,
-                        accountAvatarUrl = accountAvatarUrl,
-                        onAccountClick = {
-                            saveTopBarFocus(TOPBAR_IDX_ACCOUNT)
-                            onAccountClick()
-                        },
-                        onSettingsClick = {
-                            saveTopBarFocus(TOPBAR_IDX_SETTINGS)
-                            onSettingsClick()
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MobileTopBarScrimBrush)
-                            .horizontalDisplayCutoutPadding()
-                            .padding(
-                                start = dimens.pageMarginHorizontal,
-                                end = dimens.pageMarginHorizontal,
-                                top = compactTopSafe,
-                                bottom = 16.dp,
-                            ),
-                    )
-                }
-                if (personalExpandedGrid == null) {
-                    DashboardMobileBottomBar(
-                        selectedTab = selectedTab,
-                        onTabSelected = { tab ->
-                            onReturnFocusConsumed?.invoke()
-                            onTabSelected(tab)
-                        },
-                        onSearchClick = {
-                            saveTopBarFocus(TOPBAR_IDX_SEARCH)
-                            onSearchClick()
-                        },
-                        modifier = Modifier.align(Alignment.BottomCenter),
-                    )
-                }
-            } else {
-                val showTopBar by remember(selectedTab, effectiveListState) {
-                    derivedStateOf {
-                        shouldShowDashboardTopBar(
-                            selectedTab = selectedTab,
-                            firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
-                            firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
-                            topBarFocused = topBarFocused,
-                        )
-                    }
-                }
-                val topBarCanFocus by remember(selectedTab, effectiveListState, hasModal) {
-                    derivedStateOf {
-                        !hasModal && canDashboardTopBarAcceptFocus(
-                            selectedTab = selectedTab,
-                            firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
-                            firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
-                            topBarFocused = topBarFocused,
-                            requestingTopBarFocus = requestingTopBarFocus,
-                        )
-                    }
-                }
-                val topBarAlphaState = animateFloatAsState(
-                    targetValue = if (showTopBar && personalExpandedGrid == null) 1f else 0f,
-                    animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
-                    label = "dashboardTopBarAlpha",
-                )
-                val topBarTranslationYState = animateFloatAsState(
-                    targetValue = if (showTopBar && personalExpandedGrid == null) 0f else -110f,
-                    animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
-                    label = "dashboardTopBarTranslateY",
-                )
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .height(96.dp)
-                        .graphicsLayer {
-                            alpha = topBarAlphaState.value
-                            translationY = topBarTranslationYState.value
-                        }
-                        .background(TopBarScrimBrush),
-                )
-                DashboardTopBar(
-                    selectedTab = selectedTab,
-                    onTabSelected = { tab ->
-                        onReturnFocusConsumed?.invoke()
-                        onTabSelected(tab)
-                    },
-                    onSearchClick = {
-                        saveTopBarFocus(TOPBAR_IDX_SEARCH)
-                        onSearchClick()
-                    },
-                    onSettingsClick = {
-                        saveTopBarFocus(TOPBAR_IDX_SETTINGS)
-                        onSettingsClick()
-                    },
-                    onAccountClick = {
-                        saveTopBarFocus(TOPBAR_IDX_ACCOUNT)
-                        onAccountClick()
-                    },
-                    accountLabel = accountLabel,
-                    accountAvatarUrl = accountAvatarUrl,
-                    canFocus = topBarCanFocus,
-                    itemFocusRequesters = topBarRequesters,
-                    onItemFocused = { lastTopBarIndex = it },
-                    onFocusChanged = { topBarFocused = it },
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .padding(horizontal = dimens.pageMarginHorizontal, vertical = 18.dp)
-                        .graphicsLayer {
-                            alpha = topBarAlphaState.value
-                            translationY = topBarTranslationYState.value
-                        },
-                )
-            }
-        }
-
-        // 行末「全部」全屏多列网格浮层（返回键关闭并回到原标签页）。
-        val expanded = personalExpandedGrid
-        var localExpandedReturnKey by remember(expanded) { mutableStateOf<String?>(null) }
-        if (expanded != null) {
-            val gridBlocked = personalActionTarget != null || hasExternalOverlay
-            val effectiveExpandedReturnKey = personalExpandedReturnCardKey ?: localExpandedReturnKey
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .focusProperties {
-                        enter = { if (gridBlocked) FocusRequester.Cancel else FocusRequester.Default }
-                    }
-                    .focusGroup(),
-            ) {
-                PersonalExpandedGridOverlay(
-                    target = expanded,
-                    cards = personalExpandedGridCards,
-                    cardAppearance = cardAppearance,
-                    onItemClick = { card -> (onPersonalExpandedItemClick ?: onPersonalClick).invoke(card) },
-                    onItemMoreClick = { card ->
-                        localExpandedReturnKey = card.key
-                        personalActionTarget = card to expanded.feed
-                    },
-                    onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
-                    onBack = onClosePersonalExpandedGrid,
-                    gridState = effectiveExpandedGridState,
-                    focusBlocked = gridBlocked,
-                    returnFocusCardKey = if (gridBlocked) null else effectiveExpandedReturnKey,
-                    onReturnFocusConsumed = {
-                        localExpandedReturnKey = null
-                        onPersonalExpandedReturnFocusConsumed?.invoke()
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
-        }
-
-        // 历史/收藏卡片长按（TV）或 ⋮（手机）操作面板（覆盖于主列表或全屏网格之上）。
-        val actionPair = personalActionTarget
-        if (actionPair != null) {
-            PersonalCardActionSheet(
-                card = actionPair.first,
-                feed = actionPair.second,
-                onDismiss = { personalActionTarget = null },
-                onPlay = onPersonalPlay,
-                onOpenDetails = onPersonalClick,
-                onRemove = { card ->
-                    if (actionPair.second == PersonalFeed.RESUME) {
-                        onRemovePersonalResume(card)
-                    } else {
-                        onRemovePersonalFavorite(card)
-                    }
-                },
+            DashboardTopAndBottomChrome(
+                isCompactChrome = isCompactChrome,
+                selectedTab = selectedTab,
+                effectiveListState = effectiveListState,
+                personalExpandedGrid = personalExpandedGrid,
+                hasModal = hasModal,
+                topBarFocused = topBarFocused,
+                requestingTopBarFocus = requestingTopBarFocus,
+                topBarRequesters = topBarRequesters,
+                accountLabel = accountLabel,
+                accountAvatarUrl = accountAvatarUrl,
+                onTabSelected = onTabSelected,
+                onSearchClick = onSearchClick,
+                onSettingsClick = onSettingsClick,
+                onAccountClick = onAccountClick,
+                onSaveTopBarFocus = saveTopBarFocus,
+                onReturnFocusConsumed = onReturnFocusConsumed,
+                onTopBarItemFocused = { lastTopBarIndex = it },
+                onTopBarFocusChanged = { topBarFocused = it },
             )
         }
 
-        // 首页当前服「继续观看」长按右侧面板（手机竖屏切换为底部弹窗）。
-        val homeResumeTarget = homeResumeMenuTarget
-        if (homeResumeTarget != null) {
-            val menuTitle = homeResumeTarget.seriesName?.takeIf { it.isNotBlank() } ?: homeResumeTarget.name
-            if (uiProfile.useBottomSheetForPanels) {
-                ArkAdaptiveSheet(
-                    visible = true,
-                    onDismiss = { homeResumeMenuTarget = null },
-                    title = menuTitle,
-                ) {
-                    ResumeDeleteActionRow(
-                        autoFocus = false,
-                        onRemove = {
-                            homeResumeMenuTarget = null
-                            onRemoveResume(homeResumeTarget)
-                        },
-                    )
-                }
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(CineArkScrimMedium)
-                        .then(
-                            if (!uiProfile.isTv) {
-                                Modifier.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = { homeResumeMenuTarget = null },
-                                )
-                            } else {
-                                Modifier
-                            },
-                        ),
-                ) {
-                    ResumeActionSidePanel(
-                        title = menuTitle,
-                        onRemove = {
-                            homeResumeMenuTarget = null
-                            onRemoveResume(homeResumeTarget)
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
-                }
-            }
-        }
+        DashboardScreenOverlays(
+            uiProfile = uiProfile,
+            personalExpandedGrid = personalExpandedGrid,
+            personalExpandedGridCards = personalExpandedGridCards,
+            effectiveExpandedGridState = effectiveExpandedGridState,
+            personalExpandedReturnCardKey = personalExpandedReturnCardKey,
+            hasExternalOverlay = hasExternalOverlay,
+            cardAppearance = cardAppearance,
+            personalActionTarget = personalActionTarget,
+            homeResumeMenuTarget = homeResumeMenuTarget,
+            onPersonalExpandedItemClick = onPersonalExpandedItemClick,
+            onPersonalClick = onPersonalClick,
+            onPersonalPlay = onPersonalPlay,
+            onRemovePersonalResume = onRemovePersonalResume,
+            onRemovePersonalFavorite = onRemovePersonalFavorite,
+            onRemoveResume = onRemoveResume,
+            onSetPersonalActionTarget = { personalActionTarget = it },
+            onSetHomeResumeMenuTarget = { homeResumeMenuTarget = it },
+            onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
+            onClosePersonalExpandedGrid = onClosePersonalExpandedGrid,
+            onPersonalExpandedReturnFocusConsumed = onPersonalExpandedReturnFocusConsumed,
+        )
     }
 }
 
