@@ -104,7 +104,7 @@ class DanmakuRepository(
         if (useLocal) {
             val localItems = withContext(Dispatchers.IO) {
                 val localFiles = runCatching {
-                    DanmakuTitleMatcher.findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode, seasonNumber)
+                    DanmakuCacheStore.findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode, seasonNumber)
                 }.getOrDefault(emptyList())
                 val fileItems = localFiles.flatMap { file ->
                     runCatching { DanmakuXmlParser.parseDanmakuXml(file.readText(Charsets.UTF_8)) }.getOrDefault(emptyList())
@@ -347,7 +347,7 @@ class DanmakuRepository(
             keyword: String,
             episode: Int,
             seasonNumber: Int? = null,
-        ): List<File> = DanmakuTitleMatcher.findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode, seasonNumber)
+        ): List<File> = DanmakuCacheStore.findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode, seasonNumber)
 
         fun defaultHttp() = OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
