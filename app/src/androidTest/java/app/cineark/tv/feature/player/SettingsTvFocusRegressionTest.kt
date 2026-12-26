@@ -153,6 +153,16 @@ class SettingsTvFocusRegressionTest {
                 waitFor(hasText("启动页面"))
                 back()
                 waitFor(displayCat)
+
+                val playbackCat = hasText("播放与解码") and hasClickAction()
+                waitFor(playbackCat)
+                compose.onAllNodes(playbackCat).onFirst().performTouchInput { click() }
+                waitFor(hasText("默认视频版本"))
+                assertFalse("手机端不应展示显示与刷新率分组", exists(hasText("显示与刷新率")))
+                assertFalse("手机端不应展示自动匹配视频帧率", exists(hasText("自动匹配视频帧率")))
+                assertFalse("手机端不应展示切换黑屏延迟起播", exists(hasText("切换黑屏延迟起播")))
+                back()
+                waitFor(displayCat)
                 return
             }
 

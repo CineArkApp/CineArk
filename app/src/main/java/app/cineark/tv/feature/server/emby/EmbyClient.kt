@@ -22,7 +22,7 @@ import java.io.IOException
 /**
  * Emby 客户端，对接 Emby REST API（公共请求已抽离至 [MediaBrowserApiClient]）：
  *   POST /emby/Users/AuthenticateByName  {Username,Pw}  → AccessToken（404/405 回退无 /emby 前缀）
- *   POST /emby/Items/{id}/PlaybackInfo → DirectStreamUrl / TranscodingUrl（回退 /emby/Videos/{id}/stream）
+ *   POST /emby/Items/{id}/PlaybackInfo → 仅原始直链（回退 /emby/Videos/{id}/stream）
  */
 class EmbyClient(
     server: MediaServer,
@@ -34,6 +34,7 @@ class EmbyClient(
         val userId: String,
         val accessToken: String,
         val resolvedBaseUrl: String,
+        val serverId: String,
     )
 
     override val browseErrorPrefix: String = "Emby 拉库失败 HTTP "
@@ -102,6 +103,7 @@ class EmbyClient(
             userId = user.str("Id"),
             accessToken = o.str("AccessToken"),
             resolvedBaseUrl = resolvedBase,
+            serverId = o.str("ServerId"),
         )
     }
 
@@ -186,7 +188,7 @@ class EmbyClient(
             token = token,
             extraParams = listOfNotNull(
                 "static=true",
-                mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" },
+                mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=${java.net.URLEncoder.encode(it, "UTF-8")}" },
             ),
         )
         return PlaySource(

@@ -1,6 +1,5 @@
 package app.cineark.tv.feature.player
 
-import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -125,22 +124,23 @@ internal class DetailsActionHandler(
         val isSeries = item.type == ItemType.SERIES
         val originalEpisodes = if (isSeries) readState().episodes else emptyList()
         scope.launch {
-            val ok = runCatching { serverRepository().setPlayed(server, item.id, nextPlayed) }.getOrDefault(false)
+            val repo = serverRepository()
+            val ok = runCatching {
+                repo.progressSync.edit(server.id) {
+                    if (!repo.setPlayed(server, item.id, nextPlayed)) return@edit false
+                    // 切号仅取消 UI 回写，已成功的手动操作仍须使旧待同步记录失效。
+                    val dao = playbackPositionDao()
+                    if (isSeries) originalEpisodes.forEach { dao.delete(server.id, it.id) }
+                    else dao.delete(server.id, item.id)
+                    true
+                }
+            }.getOrDefault(false)
             if (epoch != currentEpoch()) return@launch
             if (ok) {
                 val updated = item.copy(
                     userDataPlayed = nextPlayed,
                     playbackPositionTicks = if (nextPlayed) null else item.playbackPositionTicks,
                 )
-                val dao = playbackPositionDao()
-                if (isSeries) {
-                    originalEpisodes.forEach { ep ->
-                        runCatching { dao.delete(server.id, ep.id) }
-                    }
-                } else {
-                    runCatching { dao.delete(server.id, item.id) }
-                }
-                if (epoch != currentEpoch()) return@launch
                 val sameServer = detailServer()?.id == server.id
                 val sameSeries = isSeries && sameServer && readState().currentItem?.id == item.id
                 updateState { cur ->
@@ -226,24 +226,8 @@ internal class DetailsActionHandler(
         }
         scope.launch {
             val repo = serverRepository()
-            // Emby/Jellyfin 清除续播位置标准做法：先置已看再置未看以归零 PlaybackPositionTicks。
             val ok = runCatching {
-                val markedPlayed = repo.setPlayed(server, item.id, true)
-                val resetUnplayed = if (markedPlayed) repo.setPlayed(server, item.id, false) else false
-                if (markedPlayed && resetUnplayed) {
-                    playbackPositionDao().upsert(
-                        PlaybackPosition(
-                            itemId = item.id,
-                            serverId = server.id,
-                            positionMs = 0L,
-                            durationMs = (item.runTicks ?: 0L) / 10_000L,
-                            watched = false,
-                        ),
-                    )
-                    true
-                } else {
-                    false
-                }
+                resetResume(repo, playbackPositionDao(), server, item.id, (item.runTicks ?: 0L) / 10_000L)
             }.getOrDefault(false)
             if (epoch != currentEpoch()) return@launch
             if (ok) {

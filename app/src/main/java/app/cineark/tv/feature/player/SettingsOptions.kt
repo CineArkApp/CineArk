@@ -121,7 +121,7 @@ internal val INTRO_SOURCE_OPTIONS = listOf(
     "Seekr" to "可选 · 按文件指纹匹配跳过点",
 )
 internal val DANMAKU_SOURCE_OPTIONS = listOf(
-    "弹弹play" to "弹弹play 开放平台 v2 API（回退兜底）",
+    "弹弹play" to "弹弹play 开放平台 v2（需 AppId/Secret）",
     "自定义" to "自建弹弹play 兼容服务（优先于弹弹play）",
     "仅本地" to "本地或服务端外挂 XML 弹幕（最高优先级）",
 )

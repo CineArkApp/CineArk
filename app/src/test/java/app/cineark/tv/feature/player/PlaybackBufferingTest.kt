@@ -42,6 +42,21 @@ import java.util.concurrent.atomic.AtomicReference
 class PlaybackBufferingTest {
 
     @Test
+    fun rejectMediaBrowserDynamicEndpointsAndOriginChanges() {
+        val origin = "https://box.test:8443"
+        val api = app.cineark.tv.feature.server.MediaBrowserApiClient
+        assertFalse(api.sameUrlHost(origin, "http://box.test:8443/v"))
+        assertFalse(api.sameUrlHost(origin, "https://box.test/v"))
+        for (path in listOf("master.m3u8", "hls1/main/0.ts", "stream", "stream?Static=false",
+            "stream?STATIC=true&static=false", "stream.mkv?static=true&TranscodingReasons=video")) {
+            val url = Request.Builder().url("$origin/sub/emby/Videos/42/$path").build().url
+            assertFalse(path, api.allowsOriginalMediaRequest(url))
+        }
+        assertTrue(api.allowsOriginalMediaRequest(Request.Builder().url("$origin/Videos/42/stream.mkv?Static=true").build().url))
+        assertTrue(api.allowsOriginalMediaRequest(Request.Builder().url("https://cdn.test/signed/native.m3u8").build().url))
+    }
+
+    @Test
     fun resolvePlaybackBufferConfigAdaptsByModeBitrateAndRamLimits() {
         val autoSettings = AppSettingsStore.Settings(playbackBufferMode = "自动", readAheadEnabled = true)
         val normalCfg = resolvePlaybackBufferConfig(
@@ -292,8 +307,8 @@ class PlaybackBufferingTest {
     @Test
     fun createStreamingHttpClientSharesGlobalStreamingPoolIsolatedFromApiClient() {
         val base = OkHttpClient.Builder().build()
-        val streaming1 = createStreamingHttpClient(base, primaryHost = "emby.home.test")
-        val streaming2 = createStreamingHttpClient(base, primaryHost = "emby.home.test", activePlayback = true)
+        val streaming1 = createStreamingHttpClient(base, primaryUrl = "https://emby.home.test")
+        val streaming2 = createStreamingHttpClient(base, primaryUrl = "https://emby.home.test", activePlayback = true)
         assertNotSame("流媒体必须使用独立 ConnectionPool 隔离 API/图片队列", base.connectionPool, streaming1.connectionPool)
         assertNotSame("流媒体必须使用独立 Dispatcher 隔离 maxRequestsPerHost=3 限制", base.dispatcher, streaming1.dispatcher)
         assertSame("预取与播放器应复用同一全局流媒体 ConnectionPool 保证暖连接复用且零泄漏", AppGraph.sharedStreamingConnectionPool, streaming1.connectionPool)
@@ -333,7 +348,7 @@ class PlaybackBufferingTest {
             .build()
         val streaming = createStreamingHttpClient(
             baseClient = base,
-            primaryHost = "emby.home.test",
+            primaryUrl = "https://emby.home.test",
             primaryHostHeaders = mapOf("X-Emby-Token" to "tok-123"),
         )
         // 验证同源拦截器补齐鉴权头、跨域重定向剥离鉴权头（直接通过 networkInterceptor 链验证）
@@ -372,11 +387,11 @@ class PlaybackBufferingTest {
     }
 
     @Test
-    fun createStreamingHttpClientForwardsRequiredHeadersAcrossRedirectsAndPreservesExplicitAuth() {
+    fun streamingForwardsOnlyPublicHeadersAcrossOrigins() {
         val captured = mutableMapOf<String, okhttp3.Request>()
         val streaming = createStreamingHttpClient(
             baseClient = OkHttpClient.Builder().build(),
-            primaryHost = "emby.home.test",
+            primaryUrl = "https://emby.home.test",
             primaryHostHeaders = mapOf(
                 "X-Emby-Token" to "emby-tok",
                 "X-Emby-Authorization" to "Emby Token=\"emby-tok\"",
@@ -443,10 +458,10 @@ class PlaybackBufferingTest {
         val crossSent = captured.getValue("cdn.other.test")
         assertNull(crossSent.header("X-Emby-Token"))
         assertNull(crossSent.header("X-Emby-Authorization"))
-        assertEquals("Bearer webdav-token", crossSent.header("Authorization"))
+        assertNull(crossSent.header("Authorization"))
         assertEquals("CustomUA/9.9", crossSent.header("User-Agent"))
-        assertEquals("https://drive.example/", crossSent.header("Referer"))
-        assertEquals("sid=abc", crossSent.header("Cookie"))
+        assertNull(crossSent.header("Referer"))
+        assertNull(crossSent.header("Cookie"))
         assertEquals("bytes=4096-8191", crossSent.header("Range"))
     }
 
@@ -464,7 +479,7 @@ class PlaybackBufferingTest {
         )
         val streaming = createStreamingHttpClient(
             baseClient = OkHttpClient.Builder().build(),
-            primaryHost = "emby.home.test",
+            primaryUrl = "https://emby.home.test",
             primaryHostHeaders = embyHeaders,
             requiredHttpHeaders = mapOf("Referer" to "https://drive.example/"),
         )
@@ -506,7 +521,7 @@ class PlaybackBufferingTest {
         embyHeaders.keys.forEach { name ->
             assertNull("跨源重定向必须剥离 $name", crossSent.header(name))
         }
-        assertEquals("https://drive.example/", crossSent.header("Referer"))
+        assertNull(crossSent.header("Referer"))
     }
 
     @Test

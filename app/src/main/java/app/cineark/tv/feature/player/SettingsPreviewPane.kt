@@ -46,6 +46,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.CardFocusRing
 import app.cineark.tv.core.ui.theme.CineArkAccent
@@ -500,16 +502,24 @@ private fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
             PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s", Modifier.weight(1f))
             PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}")
         }
+        val showRefreshRate = resolveShouldShowDisplayRefreshRate(LocalArkUiProfile.current)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            val rateLabel = if (settings.autoMatchFrameRate) "自动匹配" else "系统默认"
-            val delayLabel = formatRefreshRateDelayLabel(settings.refreshRateSwitchDelayMs)
-            PreviewMiniChip("刷新率：$rateLabel · 延迟 $delayLabel", Modifier.weight(1f))
-            PreviewMiniChip(
-                if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
-            )
+            if (showRefreshRate) {
+                val rateLabel = if (settings.autoMatchFrameRate) "自动匹配" else "系统默认"
+                val delayLabel = formatRefreshRateDelayLabel(settings.refreshRateSwitchDelayMs)
+                PreviewMiniChip("刷新率：$rateLabel · 延迟 $delayLabel", Modifier.weight(1f))
+                PreviewMiniChip(
+                    if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
+                )
+            } else {
+                PreviewMiniChip(
+                    if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
+                    Modifier.weight(1f),
+                )
+            }
         }
     }
 }

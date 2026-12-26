@@ -1,10 +1,12 @@
 package app.cineark.tv.feature.player
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -82,6 +85,7 @@ import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
+import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
 import coil3.compose.AsyncImage
@@ -197,7 +201,7 @@ internal fun OverviewReaderOverlay(
 }
 
 /** 详情页右侧毛玻璃侧栏共用壳。 */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun DetailsSidePanelShell(
     width: Dp,
@@ -206,7 +210,12 @@ private fun DetailsSidePanelShell(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val isTv = LocalArkUiProfile.current.isTv
-    Column(
+    val panelBringIntoViewSpec = rememberArkPivotBringIntoViewSpec(
+        pivotOffsetDp = 16.dp,
+        keepWithinBounds = true,
+        boundsPaddingDp = 16.dp,
+    )
+    Box(
         modifier
             .width(width)
             .fillMaxHeight()
@@ -219,12 +228,19 @@ private fun DetailsSidePanelShell(
                 ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft
             }
             .focusProperties { exit = { FocusRequester.Cancel } }
-            .focusGroup()
-            .padding(horizontal = horizontalPadding, vertical = 22.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-    )
+            .focusGroup(),
+    ) {
+        CompositionLocalProvider(LocalBringIntoViewSpec provides panelBringIntoViewSpec) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = horizontalPadding, vertical = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                content = content,
+            )
+        }
+    }
 }
 
 @Composable
@@ -296,7 +312,12 @@ internal fun DetailsVersionSidePanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(header, versions.size) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(header, versions.size) {
+        for (attempt in 0 until 5) {
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+            yield()
+        }
+    }
     DetailsSidePanelShell(width = 340.dp, modifier = modifier) {
         Text(header, style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsVersionListContent(
@@ -359,7 +380,12 @@ internal fun DetailsAudioSidePanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(tracks.size, selectedAudioOrder) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(tracks.size, selectedAudioOrder) {
+        for (attempt in 0 until 5) {
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+            yield()
+        }
+    }
     DetailsSidePanelShell(width = 380.dp, modifier = modifier) {
         Text("选择音轨", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsAudioListContent(

@@ -23,6 +23,7 @@ data class MediaServer(
     val routes: List<ServerRoute> = emptyList(),
     val selectedRouteUrl: String? = null,
     val defaultBaseUrl: String = baseUrl,
+    val physicalServerId: String = "",
 )
 
 /** 从服务器同步的账号资料（User.Name / ServerName / PrimaryImageTag）。 */

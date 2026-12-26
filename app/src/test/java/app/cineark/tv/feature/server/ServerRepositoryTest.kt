@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -36,6 +37,84 @@ import java.util.concurrent.atomic.AtomicInteger
  * ServerRepository 单元测试：内存 fake DAO + mock HTTP，验证登录分发 / 服务器列表映射。
  */
 class ServerRepositoryTest {
+
+    @Test
+    fun restoreMatchesIdentityNotImportedForeignKeys() = runBlocking {
+        val dao = FakeServerDao()
+        val alice = ServerAccount(serverId = "legacy", userId = "a", name = "A", baseUrl = "https://host",
+            type = ServerType.JELLYFIN, accessToken = "a", physicalServerId = "box")
+        dao.upsert(alice)
+        val bob = alice.copy(userId = "b", accessToken = "b", name = "B")
+        dao.restoreAccounts(listOf(bob)) {}
+        val localB = dao.rows.single { it.userId == "b" }.serverId
+        assertTrue(localB != "legacy")
+        dao.restoreAccounts(listOf(bob.copy(serverId = "different-device", baseUrl = "https://lan"))) {}
+        assertEquals(2, dao.rows.size)
+        assertEquals("a", dao.byServerId("legacy")?.accessToken)
+        assertEquals("https://lan", dao.byServerId(localB)?.baseUrl)
+        dao.restoreAccounts(listOf(alice.copy(physicalServerId = "another-box"))) {}
+        assertEquals(3, dao.rows.size)
+    }
+
+    @Test
+    fun discoveredServerIdIsNeverRecycledAsAccountId() = runBlocking {
+        val dao = FakeServerDao()
+        var user = "a"
+        val repo = ServerRepository(dao, mockHttp {
+            200 to """{"User":{"Id":"$user"},"AccessToken":"fake","ServerId":"physical"}"""
+        })
+        val discovered = MediaServer("physical", "box", "https://host", ServerType.EMBY)
+        val a = repo.login(discovered, user, "")
+        assertTrue(a.id != discovered.id)
+        assertEquals(a.id, repo.login(discovered.copy(baseUrl = "https://other"), user, "").id)
+        repo.removeByServerId(a.id)
+        user = "b"
+        val b = repo.login(discovered, user, "")
+        assertTrue(b.id != a.id && b.id != discovered.id)
+        assertEquals("physical", dao.rows.single().physicalServerId)
+    }
+
+    @Test
+    fun rejectsDynamicMediaEndpointsAndAmbiguousStaticParameters() {
+        fun allowed(path: String) = MediaBrowserApiClient.allowsOriginalMediaRequest("https://host$path".toHttpUrl())
+        for (path in listOf(
+            "/Videos/42/stream", "/emby/Videos//42/stream.ts?Static=false",
+            "/Videos/42/stream?static=true&Static=false", "/Videos/audio/stream.mp4",
+            "/jellyfin/Videos/42/master.m3u8", "/emby/videos%2F42%2Fhls1/main/000.ts",
+            "/Audio/42/stream.mp3?TranscodingReasons=AudioCodecNotSupported", "/Videos/42/dash/1",
+            "/Videos/42/stream.m3u8?static=true", "/Videos/42/stream?static=true&EnableTranscoding=true",
+        )) assertFalse(path, allowed(path))
+        assertTrue(allowed("/emby/Videos/42/stream.mkv?Static=True"))
+        assertTrue(allowed("/Videos/42/src/Subtitles/1/Stream.srt"))
+        assertTrue(allowed("/movie.mkv"))
+    }
+
+    @Test
+    fun neitherServerEverUsesAReportedTranscodeEvenDuringPrefetch() = runBlocking {
+        val bodies = mutableListOf<String>()
+        val repo = ServerRepository(FakeServerDao(), mockHttp { request ->
+            val buffer = okio.Buffer()
+            request.body!!.writeTo(buffer)
+            bodies.add(buffer.readUtf8())
+            200 to """{"MediaSources":[{"Id":"v","SupportsDirectPlay":false,"SupportsDirectStream":false,
+                "DirectStreamUrl":"/Videos/42/master.m3u8","TranscodingUrl":"/Videos/42/master.m3u8"}]}"""
+        })
+        for (type in ServerType.entries) {
+            val server = MediaServer("account", "box", "https://host", type, userId = "user", accessToken = "fake")
+            for (setup in listOf(true, false)) {
+                val source = repo.playSource(server, "42", "v", forPlaybackSetup = setup)
+                assertTrue(source.directPlay)
+                assertTrue(source.streamUrl.contains("/Videos/42/stream?"))
+                assertTrue(source.streamUrl.contains("static=true"))
+            }
+        }
+        assertEquals(4, bodies.size)
+        for (body in bodies) {
+            assertTrue(body.contains("\"EnableTranscoding\":false"))
+            assertTrue(body.contains("\"EnableDirectStream\":false"))
+            assertTrue(body.contains("\"TranscodingProfiles\":[]"))
+        }
+    }
 
     /** 内存版 ServerAccountDao。 */
     private class FakeServerDao : ServerAccountDao {

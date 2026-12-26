@@ -53,8 +53,13 @@ internal fun resolveResumePositionMs(
     serverResumeMs: Long,
     localPosition: app.cineark.tv.core.player.db.PlaybackPosition?,
     durationMs: Long,
+    serverLastPlayedMs: Long? = null,
 ): Long {
     if (overrideResumeMs != null) return overrideResumeMs.coerceAtLeast(0L)
+    if (localPosition != null && localPosition.hasPriorityOver(serverLastPlayedMs)) {
+        if (localPosition.playedChangePending || localPosition.watched) return 0L
+        return localPosition.positionMs.coerceAtLeast(0L).let { if (durationMs > 0 && it >= durationMs) 0L else it }
+    }
     val validServerResume = if (serverResumeMs > 0L && (durationMs <= 0L || serverResumeMs < durationMs * 0.90)) {
         serverResumeMs
     } else 0L
@@ -389,11 +394,21 @@ internal fun resolveDanmakuMeta(
     return resolvedOriginalTitle to resolvedSeasonName
 }
 
+internal fun app.cineark.tv.core.player.db.PlaybackPosition.hasPriorityOver(remoteTime: Long?): Boolean =
+    pendingId != null && (playedChangePending || remoteTime == null || remoteTime <= lastPlayed)
+
 /** 合并本地 Room 续播进度到媒体条目：仅当条目未标已看、本地未完播且服务端未返回有效进度时补齐。 */
 internal fun mergeLocalPlaybackProgress(
     item: LibraryItem,
     localPos: app.cineark.tv.core.player.db.PlaybackPosition?,
 ): LibraryItem {
+    if (localPos != null && localPos.hasPriorityOver(item.lastPlayedMs)) {
+        return item.copy(
+            playbackPositionTicks = localPos.positionMs.takeIf { it > 0 && !localPos.watched }?.times(10_000L),
+            userDataPlayed = localPos.watched,
+            lastPlayedMs = localPos.lastPlayed,
+        )
+    }
     if (localPos == null || item.userDataPlayed || localPos.watched) return item
     if ((item.playbackPositionTicks ?: 0L) > 0L || localPos.positionMs <= 0L) return item
     return item.copy(

@@ -28,6 +28,7 @@ internal class CrossServerAndSearchCoordinator(
     private val readState: () -> MainUiState,
     private val updateState: ((MainUiState) -> MainUiState) -> Unit,
     private val currentEpoch: () -> Long,
+    private val searchHistoryStorage: SearchHistoryStorage = NoOpSearchHistoryStorage,
     private val serverTimeoutMs: Long = 8_000L,
 ) {
     private sealed interface SearchFetchResult<out T> {
@@ -41,9 +42,69 @@ internal class CrossServerAndSearchCoordinator(
     private var runningScopeKey: String? = null
     private var lastCompletedScopeKey: String? = null
     private var crossServerVersionJob: Job? = null
+    private val historyLock = Any()
+    private var historyLoaded = false
+    private var historyCache: List<String> = emptyList()
+
+    private fun ensureHistoryLoadedLocked(): List<String> {
+        if (!historyLoaded) {
+            historyCache = searchHistoryStorage.load()
+            historyLoaded = true
+        }
+        return historyCache
+    }
+
+    fun hydrateSearchHistory() {
+        synchronized(historyLock) {
+            if (historyLoaded) return
+            val loaded = ensureHistoryLoadedLocked()
+            updateState { cur ->
+                if (cur.searchHistory == loaded) cur else cur.copy(searchHistory = loaded)
+            }
+        }
+    }
+
+    fun recordSearchHistory(query: String) {
+        val normalized = query.trim()
+        if (normalized.isEmpty()) return
+        synchronized(historyLock) {
+            val base = ensureHistoryLoadedLocked()
+            val updated = SearchHistoryStore.recordSearchHistoryEntry(base, normalized)
+            historyCache = updated
+            searchHistoryStorage.save(updated)
+            updateState { cur ->
+                if (cur.searchHistory == updated) cur else cur.copy(searchHistory = updated)
+            }
+        }
+    }
+
+    fun removeSearchHistory(query: String) {
+        val normalized = query.trim()
+        if (normalized.isEmpty()) return
+        synchronized(historyLock) {
+            val base = ensureHistoryLoadedLocked()
+            val updated = SearchHistoryStore.removeSearchHistoryEntry(base, normalized)
+            historyCache = updated
+            searchHistoryStorage.save(updated)
+            updateState { cur ->
+                if (cur.searchHistory == updated) cur else cur.copy(searchHistory = updated)
+            }
+        }
+    }
+
+    fun clearSearchHistory() {
+        synchronized(historyLock) {
+            historyLoaded = true
+            historyCache = emptyList()
+            searchHistoryStorage.save(emptyList())
+            updateState { cur ->
+                if (cur.searchHistory.isEmpty()) cur else cur.copy(searchHistory = emptyList())
+            }
+        }
+    }
 
     private fun currentScopeKey(state: MainUiState, settings: AppSettingsStore.Settings): String =
-        "${settings.crossServerSearch}|${state.searchServerScopeId.orEmpty()}|${state.activeServer?.cacheScope().orEmpty()}"
+        "${settings.crossServerSearch}|${settings.isolatedAccountMode}|${state.searchServerScopeId.orEmpty()}|${state.activeServer?.cacheScope().orEmpty()}"
 
     fun cancelSearch() {
         pendingSearch?.cancel()
@@ -68,7 +129,7 @@ internal class CrossServerAndSearchCoordinator(
         pendingSearch = scope.launch {
             delay(320L)
             pendingSearch = null
-            search(q)
+            search(q, force = false, recordHistory = false)
         }
     }
 
@@ -143,11 +204,14 @@ internal class CrossServerAndSearchCoordinator(
     }
 
     /** 关键词实时搜索：保留上一帧一致结果防闪烁，任一源首次落盘即原子清空未落盘源的旧词残留，避免新旧混排。 */
-    fun search(query: String, force: Boolean = false) {
+    fun search(query: String, force: Boolean = false, recordHistory: Boolean = false) {
         val q = query.trim()
         if (q.isEmpty()) {
             clearSearch()
             return
+        }
+        if (recordHistory) {
+            recordSearchHistory(q)
         }
         pendingSearch?.cancel()
         val st = settingsState()
@@ -157,17 +221,21 @@ internal class CrossServerAndSearchCoordinator(
         runningQuery = q
         runningScopeKey = scopeKey
         val (useLibrarySearch, useTmdbSearch) = AppSettingsStore.parseSearchTargets(st.searchSource)
-        val crossServer = st.crossServerSearch
+        val crossServer = if (st.isolatedAccountMode) false else st.crossServerSearch
         val active = snapshot.activeServer
         val allServers = snapshot.servers
         val authed = allServers.filter { !it.accessToken.isNullOrBlank() }
         val ordered = if (active != null) {
             listOf(active) + authed.filterNot { it.id == active.id }
         } else authed
-        val scopedServer = snapshot.searchServerScopeId?.let { scopeId ->
-            ordered.firstOrNull { it.id == scopeId }
+        val scopedServer = if (st.isolatedAccountMode) {
+            active
+        } else {
+            snapshot.searchServerScopeId?.let { scopeId ->
+                ordered.firstOrNull { it.id == scopeId }
+            }
         }
-        val useCrossServerGroups = crossServer || scopedServer != null
+        val useCrossServerGroups = !st.isolatedAccountMode && (crossServer || scopedServer != null)
         val clearStaleLibrary = !useLibrarySearch || force ||
             (lastCompletedScopeKey != null && lastCompletedScopeKey != scopeKey)
         val epoch = currentEpoch()
@@ -304,7 +372,11 @@ internal class CrossServerAndSearchCoordinator(
         val snapshot = readState()
         val item = snapshot.currentItem
         val md = snapshot.metadata
-        val otherServers = snapshot.servers.filter { !it.accessToken.isNullOrBlank() && it.id != currentSrv?.id }
+        val otherServers = if (settingsState().isolatedAccountMode) {
+            emptyList()
+        } else {
+            snapshot.servers.filter { !it.accessToken.isNullOrBlank() && it.id != currentSrv?.id }
+        }
         val targets = buildList {
             if (currentSrv != null && !currentSrv.accessToken.isNullOrBlank()) add(currentSrv to true)
             otherServers.forEach { add(it to false) }

@@ -159,4 +159,26 @@ class PlayerTouchGestureLogicTest {
         assertEquals("字幕" to listOf("ASS"), parseSubtitleTrackDisplay("ASS"))
         assertEquals("英文" to emptyList<String>(), parseSubtitleTrackDisplay("英文"))
     }
+
+    @Test
+    fun resolveMobileSheetTabMapsDanmakuSpeedAndMoreCleanly() {
+        assertEquals(MobileSheetTab.SUBTITLE, resolveMobileSheetTab(OsdPanel.SUBTITLE, null))
+        assertEquals(MobileSheetTab.AUDIO, resolveMobileSheetTab(OsdPanel.AUDIO, null))
+        assertEquals(MobileSheetTab.DANMAKU, resolveMobileSheetTab(OsdPanel.DANMAKU, null))
+        assertEquals(MobileSheetTab.DANMAKU, resolveMobileSheetTab(OsdPanel.DANMAKU, PlaybackSubPanel.DANMAKU_PICKER))
+        assertEquals(MobileSheetTab.SPEED, resolveMobileSheetTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED))
+        assertEquals(MobileSheetTab.MORE, resolveMobileSheetTab(OsdPanel.PLAYBACK, null))
+        assertEquals(MobileSheetTab.MORE, resolveMobileSheetTab(OsdPanel.PLAYBACK, PlaybackSubPanel.VERSION))
+        assertEquals(MobileSheetTab.MORE, resolveMobileSheetTab(OsdPanel.PLAYBACK, PlaybackSubPanel.INTRO_MARKS))
+    }
+
+    @Test
+    fun resolveMobilePortraitFeatureLayoutAdaptsWithoutStretching() {
+        assertEquals(MobilePortraitFeatureLayout.SINGLE_ROW, resolveMobilePortraitFeatureLayout(0))
+        assertEquals(MobilePortraitFeatureLayout.SINGLE_ROW, resolveMobilePortraitFeatureLayout(1))
+        assertEquals(MobilePortraitFeatureLayout.CAPPED_ROW, resolveMobilePortraitFeatureLayout(2))
+        assertEquals(MobilePortraitFeatureLayout.CAPPED_ROW, resolveMobilePortraitFeatureLayout(3))
+        assertEquals(MobilePortraitFeatureLayout.GRID, resolveMobilePortraitFeatureLayout(4))
+        assertEquals(MobilePortraitFeatureLayout.GRID, resolveMobilePortraitFeatureLayout(5))
+    }
 }

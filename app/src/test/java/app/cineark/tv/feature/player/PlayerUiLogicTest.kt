@@ -494,6 +494,104 @@ class PlayerUiLogicTest {
                 hasMultipleVersions = false,
             ),
         )
+        // 自动隐藏不可用胶囊时，焦点不得落在被隐藏按钮上
+        assertEquals(
+            OsdPillTarget.SPEED,
+            resolveOsdInitialPillTarget(
+                initialFocusTarget = OsdPillTarget.SUBTITLE,
+                hasActiveIntroPrompt = false,
+                hasEpisodes = false,
+                hasMultipleVersions = false,
+                hasSubtitles = false,
+                hasMultipleAudio = false,
+                showDanmaku = false,
+            ),
+        )
+        assertEquals(
+            OsdPillTarget.DANMAKU,
+            resolveOsdInitialPillTarget(
+                initialFocusTarget = null,
+                hasActiveIntroPrompt = false,
+                hasEpisodes = false,
+                hasMultipleVersions = false,
+                hasSubtitles = false,
+                hasMultipleAudio = false,
+                showDanmaku = true,
+            ),
+        )
+    }
+
+    @Test
+    fun resolvePlayerOsdCapabilitiesFollowsRuleAAndHidesUnusedControls() {
+        val fullAnime = resolvePlayerOsdCapabilities(
+            hasEpisodes = true,
+            subtitleTrackCount = 2,
+            audioTrackCount = 2,
+            danmakuSourceSetting = "弹弹play,仅本地",
+            danmakuLoadedCount = 1200,
+            mediaVersionCount = 2,
+        )
+        assertEquals(
+            PlayerOsdCapabilities(
+                showEpisodes = true,
+                showSubtitle = true,
+                showAudio = true,
+                showDanmaku = true,
+                showVersion = true,
+            ),
+            fullAnime,
+        )
+
+        // 方案 A：在线弹幕源开启但未命中（0 条）仍保留弹幕入口以便手动搜片
+        val singleAudioMovie = resolvePlayerOsdCapabilities(
+            hasEpisodes = false,
+            subtitleTrackCount = 1,
+            audioTrackCount = 1,
+            danmakuSourceSetting = "弹弹play,仅本地",
+            danmakuLoadedCount = 0,
+            mediaVersionCount = 1,
+        )
+        assertEquals(
+            PlayerOsdCapabilities(
+                showEpisodes = false,
+                showSubtitle = true,
+                showAudio = false,
+                showDanmaku = true,
+                showVersion = false,
+            ),
+            singleAudioMovie,
+        )
+
+        // 仅本地且 0 条弹幕 -> 自动隐藏弹幕胶囊
+        val localNoDanmaku = resolvePlayerOsdCapabilities(
+            hasEpisodes = false,
+            subtitleTrackCount = 0,
+            audioTrackCount = 1,
+            danmakuSourceSetting = "仅本地",
+            danmakuLoadedCount = 0,
+            mediaVersionCount = 1,
+        )
+        assertEquals(
+            PlayerOsdCapabilities(
+                showEpisodes = false,
+                showSubtitle = false,
+                showAudio = false,
+                showDanmaku = false,
+                showVersion = false,
+            ),
+            localNoDanmaku,
+        )
+
+        // 仅本地但已命中本地弹幕 -> 保留弹幕胶囊
+        val localWithDanmaku = resolvePlayerOsdCapabilities(
+            hasEpisodes = false,
+            subtitleTrackCount = 0,
+            audioTrackCount = 1,
+            danmakuSourceSetting = "仅本地",
+            danmakuLoadedCount = 42,
+            mediaVersionCount = 1,
+        )
+        assertTrue(localWithDanmaku.showDanmaku)
     }
 
     @Test

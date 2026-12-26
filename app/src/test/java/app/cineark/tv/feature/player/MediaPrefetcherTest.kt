@@ -58,6 +58,7 @@ class MediaPrefetcherTest {
                     .protocol(Protocol.HTTP_1_1)
                     .code(206)
                     .message("Partial Content")
+                    .header("Content-Range", "bytes 0-${MediaPrefetcher.MAX_HEAD_BYTES - 1}/${bigBytes.size}")
                     .body(bigBytes.toResponseBody("video/mp4".toMediaType()))
                     .build()
             })
@@ -75,9 +76,17 @@ class MediaPrefetcherTest {
 
         // HLS 清单不附带 Range。
         val hls = PlaySource("h1", "https://cdn.example.com/master.m3u8", "m3u8", directPlay = false)
-        assertTrue(prefetcher.warmStreamHead(hls))
+        assertFalse(prefetcher.warmStreamHead(hls))
+        assertEquals(1, requests.size)
+        assertTrue(prefetcher.warmStreamHead(hls.copy(directPlay = true)))
         assertEquals(2, requests.size)
         assertNull(requests[1].header("Range"))
+
+        assertTrue(prefetcher.warmStreamHead(mp4, "alice"))
+        assertNull(prefetcher.consumePrefetchedHead(mp4.streamUrl, "bob"))
+        assertTrue(prefetcher.warmStreamHead(mp4, "bob"))
+        assertNotNull(prefetcher.consumePrefetchedHead(mp4.streamUrl, "alice"))
+        assertNotNull(prefetcher.consumePrefetchedHead(mp4.streamUrl, "bob"))
     }
 
     @Test

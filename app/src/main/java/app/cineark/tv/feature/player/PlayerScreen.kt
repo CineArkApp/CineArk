@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -57,6 +58,7 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.ArkFormFactor
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
 import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
@@ -165,24 +167,33 @@ fun PlayerScreen(
     var consecutiveSeekCount by remember { mutableIntStateOf(0) }
 
     val thumbnailContext = LocalContext.current
-    val displayRateController = remember(thumbnailContext, profile.isTv) {
-        DisplayRefreshRateController(thumbnailContext, isTvDevice = profile.isTv)
+    val refreshRateEnabled = resolveShouldShowDisplayRefreshRate(profile)
+    val displayRateController = remember(thumbnailContext, refreshRateEnabled) {
+        if (refreshRateEnabled) {
+            DisplayRefreshRateController(thumbnailContext, isTvDevice = true)
+        } else {
+            null
+        }
     }
     DisposableEffect(displayRateController) {
-        onDispose { displayRateController.release() }
+        onDispose { displayRateController?.release() }
     }
     LaunchedEffect(displayRateController, settings.autoMatchFrameRate, settings.refreshRateSwitchDelayMs) {
-        displayRateController.updateSettings(
+        displayRateController?.updateSettings(
             autoMatch = settings.autoMatchFrameRate,
             delayMs = settings.refreshRateSwitchDelayMs,
         )
     }
-    LaunchedEffect(displayRateController, controller, settings.autoMatchFrameRate) {
-        controller?.setDisableExoFrameRateSwitching(settings.autoMatchFrameRate)
-        displayRateController.bindController(controller)
-        controller?.setOnVideoFrameRateDetected { fps ->
-            displayRateController.onDecoderFrameRateDetected(fps)
-        }
+    LaunchedEffect(displayRateController, controller, settings.autoMatchFrameRate, refreshRateEnabled) {
+        controller?.setDisableExoFrameRateSwitching(refreshRateEnabled && settings.autoMatchFrameRate)
+        displayRateController?.bindController(controller)
+        controller?.setOnVideoFrameRateDetected(
+            if (displayRateController != null) {
+                { fps -> displayRateController.onDecoderFrameRateDetected(fps) }
+            } else {
+                null
+            },
+        )
     }
     LaunchedEffect(
         displayRateController,
@@ -191,19 +202,21 @@ fun PlayerScreen(
         session?.item?.mediaVersions,
         settings.autoMatchFrameRate,
     ) {
+        val rateCtrl = displayRateController ?: return@LaunchedEffect
         val currentSession = session ?: return@LaunchedEffect
         val activeVersion = currentSession.activeVersionId?.let { id ->
             currentSession.item.mediaVersions.firstOrNull { it.id == id }
         } ?: currentSession.item.mediaVersions.firstOrNull()
-        displayRateController.onSessionItemChanged(
+        rateCtrl.onSessionItemChanged(
             itemId = currentSession.item.id,
             metadataFps = activeVersion?.videoFrameRate,
         )
     }
     LaunchedEffect(displayRateController, controller?.mediaStats?.videoFps, settings.autoMatchFrameRate) {
+        val rateCtrl = displayRateController ?: return@LaunchedEffect
         val fps = controller?.mediaStats?.videoFps ?: 0f
         if (fps > 0f) {
-            displayRateController.onDecoderFrameRateDetected(fps)
+            rateCtrl.onDecoderFrameRateDetected(fps)
         }
     }
     val bifDiskCache = remember(thumbnailContext) {
@@ -543,7 +556,7 @@ fun PlayerScreen(
                     }
                     Key.MediaPlayPause -> {
                         if (controller?.isWaitingForDisplaySync == true) {
-                            displayRateController.cancelSyncHoldAndPlay()
+                            displayRateController?.cancelSyncHoldAndPlay()
                             true
                         } else {
                             val p = controller?.player ?: return@onPreviewKeyEvent false
@@ -553,7 +566,7 @@ fun PlayerScreen(
                     }
                     Key.MediaPlay -> {
                         if (controller?.isWaitingForDisplaySync == true) {
-                            displayRateController.cancelSyncHoldAndPlay()
+                            displayRateController?.cancelSyncHoldAndPlay()
                         } else {
                             controller?.player?.play()
                         }
@@ -648,7 +661,7 @@ fun PlayerScreen(
                     isFocusable = false
                     isFocusableInTouchMode = false
                     assHostRef[0] = CineArkAssOverlayHost(this)
-                    displayRateController.attachPlayerView(this)
+                    displayRateController?.attachPlayerView(this)
                 }
             },
             update = { view ->
@@ -657,7 +670,7 @@ fun PlayerScreen(
                     view.resizeMode = aspectMode.resizeMode
                 }
                 view.keepScreenOn = !isPaused
-                displayRateController.attachPlayerView(view)
+                displayRateController?.attachPlayerView(view)
                 val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive"
                 if (lastAppliedSubKey != subKey) {
                     lastAppliedSubKey = subKey
@@ -668,6 +681,7 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .focusRequester(videoFocusRequester)
+                .focusProperties { canFocus = !osdVisible && !hasModalOverlay }
                 .focusable()
                 .onPreviewKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -676,7 +690,7 @@ fun PlayerScreen(
                         // 纯净播放/暂停：绝不弹出 6 颗按钮底栏、绝不抢焦点！
                         Key.DirectionCenter, Key.Enter -> {
                             if (controller?.isWaitingForDisplaySync == true) {
-                                displayRateController.cancelSyncHoldAndPlay()
+                                displayRateController?.cancelSyncHoldAndPlay()
                                 return@onPreviewKeyEvent true
                             }
                             val p = player
@@ -849,7 +863,7 @@ fun PlayerScreen(
         }
 
         // 顶部居中状态短提示（刷新率同步等待 / 画幅切换等）
-        val topBannerText = displayRateController.syncNoticeText ?: statusToast
+        val topBannerText = displayRateController?.syncNoticeText ?: statusToast
         AnimatedVisibility(
             visible = topBannerText != null,
             enter = fadeIn(),
@@ -917,7 +931,7 @@ fun PlayerScreen(
                     title = displayTitle,
                     controller = controller,
                     aspectMode = aspectMode,
-                    displayRefreshRateHz = displayRateController.currentDisplayRefreshRateHz,
+                    displayRefreshRateHz = displayRateController?.currentDisplayRefreshRateHz ?: 0f,
                     isMobileTouch = isMobileTouch,
                     onDismiss = { showInfoHud = false },
                 )
@@ -1013,8 +1027,9 @@ fun PlayerScreen(
                     isLandscape = profile.isLandscape,
                     showInfoHud = showInfoHud,
                     markIntroOnBar = settings.markIntroOnBar,
-                    hasEpisodes = episodes.isNotEmpty(),
+                    hasEpisodes = episodes.size > 1,
                     hasNextEpisode = nextEpisode != null,
+                    danmakuSourceSetting = settings.danmakuSource,
                     activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
                         ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
                             (promptSeg.kind == IntroKind.ED && settings.skipOutro))
@@ -1077,7 +1092,8 @@ fun PlayerScreen(
                     aspectMode = aspectMode,
                     seekStepMs = if (settings.seekStepMs == 30_000L) 15_000L else settings.seekStepMs,
                     markIntroOnBar = settings.markIntroOnBar,
-                    hasEpisodes = episodes.isNotEmpty(),
+                    hasEpisodes = episodes.size > 1,
+                    danmakuSourceSetting = settings.danmakuSource,
                     initialFocusTarget = osdRestoreFocusTarget,
                     activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
                         ((promptSeg.kind == IntroKind.OP && settings.skipIntro) ||
@@ -1206,7 +1222,7 @@ fun PlayerScreen(
                         subRoute = panelSubRoute,
                         onSubRouteChange = { next ->
                             panelSubRoute = next
-                            panelOpenedDirectlyToSub = next != null
+                            panelOpenedDirectlyToSub = next == PlaybackSubPanel.SPEED
                         },
                         session = session,
                         controller = controller,

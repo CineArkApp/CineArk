@@ -60,11 +60,13 @@ data class MainUiState(
     val loading: Boolean = false,
     val loginLoading: Boolean = false,
     val loginError: String? = null,
+    val routeError: String? = null,
     val searchLoading: Boolean = false,
     val searchError: String? = null,
     val failedSearchServers: List<String> = emptyList(),
     val searchServerScopeId: String? = null,
     val lastSearchQuery: String = "",
+    val searchHistory: List<String> = emptyList(),
     val error: String? = null,
     val searchResults: List<app.cineark.tv.feature.metadata.providers.TmdbProvider.SearchHit> = emptyList(),
     val serverSearchResults: List<LibraryItem> = emptyList(),
@@ -107,6 +109,7 @@ data class MainUiState(
     val avatarCatalog: List<app.cineark.tv.core.auth.model.AccountLibraryIcon> = emptyList(),
     val avatarCatalogLoading: Boolean = false,
     val avatarCatalogError: String? = null,
+    val isolatedAccountMode: Boolean = false,
 )
 
 /** 详情页与菜单共用同一判定。首页收藏列表只属于当前账号。 */
@@ -149,6 +152,8 @@ internal fun MainUiState.forAccount(server: MediaServer?) = MainUiState(
         allServerLibraries.filterKeys { it in validIds }
     },
     recentLibraryViewIds = if (server == null) emptyMap() else recentLibraryViewIds,
+    isolatedAccountMode = isolatedAccountMode,
+    searchHistory = searchHistory,
 )
 
 /** 播放结束后的下一步动作：自动连播下一集或退出回到详情页。 */

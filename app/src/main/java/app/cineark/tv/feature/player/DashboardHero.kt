@@ -132,7 +132,7 @@ internal fun DashboardHero(
     heroTrailerUrl: String? = null,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
-    heroTrailerAuthHost: String? = null,
+    heroTrailerAuthUrl: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
     onHeroActiveItemVisible: (LibraryItem) -> Unit = {},
     onHeroTrailerError: (String) -> Unit = {},
@@ -236,7 +236,7 @@ internal fun DashboardHero(
         }
     }
     val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
-    val activeTrailerSession = remember(hero?.id, collectedTrailer, trailerActive, heroTrailerAuthHost, heroTrailerAuthHeaders) {
+    val activeTrailerSession = remember(hero?.id, collectedTrailer, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
         if (!collectedTrailer.isNullOrBlank() && trailerActive) {
             val callRegistry = SessionCallRegistry()
             val player = runCatching {
@@ -244,7 +244,7 @@ internal fun DashboardHero(
                     ?: fallbackHttpClientLazy.value
                 val trailerHttp = createStreamingHttpClient(
                     baseClient = baseHttp,
-                    primaryHost = heroTrailerAuthHost,
+                    primaryUrl = heroTrailerAuthUrl,
                     primaryHostHeaders = heroTrailerAuthHeaders,
                 )
                 val httpFactory = buildSessionTrackedHttpDataSourceFactory(

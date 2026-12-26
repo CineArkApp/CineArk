@@ -79,6 +79,7 @@ object BackupManager {
         val backupAccounts = accounts.map { acc ->
             BackupAccount(
                 serverId = acc.serverId,
+                physicalServerId = acc.physicalServerId,
                 userId = acc.userId,
                 name = acc.name,
                 baseUrl = acc.baseUrl,
@@ -117,6 +118,7 @@ object BackupManager {
                 .getOrDefault(ServerType.JELLYFIN)
             ServerAccount(
                 serverId = serverId,
+                physicalServerId = entry.physicalServerId,
                 userId = entry.userId,
                 name = entry.name.ifBlank { baseUrl },
                 baseUrl = baseUrl,

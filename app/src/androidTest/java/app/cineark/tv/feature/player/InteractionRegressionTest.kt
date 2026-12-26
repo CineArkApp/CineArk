@@ -428,6 +428,8 @@ class InteractionRegressionTest {
             }
         }
         var showSheet by mutableStateOf(false)
+        var sheetTab by mutableStateOf(OsdPanel.SUBTITLE)
+        var sheetSubRoute by mutableStateOf<PlaybackSubPanel?>(null)
         try {
             compose.setContent {
                 val config = LocalConfiguration.current
@@ -470,10 +472,10 @@ class InteractionRegressionTest {
                                 )
                             } else {
                                 MobilePlayerSheetPanel(
-                                    activeTab = OsdPanel.SUBTITLE,
-                                    onTabChange = {},
-                                    subRoute = null,
-                                    onSubRouteChange = {},
+                                    activeTab = sheetTab,
+                                    onTabChange = { sheetTab = it },
+                                    subRoute = sheetSubRoute,
+                                    onSubRouteChange = { sheetSubRoute = it },
                                     session = PlayerSession(item = richEp),
                                     controller = controller,
                                     settings = graph.settingsStore.state.collectAsState().value,
@@ -513,21 +515,33 @@ class InteractionRegressionTest {
             waitFor(hasContentDescription("切换横屏") or hasContentDescription("切换竖屏"))
             assertMinHeightDp(hasContentDescription("退出播放"), 38f)
             assertMinHeightDp(hasContentDescription("锁定屏幕"), 38f)
+            assertMinHeightDp(hasContentDescription("更多选项与详情"), 38f)
             assertMinHeightDp(hasContentDescription("暂停") or hasContentDescription("播放"), 44f)
             assertMinHeightDp(hasContentDescription("快退 10 秒"), 40f)
             assertMinHeightDp(hasContentDescription("切换横屏") or hasContentDescription("切换竖屏"), 38f)
-            for (chip in listOf("选集", "1x", "字幕", "音轨", "更多")) {
+            // 单音轨且无字幕的测试片源自动隐藏字幕/音轨，且移除底部重复「更多」，仅保留选集/倍速/弹幕（方案 A）
+            for (chip in listOf("选集", "1x", "弹幕")) {
                 val node = compose.onNode(hasText(chip) and hasClickAction())
                 if (exists(hasText(chip) and hasAnyAncestor(hasScrollAction()))) node.performScrollTo()
                 val b = node.assertIsDisplayed().getUnclippedBoundsInRoot()
                 val h = b.bottom.value - b.top.value
-                assertTrue("$chip 胶囊高度过小: ${h}dp", h >= 36f)
+                assertTrue("$chip 胶囊触控高度过小: ${h}dp", h >= 36f)
+            }
+            for (hiddenChip in listOf("字幕", "音轨", "更多")) {
+                assertTrue(
+                    "无对应能力或重复入口时底栏应隐藏「$hiddenChip」",
+                    !exists(hasText(hiddenChip) and hasClickAction()),
+                )
             }
 
             compose.runOnIdle { showSheet = true }
             waitFor(hasText("关闭字幕"))
             assertMinHeightDp(hasText("字幕") and hasClickAction(), 38f)
             assertMinHeightDp(hasText("关闭字幕") and hasClickAction(), 48f)
+
+            activate(hasText("弹幕") and hasClickAction())
+            waitFor(hasText("搜片 / 选集"))
+            waitFor(hasText("时间偏移"))
         } finally {
             instrumentation.runOnMainSync { controller.release() }
         }

@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
 import kotlin.math.abs
 
@@ -180,24 +181,26 @@ internal fun PlaybackDecodeContent(
         )
     }
 
-    SettingsSectionCard("显示与刷新率", accent, onInspect, railFocus) {
-        toggle(
-            label = "自动匹配视频帧率",
-            subtitle = "电视 / 盒子按片源帧率切换输出",
-            checked = s.autoMatchFrameRate,
-            description = "自动匹配 23.976 / 24 / 25 / 50 / 60Hz 等刷新率；已有系统级帧率自适应的盒子可保持关闭。",
-            onBadge = "已开启",
-            offBadge = "系统默认",
-            onChange = { store?.setAutoMatchFrameRate(it) },
-        )
-        stepper(
-            label = "切换黑屏延迟起播",
-            options = REFRESH_RATE_DELAY_OPTIONS,
-            current = s.refreshRateSwitchDelayMs,
-            valueLabel = ::formatRefreshRateDelayLabel,
-            description = "仅在电视/盒子检测到 HDMI 刷新率变化时暂缓出画，防黑屏吞片头；未切帧率时零延迟。",
-            onSelect = { store?.setRefreshRateSwitchDelayMs(it) },
-        )
+    if (resolveShouldShowDisplayRefreshRate(LocalArkUiProfile.current)) {
+        SettingsSectionCard("显示与刷新率", accent, onInspect, railFocus) {
+            toggle(
+                label = "自动匹配视频帧率",
+                subtitle = "电视 / 盒子按片源帧率切换输出",
+                checked = s.autoMatchFrameRate,
+                description = "自动匹配 23.976 / 24 / 25 / 50 / 60Hz 等刷新率；已有系统级帧率自适应的盒子可保持关闭。",
+                onBadge = "已开启",
+                offBadge = "系统默认",
+                onChange = { store?.setAutoMatchFrameRate(it) },
+            )
+            stepper(
+                label = "切换黑屏延迟起播",
+                options = REFRESH_RATE_DELAY_OPTIONS,
+                current = s.refreshRateSwitchDelayMs,
+                valueLabel = ::formatRefreshRateDelayLabel,
+                description = "仅在电视/盒子检测到 HDMI 刷新率变化时暂缓出画，防黑屏吞片头；未切帧率时零延迟。",
+                onSelect = { store?.setRefreshRateSwitchDelayMs(it) },
+            )
+        }
     }
 
     SettingsSectionCard("播放缓冲与预读", accent, onInspect, railFocus) {
@@ -485,6 +488,15 @@ internal fun LibraryServicesContent(
             onBadge = "多服聚合",
             offBadge = "仅当前服",
             onChange = { store?.setCrossServerSearch(it) },
+        )
+        toggle(
+            label = "独立账户模式",
+            subtitle = "仅显示当前账号的历史、收藏、媒体库与搜索",
+            checked = s.isolatedAccountMode,
+            description = "适合家庭成员共用设备，隔离不同账号的观看记录与搜索范围。",
+            onBadge = "家庭独立",
+            offBadge = "个人多服",
+            onChange = { store?.setIsolatedAccountMode(it) },
         )
         drill(
             label = "搜索来源",

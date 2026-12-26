@@ -94,6 +94,14 @@ internal class LibraryBrowseCoordinator(
         viewMemoryCache.clear()
     }
 
+    /** 取消在途媒体库/收藏加载任务，防止清缓存后立即回写。 */
+    fun cancelBackgroundLoads() {
+        libraryReloadJob?.cancel()
+        libraryPageJob?.cancel()
+        libraryViewsJob?.cancel()
+        favoritesJob?.cancel()
+    }
+
     /** 清除内存视图缓存（响应设置页「清除本地缓存」）。 */
     fun clearMemoryCache() {
         viewMemoryCache.clear()
@@ -223,7 +231,15 @@ internal class LibraryBrowseCoordinator(
         }
         libraryReloadJob = scope.launch {
             val initial = staleMemHit?.items ?: if (isDefaultAddedDesc && version == 0L) {
-                LibraryCache.readView(appContext, server.id, cacheId, server.cacheScope())
+                LibraryCache.readView(
+                    ctx = appContext,
+                    serverId = server.id,
+                    viewId = cacheId,
+                    accountScope = server.cacheScope(),
+                    hydrateBaseUrl = server.baseUrl,
+                    hydrateToken = server.accessToken,
+                    isEmby = server.type == app.cineark.tv.core.auth.store.db.ServerType.EMBY,
+                )
             } else null
             ensureActive()
             if (epoch != currentEpoch() ||

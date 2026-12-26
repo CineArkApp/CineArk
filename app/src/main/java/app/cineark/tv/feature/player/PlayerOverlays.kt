@@ -218,16 +218,18 @@ private fun PlayerPillButton(
     )
     Row(
         modifier = Modifier
+            .height(36.dp)
+            .widthIn(min = 88.dp)
             .graphicsLayer {
                 val s = scaleState.value
                 scaleX = s
                 scaleY = s
             }
             .clip(PlayerPillShape)
-            .background(if (focused) OsdCircleFocus else CineArkGlassHighlight)
+            .background(if (focused) OsdCircleFocus else Color.White.copy(alpha = 0.16f))
             .border(
                 width = if (focused) 0.dp else 1.dp,
-                color = if (focused) Color.Transparent else CineArkGlassBorder,
+                color = if (focused) Color.Transparent else Color.White.copy(alpha = 0.22f),
                 shape = PlayerPillShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -237,9 +239,9 @@ private fun PlayerPillButton(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) {
             Icon(
@@ -308,7 +310,8 @@ internal fun SkipIntroFloatingPill(
                 onClick = onClick,
             )
             .focusable()
-            .padding(horizontal = 18.dp, vertical = 10.dp),
+            .height(34.dp)
+            .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -316,7 +319,7 @@ internal fun SkipIntroFloatingPill(
             imageVector = Icons.Rounded.SkipNext,
             contentDescription = null,
             tint = if (focused) OsdCircleIconOnFocus else Color.White,
-            modifier = Modifier.size(18.dp),
+            modifier = Modifier.size(16.dp),
         )
         Text(
             text = label,

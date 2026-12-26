@@ -52,6 +52,7 @@ object CachePolicy {
     const val CHART_TOP_SOFT_TTL_MS: Long = 48L * HOUR_MS
     const val CHART_TOP_HARD_TTL_MS: Long = 7L * DAY_MS
     const val LIBRARY_CACHE_MAX_AGE_MS: Long = 7L * DAY_MS
+    const val HOME_CACHE_HARD_TTL_MS: Long = LIBRARY_CACHE_MAX_AGE_MS
     const val TRAILER_MEMORY_TTL_MS: Long = 30L * MINUTE_MS
     const val TRAILER_MISS_MEMORY_TTL_MS: Long = 15L * MINUTE_MS
     const val AUTO_UPDATE_CHECK_INTERVAL_MS: Long = 12L * HOUR_MS

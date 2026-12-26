@@ -28,6 +28,31 @@ object LibraryCache {
     private val json = Json { ignoreUnknownKeys = true }
     private const val CHARTS_FILE_NAME = "home_charts.json"
 
+    private val removed = mutableSetOf<String>()
+
+    @Synchronized
+    private fun writeAccountFile(id: String, file: File, data: String) {
+        if (id !in removed) writeTextAtomic(file, data)
+    }
+
+    suspend fun removeAccount(ctx: Context, id: String, remaining: Set<String>) = withContext(Dispatchers.IO) {
+        synchronized(this@LibraryCache) {
+            removed.add(id)
+            val safe = safeKey(id)
+            val live = remaining.map(::safeKey)
+            if (safe !in live) {
+                for (f in listOf(file(ctx, id), profileFile(ctx, id))) {
+                    if (f.name != CHARTS_FILE_NAME && f.exists()) check(f.delete())
+                }
+            }
+            File(ctx.filesDir, "view_cache").listFiles()?.forEach { f ->
+                if (f.isFile && f.name.startsWith("${safe}_") && live.none { f.name.startsWith("${it}_") }) {
+                    check(f.delete())
+                }
+            }
+        }
+    }
+
     private fun safeKey(raw: String): String = raw.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     private fun file(ctx: Context, serverId: String): File {
@@ -56,16 +81,37 @@ object LibraryCache {
         },
     )
 
-    // 首页、视图统一在反序列化后验证归属。没有账号标识的旧快照也必须重新拉取。
-    private fun readSnapshot(f: File, accountScope: String): CachedHome? {
+    // 首页、视图统一在反序列化后验证归属与硬过期时间。没有账号标识的旧快照也必须重新拉取。
+    private fun readSnapshot(
+        f: File,
+        accountScope: String,
+        maxAgeMs: Long = CachePolicy.HOME_CACHE_HARD_TTL_MS,
+        nowMs: Long = System.currentTimeMillis(),
+    ): CachedHome? {
         if (accountScope.isBlank() || !f.isFile) return null
-        return json.decodeFromString(CachedHome.serializer(), f.readText())
-            .takeIf { it.accountScope == accountScope }
+        val decoded = json.decodeFromString(CachedHome.serializer(), f.readText())
+            .takeIf { it.accountScope == accountScope } ?: return null
+        if (maxAgeMs > 0L) {
+            val snapshotTs = if (decoded.cachedAtMs > 1L) decoded.cachedAtMs else f.lastModified()
+            if (snapshotTs > 0L && nowMs - snapshotTs > maxAgeMs) return null
+        }
+        return decoded
     }
 
-    suspend fun read(ctx: Context, serverId: String, accountScope: String): CachedHome? = withContext(Dispatchers.IO) {
+    suspend fun read(
+        ctx: Context,
+        serverId: String,
+        accountScope: String,
+        maxAgeMs: Long = CachePolicy.HOME_CACHE_HARD_TTL_MS,
+        nowMs: Long = System.currentTimeMillis(),
+        hydrateBaseUrl: String? = null,
+        hydrateToken: String? = null,
+        isEmby: Boolean = false,
+    ): CachedHome? = withContext(Dispatchers.IO) {
         runCatching {
-            readSnapshot(file(ctx, serverId), accountScope)?.normalized()
+            readSnapshot(file(ctx, serverId), accountScope, maxAgeMs = maxAgeMs, nowMs = nowMs)
+                ?.normalized()
+                ?.hydratedForServer(hydrateBaseUrl, hydrateToken, isEmby)
         }.getOrNull()
     }
 
@@ -91,8 +137,9 @@ object LibraryCache {
         require(!home.accountScope.isNullOrBlank())
         runCatching {
             val f = file(ctx, serverId)
-            val stamped = if (home.cachedAtMs > 0L) home else home.copy(cachedAtMs = System.currentTimeMillis())
-            writeTextAtomic(f, json.encodeToString(CachedHome.serializer(), stamped))
+            val stamped = (if (home.cachedAtMs > 0L) home else home.copy(cachedAtMs = System.currentTimeMillis()))
+                .sanitizedForDisk()
+            writeAccountFile(serverId, f, json.encodeToString(CachedHome.serializer(), stamped))
         }
         Unit
     }
@@ -108,7 +155,7 @@ object LibraryCache {
     }
 
     suspend fun recordProfileSync(ctx: Context, id: String, scope: String, time: Long) = withContext(Dispatchers.IO) {
-        runCatching { writeTextAtomic(profileFile(ctx, id), "$scope\n$time") }
+        runCatching { writeAccountFile(id, profileFile(ctx, id), "$scope\n$time") }
         Unit
     }
 
@@ -118,10 +165,21 @@ object LibraryCache {
     }
 
     suspend fun readView(
-        ctx: Context, serverId: String, viewId: String, accountScope: String,
+        ctx: Context,
+        serverId: String,
+        viewId: String,
+        accountScope: String,
+        maxAgeMs: Long = CachePolicy.LIBRARY_CACHE_MAX_AGE_MS,
+        nowMs: Long = System.currentTimeMillis(),
+        hydrateBaseUrl: String? = null,
+        hydrateToken: String? = null,
+        isEmby: Boolean = false,
     ): List<LibraryItem>? = withContext(Dispatchers.IO) {
         runCatching {
-            readSnapshot(viewFile(ctx, serverId, viewId), accountScope)?.normalized()?.items
+            readSnapshot(viewFile(ctx, serverId, viewId), accountScope, maxAgeMs = maxAgeMs, nowMs = nowMs)
+                ?.normalized()
+                ?.hydratedForServer(hydrateBaseUrl, hydrateToken, isEmby)
+                ?.items
         }.getOrNull()
     }
 
@@ -132,12 +190,13 @@ object LibraryCache {
         runCatching {
             val f = viewFile(ctx, serverId, viewId)
             val payload = CachedHome(items = items, cachedAtMs = System.currentTimeMillis(), accountScope = accountScope)
-            writeTextAtomic(f, json.encodeToString(CachedHome.serializer(), payload))
+                .sanitizedForDisk()
+            writeAccountFile(serverId, f, json.encodeToString(CachedHome.serializer(), payload))
         }
         Unit
     }
 
-    /** 清理已删除账号遗留的孤儿缓存及超期视图快照（保留 home_charts.json）。 */
+    /** 清理已删除账号遗留的孤儿缓存及超期首页/视图快照（保留 home_charts.json）。 */
     suspend fun prune(
         ctx: Context,
         validServerIds: Set<String>,
@@ -145,20 +204,22 @@ object LibraryCache {
         nowMs: Long = System.currentTimeMillis(),
     ) = withContext(Dispatchers.IO) {
         val validSafeIds = validServerIds.map(::safeKey).toSet()
+        val cutoff = nowMs - maxAgeMs
         val homeDir = File(ctx.filesDir, "home_cache")
         if (homeDir.isDirectory) {
             homeDir.listFiles()?.forEach { f ->
                 if (!f.isFile || f.extension.lowercase() !in setOf("json", "profile")) return@forEach
                 if (f.name == CHARTS_FILE_NAME) return@forEach
                 val base = f.nameWithoutExtension
-                if (base !in validSafeIds && f.lastModified() < nowMs) {
+                val isOrphan = base !in validSafeIds && f.lastModified() < nowMs
+                val isExpiredSnapshot = f.extension.equals("json", ignoreCase = true) && f.lastModified() < cutoff
+                if (isOrphan || isExpiredSnapshot) {
                     runCatching { f.delete() }
                 }
             }
         }
         val viewDir = File(ctx.filesDir, "view_cache")
         if (viewDir.isDirectory) {
-            val cutoff = nowMs - maxAgeMs
             viewDir.listFiles()?.forEach { f ->
                 if (!f.isFile || !f.name.endsWith(".json", ignoreCase = true)) return@forEach
                 val belongsToValid = validSafeIds.any { f.name.startsWith("${it}_") }
@@ -169,18 +230,30 @@ object LibraryCache {
         }
     }
 
-    /** 清除所有首页与视图快照（不删除 home_charts.json，由 HomeChartsRepository 独立管理）。 */
-    suspend fun clearAll(ctx: Context) = withContext(Dispatchers.IO) {
-        val homeDir = File(ctx.filesDir, "home_cache")
-        if (homeDir.isDirectory) {
-            homeDir.listFiles()?.forEach { f ->
-                if (f.isFile && f.name != CHARTS_FILE_NAME) runCatching { f.delete() }
+    /** 清除指定账号的首页磁盘快照（如 HTTP 401 凭据失效时停用私有缓存，不标记账号已删除）。 */
+    suspend fun clearServer(ctx: Context, serverId: String) = withContext(Dispatchers.IO) {
+        synchronized(this@LibraryCache) {
+            val f = file(ctx, serverId)
+            if (f.isFile && f.name != CHARTS_FILE_NAME) {
+                runCatching { f.delete() }
             }
         }
-        val viewDir = File(ctx.filesDir, "view_cache")
-        if (viewDir.isDirectory) {
-            viewDir.listFiles()?.forEach { f ->
-                if (f.isFile) runCatching { f.delete() }
+    }
+
+    /** 清除所有首页与视图快照（不删除 home_charts.json，由 HomeChartsRepository 独立管理）。 */
+    suspend fun clearAll(ctx: Context) = withContext(Dispatchers.IO) {
+        synchronized(this@LibraryCache) {
+            val homeDir = File(ctx.filesDir, "home_cache")
+            if (homeDir.isDirectory) {
+                homeDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name != CHARTS_FILE_NAME) runCatching { f.delete() }
+                }
+            }
+            val viewDir = File(ctx.filesDir, "view_cache")
+            if (viewDir.isDirectory) {
+                viewDir.listFiles()?.forEach { f ->
+                    if (f.isFile) runCatching { f.delete() }
+                }
             }
         }
     }

@@ -18,6 +18,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -888,6 +889,12 @@ class MetadataRepository(
                 isNegative = true,
             ),
         )
+    }
+
+    /** 取消所有进行中的 SWR 后台刷新任务（用于清除缓存时防止刚清完即被旧请求回写）。 */
+    fun cancelInFlightSwr() {
+        swrScope?.coroutineContext?.cancelChildren()
+        inFlightSwr.clear()
     }
 
     private fun triggerSwr(swrKey: String, block: suspend () -> Unit) {

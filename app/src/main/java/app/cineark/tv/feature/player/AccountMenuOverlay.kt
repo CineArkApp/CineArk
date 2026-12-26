@@ -327,7 +327,22 @@ fun AccountMenuOverlay(
     modifier: Modifier = Modifier,
 ) {
     val profile = LocalArkUiProfile.current
+    var confirmRemoval by remember(account.id) { mutableStateOf(false) }
     val firstCapsuleFocus = remember { FocusRequester() }
+    if (confirmRemoval) {
+        Box(modifier.fillMaxSize().background(AccountOverlayBgBrush), contentAlignment = Alignment.Center) {
+            Column(Modifier.widthIn(max = 340.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("移除 ${account.userName}？", color = ArkTextPrimary, style = MaterialTheme.typography.titleLarge)
+                Text("同时清除此账号在本机的播放记录和手动片头片尾标记。服务器上的记录会保留。", color = ArkTextPrimary)
+                AccountMenuCapsule("取消", onClick = { confirmRemoval = false }, focusRequester = firstCapsuleFocus)
+                AccountMenuCapsule("确认移除", onClick = { onAction(AccountMenuAction.REMOVE) })
+            }
+        }
+        LaunchedEffect(Unit) {
+            if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
+        }
+        return
+    }
     LaunchedEffect(profile.isTv) {
         if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
     }
@@ -373,7 +388,7 @@ fun AccountMenuOverlay(
                     AccountMenuActions.forEach { (label, action) ->
                         AccountMenuCapsule(
                             text = label,
-                            onClick = { onAction(action) },
+                            onClick = { if (action == AccountMenuAction.REMOVE) confirmRemoval = true else onAction(action) },
                             modifier = Modifier.fillMaxWidth(),
                         )
                     }
@@ -403,7 +418,7 @@ fun AccountMenuOverlay(
             AccountMenuActions.forEachIndexed { index, (label, action) ->
                 AccountMenuCapsule(
                     text = label,
-                    onClick = { onAction(action) },
+                    onClick = { if (action == AccountMenuAction.REMOVE) confirmRemoval = true else onAction(action) },
                     focusRequester = if (index == 0) firstCapsuleFocus else null,
                 )
             }
@@ -1467,6 +1482,7 @@ fun AccountServerRouteOverlay(
     onDeleteRoute: (routeId: String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    routeError: String? = null,
 ) {
     var editingRoute by remember { mutableStateOf<ServerRoute?>(null) }
     var showAddRoute by remember { mutableStateOf(false) }
@@ -1543,6 +1559,22 @@ fun AccountServerRouteOverlay(
                     style = MaterialTheme.typography.bodySmall,
                     color = ArkTextSecondary,
                 )
+                if (!routeError.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(CineArkError.copy(alpha = 0.14f))
+                            .border(1.dp, CineArkError.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = routeError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CineArkError,
+                        )
+                    }
+                }
                 Spacer(Modifier.height(2.dp))
                 AccountMenuCapsule(
                     text = "默认线路",
@@ -1598,6 +1630,22 @@ fun AccountServerRouteOverlay(
                         style = MaterialTheme.typography.bodySmall,
                         color = ArkTextSecondary,
                     )
+                    if (!routeError.isNullOrBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(CineArkError.copy(alpha = 0.14f))
+                                .border(1.dp, CineArkError.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = routeError,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CineArkError,
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(4.dp))
                     AccountMenuCapsule(
                         text = "默认线路",

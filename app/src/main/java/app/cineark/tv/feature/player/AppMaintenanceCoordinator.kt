@@ -111,12 +111,12 @@ internal class AppMaintenanceCoordinator(
         }
     }
 
-    /** 清除磁盘缓存并上报释放体积（内存缓存由门面在调用前依次清理）。 */
+    /** 清除磁盘缓存并上报释放体积与失败项（内存缓存与在途写入取消由门面在调用前完成）。 */
     fun clearDiskCache() {
         scope.launch {
             runCatching {
                 val before = CacheStorageManager.measure(appContext, danmakuDiskCache(), bifDiskCache())
-                CacheStorageManager.clearAll(
+                val result = CacheStorageManager.clearAllDetailed(
                     ctx = appContext,
                     metadataDao = metadataCacheDao(),
                     homeChartsRepo = homeChartsRepository(),
@@ -124,10 +124,15 @@ internal class AppMaintenanceCoordinator(
                     bifCache = bifDiskCache(),
                 )
                 val after = CacheStorageManager.measure(appContext, danmakuDiskCache(), bifDiskCache())
-                (before.totalBytes - after.totalBytes).coerceAtLeast(0L)
+                val freed = (before.totalBytes - after.totalBytes).coerceAtLeast(0L)
+                freed to result
             }
-                .onSuccess { freed ->
-                    val label = "已释放 ${CacheStorageManager.formatBytes(freed)}"
+                .onSuccess { (freed, result) ->
+                    val label = if (result.isFullSuccess) {
+                        "已释放 ${CacheStorageManager.formatBytes(freed)}"
+                    } else {
+                        "已释放 ${CacheStorageManager.formatBytes(freed)}（${result.failed.size} 项清理失败）"
+                    }
                     updateState { it.copy(cacheStatus = label) }
                 }
                 .onFailure { e -> updateState { it.copy(cacheStatus = "清除失败：${e.message}") } }

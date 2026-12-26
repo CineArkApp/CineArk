@@ -26,6 +26,14 @@ data class CacheSizeBreakdown(
     }
 }
 
+/** 单次清理缓存的结构化结果统计。 */
+data class ClearCacheResult(
+    val succeeded: List<String>,
+    val failed: Map<String, String>,
+) {
+    val isFullSuccess: Boolean get() = failed.isEmpty()
+}
+
 /** 统一管理元数据 Room 缓存、首页榜单/视图快照、弹幕磁盘缓存、BIF 缩略图与 Coil 图片缓存。 */
 object CacheStorageManager {
 
@@ -83,25 +91,48 @@ object CacheStorageManager {
     }
 
     @OptIn(ExperimentalCoilApi::class)
+    suspend fun clearAllDetailed(
+        ctx: Context,
+        metadataDao: MetadataCacheDao,
+        homeChartsRepo: HomeChartsRepository,
+        danmakuCache: DiskLruFileCache,
+        bifCache: DiskLruFileCache,
+    ): ClearCacheResult = withContext(Dispatchers.IO) {
+        val succeeded = mutableListOf<String>()
+        val failed = LinkedHashMap<String, String>()
+        suspend fun runStep(name: String, block: suspend () -> Unit) {
+            try {
+                block()
+                succeeded += name
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                failed[name] = t.message ?: t.javaClass.simpleName
+            }
+        }
+        runStep("metadata_db") { metadataDao.clearAllTables() }
+        runStep("home_charts") { homeChartsRepo.clearCache() }
+        runStep("library_cache") { LibraryCache.clearAll(ctx) }
+        runStep("danmaku_cache") { danmakuCache.clear() }
+        runStep("bif_cache") { bifCache.clear() }
+        runStep("update_apks") { UpdateCoordinator.onUpdated(ctx) }
+        runStep("coil_images") {
+            val loader = SingletonImageLoader.get(ctx)
+            loader.memoryCache?.clear()
+            loader.diskCache?.clear()
+        }
+        ClearCacheResult(succeeded = succeeded, failed = failed)
+    }
+
+    @OptIn(ExperimentalCoilApi::class)
     suspend fun clearAll(
         ctx: Context,
         metadataDao: MetadataCacheDao,
         homeChartsRepo: HomeChartsRepository,
         danmakuCache: DiskLruFileCache,
         bifCache: DiskLruFileCache,
-    ) = withContext(Dispatchers.IO) {
-        runCatching { metadataDao.clearAllTables() }
-        runCatching { homeChartsRepo.clearCache() }
-        runCatching { LibraryCache.clearAll(ctx) }
-        runCatching { danmakuCache.clear() }
-        runCatching { bifCache.clear() }
-        runCatching { UpdateCoordinator.onUpdated(ctx) }
-        runCatching {
-            val loader = SingletonImageLoader.get(ctx)
-            loader.memoryCache?.clear()
-            loader.diskCache?.clear()
-        }
-        Unit
+    ) {
+        clearAllDetailed(ctx, metadataDao, homeChartsRepo, danmakuCache, bifCache)
     }
 
     private fun dirSizeBytes(dir: File): Long {

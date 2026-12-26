@@ -4,10 +4,13 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,15 +53,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -101,6 +107,7 @@ import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
+import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.delay
@@ -188,7 +195,10 @@ internal fun formatDanmakuTileStatus(
     loading -> "搜索中…" to false
     count > 0 -> "已加载 $count 条" to false
     !message.isNullOrBlank() -> {
-        val compact = message.replace("未找到", "未命中").take(14)
+        val compact = when {
+            "AppId" in message || "鉴权" in message -> "需配置凭据/自定义源"
+            else -> message.replace("未找到", "未命中").take(14)
+        }
         compact to true
     }
     else -> "未命中弹幕" to true
@@ -223,6 +233,7 @@ internal fun parseSubtitleTrackDisplay(rawLabel: String): Pair<String, List<Stri
 }
 
 /** 方案 C：右下角 Bento 磨砂磁贴浮窗（自适应内容高度，零空黑区）。 */
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun PlayerBentoOsdPanel(
     activeTab: OsdPanel,
@@ -314,12 +325,20 @@ internal fun PlayerBentoOsdPanel(
             .wrapContentHeight()
             .heightIn(max = 420.dp)
     }
+    val panelListBringIntoViewSpec = rememberArkPivotBringIntoViewSpec(
+        pivotOffsetDp = 12.dp,
+        keepWithinBounds = true,
+        boundsPaddingDp = 12.dp,
+    )
+    CompositionLocalProvider(LocalBringIntoViewSpec provides panelListBringIntoViewSpec) {
     Column(
         modifier = modifier
             .then(panelSizing)
             .clip(BentoPanelShape)
             .background(BentoGlassBrush)
             .border(1.dp, BentoRimBrush, BentoPanelShape)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .then(
                 if (!profile.isTv) {
                     Modifier.clickable(
@@ -1300,6 +1319,7 @@ internal fun PlayerBentoOsdPanel(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
     }
 }
 

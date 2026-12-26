@@ -449,10 +449,8 @@ internal class DisplayRefreshRateController(
         boundController?.endDisplaySyncHold(userInitiated = userInitiated)
     }
 
-    private fun isRefreshRateFeatureEligible(display: Display?): Boolean {
-        if (isTvDevice) return true
-        return display != null && display.displayId != Display.DEFAULT_DISPLAY
-    }
+    private fun isRefreshRateFeatureEligible(@Suppress("UNUSED_PARAMETER") display: Display?): Boolean =
+        isTvDevice
 
     private fun resolveCurrentDisplay(): Display? {
         val fromView = attachedSurfaceView?.display

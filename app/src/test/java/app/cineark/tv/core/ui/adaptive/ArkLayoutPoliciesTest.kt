@@ -167,6 +167,14 @@ class ArkLayoutPoliciesTest {
         assertTrue(resolveShouldShowTvHints(tvProfile))
         assertFalse(resolveShouldShowTvHints(phonePortrait))
         assertFalse(resolveShouldShowTvHints(desktopWide))
+
+        // Display refresh rate matching (TV only)
+        assertTrue(resolveShouldShowDisplayRefreshRate(tvProfile))
+        assertFalse(resolveShouldShowDisplayRefreshRate(phonePortrait))
+        assertFalse(resolveShouldShowDisplayRefreshRate(phoneLandscape))
+        assertFalse(resolveShouldShowDisplayRefreshRate(tabletPortrait))
+        assertFalse(resolveShouldShowDisplayRefreshRate(desktopWide))
+        assertFalse(resolveShouldShowDisplayRefreshRate(desktopNarrow))
     }
 
     @Test

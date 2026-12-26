@@ -49,7 +49,7 @@ class RestoreTransactionTest {
             dao.upsert(original)
             prefs.edit().putBoolean("skip_intro", true).putString("keep", "original").commit()
             val data = BackupManager.RestoreData(
-                listOf(original.copy(accessToken = "new"), original.copy(serverId = "second")),
+                listOf(original.copy(accessToken = "new"), original.copy(serverId = "second", userId = "another-user")),
                 mapOf("skip_intro" to false, "seek_delay_sec" to 4),
             )
             val invalid = data.copy(settings = mapOf("skip_intro" to "false"))

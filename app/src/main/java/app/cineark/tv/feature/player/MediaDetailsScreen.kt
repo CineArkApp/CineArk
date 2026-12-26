@@ -390,7 +390,6 @@ fun MediaDetailsScreen(
         ImagePaletteExtractor.deriveAmbientBackdropColor(backdropGlowColor)
     }
 
-    CompositionLocalProvider(LocalBringIntoViewSpec provides verticalKeepInBoundsSpec) {
     Box(
         modifier
             .fillMaxSize()
@@ -425,22 +424,24 @@ fun MediaDetailsScreen(
             }
         }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
-                .focusProperties {
-                    enter = {
-                        when {
-                            hasSideOverlay -> FocusRequester.Cancel
-                            pendingOverlayReturnFocus != null -> pendingOverlayReturnFocus!!
-                            else -> FocusRequester.Default
+        // 仅作用于详情主列表，避免右侧弹层打开时 hasSideOverlay=true 导致弹层内 verticalScroll 被禁用而失焦。
+        CompositionLocalProvider(LocalBringIntoViewSpec provides verticalKeepInBoundsSpec) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                    .focusProperties {
+                        enter = {
+                            when {
+                                hasSideOverlay -> FocusRequester.Cancel
+                                pendingOverlayReturnFocus != null -> pendingOverlayReturnFocus!!
+                                else -> FocusRequester.Default
+                            }
                         }
                     }
-                }
-                .focusGroup()
-                .verticalScroll(scrollState),
-        ) {
+                    .focusGroup()
+                    .verticalScroll(scrollState),
+            ) {
             val isFavorite = item?.let { state.isDetailFavorite(it) } ?: false
             val isPlayed = item?.userDataPlayed == true
 
@@ -573,6 +574,7 @@ fun MediaDetailsScreen(
                     .then(if (!profile.isTv) Modifier.navigationBarsPadding() else Modifier)
                     .height(48.dp),
             )
+            }
         }
 
         if (resolveShouldShowPageBackButton(profile) && !hasSideOverlay) {
@@ -869,6 +871,5 @@ fun MediaDetailsScreen(
                 )
             }
         }
-    }
     }
 }

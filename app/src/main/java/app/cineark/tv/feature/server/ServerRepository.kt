@@ -5,6 +5,8 @@ import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
+import app.cineark.tv.core.auth.store.db.matchesIdentity
+import app.cineark.tv.core.auth.store.db.newAccountId
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -40,14 +42,33 @@ class ServerRepository(
     http: OkHttpClient = OkHttpClient(),
     private val filesDir: File? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val deleteAccount: (suspend (String) -> Unit)? = null,
+    private val syncStore: () -> app.cineark.tv.core.player.db.PlaybackSyncDao = { error("未配置播放进度存储") },
     private val deviceIdProvider: () -> String = { BuildConfig.EMBY_DEVICE_ID },
 ) {
+    internal val progressSync by lazy { app.cineark.tv.feature.player.PlaybackProgressSync(this, syncStore) }
+    internal val routeHealth by lazy { ServerRouteHealthTracker(clockMs) }
+
     data class ServerEndpointProbe(
         val type: ServerType,
         val resolvedBaseUrl: String,
         val definitive: Boolean = true,
     )
-    private val http = http.withRequestBackoff(clockMs)
+    private val http = http.withRequestBackoff(clockMs).newBuilder()
+        .addNetworkInterceptor { chain ->
+            val original = chain.call().request()
+            val request = chain.request()
+            if (original.url.encodedPath.endsWith("/PlaybackInfo", ignoreCase = true) &&
+                !MediaBrowserApiClient.allowsOriginalMediaRequest(request.url)
+            ) throw java.io.IOException("拒绝重定向到服务器转码地址")
+            if (original.url != request.url &&
+                (original.header("X-Emby-Token") != null || original.url.queryParameter("api_key") != null ||
+                    original.header("Authorization") != null || original.header("X-Emby-Authorization") != null) &&
+                !MediaBrowserApiClient.sameUrlHost(original.url.toString(), request.url.toString())
+            ) throw java.io.IOException("拒绝跨来源转发媒体服务器鉴权")
+            chain.proceed(request)
+        }
+        .build()
     private data class NullableItem(val item: LibraryItem?)
 
     // 分页、搜索与继续观看随服务端状态变化，只复用正在进行的读取。
@@ -165,12 +186,11 @@ class ServerRepository(
 
     suspend fun remove(id: Long) {
         val serverId = dao.all().firstOrNull { it.id == id }?.serverId
-        dao.delete(id)
-        if (serverId != null) invalidateServerCache(serverId)
+        if (serverId != null) removeByServerId(serverId)
     }
 
     suspend fun removeByServerId(serverId: String) {
-        dao.deleteByServerId(serverId)
+        if (deleteAccount != null) deleteAccount.invoke(serverId) else dao.deleteByServerId(serverId)
         invalidateServerCache(serverId)
     }
 
@@ -192,7 +212,7 @@ class ServerRepository(
                 existing.avatarOverrideJson
             },
         )
-        dao.upsert(updated)
+        if (!dao.replaceExisting(existing, updated)) return null
         return updated.toServer()
     }
 
@@ -206,7 +226,7 @@ class ServerRepository(
             selectedUrl = if (existing.selectedUrl != null) cleaned else null,
             defaultBaseUrl = if (existing.selectedUrl == null) cleaned else existing.effectiveDefaultBaseUrl(),
         )
-        dao.upsert(updated)
+        if (!dao.replaceExisting(existing, updated)) return null
         invalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -242,7 +262,7 @@ class ServerRepository(
             routesJson = AccountAvatarPresets.encodeRoutes(currentRoutes),
             selectedUrl = if (select) cleanedUrl else existing.selectedUrl,
         )
-        dao.upsert(updated)
+        if (!dao.replaceExisting(existing, updated)) return null
         if (select) invalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -265,7 +285,7 @@ class ServerRepository(
                 selectedUrl = target,
             )
         }
-        dao.upsert(updated)
+        if (!dao.replaceExisting(existing, updated)) return null
         invalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -295,9 +315,47 @@ class ServerRepository(
             routesJson = AccountAvatarPresets.encodeRoutes(nextRoutes),
             selectedUrl = if (wasActive) cleanedUrl else existing.selectedUrl,
         )
-        dao.upsert(updated)
+        if (!dao.replaceExisting(existing, updated)) return null
         if (wasActive) invalidateServerCache(serverId)
         return updated.toServer()
+    }
+
+    /** 验证候选线路地址的物理服务器身份（全程不携带账号令牌）。 */
+    internal suspend fun verifyRouteIdentity(serverId: String, candidateUrl: String): RouteProbeResult {
+        val existing = dao.byServerId(serverId)
+            ?: return RouteProbeResult(
+                url = normalizeRouteUrl(candidateUrl),
+                reachable = false,
+                errorMessage = "未找到账号记录",
+            )
+        return ServerRouteFailover.probeRouteIdentity(
+            http = http,
+            rawUrl = candidateUrl,
+            expectedType = existing.type,
+            expectedPhysicalServerId = existing.physicalServerId.ifBlank { null },
+            deviceId = deviceIdProvider(),
+        )
+    }
+
+    /** 自动探测并切换到已验证物理服务器身份的健康备用线路（内网优先、低延迟优先）。 */
+    internal suspend fun tryFailoverRoute(
+        server: MediaServer,
+        failedUrl: String = server.baseUrl,
+    ): MediaServer? {
+        val expectedPid = server.physicalServerId.ifBlank {
+            dao.byServerId(server.id)?.physicalServerId.orEmpty()
+        }
+        val healthy = ServerRouteFailover.findHealthyBackupRoute(
+            server = server,
+            failedUrl = failedUrl,
+            expectedPhysicalServerId = expectedPid.ifBlank { null },
+            http = http,
+            tracker = routeHealth,
+            deviceId = deviceIdProvider(),
+        ) ?: return null
+        val defaultNorm = normalizeRouteUrl(server.defaultBaseUrl)
+        val targetRouteUrl = if (healthy.url.equals(defaultNorm, ignoreCase = true)) null else healthy.url
+        return selectServerRoute(server.id, targetRouteUrl)
     }
 
     /** 删除自定义服务器线路（若删掉的是当前选中线路，自动回退到默认线路）。 */
@@ -315,7 +373,7 @@ class ServerRepository(
             routesJson = AccountAvatarPresets.encodeRoutes(nextRoutes),
             selectedUrl = if (wasActive) null else existing.selectedUrl,
         )
-        dao.upsert(updated)
+        if (!dao.replaceExisting(existing, updated)) return null
         if (wasActive) invalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -386,17 +444,18 @@ class ServerRepository(
         password: String,
         allowTypeFallback: Boolean = false,
     ): MediaServer {
-        val account = dao.byServerId(server.id)
         val deviceId = deviceIdProvider()
         val initialCleanUrl = normalizeRouteUrl(server.baseUrl)
         val normalizedServer = server.copy(baseUrl = initialCleanUrl)
 
         var effectiveType = server.type
+        var physicalId = ""
         suspend fun authenticateAs(type: ServerType, allowUnprefixedEmbyFallback: Boolean): Triple<String, String, String> =
             when (type) {
                 ServerType.JELLYFIN -> {
                     val r = JellyfinClient(normalizedServer.copy(type = ServerType.JELLYFIN), http, deviceId)
                         .authenticate(username, password)
+                    physicalId = r.serverId.trim()
                     Triple(r.userId, r.accessToken, r.resolvedBaseUrl.ifBlank { initialCleanUrl })
                 }
                 ServerType.EMBY -> {
@@ -406,6 +465,7 @@ class ServerRepository(
                             password = password,
                             allowUnprefixedFallback = allowUnprefixedEmbyFallback,
                         )
+                    physicalId = r.serverId.trim()
                     Triple(r.userId, r.accessToken, r.resolvedBaseUrl.ifBlank { initialCleanUrl })
                 }
             }
@@ -431,37 +491,42 @@ class ServerRepository(
         val cleanUser = username.trim()
         // 局域网发现的物理服务器 ID 可能相同，不允许用另一个用户覆盖已有账号和缓存。
         val cleanUrl = normalizeRouteUrl(resolvedBaseRaw)
-        val sameAccount = account?.takeIf { it.userId.isBlank() || it.userId == uid }
-            ?: dao.all().firstOrNull {
-                it.type == effectiveType && it.userId == uid &&
-                    (it.effectiveDefaultBaseUrl().equals(cleanUrl, ignoreCase = true) ||
-                        it.effectiveDefaultBaseUrl().equals(initialCleanUrl, ignoreCase = true))
+        require(uid.isNotBlank() && tok.isNotBlank()) { "服务器未返回有效的用户或令牌" }
+        val updated = dao.saveLogin { rows ->
+            val incoming = ServerAccount(
+                serverId = newAccountId(), userId = uid, name = server.name,
+                baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = tok, type = effectiveType,
+                username = cleanUser, physicalServerId = physicalId,
+            )
+            val local = rows.firstOrNull { it.serverId == server.id }
+            fun matches(row: ServerAccount): Boolean =
+                row.matchesIdentity(incoming) ||
+                    row.matchesIdentity(incoming.copy(defaultBaseUrl = initialCleanUrl)) ||
+                    (row.type == effectiveType && row.userId == uid && row.physicalServerId.isBlank() &&
+                        physicalId.isNotBlank() && row.serverId == physicalId)
+            val sameAccount = local?.takeIf { matches(it) } ?: rows.singleOrNull { matches(it) }
+                ?: local?.takeIf { it.userId.isBlank() && it.baseUrl.trimEnd('/') == initialCleanUrl }
+            val nextDefaultUrl = when {
+                sameAccount == null || sameAccount.selectedUrl == null -> cleanUrl
+                else -> sameAccount.effectiveDefaultBaseUrl()
             }
-        val nextDefaultUrl = when {
-            sameAccount == null || sameAccount.selectedUrl == null -> cleanUrl
-            else -> sameAccount.effectiveDefaultBaseUrl()
+            val nextSelectedUrl = when {
+                sameAccount?.selectedUrl == null -> null
+                cleanUrl.equals(nextDefaultUrl, ignoreCase = true) -> null
+                else -> cleanUrl
+            }
+            (sameAccount ?: incoming).copy(
+                baseUrl = cleanUrl,
+                defaultBaseUrl = nextDefaultUrl,
+                selectedUrl = nextSelectedUrl,
+                type = effectiveType,
+                userId = uid,
+                accessToken = tok,
+                physicalServerId = physicalId.ifBlank { sameAccount?.physicalServerId.orEmpty() },
+                username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
+                lastUsed = System.currentTimeMillis(),
+            )
         }
-        val nextSelectedUrl = when {
-            sameAccount?.selectedUrl == null -> null
-            cleanUrl.equals(nextDefaultUrl, ignoreCase = true) -> null
-            else -> cleanUrl
-        }
-        val updated = (sameAccount ?: ServerAccount(
-            serverId = if (account == null) server.id else "srv-" + java.util.UUID.randomUUID(),
-            userId = uid, name = server.name,
-            baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = tok, type = effectiveType,
-            username = cleanUser,
-        )).copy(
-            baseUrl = cleanUrl,
-            defaultBaseUrl = nextDefaultUrl,
-            selectedUrl = nextSelectedUrl,
-            type = effectiveType,
-            userId = uid,
-            accessToken = tok,
-            username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
-            lastUsed = System.currentTimeMillis(),
-        )
-        dao.upsert(updated)
         invalidateServerCache(updated.serverId)
         return updated.toServer()
     }
@@ -910,6 +975,11 @@ class ServerRepository(
             if (ok) invalidatePlaybackAndItemState(server, itemId)
         }
 
+    internal suspend fun freshPlaybackState(server: MediaServer, itemId: String): LibraryItem? =
+        client(server).itemDetail(itemId)
+
+    internal suspend fun account(id: String): MediaServer? = dao.byServerId(id)?.toServer()
+
     /** 上报开始播放。 */
     suspend fun reportPlaybackStart(
         server: MediaServer,
@@ -976,6 +1046,7 @@ class ServerRepository(
             routes = routes,
             selectedRouteUrl = selectedUrl,
             defaultBaseUrl = effectiveDefaultBaseUrl(),
+            physicalServerId = physicalServerId,
         )
     }
 }

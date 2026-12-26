@@ -29,6 +29,12 @@ data class PlaybackPosition(
     @ColumnInfo(name = "duration_ms") val durationMs: Long,
     @ColumnInfo(name = "last_played") val lastPlayed: Long = System.currentTimeMillis(),
     @ColumnInfo(name = "watched") val watched: Boolean = false,
+    // 一个条目只保留最新待同步快照。空值表示旧版记录或已同步。
+    @ColumnInfo(name = "pending_id") val pendingId: String? = null,
+    @ColumnInfo(name = "play_session") val playSession: String? = null,
+    @ColumnInfo(name = "source_id") val sourceId: String? = null,
+    // 停播已经确认或续播重置进行中，余下的操作仅为把 Played 设置到 watched 指定的状态。
+    @ColumnInfo(name = "played_change_pending", defaultValue = "0") val playedChangePending: Boolean = false,
 )
 
 /** 手动片头片尾标记：剧集按 seriesId+season 记忆，电影按单条目记忆。 */
@@ -91,8 +97,32 @@ interface PlaybackPositionDao {
     @Query("DELETE FROM playback_position WHERE server_id = :serverId AND item_id = :itemId")
     suspend fun delete(serverId: String, itemId: String)
 
-    @Query("DELETE FROM playback_position WHERE last_played < :cutoff")
+    @Query("DELETE FROM playback_position WHERE pending_id IS NULL AND last_played < :cutoff")
     suspend fun prune(cutoff: Long)
+}
+
+@Dao
+interface PlaybackSyncDao : PlaybackPositionDao {
+    @Query("SELECT * FROM playback_position WHERE pending_id IS NOT NULL ORDER BY last_played")
+    suspend fun pending(): List<PlaybackPosition>
+
+    @Query("""UPDATE playback_position SET played_change_pending = 1, play_session = NULL, source_id = NULL
+        WHERE server_id = :account AND item_id = :item AND pending_id = :revision""")
+    suspend fun confirmStopped(account: String, item: String, revision: String): Int
+
+    @Query("""UPDATE playback_position SET pending_id = NULL, play_session = NULL, source_id = NULL, played_change_pending = 0
+        WHERE server_id = :account AND item_id = :item AND pending_id = :revision""")
+    suspend fun acknowledge(account: String, item: String, revision: String): Int
+
+    @Query("DELETE FROM playback_position WHERE server_id = :account AND item_id = :item AND pending_id = :revision")
+    suspend fun discard(account: String, item: String, revision: String): Int
+
+    @Query("DELETE FROM playback_position WHERE server_id = :account")
+    suspend fun clearAccount(account: String)
+
+    @Query("""DELETE FROM intro_manual_mark WHERE instr(scope_key, 'item:' || :account || ':') = 1
+        OR instr(scope_key, 'series:' || :account || ':') = 1""")
+    suspend fun clearMarks(account: String)
 }
 
 @Dao
@@ -115,11 +145,11 @@ interface IntroManualMarkDao {
 
 @Database(
     entities = [PlaybackPosition::class, IntroManualMark::class],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
-    abstract fun playbackPositionDao(): PlaybackPositionDao
+    abstract fun playbackPositionDao(): PlaybackSyncDao
     abstract fun introManualMarkDao(): IntroManualMarkDao
 
     companion object {
@@ -161,6 +191,15 @@ abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE playback_position ADD COLUMN pending_id TEXT")
+                db.execSQL("ALTER TABLE playback_position ADD COLUMN play_session TEXT")
+                db.execSQL("ALTER TABLE playback_position ADD COLUMN source_id TEXT")
+                db.execSQL("ALTER TABLE playback_position ADD COLUMN played_change_pending INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         @Volatile private var INSTANCE: PlaybackStateDatabase? = null
         fun get(context: Context): PlaybackStateDatabase =
             INSTANCE ?: synchronized(this) {
@@ -168,7 +207,7 @@ abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
                     context.applicationContext,
                     PlaybackStateDatabase::class.java,
                     "playback_state.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build().also { INSTANCE = it }
             }
     }

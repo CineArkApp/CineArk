@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
@@ -58,6 +59,7 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import org.junit.Assert.assertEquals
@@ -419,5 +421,86 @@ class DetailsHardwareBackRegressionTest {
             compose.waitUntil(3_000) { backCount == 1 }
             assertEquals(1, backCount)
         }
+    }
+
+    @Test
+    fun detailsMultiAudioPanelScrollsFocusedTrackIntoViewAndRetainsFocus() {
+        val tracks = (0 until 12).map { idx ->
+            MediaAudioTrack(
+                streamIndex = idx + 1,
+                audioOrderIndex = idx,
+                language = "zh",
+                title = "测试音轨-${idx + 1}",
+                codec = "AAC",
+                channels = 2,
+                channelLayout = "2.0",
+                isDefault = idx == 0,
+            )
+        }
+        val multiAudioMovie = LibraryItem(
+            id = "movie-multi-audio",
+            name = "多音轨测试片",
+            type = ItemType.MOVIE,
+            year = 2026,
+            mediaVersions = listOf(
+                MediaVersion(
+                    id = "v-multi",
+                    name = "4K HDR",
+                    resolution = "4K",
+                    videoRange = "HDR",
+                    audioTracks = tracks,
+                ),
+            ),
+        )
+        screen {
+            MediaDetailsScreen(
+                state = MainUiState(
+                    activeServer = server,
+                    detailServer = server,
+                    currentItem = multiAudioMovie,
+                ),
+                onPlay = { _, _ -> },
+                onBack = {},
+            )
+        }
+
+        val audioCapsule = hasText(formatAudioTrackCapsuleLabel(tracks.first())) and hasClickAction()
+        waitFor(audioCapsule)
+        if (tv) {
+            compose.onAllNodes(audioCapsule).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            waitFor(audioCapsule and isFocused())
+            key(Key.Enter)
+        } else {
+            compose.onAllNodes(audioCapsule).onFirst().performTouchInput { click() }
+        }
+        waitFor(hasText("选择音轨"))
+
+        if (!tv) {
+            pressHardwareBack()
+            compose.waitUntil(4_000) { !exists(hasText("选择音轨")) }
+            return
+        }
+
+        val firstTrack = hasText("测试音轨-1") and hasClickAction()
+        val lastTrack = hasText("测试音轨-12") and hasClickAction()
+        waitFor(firstTrack and isFocused())
+
+        // 连续按 ↓ 翻到第 12 条音轨：侧栏必须自动滚动将焦点行带入可视区，绝不因主屏 LocalBringIntoViewSpec 被禁用而失踪。
+        repeat(tracks.lastIndex) {
+            key(Key.DirectionDown)
+        }
+        waitFor(lastTrack and isFocused())
+        compose.onAllNodes(lastTrack).onFirst().assertIsFocused()
+        compose.onAllNodes(lastTrack).onFirst().assertIsDisplayed()
+
+        // 到达底部继续按 ↓，焦点必须稳定停留在末项而非逃逸失踪。
+        key(Key.DirectionDown)
+        compose.onAllNodes(lastTrack).onFirst().assertIsFocused()
+        compose.onAllNodes(lastTrack).onFirst().assertIsDisplayed()
+
+        // 硬件返回关闭面板并保留详情页焦点。
+        pressHardwareBack()
+        compose.waitUntil(4_000) { !exists(hasText("选择音轨")) }
+        waitFor(isFocused())
     }
 }

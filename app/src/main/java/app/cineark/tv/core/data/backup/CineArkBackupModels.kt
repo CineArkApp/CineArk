@@ -30,6 +30,7 @@ data class BackupAccount(
     val routesJson: String = "[]",
     val selectedUrl: String? = null,
     val defaultBaseUrl: String = "",
+    val physicalServerId: String = "",
 )
 
 /** 带类型标签的轻量设置项值。 */

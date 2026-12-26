@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import android.app.Application
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPositionDao
@@ -21,7 +22,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -30,16 +30,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 播放会话、控制器生命周期、媒体预取、重试、自动连播、手动片头片尾标记、窗口焦点及进度/停播上报协调器。
  * 独占维护 `playbackJob`、`prefetchJob`、`mediaPrefetcher`、`windowFocusTracker`、`autoNextSuppressedItemId`
- * 及独立的 `playbackReportScope`（保证切号或退出播放后原服务器的停止上报与已看标记不丢失）。
+ * 进度上报由应用级 PlaybackProgressSync 接管。
  */
 internal class PlaybackSessionCoordinator(
     private val appContext: Application,
@@ -84,13 +81,33 @@ internal class PlaybackSessionCoordinator(
     private val windowFocusTracker = WindowFocusPlaybackTracker()
     private var autoNextSuppressedItemId: String? = null
     private val mediaPrefetcher by lazy { MediaPrefetcher(httpClient()) }
-    private val playbackReportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var playbackJob: Job? = null
     private var prefetchJob: Job? = null
     private var deferredStartupJob: Job? = null
     private var deferredDanmakuJob: Job? = null
+    private var introLoadJob: Job? = null
+    private var danmakuMetaJob: Job? = null
     private var nextEpisodePreloadJob: Job? = null
     private var preloadedNextContext: PreloadedNextEpisodeContext? = null
+    @Volatile
+    private var episodeSessionGen: Long = 0L
+
+    private fun cancelEpisodeBackgroundJobs() {
+        deferredStartupJob?.cancel()
+        deferredStartupJob = null
+        deferredDanmakuJob?.cancel()
+        deferredDanmakuJob = null
+        introLoadJob?.cancel()
+        introLoadJob = null
+        danmakuMetaJob?.cancel()
+        danmakuMetaJob = null
+    }
+
+    private fun advanceEpisodeGeneration(): Long {
+        episodeSessionGen += 1L
+        cancelEpisodeBackgroundJobs()
+        return episodeSessionGen
+    }
 
     private fun clearNextEpisodePreloadState(cancelPlayerSlot: Boolean = true) {
         nextEpisodePreloadJob?.cancel()
@@ -111,10 +128,7 @@ internal class PlaybackSessionCoordinator(
 
     private fun prepareForPlaybackStart(allowImageCacheTrim: Boolean) {
         cancelPrefetch()
-        deferredStartupJob?.cancel()
-        deferredStartupJob = null
-        deferredDanmakuJob?.cancel()
-        deferredDanmakuJob = null
+        advanceEpisodeGeneration()
         onBeforePlaybackStart()
         if (allowImageCacheTrim && shouldTrimImageMemoryCache()) {
             scope.launch(Dispatchers.Default) {
@@ -129,10 +143,7 @@ internal class PlaybackSessionCoordinator(
 
     fun onAccountSwitched() {
         cancelPrefetch()
-        deferredStartupJob?.cancel()
-        deferredStartupJob = null
-        deferredDanmakuJob?.cancel()
-        deferredDanmakuJob = null
+        advanceEpisodeGeneration()
         clearNextEpisodePreloadState()
         mediaPrefetcher.clear()
     }
@@ -163,7 +174,7 @@ internal class PlaybackSessionCoordinator(
             preferredAudio == null &&
             preloaded != null &&
             liveCtrl != null &&
-            preloaded.server.id == server.id &&
+            preloaded.server.cacheScope() == server.cacheScope() &&
             preloaded.item.id == item.id &&
             liveCtrl.preferFfmpegAudio == s.ffmpegAudioDecode &&
             liveCtrl.hasPreloadedNextEpisode(item.id)
@@ -214,17 +225,84 @@ internal class PlaybackSessionCoordinator(
         }
     }
 
-    /** 播放失败时一键重试（可选强制 FFmpeg 音频软解）。 */
+    /** 播放失败时分级重试：401 核验令牌引导重登、403/410 或一次同源重试后重新解析 PlaybackInfo 并保留进度/轨道/倍速。 */
     fun retryPlayback(preferFfmpeg: Boolean = false) {
         if (preferFfmpeg) onEnableFfmpegAudioDecode()
         clearNextEpisodePreloadState()
         val session = _currentSession.value
         val ctrl = _controller.value
-        if (ctrl != null && session?.setupError == null) {
-            ctrl.retryLast(forceFfmpeg = preferFfmpeg)
+        if (ctrl != null && session != null && session.setupError == null) {
+            val action = decideRecoveryAction(
+                failure = ctrl.lastFailureInfo,
+                sameSourceRetryCount = ctrl.sameSourceRetryCount,
+                forceFfmpeg = preferFfmpeg,
+            )
+            if (action == PlaybackRecoveryAction.RETRY_SAME_SOURCE) {
+                ctrl.retryLast(forceFfmpeg = preferFfmpeg)
+                return
+            }
+            val targetServer = session.server ?: detailServer()
+            if (targetServer == null) {
+                ctrl.retryLast(forceFfmpeg = preferFfmpeg)
+                return
+            }
+            if (action == PlaybackRecoveryAction.REQUIRE_REAUTH) {
+                advanceEpisodeGeneration()
+                playbackJob?.cancel()
+                playbackJob = scope.launch {
+                    val refreshed = runCatching { serverRepository().account(targetServer.id) }.getOrNull()
+                    if (refreshed == null || refreshed.accessToken == targetServer.accessToken) {
+                        failPlaybackSetup("账号登录凭据已失效 (HTTP 401)，请返回重新登录该账号")
+                        return@launch
+                    }
+                    val snapshot = ctrl.captureRestoreSnapshot()
+                    session.playSource?.streamUrl?.let { mediaPrefetcher.consumePrefetchedHead(it, targetServer.cacheScope()) }
+                    mediaPrefetcher.consumeSource(targetServer.cacheScope(), session.item.id, session.activeVersionId)
+                    if (_controller.value === ctrl) {
+                        _controller.value = null
+                    }
+                    runCatching { ctrl.release() }
+                    val ver = session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+                    startPlayback(
+                        server = refreshed,
+                        rawItem = session.item,
+                        version = ver,
+                        overrideResumeMs = snapshot.positionMs,
+                        restoreSnapshot = snapshot,
+                        bypassPrefetchCache = true,
+                        allowRouteFailover = true,
+                        preferRouteFailover = false,
+                    )
+                }
+                return
+            }
+            val failure = ctrl.lastFailureInfo
+            val snapshot = ctrl.captureRestoreSnapshot()
+            session.playSource?.streamUrl?.let { mediaPrefetcher.consumePrefetchedHead(it, targetServer.cacheScope()) }
+            mediaPrefetcher.consumeSource(targetServer.cacheScope(), session.item.id, session.activeVersionId)
+            advanceEpisodeGeneration()
+            _controller.value = null
+            runCatching { ctrl.release() }
+            val ver = session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+            _currentSession.value = session.copy(setupError = null)
+            playbackJob?.cancel()
+            playbackJob = scope.launch {
+                startPlayback(
+                    server = targetServer,
+                    rawItem = session.item,
+                    version = ver,
+                    overrideResumeMs = snapshot.positionMs,
+                    restoreSnapshot = snapshot,
+                    bypassPrefetchCache = true,
+                    allowRouteFailover = true,
+                    preferRouteFailover = failure?.kind == PlaybackErrorKind.NETWORK_TRANSIENT ||
+                        failure?.kind == PlaybackErrorKind.HTTP_SOURCE_EXPIRED,
+                )
+            }
             return
         }
         if (session == null) return
+        advanceEpisodeGeneration()
         if (ctrl != null) {
             _controller.value = null
             runCatching { ctrl.release() }
@@ -232,13 +310,25 @@ internal class PlaybackSessionCoordinator(
         val ver = session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
         val targetServer = session.server ?: detailServer()
         if (targetServer != null) {
-            playOnServer(targetServer, session.item, ver)
+            _currentSession.value = session.copy(setupError = null)
+            playbackJob?.cancel()
+            playbackJob = scope.launch {
+                startPlayback(
+                    server = targetServer,
+                    rawItem = session.item,
+                    version = ver,
+                    bypassPrefetchCache = true,
+                    allowRouteFailover = true,
+                    preferRouteFailover = true,
+                )
+            }
         } else {
             play(session.item, ver)
         }
     }
 
     private fun failPlaybackSetup(msg: String) {
+        cancelEpisodeBackgroundJobs()
         clearNextEpisodePreloadState(cancelPlayerSlot = false)
         val staleCtrl = _controller.value
         if (staleCtrl != null) {
@@ -302,7 +392,7 @@ internal class PlaybackSessionCoordinator(
             ctrl.prepare(
                 source = source,
                 bufferConfig = bufferConfig,
-                disableExoFrameRateSwitching = s.autoMatchFrameRate,
+                disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate,
             )
             val title = readState().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
             publishPlayback(ctrl, LibraryItem("ext", title, ItemType.OTHER))
@@ -341,10 +431,7 @@ internal class PlaybackSessionCoordinator(
         if (playbackJob?.isActive == true) updateState { it.copy(loading = false) }
         playbackJob?.cancel()
         cancelPrefetch()
-        deferredStartupJob?.cancel()
-        deferredStartupJob = null
-        deferredDanmakuJob?.cancel()
-        deferredDanmakuJob = null
+        advanceEpisodeGeneration()
         clearNextEpisodePreloadState(cancelPlayerSlot = false)
         windowFocusTracker.reset()
         autoNextSuppressedItemId = null
@@ -384,8 +471,11 @@ internal class PlaybackSessionCoordinator(
                 outroStartMs = nextOutroStart,
                 updatedAt = System.currentTimeMillis(),
             )
-            runCatching { dao.upsert(updated) }
-            _controller.value?.applyManualIntroMark(updated, durationMs)
+            if (server == null) return@launch
+            serverRepository().progressSync.writeIfPresent(server.id) { dao.upsert(updated) }
+            if (_currentSession.value?.server?.id == server.id && _currentSession.value?.item?.id == item.id) {
+                _controller.value?.applyManualIntroMark(updated, durationMs)
+            }
         }
     }
 
@@ -408,13 +498,18 @@ internal class PlaybackSessionCoordinator(
         item: LibraryItem,
         chosenVersion: MediaVersion?,
         consume: Boolean = false,
+        bypassCache: Boolean = false,
     ): PlaySource {
-        val cached = if (consume) {
-            mediaPrefetcher.consumeSource(server.id, item.id, chosenVersion?.id)
+        if (!bypassCache) {
+            val cached = if (consume) {
+                mediaPrefetcher.consumeSource(server.cacheScope(), item.id, chosenVersion?.id)
+            } else {
+                mediaPrefetcher.getCachedSource(server.cacheScope(), item.id, chosenVersion?.id)
+            }
+            if (cached != null) return cached
         } else {
-            mediaPrefetcher.getCachedSource(server.id, item.id, chosenVersion?.id)
+            mediaPrefetcher.consumeSource(server.cacheScope(), item.id, chosenVersion?.id)
         }
-        if (cached != null) return cached
         return serverRepository().playSource(
             server = server,
             itemId = item.id,
@@ -422,8 +517,8 @@ internal class PlaybackSessionCoordinator(
             externalSubtitles = chosenVersion?.externalSubtitles.orEmpty(),
             forPlaybackSetup = consume,
         ).also { src ->
-            if (!consume && settingsState().mediaPrefetch) {
-                mediaPrefetcher.putSource(server.id, item.id, chosenVersion?.id, src)
+            if (!consume && !bypassCache && settingsState().mediaPrefetch) {
+                mediaPrefetcher.putSource(server.cacheScope(), item.id, chosenVersion?.id, src)
             }
         }
     }
@@ -460,7 +555,7 @@ internal class PlaybackSessionCoordinator(
         val source = runCatching { resolvePlaySourceCached(server, target, chosenVersion) }.getOrNull() ?: return
         if (warmStream) {
             if (hasActivePlayback()) return
-            mediaPrefetcher.warmStreamHead(source)
+            mediaPrefetcher.warmStreamHead(source, server.cacheScope())
         }
     }
 
@@ -468,20 +563,59 @@ internal class PlaybackSessionCoordinator(
     private suspend fun awaitInitialPlaybackWindow(
         ctrl: PlayerController,
         playbackEpoch: Long,
+        expectedEpisodeGen: Long = episodeSessionGen,
         maxWaitMs: Long = startupBackgroundDeferMs,
     ): Boolean {
         if (maxWaitMs <= 0L) {
-            return playbackEpoch == currentEpoch() && _controller.value === ctrl
+            return playbackEpoch == currentEpoch() && expectedEpisodeGen == episodeSessionGen && _controller.value === ctrl
         }
         val deadline = System.currentTimeMillis() + maxWaitMs
         while (System.currentTimeMillis() < deadline) {
             currentCoroutineContext().ensureActive()
-            if (playbackEpoch != currentEpoch() || _controller.value !== ctrl) return false
+            if (playbackEpoch != currentEpoch() || expectedEpisodeGen != episodeSessionGen || _controller.value !== ctrl) return false
             if (ctrl.isPlaying || (!ctrl.isBuffering && ctrl.playerError == null)) return true
             delay(100L)
         }
         currentCoroutineContext().ensureActive()
-        return playbackEpoch == currentEpoch() && _controller.value === ctrl
+        return playbackEpoch == currentEpoch() && expectedEpisodeGen == episodeSessionGen && _controller.value === ctrl
+    }
+
+    internal suspend fun attemptPlaybackRouteFailover(
+        server: MediaServer,
+        repo: ServerRepository = serverRepository(),
+    ): MediaServer? {
+        if (server.routes.isEmpty()) return null
+        val backupServer = runCatching { repo.tryFailoverRoute(server) }.getOrNull() ?: return null
+        val refreshedList = runCatching { repo.servers() }.getOrNull()
+        updateState { cur ->
+            cur.copy(
+                servers = refreshedList ?: cur.servers.map { if (it.id == backupServer.id) backupServer else it },
+                activeServer = if (cur.activeServer?.id == backupServer.id) backupServer else cur.activeServer,
+                detailServer = if (cur.detailServer?.id == backupServer.id) backupServer else cur.detailServer,
+            )
+        }
+        val curSession = _currentSession.value
+        if (curSession != null && curSession.server?.id == backupServer.id) {
+            _currentSession.value = curSession.copy(server = backupServer, setupError = null)
+        }
+        return backupServer
+    }
+
+    internal suspend fun resolveRouteForPlaybackRetry(
+        server: MediaServer,
+        source: PlaySource?,
+        allowRouteFailover: Boolean,
+        preferRouteFailover: Boolean,
+        repo: ServerRepository = serverRepository(),
+    ): MediaServer? {
+        if (!allowRouteFailover || server.routes.isEmpty()) return null
+        val shouldProbeCurrent = preferRouteFailover || source == null || source.playSessionId.isNullOrBlank()
+        if (!shouldProbeCurrent) return null
+        val probe = runCatching { repo.verifyRouteIdentity(server.id, server.baseUrl) }.getOrNull()
+        if (probe != null && probe.reachable && !probe.identityMismatch) {
+            return null
+        }
+        return attemptPlaybackRouteFailover(server, repo)
     }
 
     private suspend fun startPlayback(
@@ -490,12 +624,40 @@ internal class PlaybackSessionCoordinator(
         version: MediaVersion? = null,
         overrideResumeMs: Long? = null,
         preferredAudio: MediaAudioTrack? = null,
+        restoreSnapshot: PlaybackRestoreSnapshot? = null,
+        bypassPrefetchCache: Boolean = false,
+        allowRouteFailover: Boolean = false,
+        preferRouteFailover: Boolean = false,
         onReady: (() -> Unit)? = null,
     ) {
         var pendingCtrl: PlayerController? = null
         try {
             val repo = serverRepository()
             updateState { it.copy(loading = true, error = null) }
+            if (allowRouteFailover && preferRouteFailover && server.routes.isNotEmpty()) {
+                val earlyBackup = resolveRouteForPlaybackRetry(
+                    server = server,
+                    source = null,
+                    allowRouteFailover = true,
+                    preferRouteFailover = true,
+                    repo = repo,
+                )
+                if (earlyBackup != null) {
+                    startPlayback(
+                        server = earlyBackup,
+                        rawItem = rawItem,
+                        version = version,
+                        overrideResumeMs = overrideResumeMs,
+                        preferredAudio = preferredAudio,
+                        restoreSnapshot = restoreSnapshot,
+                        bypassPrefetchCache = true,
+                        allowRouteFailover = false,
+                        preferRouteFailover = false,
+                        onReady = onReady,
+                    )
+                    return
+                }
+            }
             // 若传入的是剧集（Series）或季（Season），自动解析具体可播单集（优先有续播或未看首集），避免直接请求 Series ID 导致黑屏。
             val resolvedItem = when (rawItem.type) {
                 ItemType.SERIES -> {
@@ -571,7 +733,61 @@ internal class PlaybackSessionCoordinator(
                 item.mediaVersions,
                 VideoVersionRule.fromSettings(s),
             )
-            val source = resolvePlaySourceCached(server, item, chosenVersion, consume = true)
+            val source = try {
+                resolvePlaySourceCached(server, item, chosenVersion, consume = true, bypassCache = bypassPrefetchCache)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                if (allowRouteFailover && !isAuthExpiredHttpError(t) && server.routes.isNotEmpty()) {
+                    val backupServer = attemptPlaybackRouteFailover(server, repo)
+                    if (backupServer != null) {
+                        startPlayback(
+                            server = backupServer,
+                            rawItem = item,
+                            version = chosenVersion,
+                            overrideResumeMs = overrideResumeMs,
+                            preferredAudio = preferredAudio,
+                            restoreSnapshot = restoreSnapshot,
+                            bypassPrefetchCache = true,
+                            allowRouteFailover = false,
+                            preferRouteFailover = false,
+                            onReady = onReady,
+                        )
+                        return
+                    }
+                }
+                throw t
+            }
+            if (allowRouteFailover && server.routes.isNotEmpty() && source.playSessionId.isNullOrBlank()) {
+                val backupServer = resolveRouteForPlaybackRetry(
+                    server = server,
+                    source = source,
+                    allowRouteFailover = true,
+                    preferRouteFailover = false,
+                    repo = repo,
+                )
+                if (backupServer != null) {
+                    startPlayback(
+                        server = backupServer,
+                        rawItem = item,
+                        version = chosenVersion,
+                        overrideResumeMs = overrideResumeMs,
+                        preferredAudio = preferredAudio,
+                        restoreSnapshot = restoreSnapshot,
+                        bypassPrefetchCache = true,
+                        allowRouteFailover = false,
+                        preferRouteFailover = false,
+                        onReady = onReady,
+                    )
+                    return
+                }
+            }
+            val prefetchedHead = if (!bypassPrefetchCache) {
+                mediaPrefetcher.consumePrefetchedHead(source.streamUrl, server.cacheScope())
+            } else {
+                mediaPrefetcher.consumePrefetchedHead(source.streamUrl, server.cacheScope())
+                null
+            }
             val durationMs = (item.runTicks ?: 0L) / 10_000L
             val localPos = runCatching { playbackPositionDao().get(server.id, item.id) }.getOrNull()
             currentCoroutineContext().ensureActive()
@@ -579,7 +795,6 @@ internal class PlaybackSessionCoordinator(
                 context = appContext,
                 danmakuRepo = danmakuRepository(),
                 introRepo = introRepository(),
-                positionDao = playbackPositionDao(),
                 baseHttpClient = httpClient(),
             )
             pendingCtrl = ctrl
@@ -590,61 +805,11 @@ internal class PlaybackSessionCoordinator(
                 serverPlayed = item.userDataPlayed,
                 serverResumeMs = serverResumeMs,
                 localPosition = localPos,
+                serverLastPlayedMs = item.lastPlayedMs,
                 durationMs = durationMs,
             )
 
-            // 接线服务端进度上报（严格串行，独立 IO 作用域保证退出/释放不丢最终 Stopped 与 setPlayed）。
-            val srcId = source.mediaSourceId?.takeIf { it.isNotBlank() }
-                ?: chosenVersion?.id
-                ?: item.mediaVersions.firstOrNull()?.id
-                ?: item.id
-            val playSessionId = source.playSessionId?.takeIf { it.isNotBlank() }
-                ?: UUID.randomUUID().toString().replace("-", "")
-            val reportMutex = Mutex()
-            val sessionStopped = AtomicBoolean(false)
             val playbackEpoch = currentEpoch()
-            ctrl.setProgressReporter { posMs, durMs, isPaused, stopped, completed ->
-                val effectiveDur = if (durMs > 0L) durMs else durationMs
-                val watched = completed || (effectiveDur > 0L && posMs >= effectiveDur * 0.90)
-                val reportMs = if (watched && effectiveDur > 0L) maxOf(posMs, effectiveDur) else posMs.coerceAtLeast(0L)
-                val ticks = reportMs * 10_000L
-                if (stopped) {
-                    if (!sessionStopped.compareAndSet(false, true)) return@setProgressReporter
-                    if (playbackEpoch == currentEpoch()) {
-                        updateItemProgressLocally(item, posMs, effectiveDur, watched, server.id == readState().activeServer?.id)
-                    }
-                    playbackReportScope.launch {
-                        reportMutex.withLock {
-                            runCatching {
-                                repo.reportPlaybackStopped(server, item.id, srcId, ticks, playSessionId)
-                            }
-                            if (watched) {
-                                runCatching {
-                                    repo.setPlayed(server, item.id, true)
-                                }
-                            }
-                        }
-                        scope.launch refresh@{
-                            if (playbackEpoch != currentEpoch()) return@refresh
-                            if (server.id == readState().activeServer?.id) {
-                                onRefreshResumeFromServer(server)
-                            }
-                            onRefreshSeriesEpisodesAfterPlayback(server, item)
-                        }
-                    }
-                } else {
-                    if (sessionStopped.get()) return@setProgressReporter
-                    playbackReportScope.launch {
-                        reportMutex.withLock {
-                            if (!sessionStopped.get()) {
-                                runCatching {
-                                    repo.reportPlaybackProgress(server, item.id, srcId, ticks, isPaused, playSessionId)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             // 播放结束：先更新本地已看状态；剧集有下一集且未取消时自动连播，否则通知退出回详情页。
             ctrl.setOnPlaybackEnded {
                 if (playbackEpoch != currentEpoch()) return@setOnPlaybackEnded
@@ -690,32 +855,29 @@ internal class PlaybackSessionCoordinator(
                 resumeFromMs = resumeMs,
                 preferFfmpegAudio = s.ffmpegAudioDecode,
                 bufferConfig = bufferConfig,
-                disableExoFrameRateSwitching = s.autoMatchFrameRate,
+                disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate,
+                initialPlaybackSpeed = restoreSnapshot?.playbackSpeed ?: 1f,
+                prefetchedHead = prefetchedHead,
             )
-            if (preferredAudio != null) {
-                ctrl.setPreferredAudio(
-                    PreferredAudioSpec(
-                        audioOrderIndex = preferredAudio.audioOrderIndex,
-                        language = preferredAudio.language,
-                        channels = preferredAudio.channels,
-                        codec = preferredAudio.codec,
-                    ),
-                )
+            if (restoreSnapshot != null) {
+                ctrl.setPendingTrackRestore(restoreSnapshot)
+            } else {
+                if (preferredAudio != null) {
+                    ctrl.setPreferredAudio(
+                        PreferredAudioSpec(
+                            audioOrderIndex = preferredAudio.audioOrderIndex,
+                            language = preferredAudio.language,
+                            channels = preferredAudio.channels,
+                            codec = preferredAudio.codec,
+                        ),
+                    )
+                }
+                ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
             }
             ctrl.setAssFontScaleForLabel(s.subtitleSize)
-            playbackReportScope.launch {
-                reportMutex.withLock {
-                    if (!sessionStopped.get()) {
-                        runCatching {
-                            repo.reportPlaybackStart(server, item.id, srcId, resumeMs * 10_000L, playSessionId)
-                        }
-                    }
-                }
-            }
             val autoSkip = s.introSkipBehavior == "自动跳过"
             ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
             ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
-            ctrl.setSubtitlePolicy(s.subtitleEnabled, s.preferredSubtitleVersion)
             val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
                 item = item,
                 currentItem = readState().currentItem,
@@ -737,6 +899,9 @@ internal class PlaybackSessionCoordinator(
                 danmakuSeasonName = initialDanmakuSeasonName,
             )
             pendingCtrl = null
+            val episodeGen = advanceEpisodeGeneration()
+            // publishPlayback 先结束旧会话，再开始新版，避免跨版本乱序。
+            bindProgress(ctrl, server, item, source, chosenVersion, resumeMs, playbackEpoch)
             val runDanmakuLoad: () -> Unit = {
                 loadDanmakuForController(
                     server = server,
@@ -747,6 +912,7 @@ internal class PlaybackSessionCoordinator(
                     playbackEpoch = playbackEpoch,
                     initialOriginalTitle = initialDanmakuOrigTitle,
                     initialSeasonName = initialDanmakuSeasonName,
+                    expectedEpisodeGen = episodeGen,
                 )
             }
             val deferInitialDanmaku = s.danmakuEnabled && s.danmakuAutoEnable
@@ -755,17 +921,17 @@ internal class PlaybackSessionCoordinator(
                 ctrl = ctrl,
                 autoEnabled = deferInitialDanmaku,
                 scope = scope,
-                awaitWindow = { awaitInitialPlaybackWindow(ctrl, playbackEpoch) },
+                awaitWindow = { awaitInitialPlaybackWindow(ctrl, playbackEpoch, expectedEpisodeGen = episodeGen) },
                 load = runDanmakuLoad,
             )
             // 将非关键的分集抽屉补齐与片头片尾探测延后至首帧就绪（或 1.5s 兜底），避免与 PlaybackInfo 和起播拉流抢占带宽与同主机槽位。
             deferredStartupJob?.cancel()
             deferredStartupJob = scope.launch {
-                if (!awaitInitialPlaybackWindow(ctrl, playbackEpoch)) return@launch
+                if (!awaitInitialPlaybackWindow(ctrl, playbackEpoch, expectedEpisodeGen = episodeGen)) return@launch
                 if (item.type == ItemType.EPISODE) {
                     launch { onEnsureEpisodesLoaded(server, item) }
                 }
-                loadIntroForController(server, ctrl, item, durationMs, s.introDataSource)
+                loadIntroForController(server, ctrl, item, durationMs, s.introDataSource, expectedEpisodeGen = episodeGen)
             }
             onReady?.invoke()
             // 若开启媒体预取，延迟 4s 仅预解析下一集播放源元数据，不在播放中再开第二路媒体流连接，防止触发服务端并发流限制。
@@ -860,7 +1026,6 @@ internal class PlaybackSessionCoordinator(
         val item = preloaded.item
         val chosenVersion = preloaded.version
         val source = preloaded.source
-        val repo = serverRepository()
         val s = settingsState()
         val durationMs = (item.runTicks ?: 0L) / 10_000L
         val localPos = runCatching { playbackPositionDao().get(server.id, item.id) }.getOrNull()
@@ -871,6 +1036,7 @@ internal class PlaybackSessionCoordinator(
             serverPlayed = item.userDataPlayed,
             serverResumeMs = serverResumeMs,
             localPosition = localPos,
+            serverLastPlayedMs = item.lastPlayedMs,
             durationMs = durationMs,
         )
         if (!ctrl.transitionToPreloadedNextEpisode(
@@ -883,7 +1049,8 @@ internal class PlaybackSessionCoordinator(
             return false
         }
         // 消费掉可能残留在 MediaPrefetcher 里的同项缓存，避免 PlaySessionId 跨次复用。
-        mediaPrefetcher.consumeSource(server.id, item.id, chosenVersion?.id)
+        mediaPrefetcher.consumeSource(server.cacheScope(), item.id, chosenVersion?.id)
+        val episodeGen = advanceEpisodeGeneration()
 
         if (item.type == ItemType.EPISODE) {
             updateState { cur ->
@@ -908,53 +1075,8 @@ internal class PlaybackSessionCoordinator(
             scope.launch { onEnsureEpisodesLoaded(server, item) }
         }
 
-        val srcId = source.mediaSourceId?.takeIf { it.isNotBlank() }
-            ?: chosenVersion?.id
-            ?: item.mediaVersions.firstOrNull()?.id
-            ?: item.id
-        val playSessionId = source.playSessionId?.takeIf { it.isNotBlank() }
-            ?: UUID.randomUUID().toString().replace("-", "")
-        val reportMutex = Mutex()
-        val sessionStopped = AtomicBoolean(false)
         val playbackEpoch = currentEpoch()
-        ctrl.setProgressReporter { posMs, durMs, isPaused, stopped, completed ->
-            val effectiveDur = if (durMs > 0L) durMs else durationMs
-            val watched = completed || (effectiveDur > 0L && posMs >= effectiveDur * 0.90)
-            val reportMs = if (watched && effectiveDur > 0L) maxOf(posMs, effectiveDur) else posMs.coerceAtLeast(0L)
-            val ticks = reportMs * 10_000L
-            if (stopped) {
-                if (!sessionStopped.compareAndSet(false, true)) return@setProgressReporter
-                if (playbackEpoch == currentEpoch()) {
-                    updateItemProgressLocally(item, posMs, effectiveDur, watched, server.id == readState().activeServer?.id)
-                }
-                playbackReportScope.launch {
-                    reportMutex.withLock {
-                        runCatching { repo.reportPlaybackStopped(server, item.id, srcId, ticks, playSessionId) }
-                        if (watched) {
-                            runCatching { repo.setPlayed(server, item.id, true) }
-                        }
-                    }
-                    scope.launch refresh@{
-                        if (playbackEpoch != currentEpoch()) return@refresh
-                        if (server.id == readState().activeServer?.id) {
-                            onRefreshResumeFromServer(server)
-                        }
-                        onRefreshSeriesEpisodesAfterPlayback(server, item)
-                    }
-                }
-            } else {
-                if (sessionStopped.get()) return@setProgressReporter
-                playbackReportScope.launch {
-                    reportMutex.withLock {
-                        if (!sessionStopped.get()) {
-                            runCatching {
-                                repo.reportPlaybackProgress(server, item.id, srcId, ticks, isPaused, playSessionId)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        bindProgress(ctrl, server, item, source, chosenVersion, resumeMs, playbackEpoch)
         ctrl.setOnPlaybackEnded {
             if (playbackEpoch != currentEpoch()) return@setOnPlaybackEnded
             updateItemProgressLocally(item, durationMs, durationMs, watched = true, updateHome = server.id == readState().activeServer?.id)
@@ -985,16 +1107,7 @@ internal class PlaybackSessionCoordinator(
         }
 
         ctrl.setAssFontScaleForLabel(s.subtitleSize)
-        loadIntroForController(server, ctrl, item, durationMs, s.introDataSource)
-        playbackReportScope.launch {
-            reportMutex.withLock {
-                if (!sessionStopped.get()) {
-                    runCatching {
-                        repo.reportPlaybackStart(server, item.id, srcId, resumeMs * 10_000L, playSessionId)
-                    }
-                }
-            }
-        }
+        loadIntroForController(server, ctrl, item, durationMs, s.introDataSource, expectedEpisodeGen = episodeGen)
         val autoSkip = s.introSkipBehavior == "自动跳过"
         ctrl.applyUserPrefs(s.skipIntro && autoSkip, s.skipOutro && autoSkip, s.danmakuOpacity)
         ctrl.applyDanmakuStyle(s.danmakuOpacity, s.danmakuFontSize, s.danmakuSpeed, s.danmakuArea)
@@ -1030,9 +1143,33 @@ internal class PlaybackSessionCoordinator(
                 playbackEpoch = playbackEpoch,
                 initialOriginalTitle = initialDanmakuOrigTitle,
                 initialSeasonName = initialDanmakuSeasonName,
+                expectedEpisodeGen = episodeGen,
             )
         }
         return true
+    }
+
+    private fun bindProgress(
+        ctrl: PlayerController, server: MediaServer, item: LibraryItem, source: PlaySource,
+        version: MediaVersion?, resumeMs: Long, epoch: Long,
+    ) {
+        val sync = serverRepository().progressSync
+        val src = source.mediaSourceId?.takeIf { it.isNotBlank() } ?: version?.id ?: item.id
+        val session = source.playSessionId?.takeIf { it.isNotBlank() } ?: UUID.randomUUID().toString().replace("-", "")
+        sync.start(server.id, item.id, src, session, resumeMs)
+        ctrl.setProgressReporter { position, duration, paused, stopped, completed ->
+            val dur = duration.takeIf { it > 0 } ?: ((item.runTicks ?: 0) / 10_000L)
+            if (stopped && (ctrl.readyForProgress || completed) && epoch == currentEpoch()) {
+                updateItemProgressLocally(item, position, dur, completed, server.id == readState().activeServer?.id)
+            }
+            sync.report(server.id, item.id, src, session, position, dur, paused, stopped, completed, ctrl.readyForProgress || completed) {
+                scope.launch {
+                    if (epoch != currentEpoch()) return@launch
+                    if (server.id == readState().activeServer?.id) onRefreshResumeFromServer(server)
+                    onRefreshSeriesEpisodesAfterPlayback(server, item)
+                }
+            }
+        }
     }
 
     private fun loadIntroForController(
@@ -1041,8 +1178,10 @@ internal class PlaybackSessionCoordinator(
         item: LibraryItem,
         durationMs: Long,
         preferredSource: String,
+        expectedEpisodeGen: Long = episodeSessionGen,
     ) {
-        scope.launch {
+        introLoadJob?.cancel()
+        introLoadJob = scope.launch {
             val repo = serverRepository()
             val scopeKey = buildIntroMarkScopeKey(server.id, item)
             val manualMarkDeferred = async {
@@ -1067,6 +1206,14 @@ internal class PlaybackSessionCoordinator(
             val manualMark = manualMarkDeferred.await()
             val serverFromApi = serverSegsDeferred.await()
             val seriesDetail = seriesDetailDeferred.await()
+            currentCoroutineContext().ensureActive()
+            if (expectedEpisodeGen != episodeSessionGen ||
+                _controller.value !== ctrl ||
+                _currentSession.value?.item?.id != item.id ||
+                _currentSession.value?.server?.id != server.id
+            ) {
+                return@launch
+            }
 
             val markerChapters = ChapterIntroParser.parseServerMarkerChapters(item.chapters, durationMs)
             val keywordChapters = ChapterIntroParser.parseKeywordChapters(item.chapters, durationMs)
@@ -1106,7 +1253,9 @@ internal class PlaybackSessionCoordinator(
         playbackEpoch: Long,
         initialOriginalTitle: String?,
         initialSeasonName: String?,
+        expectedEpisodeGen: Long = episodeSessionGen,
     ) {
+        danmakuMetaJob?.cancel()
         val ep = item.indexNumber ?: 1
         val queryName = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name
         val isMovie = when (item.type) {
@@ -1115,10 +1264,16 @@ internal class PlaybackSessionCoordinator(
             else -> null
         }
         if (item.type == ItemType.EPISODE && initialOriginalTitle == null && !item.seriesId.isNullOrBlank()) {
-            scope.launch {
+            danmakuMetaJob = scope.launch {
                 val seriesDetail = runCatching { serverRepository().itemDetail(server, item.seriesId) }.getOrNull()
                 currentCoroutineContext().ensureActive()
-                if (playbackEpoch != currentEpoch() || _controller.value !== ctrl) return@launch
+                if (playbackEpoch != currentEpoch() ||
+                    expectedEpisodeGen != episodeSessionGen ||
+                    _controller.value !== ctrl ||
+                    _currentSession.value?.item?.id != item.id
+                ) {
+                    return@launch
+                }
                 val resolvedOrig = seriesDetail?.originalTitle?.takeIf { it.isNotBlank() }
                 val resolvedSeason = initialSeasonName
                     ?: resolveDanmakuMeta(item, seriesDetail ?: readState().currentItem, readState().seasons).second

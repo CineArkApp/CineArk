@@ -99,7 +99,7 @@ class JellyfinClient(
         return AuthResult(
             userId = user.str("Id"),
             accessToken = o.str("AccessToken"),
-            serverId = o.str("ServerId").ifBlank { server.id },
+            serverId = o.str("ServerId"),
             resolvedBaseUrl = resolvedBase,
         )
     }
@@ -133,29 +133,22 @@ class JellyfinClient(
         externalSubtitles: List<ExternalSubtitle> = emptyList(),
         forPlaybackSetup: Boolean = true,
     ): PlaySource {
-        val sourceParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" }
+        val sourceParam = mediaSourceId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=${java.net.URLEncoder.encode(it, "UTF-8")}" }
         // 本地流通过请求头鉴权，不向分段和直连 URL 追加账号凭据。
         val stream = buildStreamUrl(
             endpoint = "$base/Videos/$id/stream",
             token = null,
             extraParams = listOfNotNull("static=true", sourceParam),
         )
-        val hls = buildStreamUrl(
-            endpoint = "$base/videos/$id/master.m3u8",
-            token = null,
-            extraParams = listOfNotNull(sourceParam),
-        )
         val streamAuthHeaders = buildMap {
             token?.takeIf { it.isNotBlank() }?.let { put("X-Emby-Token", it) }
             put("Authorization", jellyfinAuthHeader())
             put("X-Emby-Authorization", jellyfinAuthHeader())
         }
+        // 旧调用方即使指定 hls 也只能访问原始静态文件。
         if (deviceProfile != "auto") {
             return PlaySource(
-                id,
-                hls,
-                "ts",
-                directPlay = false,
+                id, stream, "mp4", directPlay = true,
                 mediaSourceId = mediaSourceId,
                 externalSubtitles = externalSubtitles,
                 requestHeaders = streamAuthHeaders,
@@ -226,9 +219,8 @@ class JellyfinClient(
             stream,
             "mp4",
             directPlay = true,
-            listOf("deviceProfile=$deviceProfile"),
-            mediaSourceId,
-            externalSubtitles,
+            mediaSourceId = mediaSourceId,
+            externalSubtitles = externalSubtitles,
             requestHeaders = streamAuthHeaders,
         )
     }

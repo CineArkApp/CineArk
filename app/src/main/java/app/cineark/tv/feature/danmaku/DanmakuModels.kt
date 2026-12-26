@@ -35,6 +35,7 @@ data class DanmakuEpisode(
     val matchedTitle: String? = null,
     val matchedEpisodeTitle: String? = null,
     val sourceLabel: String? = null,
+    val statusMessage: String? = null,
 )
 
 /** 手动搜片返回的单集候选。 */

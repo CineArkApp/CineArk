@@ -117,20 +117,81 @@ internal fun shouldShowSkipIntroPill(
     return segKey != dismissedKey
 }
 
+internal data class PlayerOsdCapabilities(
+    val showEpisodes: Boolean,
+    val showSubtitle: Boolean,
+    val showAudio: Boolean,
+    val showDanmaku: Boolean,
+    val showVersion: Boolean,
+)
+
+/**
+ * 计算播放控制栏按需显隐矩阵（方案 A 弹幕规则）：
+ * - 选集：多集剧集才显示
+ * - 字幕：存在字幕轨才显示
+ * - 音轨：多音轨（>1）才显示
+ * - 弹幕：启用了在线弹幕源（弹弹play/自定义）或已加载到本地弹幕即显示（未命中时保留入口方便手动搜片）；仅「仅本地」且 0 条时自动隐藏
+ * - 版本：多版本（>1）才显示
+ */
+internal fun resolvePlayerOsdCapabilities(
+    hasEpisodes: Boolean,
+    subtitleTrackCount: Int,
+    audioTrackCount: Int,
+    danmakuSourceSetting: String,
+    danmakuLoadedCount: Int,
+    mediaVersionCount: Int,
+): PlayerOsdCapabilities {
+    val hasOnlineDanmakuSource = AppSettingsStore.parseDanmakuSources(danmakuSourceSetting)
+        .any { it == "弹弹play" || it == "自定义" }
+    return PlayerOsdCapabilities(
+        showEpisodes = hasEpisodes,
+        showSubtitle = subtitleTrackCount > 0,
+        showAudio = audioTrackCount > 1,
+        showDanmaku = hasOnlineDanmakuSource || danmakuLoadedCount > 0,
+        showVersion = mediaVersionCount > 1,
+    )
+}
+
+internal enum class MobilePortraitFeatureLayout { SINGLE_ROW, CAPPED_ROW, GRID }
+
+/** 竖屏功能区防拉伸自适应：1 项并入主控单行，2–3 项限宽横排，4–5 项等宽网格。 */
+internal fun resolveMobilePortraitFeatureLayout(featureCount: Int): MobilePortraitFeatureLayout = when {
+    featureCount <= 1 -> MobilePortraitFeatureLayout.SINGLE_ROW
+    featureCount <= 3 -> MobilePortraitFeatureLayout.CAPPED_ROW
+    else -> MobilePortraitFeatureLayout.GRID
+}
+
 internal fun resolveOsdInitialPillTarget(
     initialFocusTarget: OsdPillTarget?,
     hasActiveIntroPrompt: Boolean,
     hasEpisodes: Boolean,
     hasMultipleVersions: Boolean,
-): OsdPillTarget = when {
-    initialFocusTarget == OsdPillTarget.SKIP_INTRO && !hasActiveIntroPrompt ->
-        if (hasEpisodes) OsdPillTarget.EPISODES else OsdPillTarget.SUBTITLE
-    initialFocusTarget == OsdPillTarget.EPISODES && !hasEpisodes -> OsdPillTarget.SUBTITLE
-    initialFocusTarget == OsdPillTarget.VERSION && !hasMultipleVersions -> OsdPillTarget.SUBTITLE
-    initialFocusTarget != null -> initialFocusTarget
-    hasActiveIntroPrompt -> OsdPillTarget.SKIP_INTRO
-    hasEpisodes -> OsdPillTarget.EPISODES
-    else -> OsdPillTarget.SUBTITLE
+    hasSubtitles: Boolean = true,
+    hasMultipleAudio: Boolean = true,
+    showDanmaku: Boolean = true,
+): OsdPillTarget {
+    fun isVisible(target: OsdPillTarget): Boolean = when (target) {
+        OsdPillTarget.SKIP_INTRO -> hasActiveIntroPrompt
+        OsdPillTarget.EPISODES -> hasEpisodes
+        OsdPillTarget.SUBTITLE -> hasSubtitles
+        OsdPillTarget.AUDIO -> hasMultipleAudio
+        OsdPillTarget.DANMAKU -> showDanmaku
+        OsdPillTarget.VERSION -> hasMultipleVersions
+        OsdPillTarget.SPEED, OsdPillTarget.SETTINGS -> true
+    }
+    if (initialFocusTarget != null && isVisible(initialFocusTarget)) {
+        return initialFocusTarget
+    }
+    return listOf(
+        OsdPillTarget.SKIP_INTRO,
+        OsdPillTarget.EPISODES,
+        OsdPillTarget.SUBTITLE,
+        OsdPillTarget.AUDIO,
+        OsdPillTarget.DANMAKU,
+        OsdPillTarget.VERSION,
+        OsdPillTarget.SPEED,
+        OsdPillTarget.SETTINGS,
+    ).first(::isVisible)
 }
 
 internal fun resolveSeekAutoCommitDelayMs(seekDelaySec: Int): Long =

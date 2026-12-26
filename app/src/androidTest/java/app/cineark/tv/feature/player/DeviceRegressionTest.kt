@@ -236,7 +236,7 @@ class DeviceRegressionTest {
                 db.version = 1
             }
             val db = Room.databaseBuilder(context, PlaybackStateDatabase::class.java, name)
-                .addMigrations(PlaybackStateDatabase.MIGRATION_1_2, PlaybackStateDatabase.MIGRATION_2_3)
+                .addMigrations(PlaybackStateDatabase.MIGRATION_1_2, PlaybackStateDatabase.MIGRATION_2_3, PlaybackStateDatabase.MIGRATION_3_4)
                 .build()
             try {
                 val dao = db.playbackPositionDao()
@@ -766,6 +766,12 @@ class DeviceRegressionTest {
                     )
                     val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
                     compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
+                    runBlocking {
+                        graph.serverAccountDao.upsert(app.cineark.tv.core.auth.store.db.ServerAccount(
+                            serverId = accA.id, name = accA.name, userId = "A", accessToken = "test",
+                            baseUrl = accA.baseUrl, type = accA.type,
+                        ))
+                    }
                     try {
                         compose.runOnIdle { vm.openServer(accA) }
                         compose.waitUntil(5000) { vm.uiState.value.items.firstOrNull()?.name == "MovieA" }
@@ -796,6 +802,7 @@ class DeviceRegressionTest {
                     } finally {
                         releaseStop.countDown()
                         compose.runOnIdle { vm.stopPlayback() }
+                        runBlocking { graph.serverAccountDao.deleteByServerId(accA.id) }
                         runBlocking { graph.playbackPositionDao.delete(accA.id, "mA") }
                         File(context.filesDir, "home_cache/${accA.id}.json").delete()
                         File(context.filesDir, "home_cache/${accB.id}.json").delete()
@@ -868,6 +875,12 @@ class DeviceRegressionTest {
                         baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
                     )
                     val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                    runBlocking {
+                        graph.serverAccountDao.upsert(app.cineark.tv.core.auth.store.db.ServerAccount(
+                            serverId = accA.id, name = accA.name, userId = "A", accessToken = "test",
+                            baseUrl = accA.baseUrl, type = accA.type,
+                        ))
+                    }
                     try {
                         compose.runOnIdle { vm.openServer(accA) }
                         compose.waitUntil(5000) { vm.uiState.value.items.firstOrNull()?.name == "EarlyA" }
@@ -891,6 +904,7 @@ class DeviceRegressionTest {
                     } finally {
                         releaseStop.countDown()
                         compose.runOnIdle { vm.stopPlayback() }
+                        runBlocking { graph.serverAccountDao.deleteByServerId(accA.id) }
                         runBlocking { graph.playbackPositionDao.delete(accA.id, "mEarly") }
                         File(context.filesDir, "home_cache/${accA.id}.json").delete()
                         File(context.filesDir, "home_cache/${accB.id}.json").delete()

@@ -337,6 +337,34 @@ data class DanmakuLoadState(
     val sourceLabel: String? = null,
 )
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class DvFallbackMediaCodecVideoRenderer(
+    builder: androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder,
+) : androidx.media3.exoplayer.video.MediaCodecVideoRenderer(builder) {
+    override fun getMediaFormat(
+        format: androidx.media3.common.Format,
+        codecMimeType: String,
+        codecMaxValues: CodecMaxValues,
+        codecOperatingRate: Float,
+        deviceNeedsNoPostProcessWorkaround: Boolean,
+        tunnelingAudioSessionId: Int,
+    ): android.media.MediaFormat {
+        val effectiveFormat = if (shouldStripDolbyVisionMimeForCodec(format.sampleMimeType, codecMimeType)) {
+            format.buildUpon().setSampleMimeType(codecMimeType).build()
+        } else {
+            format
+        }
+        return super.getMediaFormat(
+            effectiveFormat,
+            codecMimeType,
+            codecMaxValues,
+            codecOperatingRate,
+            deviceNeedsNoPostProcessWorkaround,
+            tunnelingAudioSessionId,
+        )
+    }
+}
+
 /**
  * 播放控制器：Media3 ExoPlayer + FFmpeg 音频软解 + libass ASS 字幕 + 弹幕叠加 + 片头片尾自动跳过。
  * 整合 server（流地址）/ danmaku（弹幕）/ intro（跳过区间）三大特性。
@@ -354,6 +382,10 @@ class PlayerController(
     var isBuffering by mutableStateOf(true)
         private set
     var playerError by mutableStateOf<String?>(null)
+        private set
+    internal var lastFailureInfo by mutableStateOf<PlaybackFailureInfo?>(null)
+        private set
+    internal var sameSourceRetryCount: Int = 0
         private set
     /** 轨道变化或用户切轨后递增，驱动 OSD 字幕/音轨面板实时刷新选中态。 */
     var tracksRevision by mutableIntStateOf(0)
@@ -417,6 +449,10 @@ class PlayerController(
     }
     private var danmakuJob: Job? = null
     private var danmakuSearchJob: Job? = null
+    private var introJob: Job? = null
+    @Volatile
+    private var episodeGeneration: Long = 0L
+    private var pendingPrefetchedHead: PrefetchedHeadChunk? = null
     private val danmakuContext = DanmakuContext(
         DanmakuConfig(fontSize = 42f, scrollSpeed = 226f, speedMultiplier = 1.0f),
     )
@@ -437,6 +473,7 @@ class PlayerController(
     private var lastTelemetryAtMs = 0L
     private var retriedWithDvFallback = false
     private var retriedWithFfmpegFallback = false
+    private val excludedVideoDecoders = linkedSetOf<String>()
     private var introMap: IntroMap? = null
     private var lastIntroRequest: IntroLookupRequest? = null
     private var lastAssStyleHints: List<IntroSegment> = emptyList()
@@ -470,6 +507,7 @@ class PlayerController(
     private var lastReportedPlayWhenReady: Boolean? = null
     private var seekReportPending = false
     private var bufferStallReportPending = false
+    internal val readyForProgress: Boolean get() = playbackReadySeen
     private var onProgressReport: ((positionMs: Long, durationMs: Long, isPaused: Boolean, stopped: Boolean, completed: Boolean) -> Unit)? = null
     private var onPlaybackEnded: (() -> Unit)? = null
     private var endedNotified = false
@@ -678,6 +716,12 @@ class PlayerController(
         endedNotified = false
         playbackEnded = false
         playerError = null
+        lastFailureInfo = null
+        sameSourceRetryCount = 0
+        episodeGeneration += 1L
+        introJob?.cancel()
+        introJob = null
+        pendingPrefetchedHead = null
         isBuffering = false
         playbackReadySeen = false
         stoppedReported = false
@@ -688,6 +732,7 @@ class PlayerController(
         sessionSlowFailoverCount.set(0)
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
+        excludedVideoDecoders.clear()
         activeIntroSegment = null
         introMap = null
         introSegments = emptyList()
@@ -736,12 +781,14 @@ class PlayerController(
         return true
     }
 
-    fun prepare(
+    internal fun prepare(
         source: PlaySource,
         resumeFromMs: Long = 0L,
         preferFfmpegAudio: Boolean = this.preferFfmpegAudio,
         bufferConfig: PlaybackBufferConfig? = null,
         disableExoFrameRateSwitching: Boolean = this.disableExoFrameRateSwitching,
+        initialPlaybackSpeed: Float = 1f,
+        prefetchedHead: PrefetchedHeadChunk? = null,
     ) {
         lastSource = source
         lastBufferConfig = bufferConfig
@@ -750,6 +797,13 @@ class PlayerController(
         forcePcmAudioForSpeed = false
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
+        excludedVideoDecoders.clear()
+        sameSourceRetryCount = 0
+        lastFailureInfo = null
+        episodeGeneration += 1L
+        introJob?.cancel()
+        introJob = null
+        pendingPrefetchedHead = prefetchedHead
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
         pendingRestoreAudioTrackIndex = null
@@ -759,7 +813,33 @@ class PlayerController(
             resumeFromMs = resumeFromMs,
             forceDvFallback = false,
             forceFfmpegFallback = false,
+            targetPlaybackSpeed = initialPlaybackSpeed,
         )
+    }
+
+    /** 采集当前播放位置、音轨/字幕轨及倍速，供重新解析 PlaybackInfo 后无感恢复。 */
+    internal fun captureRestoreSnapshot(): PlaybackRestoreSnapshot {
+        val pos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
+        val subDisabled = player?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+        val subTrack = if (subDisabled) null else selectedSubtitleTrackIndex()
+        val audioTrack = selectedAudioTrackIndex()
+        return PlaybackRestoreSnapshot(
+            positionMs = pos,
+            subtitleTrackIndex = subTrack,
+            subtitlesDisabled = subDisabled,
+            audioTrackIndex = audioTrack,
+            playbackSpeed = playbackSpeedState,
+        )
+    }
+
+    /** 在重新解析 PlaybackInfo 后挂起待恢复的音轨与字幕轨选择。 */
+    internal fun setPendingTrackRestore(snapshot: PlaybackRestoreSnapshot) {
+        pendingSubtitlePolicy = null
+        pendingPreferredAudio = null
+        pendingRestoreSubtitlesDisabled = snapshot.subtitlesDisabled
+        pendingRestoreSubtitleTrackIndex = if (snapshot.subtitlesDisabled) null else snapshot.subtitleTrackIndex
+        pendingRestoreAudioTrackIndex = snapshot.audioTrackIndex
+        applyPendingTrackRestores()
     }
 
     /** 运行时切换「优先 FFmpeg 音频解码」开关，保留当前播放位置重建播放器。 */
@@ -837,6 +917,7 @@ class PlayerController(
         targetPlaybackSpeed: Float = 1f,
     ) {
         try {
+        require(source.directPlay) { "播放器只接受原始直播放源" }
         cancelPendingProgressReports()
         pauseReports.reset()
         preloadedNextItemId = null
@@ -847,6 +928,7 @@ class PlayerController(
         endedNotified = false
         isBuffering = true
         playerError = null
+        lastFailureInfo = null
         playbackEnded = false
         isPlaying = false
         playWhenReady = autoPlay
@@ -876,11 +958,10 @@ class PlayerController(
             totalRamMb = queryTotalRamMb(context),
             isHls = isHls,
         )
-        val primaryHost = runCatching { android.net.Uri.parse(source.streamUrl).host }.getOrNull()
         val streamingClient = createStreamingHttpClient(
             activePlayback = true,
             baseClient = baseHttpClient ?: OkHttpClient(),
-            primaryHost = primaryHost,
+            primaryUrl = source.streamUrl,
             primaryHostHeaders = source.requestHeaders,
             requiredHttpHeaders = source.requiredHttpHeaders,
         )
@@ -898,6 +979,8 @@ class PlayerController(
         bufferedAheadMs = 0L
         downloadBytesPerSec = 0L
         lastTelemetryAtMs = 0L
+        val headToReuse = pendingPrefetchedHead
+        pendingPrefetchedHead = null
         val dataSourceFactory = buildBufferingDataSourceFactory(
             streamingClient = streamingClient,
             bandwidthMeter = bandwidthMeter,
@@ -907,10 +990,12 @@ class PlayerController(
             sessionCallRegistry = callRegistry,
             sessionFailoverCount = sessionSlowFailoverCount,
             expectedBitrateBpsProvider = { lastBufferConfig?.streamBitrateBps ?: detectedBitrateBps },
+            prefetchedHead = headToReuse,
         )
         val loadControl = buildAdaptiveLoadControl(effectiveBufferConfig)
+        val excludedVideoSnapshot = excludedVideoDecoders.toSet()
         val codecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-            if (forceDvFallback && mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
+            val rawCandidates = if (forceDvFallback && mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
                 val hevc = MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
                 if (hevc.isNotEmpty()) hevc else MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H264, requiresSecureDecoder, requiresTunnelingDecoder)
             } else {
@@ -920,6 +1005,11 @@ class PlayerController(
                 } else {
                     MediaCodecSelector.DEFAULT.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
                 }
+            }
+            if (excludedVideoSnapshot.isNotEmpty() && MimeTypes.isVideo(mimeType)) {
+                rawCandidates.filterNot { it.name in excludedVideoSnapshot }.ifEmpty { rawCandidates }
+            } else {
+                rawCandidates
             }
         }
         val usePreferFfmpeg = preferFfmpegAudio || forceFfmpegFallback
@@ -935,6 +1025,47 @@ class PlayerController(
             DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
         }
         val baseRenderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildVideoRenderers(
+                context: Context,
+                extensionRendererMode: Int,
+                mediaCodecSelector: MediaCodecSelector,
+                enableDecoderFallback: Boolean,
+                eventHandler: android.os.Handler,
+                eventListener: androidx.media3.exoplayer.video.VideoRendererEventListener,
+                allowedVideoJoiningTimeMs: Long,
+                out: ArrayList<Renderer>,
+            ) {
+                val startSize = out.size
+                super.buildVideoRenderers(
+                    context,
+                    extensionRendererMode,
+                    mediaCodecSelector,
+                    enableDecoderFallback,
+                    eventHandler,
+                    eventListener,
+                    allowedVideoJoiningTimeMs,
+                    out,
+                )
+                val customRenderer = DvFallbackMediaCodecVideoRenderer(
+                    androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(context)
+                        .setCodecAdapterFactory(getCodecAdapterFactory())
+                        .setMediaCodecSelector(mediaCodecSelector)
+                        .setAllowedJoiningTimeMs(allowedVideoJoiningTimeMs)
+                        .setEnableDecoderFallback(enableDecoderFallback)
+                        .setEventHandler(eventHandler)
+                        .setEventListener(eventListener)
+                        .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
+                )
+                val replaceIndex = (startSize until out.size).firstOrNull { idx ->
+                    out[idx]::class.java == androidx.media3.exoplayer.video.MediaCodecVideoRenderer::class.java
+                }
+                if (replaceIndex != null) {
+                    out[replaceIndex] = customRenderer
+                } else {
+                    out.add(startSize, customRenderer)
+                }
+            }
+
             override fun buildAudioSink(
                 context: Context,
                 enableFloatOutput: Boolean,
@@ -1050,53 +1181,154 @@ class PlayerController(
                 })
                 addListener(object : androidx.media3.common.Player.Listener {
                     override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                        if (this@PlayerController.player !== exoPlayer) return
                         android.util.Log.e("CineArkPlayer", "Playback error: ${error.errorCodeName} ${error.message}", error)
                         val curSrc = lastSource
-                        val isAudioFailure = error.errorCodeName.contains("AUDIO", ignoreCase = true) ||
-                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED ||
-                            error.errorCode == androidx.media3.common.PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
-                        if (!usePreferFfmpeg && !retriedWithFfmpegFallback && curSrc != null &&
-                            (isAudioFailure || error.errorCodeName.contains("DECODER", ignoreCase = true))
-                        ) {
-                            retriedWithFfmpegFallback = true
-                            val pos = currentPosition.coerceAtLeast(resumeFromMs)
-                            this@PlayerController.player?.release()
-                            this@PlayerController.player = null
-                            prepareInternal(
-                                source = curSrc,
-                                resumeFromMs = pos,
-                                forceDvFallback = forceDvFallback,
-                                forceFfmpegFallback = true,
-                            )
-                        } else if (!retriedWithDvFallback && curSrc != null &&
-                            (error.errorCodeName.contains("DECODER", ignoreCase = true) ||
-                                error.errorCodeName.contains("VIDEO", ignoreCase = true))
-                        ) {
-                            retriedWithDvFallback = true
-                            val pos = currentPosition.coerceAtLeast(resumeFromMs)
-                            this@PlayerController.player?.release()
-                            this@PlayerController.player = null
-                            prepareInternal(
-                                source = curSrc,
-                                resumeFromMs = pos,
-                                forceDvFallback = true,
-                                forceFfmpegFallback = forceFfmpegFallback,
-                            )
-                        } else {
-                            this@PlayerController.isBuffering = false
-                            val rootCause = error.cause
-                            val httpCode = (rootCause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-                            val detail = when {
-                                httpCode != null -> "HTTP $httpCode ${rootCause.responseMessage.orEmpty()}".trim()
-                                rootCause != null -> "${rootCause.javaClass.simpleName}: ${rootCause.localizedMessage ?: error.message ?: "无法播放该视频"}"
-                                else -> error.message ?: "无法播放该视频"
+                        val exoError = error as? androidx.media3.exoplayer.ExoPlaybackException
+                        val causeChain = generateSequence<Throwable>(error.cause) { it.cause }.take(8).toList()
+                        val videoDecoderEx = causeChain
+                            .firstOrNull { it is androidx.media3.exoplayer.video.MediaCodecVideoDecoderException }
+                            as? androidx.media3.exoplayer.video.MediaCodecVideoDecoderException
+                        val codecDecoderEx = videoDecoderEx ?: causeChain
+                            .firstOrNull { it is androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException }
+                            as? androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+                        val initEx = causeChain
+                            .firstOrNull { it is androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException }
+                            as? androidx.media3.exoplayer.mediacodec.MediaCodecRenderer.DecoderInitializationException
+                        val failedCodecInfo = codecDecoderEx?.codecInfo ?: initEx?.codecInfo
+                        val failureCtx = DecoderFailureContext(
+                            errorCode = error.errorCode,
+                            errorCodeName = error.errorCodeName,
+                            rendererName = exoError?.rendererName,
+                            rendererMimeType = exoError?.rendererFormat?.sampleMimeType,
+                            rendererCodecs = exoError?.rendererFormat?.codecs,
+                            failedCodecName = failedCodecInfo?.name,
+                            failedCodecMimeType = failedCodecInfo?.mimeType ?: initEx?.mimeType,
+                            isVideoDecoderException = videoDecoderEx != null,
+                            currentVideoCodecLabel = mediaStats.videoCodec,
+                        )
+                        val fallbackAction = decideDecoderFallback(
+                            failure = failureCtx,
+                            usePreferFfmpeg = usePreferFfmpeg,
+                            retriedWithFfmpegFallback = retriedWithFfmpegFallback,
+                            retriedWithDvFallback = retriedWithDvFallback,
+                            excludedVideoDecoders = excludedVideoDecoders,
+                        )
+                        if (curSrc != null) {
+                            fun rebuildForFallback(nextForceDv: Boolean, nextForceFfmpeg: Boolean) {
+                                val wasPlaying = exoPlayer.playWhenReady
+                                val hadReady = playbackReadySeen
+                                val pos = if (hadReady) {
+                                    exoPlayer.currentPosition.coerceAtLeast(0L)
+                                } else {
+                                    resumeFromMs.coerceAtLeast(0L)
+                                }
+                                if (hadReady) {
+                                    val prevSubDisabled = exoPlayer.trackSelectionParameters.disabledTrackTypes
+                                        .contains(C.TRACK_TYPE_TEXT)
+                                    val prevSubTrack = if (prevSubDisabled) null else selectedSubtitleTrackIndex()
+                                    val prevAudioTrack = selectedAudioTrackIndex()
+                                    pendingRestoreSubtitlesDisabled = prevSubDisabled
+                                    pendingRestoreSubtitleTrackIndex = prevSubTrack
+                                    pendingRestoreAudioTrackIndex = prevAudioTrack
+                                }
+                                this@PlayerController.player?.release()
+                                this@PlayerController.player = null
+                                prepareInternal(
+                                    source = curSrc,
+                                    resumeFromMs = pos,
+                                    forceDvFallback = nextForceDv,
+                                    forceFfmpegFallback = nextForceFfmpeg,
+                                    autoPlay = wasPlaying,
+                                    targetPlaybackSpeed = playbackSpeedState,
+                                )
+                                if (hadReady) {
+                                    applyPendingTrackRestores()
+                                }
                             }
-                            this@PlayerController.playerError = "${error.errorCodeName}: $detail"
+                            when (fallbackAction) {
+                                DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE -> {
+                                    android.util.Log.w(
+                                        "CineArkPlayer",
+                                        "Dolby Vision decoder ${failureCtx.failedCodecName ?: failureCtx.rendererName} failed (${error.errorCodeName}), falling back to base layer",
+                                    )
+                                    retriedWithDvFallback = true
+                                    failureCtx.failedCodecName?.takeIf { it.isNotBlank() }?.let {
+                                        excludedVideoDecoders.add(it)
+                                    }
+                                    rebuildForFallback(nextForceDv = true, nextForceFfmpeg = forceFfmpegFallback)
+                                    return
+                                }
+                                DecoderFallbackAction.EXCLUDE_VIDEO_DECODER -> {
+                                    val failedName = failureCtx.failedCodecName
+                                    val rawMime = failureCtx.failedCodecMimeType ?: failureCtx.rendererMimeType
+                                    val candidateMime = if (forceDvFallback && MimeTypes.VIDEO_DOLBY_VISION.equals(rawMime, ignoreCase = true)) {
+                                        MimeTypes.VIDEO_H265
+                                    } else {
+                                        rawMime
+                                    }
+                                    val hasAlternative = !failedName.isNullOrBlank() &&
+                                        !candidateMime.isNullOrBlank() &&
+                                        runCatching {
+                                            MediaCodecSelector.DEFAULT
+                                                .getDecoderInfos(candidateMime, false, false)
+                                                .any { it.name !in (excludedVideoDecoders + failedName) }
+                                        }.getOrDefault(false)
+                                    if (hasAlternative) {
+                                        android.util.Log.w(
+                                            "CineArkPlayer",
+                                            "Video decoder $failedName failed (${error.errorCodeName}), excluding and retrying $candidateMime",
+                                        )
+                                        excludedVideoDecoders.add(failedName)
+                                        rebuildForFallback(nextForceDv = forceDvFallback, nextForceFfmpeg = forceFfmpegFallback)
+                                        return
+                                    }
+                                }
+                                DecoderFallbackAction.FALLBACK_AUDIO_FFMPEG -> {
+                                    android.util.Log.w(
+                                        "CineArkPlayer",
+                                        "Audio/ambiguous decoder failed (${error.errorCodeName}), falling back to FFmpeg audio",
+                                    )
+                                    retriedWithFfmpegFallback = true
+                                    rebuildForFallback(nextForceDv = forceDvFallback, nextForceFfmpeg = true)
+                                    return
+                                }
+                                DecoderFallbackAction.NONE -> Unit
+                            }
+                        }
+                        this@PlayerController.isBuffering = false
+                        val rootCause = error.cause
+                        val httpCode = extractHttpStatusCode(error)
+                        val detail = when {
+                            httpCode != null -> {
+                                val httpCause = generateSequence(rootCause) { it.cause }
+                                    .take(8)
+                                    .firstOrNull { it is androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException }
+                                    as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                                "HTTP $httpCode ${httpCause?.responseMessage.orEmpty()}".trim()
+                            }
+                            else -> formatReadableCauseDetail(
+                                causeSimpleName = rootCause?.javaClass?.simpleName,
+                                causeMessage = rootCause?.localizedMessage,
+                                fallbackMessage = error.message,
+                            )
+                        }
+                        this@PlayerController.lastFailureInfo = classifyPlaybackFailure(
+                            errorCodeName = error.errorCodeName,
+                            httpStatusCode = httpCode,
+                            message = detail,
+                        )
+                        this@PlayerController.playerError = when (httpCode) {
+                            401 -> "账号登录凭据已失效 (HTTP 401)，请返回重新登录该账号"
+                            403, 410 -> "播放地址已失效 (HTTP $httpCode)，点击重试将重新获取播放源"
+                            else -> "${error.errorCodeName}: $detail"
                         }
                     }
                     override fun onRenderedFirstFrame() {
                         this@PlayerController.isBuffering = false
                         this@PlayerController.playerError = null
+                        this@PlayerController.lastFailureInfo = null
+                        this@PlayerController.sameSourceRetryCount = 0
                         this@PlayerController.playbackReadySeen = true
                         refreshMediaStats()
                     }
@@ -1234,22 +1466,29 @@ class PlayerController(
         }
     }
 
-    /** 使用当前播放源手动重试（支持一键切换 FFmpeg 音频软解重试）。 */
+    /** 使用当前播放源手动重试（支持一键切换 FFmpeg 音频软解重试，保留已触发的 DV 基础层降级）。 */
     fun retryLast(forceFfmpeg: Boolean = false) {
         val curSrc = lastSource ?: return
         val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: lastPosMs
-        if (forceFfmpeg) preferFfmpegAudioState = true
-        retriedWithDvFallback = false
-        retriedWithFfmpegFallback = forceFfmpeg
+        sameSourceRetryCount += 1
+        pendingPrefetchedHead = null
+        if (forceFfmpeg) {
+            preferFfmpegAudioState = true
+        } else {
+            excludedVideoDecoders.clear()
+        }
+        val effectiveFfmpegFallback = forceFfmpeg || retriedWithFfmpegFallback
+        retriedWithFfmpegFallback = effectiveFfmpegFallback
         sessionRedirectCache.clear()
         player?.release()
         player = null
         prepareInternal(
             source = curSrc,
             resumeFromMs = curPos,
-            forceDvFallback = false,
-            forceFfmpegFallback = forceFfmpeg,
+            forceDvFallback = retriedWithDvFallback,
+            forceFfmpegFallback = effectiveFfmpegFallback,
             autoPlay = true,
+            targetPlaybackSpeed = playbackSpeedState,
         )
     }
 
@@ -1276,7 +1515,11 @@ class PlayerController(
                 }
             }
         }
-        val vCodec = formatVideoCodecLabel(vFmt?.sampleMimeType, vFmt?.codecs)
+        val vCodec = formatVideoCodecLabel(
+            mimeType = vFmt?.sampleMimeType,
+            codecs = vFmt?.codecs,
+            dvFallbackActive = retriedWithDvFallback,
+        )
         val aCodec = formatAudioCodecLabel(aFmt?.sampleMimeType, aFmt?.codecs)
         val hasVideoTrack = vFmt != null || vs.width > 0 || vs.height > 0
         val combinedBitrate = resolveDetectedCombinedBitrateBps(
@@ -1302,10 +1545,20 @@ class PlayerController(
         )
     }
 
-    private fun formatVideoCodecLabel(mimeType: String?, codecs: String?): String? {
+    private fun formatVideoCodecLabel(
+        mimeType: String?,
+        codecs: String?,
+        dvFallbackActive: Boolean = false,
+    ): String? {
         val raw = listOfNotNull(mimeType, codecs).joinToString(" ").lowercase()
         return when {
-            "dolby-vision" in raw || "dvhe" in raw || "dvh1" in raw -> "DV"
+            "dolby-vision" in raw || "dvhe" in raw || "dvh1" in raw || "dvav" in raw || "dva1" in raw -> {
+                if (dvFallbackActive) {
+                    if ("dvav" in raw || "dva1" in raw) "DV→AVC" else "DV→HEVC"
+                } else {
+                    "DV"
+                }
+            }
             "hevc" in raw || "h265" in raw || "hvc1" in raw || "hev1" in raw -> "HEVC"
             "avc" in raw || "h264" in raw -> "H.264"
             "av01" in raw || "av1" in raw -> "AV1"
@@ -1323,13 +1576,22 @@ class PlayerController(
 
     /** 统一片头片尾加载入口：聚合本地手动、服务器标记、章节/ASS 样式及公网免登录源。 */
     fun loadIntro(request: IntroLookupRequest) {
+        introJob?.cancel()
         lastIntroRequest = request
         autoSkippedKeys.clear()
+        val gen = episodeGeneration
         val withAss = if (request.assSegments.isEmpty() && lastAssStyleHints.isNotEmpty()) {
             request.copy(assSegments = lastAssStyleHints)
         } else request
-        scope.launch {
-            val map = runCatching { introRepo.build(withAss) }.getOrNull()
+        introJob = scope.launch {
+            val map = try {
+                introRepo.build(withAss)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+            if (gen != episodeGeneration || lastIntroRequest?.itemId != request.itemId) return@launch
             if (map != null) {
                 val merged = if (lastAssStyleHints.isNotEmpty()) {
                     IntroRepository.mergeIntroSegments(map.segments + lastAssStyleHints)
@@ -1958,9 +2220,10 @@ class PlayerController(
             query = q,
             message = "搜索「$q」弹幕…",
         )
+        val gen = episodeGeneration
         danmakuJob = scope.launch {
             val (ep, timeline) = withContext(Dispatchers.Default) {
-                val loaded = runCatching {
+                val loaded = try {
                     danmakuRepo.fetchForTitle(
                         keyword = q,
                         episode = episode,
@@ -1978,12 +2241,15 @@ class PlayerController(
                         originalTitle = originalTitle,
                         seasonName = seasonName,
                     )
-                }.getOrElse {
-                    android.util.Log.w("CineArkPlayer", "Danmaku load failed for $q", it)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    android.util.Log.w("CineArkPlayer", "Danmaku load failed for $q", t)
                     app.cineark.tv.feature.danmaku.DanmakuEpisode("", episode, emptyList())
                 }
                 loaded to DanmakuTimeline(loaded.items)
             }
+            if (gen != episodeGeneration) return@launch
             replaceDanmaku(timeline)
             if (timeline.items.isNotEmpty()) {
                 val detailSuffix = listOfNotNull(
@@ -2008,7 +2274,7 @@ class PlayerController(
                     loading = false,
                     count = 0,
                     query = q,
-                    message = "未命中「$q」第 $episode 集弹幕",
+                    message = ep.statusMessage ?: "未命中「$q」第 $episode 集弹幕",
                 )
             }
         }
@@ -2061,7 +2327,16 @@ class PlayerController(
             }
             danmakuCandidates = list
             danmakuSearchLoading = false
-            danmakuSearchError = if (list.isEmpty()) "未找到与「$q」相关的弹幕作品" else null
+            val enabledSources = AppSettingsStore.parseDanmakuSources(sourceSetting)
+            val useDandan = enabledSources.isEmpty() || enabledSources.any { it == "弹弹play" }
+            val useCustom = enabledSources.any { it == "自定义" } &&
+                customBaseUrl.trim().startsWith("http", ignoreCase = true)
+            danmakuSearchError = when {
+                list.isNotEmpty() -> null
+                useDandan && !useCustom && !danmakuRepo.hasDandanCredentials() ->
+                    "弹弹play 官方源需在设置中填写 AppId/Secret，或启用自定义弹幕源"
+                else -> "未找到与「$q」相关的弹幕作品"
+            }
         }
     }
 
@@ -2082,20 +2357,24 @@ class PlayerController(
             query = candidate.animeTitle,
             message = "加载「${candidate.animeTitle} · ${episode.episodeTitle}」…",
         )
+        val gen = episodeGeneration
         danmakuJob = scope.launch {
             val timeline = withContext(Dispatchers.Default) {
-                val loaded = runCatching {
+                val loaded = try {
                     danmakuRepo.fetchCandidateEpisode(
                         candidate = candidate,
                         episode = episode,
                         durationMs = durationMs,
                     )
-                }.getOrElse {
-                    android.util.Log.w("CineArkPlayer", "Manual danmaku fetch failed", it)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    android.util.Log.w("CineArkPlayer", "Manual danmaku fetch failed", t)
                     app.cineark.tv.feature.danmaku.DanmakuEpisode(candidate.animeId, episode.episodeNumber ?: 1, emptyList())
                 }
                 DanmakuTimeline(loaded.items)
             }
+            if (gen != episodeGeneration) return@launch
             replaceDanmaku(timeline)
             if (timeline.items.isNotEmpty()) {
                 danmakuState = DanmakuLoadState(
@@ -2142,6 +2421,12 @@ class PlayerController(
     fun isDanmakuEnabled(): Boolean = danmakuEnabledState
 
     fun release() {
+        episodeGeneration += 1L
+        lastFailureInfo = null
+        sameSourceRetryCount = 0
+        pendingPrefetchedHead = null
+        introJob?.cancel()
+        introJob = null
         initialDanmakuLoad = null
         danmakuSearchJob?.cancel()
         danmakuJob?.cancel()

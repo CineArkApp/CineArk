@@ -123,3 +123,7 @@ fun resolveShouldShowQrLogin(profile: ArkUiProfile): Boolean =
 /** 是否显示面向电视遥控器的键位提示胶囊。 */
 fun resolveShouldShowTvHints(profile: ArkUiProfile): Boolean =
     profile.isTv
+
+/** 是否展示并启用「显示与刷新率」设置及刷新率匹配能力（仅 TV 端生效，手机/平板端不显示也不启用）。 */
+fun resolveShouldShowDisplayRefreshRate(profile: ArkUiProfile): Boolean =
+    profile.isTv

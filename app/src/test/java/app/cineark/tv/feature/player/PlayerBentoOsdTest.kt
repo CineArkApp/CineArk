@@ -42,6 +42,22 @@ class PlayerBentoOsdTest {
         val (missText, missWarn) = formatDanmakuTileStatus(loading = false, count = 0, message = "未找到第58集弹幕")
         assertTrue(missText.contains("未命中"))
         assertTrue(missWarn)
+
+        val (credText, credWarn) = formatDanmakuTileStatus(
+            loading = false,
+            count = 0,
+            message = "弹弹play 需配置 AppId/Secret 或启用自定义源",
+        )
+        assertEquals("需配置凭据/自定义源", credText)
+        assertTrue(credWarn)
+
+        val (authText, authWarn) = formatDanmakuTileStatus(
+            loading = false,
+            count = 0,
+            message = "弹幕源鉴权失败（401/403），请检查配置",
+        )
+        assertEquals("需配置凭据/自定义源", authText)
+        assertTrue(authWarn)
     }
 
     @Test

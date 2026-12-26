@@ -21,6 +21,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -50,6 +53,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -149,6 +154,8 @@ fun SearchScreen(
     onQueryEdited: (String) -> Unit,
     onCancelSearch: () -> Unit,
     onClearSearch: () -> Unit = {},
+    onRemoveSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
     onPick: (TmdbProvider.SearchHit) -> Unit,
     onPickLibraryItem: (LibraryItem) -> Unit = {},
     onPickCrossServerItem: (MediaServer, LibraryItem) -> Unit = { _, item -> onPickLibraryItem(item) },
@@ -181,7 +188,7 @@ fun SearchScreen(
         localQuery = next
         onQueryChange?.invoke(next)
     }
-    val searchServers = remember(state.activeServer, state.servers) { state.personalServers() }
+    val searchServers = remember(state.activeServer, state.servers, state.isolatedAccountMode) { state.personalServers() }
     val showMultiServerControls = shouldShowSearchMultiServerRow(searchServers)
     val showCardServerBadge = shouldShowSearchCardServerBadge(
         servers = searchServers,
@@ -190,11 +197,13 @@ fun SearchScreen(
     )
     val focusRequester = remember { FocusRequester() }
     val searchControlsFirstFocus = remember { FocusRequester() }
+    val firstHistoryFocus = remember { FocusRequester() }
     val firstResultFocus = remember { FocusRequester() }
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
     var topBarFocused by remember { mutableStateOf(false) }
     var wasExternalOverlay by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
     val submitSearch: () -> Unit = {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) {
@@ -267,12 +276,16 @@ fun SearchScreen(
                 .fillMaxSize()
                 .padding(top = if (isCompactMobile) 0.dp else 110.dp),
         ) {
+            val trimmedQuery = query.trim()
+            val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
+            val hasSearchHistory = trimmedQuery.isEmpty() && state.searchHistory.isNotEmpty()
+            val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
             val moveDownFromSearchField: () -> Unit = {
                 keyboardController?.hide()
-                if (showMultiServerControls) {
-                    runCatching { searchControlsFirstFocus.requestFocus() }
-                } else {
-                    runCatching { firstResultFocus.requestFocus() }
+                when {
+                    showMultiServerControls -> runCatching { searchControlsFirstFocus.requestFocus() }
+                    hasResults -> runCatching { firstResultFocus.requestFocus() }
+                    hasSearchHistory -> runCatching { firstHistoryFocus.requestFocus() }
                 }
             }
             if (isCompactMobile) {
@@ -326,9 +339,6 @@ fun SearchScreen(
                     modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal),
                 )
             }
-            val trimmedQuery = query.trim()
-            val hasResults = state.serverSearchResults.isNotEmpty() || state.searchResults.isNotEmpty()
-            val isSearchingCurrent = state.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != state.lastSearchQuery)
             if (showMultiServerControls) {
                 SearchMultiServerControlRow(
                     servers = searchServers,
@@ -345,7 +355,10 @@ fun SearchScreen(
                     onSelectScope = onSelectSearchServerScope,
                     onMoveUp = { runCatching { focusRequester.requestFocus() } },
                     onMoveDown = {
-                        if (hasResults) runCatching { firstResultFocus.requestFocus() }
+                        when {
+                            hasResults -> runCatching { firstResultFocus.requestFocus() }
+                            hasSearchHistory -> runCatching { firstHistoryFocus.requestFocus() }
+                        }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -371,6 +384,44 @@ fun SearchScreen(
                 }
             }
             when {
+                trimmedQuery.isEmpty() && state.searchHistory.isNotEmpty() -> SearchHistorySection(
+                    history = state.searchHistory,
+                    isCompactMobile = isCompactMobile,
+                    isTv = profile.isTv,
+                    firstItemFocus = firstHistoryFocus,
+                    bottomPadding = if (showMobileBottomDock) 112.dp + navBarBottom else 32.dp,
+                    onSelect = { term ->
+                        setQuery(term)
+                        keyboardController?.hide()
+                        onSearch(term)
+                    },
+                    onRemove = { term ->
+                        val removingLast = state.searchHistory.size <= 1
+                        onRemoveSearchHistory(term)
+                        if (profile.isTv && removingLast) {
+                            scope.launch {
+                                yield()
+                                runCatching { focusRequester.requestFocus() }
+                            }
+                        }
+                    },
+                    onClearAll = {
+                        onClearSearchHistory()
+                        if (profile.isTv) {
+                            scope.launch {
+                                yield()
+                                runCatching { focusRequester.requestFocus() }
+                            }
+                        }
+                    },
+                    onMoveUpFromHeader = {
+                        if (showMultiServerControls) {
+                            runCatching { searchControlsFirstFocus.requestFocus() }
+                        } else {
+                            runCatching { focusRequester.requestFocus() }
+                        }
+                    },
+                )
                 trimmedQuery.isEmpty() -> SearchEmptyState(bottomPadding = if (showMobileBottomDock) 94.dp + navBarBottom else 0.dp)
                 state.searchLoading && !hasResults -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = ArkAccentGold)
@@ -1041,6 +1092,275 @@ private fun SearchEmptyState(bottomPadding: androidx.compose.ui.unit.Dp = 0.dp) 
                 "搜索电影、剧集...",
                 style = MaterialTheme.typography.titleMedium,
                 color = CineArkTextDim,
+            )
+        }
+    }
+}
+
+/** 空态下的共享搜索历史区：展示最近确认搜索的关键词，支持点击重搜、单条删除与一键清空。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchHistorySection(
+    history: List<String>,
+    isCompactMobile: Boolean,
+    isTv: Boolean,
+    firstItemFocus: FocusRequester,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onSelect: (String) -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    onMoveUpFromHeader: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dimens = LocalArkDimens.current
+    val scope = rememberCoroutineScope()
+    val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
+    DisposableEffect(history) {
+        itemFocusRequesters.keys.retainAll(history.toSet())
+        onDispose {}
+    }
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .then(if (isCompactMobile) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+            .padding(
+                start = dimens.pageMarginHorizontal,
+                end = dimens.pageMarginHorizontal,
+                bottom = bottomPadding,
+            ),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.History,
+                    contentDescription = null,
+                    tint = ArkTextSecondary,
+                    modifier = Modifier.size(16.dp),
+                )
+                Text(
+                    text = "搜索历史",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextSecondary,
+                )
+                if (isTv) {
+                    Text(
+                        text = "长按删除",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CineArkTextDim,
+                    )
+                }
+            }
+            SearchHistoryClearButton(
+                onClick = onClearAll,
+                onMoveUp = onMoveUpFromHeader,
+                onMoveDown = { runCatching { firstItemFocus.requestFocus() } },
+            )
+        }
+        Spacer(Modifier.height(if (isCompactMobile) 12.dp else 14.dp))
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(if (isCompactMobile) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 8.dp else 10.dp),
+        ) {
+            history.forEachIndexed { index, term ->
+                val chipFocus = if (index == 0) {
+                    firstItemFocus
+                } else {
+                    itemFocusRequesters.getOrPut(term) { FocusRequester() }
+                }
+                SearchHistoryChip(
+                    term = term,
+                    isTv = isTv,
+                    focusRequester = chipFocus,
+                    onClick = { onSelect(term) },
+                    onRemove = {
+                        val nextTarget = if (isTv) {
+                            val remaining = history.filterNot { it == term }
+                            val nextTerm = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))
+                            if (nextTerm != null) {
+                                if (remaining.firstOrNull() == nextTerm) firstItemFocus
+                                else itemFocusRequesters[nextTerm]
+                            } else null
+                        } else null
+                        onRemove(term)
+                        if (nextTarget != null) {
+                            scope.launch {
+                                yield()
+                                runCatching { nextTarget.requestFocus() }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchHistoryClearButton(
+    onClick: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.05f else 1f,
+        animationSpec = SearchFocusScaleSpec,
+        label = "searchHistoryClearScale",
+    )
+    Row(
+        modifier = modifier
+            .height(30.dp)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(SearchPillShape)
+            .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
+            .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type == KeyEventType.KeyDown) {
+                    when (ev.key) {
+                        Key.DirectionUp -> { onMoveUp(); true }
+                        Key.DirectionDown -> { onMoveDown(); true }
+                        else -> false
+                    }
+                } else false
+            }
+            .arkInteractive(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Filled.DeleteOutline,
+            contentDescription = null,
+            tint = if (focused) ArkFocusText else ArkTextSecondary,
+            modifier = Modifier.size(14.dp),
+        )
+        Text(
+            text = "清空",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+            color = if (focused) ArkFocusText else ArkTextSecondary,
+        )
+    }
+}
+
+@Composable
+private fun SearchHistoryChip(
+    term: String,
+    isTv: Boolean,
+    focusRequester: FocusRequester,
+    onClick: () -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = SearchFocusScaleSpec,
+        label = "searchHistoryChipScale",
+    )
+    if (isTv) {
+        Row(
+            modifier = modifier
+                .height(36.dp)
+                .graphicsLayer {
+                    val s = scaleState.value
+                    scaleX = s
+                    scaleY = s
+                }
+                .clip(SearchPillShape)
+                .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
+                .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
+                .focusRequester(focusRequester)
+                .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                .onPreviewKeyEvent { ev ->
+                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Delete) {
+                        onRemove()
+                        true
+                    } else false
+                }
+                .arkInteractive(
+                    onClick = onClick,
+                    onLongClick = onRemove,
+                    onLongClickLabel = "删除搜索历史",
+                )
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = term,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                color = if (focused) ArkFocusText else ArkTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 220.dp),
+            )
+        }
+        return
+    }
+
+    Row(
+        modifier = modifier
+            .height(34.dp)
+            .clip(SearchPillShape)
+            .background(CineArkGlassFill, SearchPillShape)
+            .border(1.dp, CineArkGlassBorder, SearchPillShape),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .focusRequester(focusRequester)
+                .arkInteractive(
+                    onClick = onClick,
+                    onLongClick = onRemove,
+                    onLongClickLabel = "删除搜索历史",
+                )
+                .padding(start = 13.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            Text(
+                text = term,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = ArkTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 200.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .padding(end = 5.dp)
+                .size(24.dp)
+                .clip(CircleShape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onRemove,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = "删除 $term",
+                tint = ArkHintGrey,
+                modifier = Modifier.size(14.dp),
             )
         }
     }

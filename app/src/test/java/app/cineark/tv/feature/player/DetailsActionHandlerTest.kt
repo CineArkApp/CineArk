@@ -38,6 +38,28 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class DetailsActionHandlerTest {
 
+    @Test
+    fun unconfirmedProgressBeatsOldServerButNeverNewerRemotePlayback() {
+        val pending = PlaybackPosition("m", "a", 48000L, 100000L, 200L, pendingId = "rev")
+        val movie = LibraryItem("m", "Movie", ItemType.MOVIE, playbackPositionTicks = 150000000L, lastPlayedMs = 100L)
+        assertEquals(48000L, resolveResumePositionMs(null, false, 15000L, pending, 100000L, 100L))
+        assertEquals(480000000L, mergeLocalPlaybackProgress(movie, pending).playbackPositionTicks)
+        assertEquals(15000L, resolveResumePositionMs(null, false, 15000L, pending, 100000L, 300L))
+        assertEquals(0L, resolveResumePositionMs(null, false, 15000L, pending.copy(watched = true), 100000L))
+        assertEquals(15000L, resolveResumePositionMs(null, false, 15000L, pending.copy(pendingId = null), 100000L))
+    }
+
+    @Test
+    fun partialResetKeepsDurableUnplayedIntent() = runBlocking {
+        val dao = FakePlaybackPositionDao()
+        val repo = ServerRepository(FakeServerAccountDao(), mockHttp { if (it.method == "POST") 200 to "{}" else 503 to "{}" })
+        assertTrue(resetResume(repo, dao, serverA, "m", 100000L))
+        val row = dao.get(serverA.id, "m")!!
+        assertTrue(row.playedChangePending)
+        assertNotNull(row.pendingId)
+        assertFalse(row.watched)
+    }
+
     private val serverA = MediaServer(
         id = "srv-a",
         name = "主服 A",

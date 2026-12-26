@@ -33,6 +33,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         // —— 弹幕 ——
         val danmakuSource: String = DEFAULT_DANMAKU_SOURCES,
         val danmakuCustomUrl: String = "",
+        val dandanAppId: String = "",
+        val dandanAppSecret: String = "",
         val danmakuAutoEnable: Boolean = true,
         val danmakuRememberChoice: Boolean = true,
         val danmakuFontSize: String = "标准",
@@ -52,6 +54,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val cardGlowEnabled: Boolean = true,
         val cardBorderBreathingEnabled: Boolean = true,
         val crossServerSearch: Boolean = false,
+        val isolatedAccountMode: Boolean = false,
         val strDirectPlay: Boolean = false,
         val mediaPrefetch: Boolean = false,
         val homeRankings: Boolean = false,
@@ -123,6 +126,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             doubleBackToExitPlayer = value(K_DOUBLE_BACK_EXIT_PLAYER, true),
             danmakuSource = sanitizeDanmakuSources(value(K_DANMAKU_SOURCE, DEFAULT_DANMAKU_SOURCES)),
             danmakuCustomUrl = value(K_DANMAKU_CUSTOM_URL, ""),
+            dandanAppId = value(K_DANDAN_APP_ID, ""),
+            dandanAppSecret = value(K_DANDAN_APP_SECRET, ""),
             danmakuAutoEnable = value(K_DANMAKU_AUTO, true),
             danmakuRememberChoice = value(K_DANMAKU_REMEMBER, true),
             danmakuFontSize = value(K_DANMAKU_FONTSIZE, "标准"),
@@ -141,6 +146,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             cardGlowEnabled = value(K_CARD_GLOW, true),
             cardBorderBreathingEnabled = value(K_CARD_BORDER_BREATHING, true),
             crossServerSearch = value(K_CROSS_SEARCH, false),
+            isolatedAccountMode = value(K_ISOLATED_ACCOUNT_MODE, false),
             strDirectPlay = value(K_STR_DIRECT, false),
             mediaPrefetch = value(K_MEDIA_PREFETCH, false),
             homeRankings = value(K_HOME_RANKINGS, false),
@@ -189,6 +195,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     fun setDoubleBackToExitPlayer(v: Boolean) { prefs.edit().putBoolean(K_DOUBLE_BACK_EXIT_PLAYER, v).apply(); _state.value = read() }
     fun setDanmakuSource(v: String) { prefs.edit().putString(K_DANMAKU_SOURCE, sanitizeDanmakuSources(v)).apply(); _state.value = read() }
     fun setDanmakuCustomUrl(v: String) { prefs.edit().putString(K_DANMAKU_CUSTOM_URL, v.trim()).apply(); _state.value = read() }
+    fun setDandanAppId(v: String) { prefs.edit().putString(K_DANDAN_APP_ID, v.trim()).apply(); _state.value = read() }
+    fun setDandanAppSecret(v: String) { prefs.edit().putString(K_DANDAN_APP_SECRET, v.trim()).apply(); _state.value = read() }
     fun setDanmakuAutoEnable(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU_AUTO, v).apply(); _state.value = read() }
     fun setDanmakuRememberChoice(v: Boolean) { prefs.edit().putBoolean(K_DANMAKU_REMEMBER, v).apply(); _state.value = read() }
     fun setDanmakuFontSize(v: String) { prefs.edit().putString(K_DANMAKU_FONTSIZE, v).apply(); _state.value = read() }
@@ -207,6 +215,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
     fun setCardGlowEnabled(v: Boolean) { prefs.edit().putBoolean(K_CARD_GLOW, v).apply(); _state.value = read() }
     fun setCardBorderBreathingEnabled(v: Boolean) { prefs.edit().putBoolean(K_CARD_BORDER_BREATHING, v).apply(); _state.value = read() }
     fun setCrossServerSearch(v: Boolean) { prefs.edit().putBoolean(K_CROSS_SEARCH, v).apply(); _state.value = read() }
+    fun setIsolatedAccountMode(v: Boolean) { prefs.edit().putBoolean(K_ISOLATED_ACCOUNT_MODE, v).apply(); _state.value = read() }
     fun setStrDirectPlay(v: Boolean) { prefs.edit().putBoolean(K_STR_DIRECT, v).apply(); _state.value = read() }
     fun setMediaPrefetch(v: Boolean) { prefs.edit().putBoolean(K_MEDIA_PREFETCH, v).apply(); _state.value = read() }
     fun setHomeRankings(v: Boolean) { prefs.edit().putBoolean(K_HOME_RANKINGS, v).apply(); _state.value = read() }
@@ -373,6 +382,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_DOUBLE_BACK_EXIT_PLAYER = "double_back_exit_player"
         private const val K_DANMAKU_SOURCE = "danmaku_source"
         private const val K_DANMAKU_CUSTOM_URL = "danmaku_custom_url"
+        private const val K_DANDAN_APP_ID = "dandan_app_id"
+        private const val K_DANDAN_APP_SECRET = "dandan_app_secret"
         private const val K_DANMAKU_AUTO = "danmaku_auto_enable"
         private const val K_DANMAKU_REMEMBER = "danmaku_remember"
         private const val K_DANMAKU_FONTSIZE = "danmaku_font_size"
@@ -391,6 +402,7 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_CARD_GLOW = "card_glow_enabled"
         private const val K_CARD_BORDER_BREATHING = "card_border_breathing"
         private const val K_CROSS_SEARCH = "cross_server_search"
+        private const val K_ISOLATED_ACCOUNT_MODE = "isolated_account_mode"
         private const val K_STR_DIRECT = "str_direct_play"
         private const val K_MEDIA_PREFETCH = "media_prefetch"
         private const val K_HOME_RANKINGS = "home_rankings"

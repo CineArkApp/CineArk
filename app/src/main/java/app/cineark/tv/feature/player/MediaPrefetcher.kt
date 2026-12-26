@@ -11,8 +11,10 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.resume
 
 /**
@@ -27,7 +29,39 @@ class MediaPrefetcher(
     private data class CachedSource(val source: PlaySource, val storedAtMs: Long)
 
     private val sourceCache = ConcurrentHashMap<String, CachedSource>()
-    private val warmedUrls = BoundedLruMap<String, Long>(MAX_WARMED_URLS)
+    // Jellyfin 等服务按请求头鉴权，两个账户的原片 URL 可以完全相同。
+    private data class HeadKey(val accountScope: String, val url: String)
+    private val headCache = BoundedLruMap<HeadKey, PrefetchedHeadChunk>(MAX_HEAD_CHUNKS)
+    private val warmedUrls = BoundedLruMap<HeadKey, Long>(MAX_WARMED_URLS)
+    private val prefetchAttempts = AtomicInteger(0)
+    private val prefetchHits = AtomicInteger(0)
+
+    fun hitRate(): Double {
+        val attempts = prefetchAttempts.get()
+        return if (attempts <= 0) 0.0 else prefetchHits.get().toDouble() / attempts.toDouble()
+    }
+
+    internal fun getPrefetchedHead(url: String, accountScope: String = ""): PrefetchedHeadChunk? {
+        val key = HeadKey(accountScope, url.trim())
+        val hit = headCache[key] ?: return null
+        return if (nowMs() - hit.storedAtMs <= SOURCE_TTL_MS) {
+            hit
+        } else {
+            headCache.remove(key)
+            null
+        }
+    }
+
+    internal fun consumePrefetchedHead(url: String, accountScope: String = ""): PrefetchedHeadChunk? {
+        val key = HeadKey(accountScope, url.trim())
+        val hit = headCache.remove(key) ?: return null
+        return if (nowMs() - hit.storedAtMs <= SOURCE_TTL_MS) {
+            prefetchHits.incrementAndGet()
+            hit
+        } else {
+            null
+        }
+    }
 
     fun cacheKey(serverId: String, itemId: String, mediaSourceId: String?): String =
         "$serverId|$itemId|${mediaSourceId.orEmpty()}"
@@ -57,17 +91,20 @@ class MediaPrefetcher(
         sourceCache[cacheKey(serverId, itemId, mediaSourceId)] = CachedSource(source, nowMs())
     }
 
-    suspend fun warmStreamHead(source: PlaySource): Boolean {
+    suspend fun warmStreamHead(source: PlaySource, accountScope: String = ""): Boolean {
         val url = source.streamUrl.trim()
         if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) {
             return false
         }
+        if (!source.directPlay || url.toHttpUrlOrNull()?.let(MediaBrowserApiClient::allowsOriginalMediaRequest) != true) return false
         val ts = nowMs()
-        val lastWarm = warmedUrls[url]
+        val key = HeadKey(accountScope, url)
+        val lastWarm = warmedUrls[key]
         if (lastWarm != null && ts - lastWarm < WARM_DEDUP_MS) {
             return false
         }
-        warmedUrls[url] = ts
+        warmedUrls[key] = ts
+        prefetchAttempts.incrementAndGet()
 
         val isHls = source.container.equals("m3u8", ignoreCase = true) ||
             source.container.equals("ts", ignoreCase = true) ||
@@ -92,7 +129,7 @@ class MediaPrefetcher(
         }.build()
         val prefetchClient = createStreamingHttpClient(
             baseClient = http,
-            primaryHost = url.toHttpUrlOrNull()?.host,
+            primaryUrl = url,
             primaryHostHeaders = source.requestHeaders,
             requiredHttpHeaders = requiredHeaders,
             activePlayback = true,
@@ -121,15 +158,33 @@ class MediaPrefetcher(
                                 val contentLength = body.contentLength()
                                 val stream = body.byteStream()
                                 val buf = ByteArray(8192)
+                                val headBuffer = if (!isHls) ByteArrayOutputStream(minOf(MAX_HEAD_BYTES, 64 * 1024)) else null
                                 var remaining = MAX_HEAD_BYTES
                                 while (remaining > 0 && cont.isActive && !call.isCanceled()) {
                                     val n = stream.read(buf, 0, minOf(buf.size, remaining))
                                     if (n <= 0) break
+                                    headBuffer?.write(buf, 0, n)
                                     remaining -= n
                                 }
                                 if (!cont.isActive || call.isCanceled()) {
                                     runCatching { call.cancel() }
                                     return@use false
+                                }
+                                if (headBuffer != null && headBuffer.size() > 0) {
+                                    val totalLength = when (resp.code) {
+                                        206 -> parseContentRangeTotalLength(resp.header("Content-Range"))
+                                        200 -> contentLength.takeIf { it in 1L..MAX_HEAD_BYTES.toLong() } ?: -1L
+                                        else -> -1L
+                                    }
+                                    if ((resp.code == 206 && totalLength > 0L) || (resp.code == 200 && totalLength in 1L..MAX_HEAD_BYTES.toLong())) {
+                                        headCache[key] = PrefetchedHeadChunk(
+                                            url = url,
+                                            bytes = headBuffer.toByteArray(),
+                                            totalLength = totalLength,
+                                            responseHeaders = resp.headers.toMultimap(),
+                                            storedAtMs = nowMs(),
+                                        )
+                                    }
                                 }
                                 // 服务端忽略 Range 返回完整 200 大体时立刻 cancel，避免 close() 额外丢弃未读数据。
                                 if (remaining == 0 && (contentLength < 0L || contentLength > MAX_HEAD_BYTES.toLong())) {
@@ -153,6 +208,7 @@ class MediaPrefetcher(
 
     fun clear() {
         sourceCache.clear()
+        headCache.clear()
         warmedUrls.clear()
     }
 
@@ -161,6 +217,7 @@ class MediaPrefetcher(
         const val WARM_DEDUP_MS = 2L * 60L * 1000L
         const val MAX_HEAD_BYTES = 256 * 1024
         private const val MAX_CACHED_SOURCES = 24
+        private const val MAX_HEAD_CHUNKS = 8
         private const val MAX_WARMED_URLS = 64
     }
 }

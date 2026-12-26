@@ -764,10 +764,34 @@ abstract class MediaBrowserApiClient(
         internal fun normalizeStreamUrl(url: String): String =
             url.trim().replace(SCHEME_REGEX) { it.groupValues[1].lowercase() + "://" }
 
+        /** 播放、预读和每一跳重定向共用。外站原生 HLS 仍可播放。 */
+        internal fun allowsOriginalMediaRequest(url: okhttp3.HttpUrl): Boolean {
+            // 代理可能合并重复斜杠或解码路径分隔符。按同一规则校验每个媒体端点。
+            val path = url.pathSegments.flatMap { it.lowercase().split('/', '\\') }.filter { it.isNotEmpty() }
+            val params = (0 until url.querySize).map {
+                url.queryParameterName(it).lowercase() to url.queryParameterValue(it)?.lowercase()
+            }
+            if (params.any { (key, value) ->
+                    key == "transcodingreasons" || key == "transcode" && value != "false" ||
+                        key == "enabletranscoding" && value != "false"
+                }) return false
+            for (i in 0 until path.size - 2) {
+                if (path[i] != "videos" && path[i] != "audio") continue
+                val endpoint = path[i + 2]
+                if (endpoint == "stream" || endpoint.startsWith("stream.")) {
+                    if (params.filter { it.first == "static" }.map { it.second } != listOf("true")) return false
+                }
+                if (endpoint.startsWith("hls") || endpoint.startsWith("dash") ||
+                    endpoint.endsWith(".m3u8") || endpoint.endsWith(".mpd") || endpoint.startsWith("transcode")
+                ) return false
+            }
+            return true
+        }
+
         internal fun sameUrlHost(a: String, b: String): Boolean {
             val urlA = a.trim().toHttpUrlOrNull() ?: return false
             val urlB = b.trim().toHttpUrlOrNull() ?: return false
-            return urlA.host.equals(urlB.host, ignoreCase = true) && urlA.port == urlB.port
+            return urlA.scheme == urlB.scheme && urlA.host == urlB.host && urlA.port == urlB.port
         }
 
         internal fun isSafeHeaderName(name: String): Boolean =
@@ -845,7 +869,7 @@ abstract class MediaBrowserApiClient(
             mediaSourceId?.takeIf { it.isNotBlank() }?.let { put("MediaSourceId", it) }
             userId?.takeIf { it.isNotBlank() }?.let { put("UserId", it) }
             put("EnableDirectPlay", true)
-            put("EnableDirectStream", true)
+            put("EnableDirectStream", false)
             put("EnableTranscoding", false)
             put("AllowVideoStreamCopy", true)
             put("AllowAudioStreamCopy", true)
@@ -855,6 +879,7 @@ abstract class MediaBrowserApiClient(
                 "DeviceProfile",
                 buildJsonObject {
                     put("Name", "CineArk TV")
+                    put("TranscodingProfiles", buildJsonArray {})
                     put("MaxStreamingBitrate", 200_000_000)
                     put("MaxStaticBitrate", 200_000_000)
                     put(
@@ -910,42 +935,33 @@ abstract class MediaBrowserApiClient(
             val isRemote = src["IsRemote"]?.jsonPrimitive?.booleanOrNull == true
             val path = src.str("Path")
             val directUrl = src.str("DirectStreamUrl")
-            val transcodeUrl = src.str("TranscodingUrl")
-            val supportsDirectPlay = src["SupportsDirectPlay"]?.jsonPrimitive?.booleanOrNull
-            val supportsDirectStream = src["SupportsDirectStream"]?.jsonPrimitive?.booleanOrNull
-            val canDirect = supportsDirectPlay != false || supportsDirectStream != false
+            val forbiddenUrl = src.str("TranscodingUrl").takeIf { it.isNotBlank() }
             val requiredHttpHeaders = parseRequiredHttpHeaders(src)
             val staticDirectUrl = buildStreamUrl(
                 endpoint = "$apiRoot/Videos/$itemId/stream",
                 token = token,
                 extraParams = listOfNotNull(
                     "static=true",
-                    chosenId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=$it" },
+                    chosenId?.takeIf { it.isNotBlank() }?.let { "MediaSourceId=${URLEncoder.encode(it, "UTF-8")}" },
                 ),
             )
-            val (streamUrl, isDirectPlay) = when {
-                (protocol.equals("Http", ignoreCase = true) || isRemote) && isHttpUrl(path) ->
-                    path to true
-                isHttpUrl(directUrl) ->
-                    directUrl to true
-                directUrl.isNotBlank() ->
-                    resolveRelativeStreamUrl(baseUrl, directUrl, token) to true
-                canDirect ->
-                    staticDirectUrl to true
-                isHttpUrl(transcodeUrl) ->
-                    transcodeUrl to false
-                transcodeUrl.isNotBlank() ->
-                    resolveRelativeStreamUrl(baseUrl, transcodeUrl, token) to false
-                else -> null to false
+            // 即使服务器忽略禁用转码标志，也只允许原始直链或静态文件。
+            val candidate = when {
+                (protocol.equals("Http", ignoreCase = true) || isRemote) && isHttpUrl(path) -> path
+                isHttpUrl(directUrl) -> directUrl
+                directUrl.isNotBlank() -> resolveRelativeStreamUrl(baseUrl, directUrl, token)
+                else -> null
             }
-            val normalizedUrl = streamUrl?.let(::normalizeStreamUrl)
-            if (normalizedUrl.isNullOrBlank()) return null
+            val normalizedUrl = candidate?.takeIf {
+                it != forbiddenUrl && directUrl != forbiddenUrl &&
+                    it.toHttpUrlOrNull()?.let(::allowsOriginalMediaRequest) == true
+            }?.let(::normalizeStreamUrl) ?: staticDirectUrl
             val effectiveAuthHeaders = if (sameUrlHost(baseUrl, normalizedUrl)) serverAuthHeaders else emptyMap()
             return PlaySource(
                 itemId = itemId,
                 streamUrl = normalizedUrl,
                 container = container,
-                directPlay = isDirectPlay,
+                directPlay = true,
                 mediaSourceId = chosenId,
                 externalSubtitles = externalSubtitles,
                 playSessionId = playSessionId,

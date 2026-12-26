@@ -228,7 +228,7 @@ class HomeLibrarySectionsTest {
             coroutineContext.job.children.toList().joinAll()
 
             assertEquals("首轮触发 RequestBackoff 冷却后，补拉应完整恢复全部 8 个媒体库", ids, state.librarySections.map { it.view.id })
-            val cached = LibraryCache.read(testApp(dir), server.id, server.cacheScope())
+            val cached = LibraryCache.read(testApp(dir), server.id, server.cacheScope(), nowMs = nowMs.get())
             assertEquals(ids, cached?.librarySections?.map { it.view.id })
             assertTrue("全部恢复后快照应标记完整缓存时间戳", (cached?.cachedAtMs ?: 0L) > 1L)
         } finally {

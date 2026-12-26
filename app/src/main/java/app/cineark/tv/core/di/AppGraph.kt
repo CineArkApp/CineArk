@@ -1,6 +1,9 @@
 package app.cineark.tv.core.di
 
 import android.content.Context
+import androidx.room.withTransaction
+import app.cineark.tv.core.auth.store.db.RemovedAccount
+import app.cineark.tv.core.data.cache.LibraryCache
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.auth.AccountIconCatalogRepository
 import app.cineark.tv.core.auth.DeviceIdentityStore
@@ -127,6 +130,12 @@ class AppGraph(private val ctx: Context) {
         DanmakuRepository(
             http = httpClient,
             diskCache = danmakuDiskCache,
+            dandanAppIdProvider = {
+                settingsStore.state.value.dandanAppId.trim().ifBlank { BuildConfig.DANDAN_APP_ID.trim() }
+            },
+            dandanAppSecretProvider = {
+                settingsStore.state.value.dandanAppSecret.trim().ifBlank { BuildConfig.DANDAN_APP_SECRET.trim() }
+            },
         )
     }
     val introRepository: IntroRepository by lazy {
@@ -139,11 +148,39 @@ class AppGraph(private val ctx: Context) {
     val serverRepository: ServerRepository by lazy {
         ServerRepository(
             dao = serverAccountDao,
+            deleteAccount = ::removeAccount,
+            syncStore = { playbackDb.playbackPositionDao() },
             http = httpClient,
             filesDir = ctx.filesDir,
             deviceIdProvider = { DeviceIdentityStore.getDeviceId(ctx) },
         )
     }
+    private suspend fun removeAccount(id: String) {
+        authDb.withTransaction {
+            if (serverAccountDao.byServerId(id) == null) return@withTransaction
+            authDb.removedAccountDao().enqueue(RemovedAccount(id))
+            serverAccountDao.deleteByServerId(id)
+        }
+        finishAccountCleanup()
+    }
+
+    internal suspend fun finishAccountCleanup() {
+        val queue = authDb.removedAccountDao()
+        for (id in queue.pending()) {
+            try {
+                serverRepository.progressSync.clearAccount(id)
+                val remaining = serverAccountDao.all().map { it.serverId }.toSet()
+                LibraryCache.removeAccount(ctx, id, remaining)
+                ctx.getSharedPreferences("cineark_recent_library_views", Context.MODE_PRIVATE).edit().remove(id).apply()
+                queue.finish(id)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.w("CineArk", "账号清理稍后重试", e)
+            }
+        }
+    }
+
     val accountIconCatalogRepository: AccountIconCatalogRepository by lazy {
         AccountIconCatalogRepository(http = httpClient, filesDir = ctx.filesDir, avatarHttp = imageHttpClient)
     }

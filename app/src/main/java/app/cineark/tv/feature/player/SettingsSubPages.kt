@@ -159,6 +159,8 @@ internal fun SettingsMultiSelectSubPage(
             }
         }
         SettingsSubPage.DANMAKU_SOURCES -> {
+            val danmakuRepo = (LocalContext.current.applicationContext as? app.cineark.tv.app.CineArkApplication)
+                ?.graph?.danmakuRepository
             SettingsSectionCard("弹幕源（至少选一项）", accent, onInspect, inspectorSection = subPage.title) {
                 val selected = AppSettingsStore.parseTokens(s.danmakuSource)
                 tokenMultiSelect(
@@ -167,12 +169,37 @@ internal fun SettingsMultiSelectSubPage(
                     requireAtLeastOne = true,
                     selectedCheck = { name -> selected.any { it.equals(name, ignoreCase = true) } },
                     firstItemFocusRequester = firstFocus,
-                    onCommit = { store?.setDanmakuSource(it) },
+                    onCommit = {
+                        store?.setDanmakuSource(it)
+                        danmakuRepo?.clearMemoryCache()
+                    },
                 )
             }
             SettingsSectionCard("自定义服务地址", accent, onInspect, inspectorSection = subPage.title) {
                 var customUrlInput by remember(s.danmakuCustomUrl) { mutableStateOf(s.danmakuCustomUrl) }
                 var savedMsg by remember { mutableStateOf<String?>(null) }
+                val saveCustomUrl: () -> Unit = {
+                    val trimmed = customUrlInput.trim()
+                    store?.setDanmakuCustomUrl(trimmed)
+                    val autoEnabled = trimmed.startsWith("http", ignoreCase = true) &&
+                        AppSettingsStore.parseDanmakuSources(s.danmakuSource).none { it == "自定义" }
+                    if (autoEnabled) {
+                        store?.setDanmakuSource(
+                            AppSettingsStore.toggleToken(
+                                raw = s.danmakuSource,
+                                token = "自定义",
+                                orderedPool = AppSettingsStore.ALL_DANMAKU_SOURCES,
+                                requireAtLeastOne = true,
+                            ),
+                        )
+                    }
+                    danmakuRepo?.clearMemoryCache()
+                    savedMsg = when {
+                        trimmed.isBlank() -> "已清空"
+                        autoEnabled -> "已保存并启用自定义"
+                        else -> "已保存"
+                    }
+                }
                 SettingsDeferredTextField(
                     value = customUrlInput,
                     onValueChange = {
@@ -182,16 +209,13 @@ internal fun SettingsMultiSelectSubPage(
                     label = "自定义弹幕地址",
                     placeholder = "https://your-danmaku-api.com",
                     accent = accent,
-                    onDoneCommit = {
-                        store?.setDanmakuCustomUrl(customUrlInput)
-                        savedMsg = if (customUrlInput.trim().isBlank()) "已清空" else "已保存"
-                    },
+                    onDoneCommit = saveCustomUrl,
                     onFocusInspect = {
                         onInspect(
                             SettingInspectorInfo(
                                 section = subPage.title,
                                 title = "自定义弹幕地址",
-                                description = "勾选上方「自定义」后生效。",
+                                description = "保存后自动启用「自定义」源。",
                                 valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
                                 hint = "确定输入",
                             ),
@@ -206,14 +230,86 @@ internal fun SettingsMultiSelectSubPage(
                     subtitle = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) s.danmakuCustomUrl else "未填写",
                     icon = Icons.Rounded.Save,
                     statusTag = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) "已存" else null,
-                    statusHighlight = savedMsg == "已保存",
-                    description = "勾选「自定义」弹幕源后参与拉取。",
+                    statusHighlight = savedMsg?.startsWith("已保存") == true,
+                    description = "保存自建弹幕服务地址并清空弹幕负缓存。",
                     valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
                     hint = "保存",
-                    onClick = {
-                        store?.setDanmakuCustomUrl(customUrlInput)
-                        savedMsg = if (customUrlInput.trim().isBlank()) "已清空" else "已保存"
+                    onClick = saveCustomUrl,
+                )
+            }
+            SettingsSectionCard("弹弹play 开放平台凭据（官方源必填）", accent, onInspect, inspectorSection = subPage.title) {
+                var appIdInput by remember(s.dandanAppId) { mutableStateOf(s.dandanAppId) }
+                var appSecretInput by remember(s.dandanAppSecret) { mutableStateOf(s.dandanAppSecret) }
+                var credSavedMsg by remember { mutableStateOf<String?>(null) }
+                val hasCreds = s.dandanAppId.isNotBlank() && s.dandanAppSecret.isNotBlank()
+                val saveCreds: () -> Unit = {
+                    val trimmedId = appIdInput.trim()
+                    val trimmedSecret = appSecretInput.trim()
+                    store?.setDandanAppId(trimmedId)
+                    store?.setDandanAppSecret(trimmedSecret)
+                    danmakuRepo?.clearMemoryCache()
+                    credSavedMsg = if (trimmedId.isBlank() && trimmedSecret.isBlank()) "已清空" else "已保存"
+                }
+                SettingsDeferredTextField(
+                    value = appIdInput,
+                    onValueChange = {
+                        appIdInput = it
+                        credSavedMsg = null
                     },
+                    label = "AppId",
+                    placeholder = "留空则仅使用自定义源或本地 XML",
+                    accent = accent,
+                    onDoneCommit = saveCreds,
+                    onFocusInspect = {
+                        onInspect(
+                            SettingInspectorInfo(
+                                section = subPage.title,
+                                title = "弹弹play AppId",
+                                description = "官方开放平台 v2 API 签名凭据。",
+                                valueBadge = if (hasCreds) "已配置" else "未配置",
+                                hint = "确定输入",
+                            ),
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+                SettingsDeferredTextField(
+                    value = appSecretInput,
+                    onValueChange = {
+                        appSecretInput = it
+                        credSavedMsg = null
+                    },
+                    label = "AppSecret",
+                    placeholder = "填写弹弹play 开放平台 AppSecret",
+                    accent = accent,
+                    onDoneCommit = saveCreds,
+                    onFocusInspect = {
+                        onInspect(
+                            SettingInspectorInfo(
+                                section = subPage.title,
+                                title = "弹弹play AppSecret",
+                                description = "官方开放平台 v2 API 签名密钥。",
+                                valueBadge = if (hasCreds) "已配置" else "未配置",
+                                hint = "确定输入",
+                            ),
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                )
+                action(
+                    label = "保存凭据",
+                    subtitle = credSavedMsg ?: if (hasCreds) "已配置 AppId / AppSecret" else "未配置",
+                    icon = Icons.Rounded.Save,
+                    statusTag = credSavedMsg ?: if (hasCreds) "已配置" else "未配置",
+                    statusHighlight = credSavedMsg == "已保存" || hasCreds,
+                    description = "保存弹弹play 开放平台凭据并清空弹幕负缓存。",
+                    valueBadge = if (hasCreds) "已配置" else "未配置",
+                    hint = "保存",
+                    onClick = saveCreds,
                 )
             }
         }

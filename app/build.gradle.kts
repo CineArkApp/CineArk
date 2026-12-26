@@ -24,6 +24,20 @@ val tmdbApiKey = (
         ?: ""
 ).trim().replace("\\", "\\\\").replace("\"", "\\\"")
 
+val dandanAppId = (
+    (findProperty("DANDAN_APP_ID") as? String)
+        ?: localProps.getProperty("dandan.app.id")
+        ?: System.getenv("DANDAN_APP_ID")
+        ?: ""
+).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
+val dandanAppSecret = (
+    (findProperty("DANDAN_APP_SECRET") as? String)
+        ?: localProps.getProperty("dandan.app.secret")
+        ?: System.getenv("DANDAN_APP_SECRET")
+        ?: ""
+).trim().replace("\\", "\\\\").replace("\"", "\\\"")
+
 val releaseStoreFile = (keystoreProps.getProperty("storeFile") ?: System.getenv("RELEASE_STORE_FILE"))?.trim()
 val releaseStorePassword = (keystoreProps.getProperty("storePassword") ?: System.getenv("RELEASE_STORE_PASSWORD"))?.trim()
 val releaseKeyAlias = (keystoreProps.getProperty("keyAlias") ?: System.getenv("RELEASE_KEY_ALIAS"))?.trim()
@@ -55,10 +69,12 @@ android {
         applicationId = "app.cineark.tv"
         minSdk = 24
         targetSdk = 35
-        versionCode = 10
-        versionName = "0.1.9"
+        versionCode = 11
+        versionName = "0.1.10"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "TMDB_API_KEY", "\"$tmdbApiKey\"")
+        buildConfigField("String", "DANDAN_APP_ID", "\"$dandanAppId\"")
+        buildConfigField("String", "DANDAN_APP_SECRET", "\"$dandanAppSecret\"")
         resourceConfigurations += listOf("zh", "zh-rTW", "en", "ja", "ko")
     }
 

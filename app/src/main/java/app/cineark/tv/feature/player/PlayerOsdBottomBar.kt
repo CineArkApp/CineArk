@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.shape.CircleShape
@@ -31,8 +32,10 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SpeakerNotesOff
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.SubtitlesOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,19 +67,21 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkInfo
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
 import app.cineark.tv.core.ui.theme.CineArkOnDark
-import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
@@ -166,7 +171,7 @@ internal fun MinimalPauseBar(
     }
 }
 
-/** 底部播控栏 V2：紧凑 3 行（片名+徽章+ETA / 可拖动进度条 / 6 颗图文胶囊）。 */
+/** 底部播控栏 V2（紧凑提亮版）：跳过片头停靠进度条右上方 / 片名+徽章+ETA / 可拖动进度条 / 按需显隐 34dp 等宽下限图文胶囊。 */
 @Composable
 internal fun OsdBottomBarV2(
     session: PlayerSession,
@@ -176,6 +181,7 @@ internal fun OsdBottomBarV2(
     seekStepMs: Long,
     markIntroOnBar: Boolean,
     hasEpisodes: Boolean,
+    danmakuSourceSetting: String = AppSettingsStore.DEFAULT_DANMAKU_SOURCES,
     initialFocusTarget: OsdPillTarget? = null,
     activeIntroPrompt: IntroSegment?,
     onUserInteraction: () -> Unit,
@@ -190,8 +196,13 @@ internal fun OsdBottomBarV2(
     val tracksRev = controller.tracksRevision
     val speed = controller.playbackSpeed
     val stats = controller.mediaStats
+    val dmState = controller.danmakuState
+    val subTrackCount = remember(tracksRev, controller) { controller.subtitleTracks().size }
+    val audioTrackCount = remember(tracksRev, controller) { controller.audioTracks().size }
     val hasActiveSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() != null }
     val danmakuOn = controller.isDanmakuEnabled()
+    val danmakuActive = danmakuOn && dmState.count > 0
+    val isNonDefaultSpeed = kotlin.math.abs(speed - 1f) > 0.02f
 
     val timeSnapshot by produceState(initialValue = Triple(0L, 0L, 0L), player) {
         if (player == null) return@produceState
@@ -208,17 +219,40 @@ internal fun OsdBottomBarV2(
     val duration = timeSnapshot.second
     val bufferedPos = timeSnapshot.third
 
-    val hasMultipleVersions = session.item.mediaVersions.size > 1
+    val capabilities = remember(
+        hasEpisodes,
+        subTrackCount,
+        audioTrackCount,
+        danmakuSourceSetting,
+        dmState.count,
+        session.item.mediaVersions.size,
+    ) {
+        resolvePlayerOsdCapabilities(
+            hasEpisodes = hasEpisodes,
+            subtitleTrackCount = subTrackCount,
+            audioTrackCount = audioTrackCount,
+            danmakuSourceSetting = danmakuSourceSetting,
+            danmakuLoadedCount = dmState.count,
+            mediaVersionCount = session.item.mediaVersions.size,
+        )
+    }
     val activeVersion = remember(session.item.mediaVersions, session.activeVersionId) {
         session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
             ?: session.item.mediaVersions.firstOrNull()
     }
-    val resolvedInitialTarget = remember(initialFocusTarget, activeIntroPrompt != null, hasEpisodes, hasMultipleVersions) {
+    val resolvedInitialTarget = remember(
+        initialFocusTarget,
+        activeIntroPrompt != null,
+        capabilities,
+    ) {
         resolveOsdInitialPillTarget(
             initialFocusTarget = initialFocusTarget,
             hasActiveIntroPrompt = activeIntroPrompt != null,
-            hasEpisodes = hasEpisodes,
-            hasMultipleVersions = hasMultipleVersions,
+            hasEpisodes = capabilities.showEpisodes,
+            hasMultipleVersions = capabilities.showVersion,
+            hasSubtitles = capabilities.showSubtitle,
+            hasMultipleAudio = capabilities.showAudio,
+            showDanmaku = capabilities.showDanmaku,
         )
     }
     val pillFocusMap = remember { OsdPillTarget.entries.associateWith { FocusRequester() } }
@@ -274,9 +308,34 @@ internal fun OsdBottomBarV2(
         modifier
             .fillMaxWidth()
             .background(PlayerOsdScrimBrush)
-            .padding(top = 28.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(top = 24.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        // 停靠在进度条右上方的「跳过片头/片尾」瞬态胶囊（不挤占底部常规胶囊排布）
+        if (activeIntroPrompt != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 48.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                OsdDockedSkipPill(
+                    label = resolveSkipSegmentLabel(activeIntroPrompt.kind),
+                    focusRequester = pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO),
+                    onFocused = {
+                        lastFocusedPill = OsdPillTarget.SKIP_INTRO
+                        onUserInteraction()
+                    },
+                    onMoveUp = { onDismissOsd() },
+                    onMoveDown = {
+                        runCatching { progressFocus.requestFocus() }
+                        onUserInteraction()
+                    },
+                    onClick = { onSkipIntro(activeIntroPrompt) },
+                )
+            }
+        }
+
         // 第 1 行：片名 + 极简徽章 | 当前时间 / 预计结束时间
         Row(
             modifier = Modifier
@@ -292,7 +351,7 @@ internal fun OsdBottomBarV2(
             ) {
                 Text(
                     text = title.ifBlank { "正在播放" },
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.5.sp),
                     fontWeight = FontWeight.SemiBold,
                     color = OsdTextPrimary,
                     maxLines = 1,
@@ -354,15 +413,23 @@ internal fun OsdBottomBarV2(
                                 true
                             }
                             Key.DirectionUp -> {
-                                onDismissOsd()
+                                if (activeIntroPrompt != null) {
+                                    runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requestFocus() }
+                                    onUserInteraction()
+                                } else {
+                                    onDismissOsd()
+                                }
                                 true
                             }
                             Key.DirectionDown -> {
                                 val target = resolveOsdInitialPillTarget(
                                     initialFocusTarget = lastFocusedPill,
-                                    hasActiveIntroPrompt = activeIntroPrompt != null,
-                                    hasEpisodes = hasEpisodes,
-                                    hasMultipleVersions = hasMultipleVersions,
+                                    hasActiveIntroPrompt = false,
+                                    hasEpisodes = capabilities.showEpisodes,
+                                    hasMultipleVersions = capabilities.showVersion,
+                                    hasSubtitles = capabilities.showSubtitle,
+                                    hasMultipleAudio = capabilities.showAudio,
+                                    showDanmaku = capabilities.showDanmaku,
                                 )
                                 runCatching { pillFocusMap.getValue(target).requestFocus() }
                                 onUserInteraction()
@@ -454,8 +521,12 @@ internal fun OsdBottomBarV2(
                             true
                         }
                         Key.DirectionDown -> {
-                            onOpenEpisodes()
-                            true
+                            if (capabilities.showEpisodes) {
+                                onOpenEpisodes()
+                                true
+                            } else {
+                                false
+                            }
                         }
                         else -> false
                     }
@@ -465,25 +536,10 @@ internal fun OsdBottomBarV2(
             LazyRow(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (activeIntroPrompt != null) {
-                    item(key = "pill_skip") {
-                        OsdActionPill(
-                            icon = Icons.Rounded.SkipNext,
-                            label = resolveSkipSegmentLabel(activeIntroPrompt.kind),
-                            highlight = true,
-                            focusRequester = pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO),
-                            onFocused = {
-                                lastFocusedPill = OsdPillTarget.SKIP_INTRO
-                                onUserInteraction()
-                            },
-                            onClick = { onSkipIntro(activeIntroPrompt) },
-                        )
-                    }
-                }
-                if (hasEpisodes) {
+                if (capabilities.showEpisodes) {
                     item(key = "pill_episodes") {
                         OsdActionPill(
                             icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
@@ -497,47 +553,53 @@ internal fun OsdBottomBarV2(
                         )
                     }
                 }
-                item(key = "pill_subtitle") {
-                    OsdActionPill(
-                        icon = Icons.Rounded.Subtitles,
-                        label = "字幕",
-                        activeDot = hasActiveSub,
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.SUBTITLE),
-                        onFocused = {
-                            lastFocusedPill = OsdPillTarget.SUBTITLE
-                            onUserInteraction()
-                        },
-                        onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null, OsdPillTarget.SUBTITLE) },
-                    )
+                if (capabilities.showSubtitle) {
+                    item(key = "pill_subtitle") {
+                        OsdActionPill(
+                            icon = if (hasActiveSub) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff,
+                            label = "字幕",
+                            offState = !hasActiveSub,
+                            focusRequester = pillFocusMap.getValue(OsdPillTarget.SUBTITLE),
+                            onFocused = {
+                                lastFocusedPill = OsdPillTarget.SUBTITLE
+                                onUserInteraction()
+                            },
+                            onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null, OsdPillTarget.SUBTITLE) },
+                        )
+                    }
                 }
-                item(key = "pill_audio") {
-                    OsdActionPill(
-                        icon = Icons.Rounded.Audiotrack,
-                        label = "音轨",
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.AUDIO),
-                        onFocused = {
-                            lastFocusedPill = OsdPillTarget.AUDIO
-                            onUserInteraction()
-                        },
-                        onClick = { onOpenPanelTab(OsdPanel.AUDIO, null, OsdPillTarget.AUDIO) },
-                    )
+                if (capabilities.showAudio) {
+                    item(key = "pill_audio") {
+                        OsdActionPill(
+                            icon = Icons.Rounded.Audiotrack,
+                            label = "音轨",
+                            focusRequester = pillFocusMap.getValue(OsdPillTarget.AUDIO),
+                            onFocused = {
+                                lastFocusedPill = OsdPillTarget.AUDIO
+                                onUserInteraction()
+                            },
+                            onClick = { onOpenPanelTab(OsdPanel.AUDIO, null, OsdPillTarget.AUDIO) },
+                        )
+                    }
                 }
-                item(key = "pill_danmaku") {
-                    OsdActionPill(
-                        icon = Icons.Rounded.ChatBubbleOutline,
-                        label = "弹幕",
-                        activeDot = danmakuOn,
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.DANMAKU),
-                        onFocused = {
-                            lastFocusedPill = OsdPillTarget.DANMAKU
-                            onUserInteraction()
-                        },
-                        onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null, OsdPillTarget.DANMAKU) },
-                    )
+                if (capabilities.showDanmaku) {
+                    item(key = "pill_danmaku") {
+                        OsdActionPill(
+                            icon = if (danmakuActive) Icons.Rounded.ChatBubbleOutline else Icons.Rounded.SpeakerNotesOff,
+                            label = "弹幕",
+                            offState = !danmakuActive,
+                            focusRequester = pillFocusMap.getValue(OsdPillTarget.DANMAKU),
+                            onFocused = {
+                                lastFocusedPill = OsdPillTarget.DANMAKU
+                                onUserInteraction()
+                            },
+                            onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null, OsdPillTarget.DANMAKU) },
+                        )
+                    }
                 }
-                if (hasMultipleVersions) {
+                if (capabilities.showVersion) {
                     item(key = "pill_version") {
-                        val verLabel = activeVersion?.resolution?.takeIf { it.isNotBlank() }?.let { "$it 版本" } ?: "版本"
+                        val verLabel = activeVersion?.resolution?.takeIf { it.isNotBlank() } ?: "版本"
                         OsdActionPill(
                             icon = Icons.Filled.Layers,
                             label = verLabel,
@@ -553,7 +615,8 @@ internal fun OsdBottomBarV2(
                 item(key = "pill_speed") {
                     OsdActionPill(
                         icon = Icons.Rounded.Speed,
-                        label = "${formatSpeedLabel(speed)} 倍速",
+                        label = formatSpeedLabel(speed),
+                        speedHint = isNonDefaultSpeed,
                         focusRequester = pillFocusMap.getValue(OsdPillTarget.SPEED),
                         onFocused = {
                             lastFocusedPill = OsdPillTarget.SPEED
@@ -577,7 +640,7 @@ internal fun OsdBottomBarV2(
             }
             Spacer(Modifier.width(4.dp))
             Text(
-                text = if (hasEpisodes) "↓ 选集 · ↑ 进度" else "↑ 进度",
+                text = if (capabilities.showEpisodes) "↓ 选集 · ↑ 进度" else "↑ 进度",
                 style = MaterialTheme.typography.bodySmall,
                 color = ArkTextSecondary,
                 maxLines = 1,
@@ -586,13 +649,84 @@ internal fun OsdBottomBarV2(
     }
 }
 
-/** 播控栏图文胶囊：清晰矢量图标 + 中文文字，聚焦纯白亮底深黑字。 */
+/** 停靠在进度条右上方的瞬态「跳过片头/片尾」胶囊（32dp 紧凑暖琥珀描边）。 */
+@Composable
+private fun OsdDockedSkipPill(
+    label: String,
+    focusRequester: FocusRequester,
+    onFocused: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveDown: () -> Unit,
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.06f else 1f,
+        animationSpec = PlayerFocusScaleSpec,
+        label = "osdDockedSkipScale",
+    )
+    Row(
+        modifier = Modifier
+            .height(32.dp)
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PlayerPillShape)
+            .background(if (focused) OsdCircleFocus else CineArkGlassFillWarm)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Color.White else OsdAccentGold.copy(alpha = 0.78f),
+                shape = PlayerPillShape,
+            )
+            .focusRequester(focusRequester)
+            .onFocusChanged {
+                val f = it.isFocused || it.hasFocus
+                focused = f
+                if (f) onFocused()
+            }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (event.key) {
+                    Key.DirectionUp -> { onMoveUp(); true }
+                    Key.DirectionDown -> { onMoveDown(); true }
+                    else -> false
+                }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.SkipNext,
+            contentDescription = label,
+            tint = if (focused) OsdCircleIconOnFocus else CineArkGoldLight,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp),
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (focused) OsdCircleIconOnFocus else Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 播控栏图文胶囊（V2 紧凑提亮版）：统一 34dp 高、76dp 最小宽，去黄底去圆点，开关态靠图标语义与透明度表达。 */
 @Composable
 private fun OsdActionPill(
     icon: ImageVector,
     label: String,
-    activeDot: Boolean = false,
-    highlight: Boolean = false,
+    offState: Boolean = false,
+    speedHint: Boolean = false,
     focusRequester: FocusRequester? = null,
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
@@ -603,9 +737,16 @@ private fun OsdActionPill(
         animationSpec = PlayerFocusScaleSpec,
         label = "osdPillScale",
     )
+    val contentTint = when {
+        focused -> OsdCircleIconOnFocus
+        speedHint -> CineArkGoldLight
+        offState -> Color.White.copy(alpha = 0.74f)
+        else -> Color.White
+    }
     Row(
         modifier = Modifier
-            .height(40.dp)
+            .height(34.dp)
+            .widthIn(min = 76.dp)
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
@@ -616,16 +757,16 @@ private fun OsdActionPill(
             .background(
                 when {
                     focused -> OsdCircleFocus
-                    highlight -> CineArkPrimary.copy(alpha = 0.28f)
-                    else -> CineArkGlassHighlight
+                    offState -> Color.White.copy(alpha = 0.08f)
+                    else -> Color.White.copy(alpha = 0.15f)
                 },
             )
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = when {
                     focused -> Color.White
-                    highlight -> OsdAccentGold
-                    else -> CineArkGlassBorder
+                    offState -> Color.White.copy(alpha = 0.13f)
+                    else -> Color.White.copy(alpha = 0.22f)
                 },
                 shape = PlayerPillShape,
             )
@@ -640,31 +781,30 @@ private fun OsdActionPill(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 13.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (focused) OsdCircleIconOnFocus else Color.White,
-            modifier = Modifier.size(18.dp),
+            tint = contentTint,
+            modifier = Modifier.size(15.dp),
         )
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = if (focused) OsdCircleIconOnFocus else Color.White,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 12.5.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            fontWeight = when {
+                focused -> FontWeight.Bold
+                speedHint -> FontWeight.SemiBold
+                else -> FontWeight.Medium
+            },
+            color = contentTint,
             maxLines = 1,
         )
-        if (activeDot && !focused) {
-            Box(
-                Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(OsdAccentGold),
-            )
-        }
     }
 }
 

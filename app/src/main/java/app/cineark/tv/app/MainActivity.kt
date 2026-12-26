@@ -34,7 +34,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -423,11 +422,11 @@ class MainActivity : ComponentActivity() {
                 if (activeRoute == Route.Dashboard && state.serversLoaded &&
                     (dashboardTab == DashboardTab.HISTORY || dashboardTab == DashboardTab.FAVORITES)
                 ) {
-                    LaunchedEffect(dashboardTab, state.activeServer?.id, state.servers) {
+                    LaunchedEffect(dashboardTab, state.activeServer?.id, state.servers, state.isolatedAccountMode) {
                         vm.observePersonal(dashboardTab)
                     }
                 }
-                LaunchedEffect(serverDrawerVisible, state.allLibrariesGridServer?.id, state.servers) {
+                LaunchedEffect(serverDrawerVisible, state.allLibrariesGridServer?.id, state.servers, state.isolatedAccountMode) {
                     if ((serverDrawerVisible || state.allLibrariesGridServer != null) && state.servers.isNotEmpty()) {
                         vm.loadAllServerLibraries()
                     }
@@ -462,7 +461,10 @@ class MainActivity : ComponentActivity() {
                 ArkBackHandler(enabled = hasOverlay) {
                     when {
                         accountOverlayActive && editingProfileAccount != null -> editingProfileAccount = null
-                        accountOverlayActive && editingRouteAccount != null -> editingRouteAccount = null
+                        accountOverlayActive && editingRouteAccount != null -> {
+                            vm.clearRouteError()
+                            editingRouteAccount = null
+                        }
                         accountOverlayActive && menuAccount != null -> menuAccount = null
                         rootDrawerOrGridActive && serverDrawerVisible -> serverDrawerVisible = false
                         rootDrawerOrGridActive && state.allLibrariesGridServer != null -> vm.closeAllLibrariesGrid()
@@ -595,8 +597,8 @@ class MainActivity : ComponentActivity() {
                         heroItems = state.heroItems,
                         heroMetadataFlow = vm.heroMetadata,
                         heroTrailerUrlFlow = vm.heroTrailerUrl,
-                        heroTrailerAuthHost = remember(state.activeServer?.baseUrl) {
-                            state.activeServer?.baseUrl?.toHttpUrlOrNull()?.host
+                        heroTrailerAuthUrl = remember(state.activeServer?.baseUrl) {
+                            state.activeServer?.baseUrl
                         },
                         heroTrailerAuthHeaders = remember(state.activeServer?.accessToken) {
                             state.activeServer?.accessToken?.takeIf { it.isNotBlank() }
@@ -695,6 +697,8 @@ class MainActivity : ComponentActivity() {
                         onQueryEdited = vm::scheduleSearch,
                         onCancelSearch = vm::cancelSearch,
                         onClearSearch = { vm.clearSearch() },
+                        onRemoveSearchHistory = vm::removeSearchHistory,
+                        onClearSearchHistory = vm::clearSearchHistory,
                         onPickLibraryItem = { item -> openDetails(hasServers) { vm.openItem(item) } },
                         onPickCrossServerItem = { srv, item ->
                             openDetails(hasServers) { vm.openItemOnServer(srv, item) }
@@ -714,7 +718,7 @@ class MainActivity : ComponentActivity() {
                         onSettingsClick = { navigateTo(Route.Settings, hasServers) },
                         onAccountClick = { serverDrawerVisible = true },
                         hasExternalOverlay = hasRootOverlay,
-                        crossServerSearch = appSettings.crossServerSearch,
+                        crossServerSearch = appSettings.crossServerSearch && !appSettings.isolatedAccountMode,
                         onToggleCrossServerSearch = { enabled -> vm.setCrossServerSearch(enabled, searchQuery) },
                         onSelectSearchServerScope = { serverId -> vm.selectSearchServerScope(serverId, searchQuery) },
                         showCardWatchIndicators = appSettings.showCardWatchIndicators,
@@ -806,7 +810,10 @@ class MainActivity : ComponentActivity() {
                                         AccountMenuAction.EDIT_PROFILE -> { editingProfileAccount = menu }
                                         AccountMenuAction.EDIT_CONNECTION -> { navigateTo(Route.ServerPicker, hasServers) }
                                         AccountMenuAction.MOVE -> { vm.promoteAccount(menu.id) }
-                                        AccountMenuAction.SERVER_ROUTE -> { editingRouteAccount = menu }
+                                        AccountMenuAction.SERVER_ROUTE -> {
+                                            vm.clearRouteError()
+                                            editingRouteAccount = menu
+                                        }
                                         AccountMenuAction.REMOVE -> {
                                             state.servers.firstOrNull { it.id == menu.id }?.let { vm.removeServer(it) }
                                         }
@@ -849,7 +856,11 @@ class MainActivity : ComponentActivity() {
                                 onAddRoute = { name, url -> vm.addServerRoute(editRoute.id, name, url) },
                                 onUpdateRoute = { routeId, name, url -> vm.updateServerRoute(editRoute.id, routeId, name, url) },
                                 onDeleteRoute = { routeId -> vm.deleteServerRoute(editRoute.id, routeId) },
-                                onDismiss = { editingRouteAccount = null },
+                                onDismiss = {
+                                    vm.clearRouteError()
+                                    editingRouteAccount = null
+                                },
+                                routeError = state.routeError,
                             )
                         }
                     }
@@ -1102,7 +1113,7 @@ class MainActivity : ComponentActivity() {
                     }
                     // 左滑统一服务器与媒体库抽屉（TV 与手机均从左侧滑出，仅展示已认证服务器）。
                     if (activeRoute == Route.Dashboard || activeRoute == Route.Search) {
-                        val drawerServers = remember(state.activeServer, state.servers) {
+                        val drawerServers = remember(state.activeServer, state.servers, state.isolatedAccountMode) {
                             state.personalServers()
                         }
                         ServerLibraryDrawerOverlay(

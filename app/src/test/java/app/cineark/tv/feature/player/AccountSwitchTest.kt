@@ -831,7 +831,7 @@ class AccountSwitchTest {
             nowMs += 120_000L
             coordinator.refreshResumeFromServer(server)
             assertEquals(listOf("ep-1"), uiState.resumeItems.map { it.id })
-            val afterFirst = LibraryCache.read(app, server.id, server.cacheScope())
+            val afterFirst = LibraryCache.read(app, server.id, server.cacheScope(), nowMs = nowMs)
             assertNotNull(afterFirst)
             assertEquals(listOf("ep-1"), afterFirst!!.resumeItems.map { it.id })
             assertEquals("refreshResumeFromServer 不得重置全量首页缓存时间戳", originalCachedAtMs, afterFirst.cachedAtMs)
@@ -855,7 +855,7 @@ class AccountSwitchTest {
             )
             nowMs += 30_000L
             freshCoordinator.refreshResumeFromServer(server)
-            val afterSecond = LibraryCache.read(app, server.id, server.cacheScope())
+            val afterSecond = LibraryCache.read(app, server.id, server.cacheScope(), nowMs = nowMs)
             assertNotNull(afterSecond)
             assertEquals("冷回退刷新继续观看仍须保留原始全量首页时间戳", originalCachedAtMs, afterSecond!!.cachedAtMs)
         } finally {
@@ -1217,7 +1217,8 @@ class AccountSwitchTest {
             }
             assertTrue("第二个服务器应顺利登录完成", doneLatch.await(5, TimeUnit.SECONDS))
             val afterAdd = synchronized(stateLock) { uiState }
-            assertEquals("srv-2", loggedIn?.id)
+            assertTrue(loggedIn?.id?.startsWith("acct-") == true)
+            assertEquals(loggedIn?.id, afterAdd.servers.single { it.id != "srv-1" }.id)
             assertEquals("应保留主服并成功新增第二个服务器", 2, afterAdd.servers.size)
             assertFalse(afterAdd.loginLoading)
             assertNull(afterAdd.loginError)

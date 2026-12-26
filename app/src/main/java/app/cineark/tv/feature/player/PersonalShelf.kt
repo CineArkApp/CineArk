@@ -136,9 +136,12 @@ internal sealed interface PersonalFetchResult<out T> {
 internal fun MediaServer.isPersonalAuthed(): Boolean =
     !accessToken.isNullOrBlank() && !userId.isNullOrBlank()
 
-/** 返回全部已登录服务器，始终保证当前激活服务器排在首位，其余按账号顺序排列。 */
+/** 返回全部已登录服务器（独立账户模式下仅返回当前激活账号），始终保证当前激活服务器排在首位。 */
 internal fun MainUiState.personalServers(): List<MediaServer> {
     val active = activeServer
+    if (isolatedAccountMode) {
+        return listOfNotNull(active?.takeIf { it.isPersonalAuthed() })
+    }
     return buildList {
         if (active != null && active.isPersonalAuthed()) add(active)
         servers.forEach { srv ->

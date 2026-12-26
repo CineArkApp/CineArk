@@ -222,7 +222,7 @@ class ServerAuthHardeningTest {
             allowTypeFallback = !unhintedProbe.definitive,
         )
         assertEquals(ServerType.EMBY, logged.type)
-        assertEquals(ServerType.EMBY, dao.byServerId("srv-auto")?.type)
+        assertEquals(ServerType.EMBY, dao.byServerId(logged.id)?.type)
         assertEquals("emby-tok", logged.accessToken)
         assertTrue(seenPaths.contains("POST /Users/AuthenticateByName"))
         assertTrue(seenPaths.contains("POST /emby/Users/AuthenticateByName"))
@@ -273,8 +273,8 @@ class ServerAuthHardeningTest {
         assertEquals(uniqueDeviceId, redirectedDeviceIdHeader)
         assertTrue("重定向后必须保留设备鉴权头", redirectedAuth.orEmpty().contains("""DeviceId="$uniqueDeviceId""""))
         assertEquals("https://node1.example.com:8443/sub", logged.baseUrl)
-        assertEquals("https://node1.example.com:8443/sub", dao.byServerId("srv-1")?.baseUrl)
-        assertEquals("https://node1.example.com:8443/sub", dao.byServerId("srv-1")?.defaultBaseUrl)
+        assertEquals("https://node1.example.com:8443/sub", dao.byServerId(logged.id)?.baseUrl)
+        assertEquals("https://node1.example.com:8443/sub", dao.byServerId(logged.id)?.defaultBaseUrl)
     }
 
     @Test

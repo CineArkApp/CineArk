@@ -172,13 +172,14 @@ private val SERVER_STREAM_AUTH_HEADERS = listOf(
 /** 派生专用于流媒体播放的 OkHttpClient：默认复用全局流媒体专用 Dispatcher 与 ConnectionPool（与 API/图片队列隔离，同时供预取/播放/预告片复用暖连接且零线程泄漏），固定 HTTP/1.1 规避 TUN/反代 RST_STREAM 断流，并在同源补鉴权/跨域 302 剥离 Emby 认证头，同时透传 `.strm` 的 RequiredHttpHeaders。 */
 internal fun createStreamingHttpClient(
     baseClient: OkHttpClient,
-    primaryHost: String?,
+    primaryUrl: String?,
     primaryHostHeaders: Map<String, String> = emptyMap(),
     requiredHttpHeaders: Map<String, String> = emptyMap(),
     activePlayback: Boolean = false,
     streamingDispatcher: Dispatcher = AppGraph.sharedStreamingDispatcher,
     streamingConnectionPool: ConnectionPool = AppGraph.sharedStreamingConnectionPool,
 ): OkHttpClient {
+    val primary = primaryUrl?.toHttpUrlOrNull()
     val sanitizedRequiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(requiredHttpHeaders)
     return baseClient.newBuilder()
         .dispatcher(streamingDispatcher)
@@ -194,34 +195,39 @@ internal fun createStreamingHttpClient(
         .followSslRedirects(true)
         .addNetworkInterceptor { chain ->
             val req = chain.request()
-            val isPrimaryHost = primaryHost != null && req.url.host.equals(primaryHost, ignoreCase = true)
-            val shouldAttachPrimary = isPrimaryHost && primaryHostHeaders.isNotEmpty()
-            val shouldStripServerAuth = !isPrimaryHost && primaryHost != null &&
-                SERVER_STREAM_AUTH_HEADERS.any { req.header(it) != null }
-            val finalReq = if (shouldAttachPrimary || shouldStripServerAuth || sanitizedRequiredHeaders.isNotEmpty()) {
-                req.newBuilder().apply {
-                    if (shouldAttachPrimary) {
-                        primaryHostHeaders.forEach { (k, v) ->
-                            val cleanKey = k.trim()
-                            val cleanValue = v.trim()
-                            if (MediaBrowserApiClient.isSafeHeaderName(cleanKey) &&
-                                MediaBrowserApiClient.isSafeHeaderValue(cleanValue) &&
-                                req.header(cleanKey) == null
-                            ) {
-                                header(cleanKey, cleanValue)
-                            }
-                        }
-                    } else if (shouldStripServerAuth) {
-                        SERVER_STREAM_AUTH_HEADERS.forEach { removeHeader(it) }
+            if (!MediaBrowserApiClient.allowsOriginalMediaRequest(req.url)) {
+                throw IOException("已拒绝服务器转码或动态封装地址")
+            }
+            val sameOrigin = primary != null && primary.scheme == req.url.scheme &&
+                primary.host == req.url.host && primary.port == req.url.port
+            val finalReq = req.newBuilder().apply {
+                if (sameOrigin) {
+                    primaryHostHeaders.forEach { (k, v) ->
+                        if (MediaBrowserApiClient.isSafeHeaderName(k.trim()) &&
+                            MediaBrowserApiClient.isSafeHeaderValue(v.trim()) && req.header(k.trim()) == null
+                        ) header(k.trim(), v.trim())
+                    }
+                    sanitizedRequiredHeaders.forEach { (k, v) -> header(k, v) }
+                } else {
+                    // 包括预热请求携带的自定义头。跨源只保留无凭据的通用协商头。
+                    (SERVER_STREAM_AUTH_HEADERS + primaryHostHeaders.keys + sanitizedRequiredHeaders.keys +
+                        listOf("Cookie", "Cookie2", "Proxy-Authorization", "Referer", "Origin")).forEach {
+                        removeHeader(it.trim())
                     }
                     sanitizedRequiredHeaders.forEach { (k, v) ->
-                        header(k, v)
+                        if (k.lowercase() in setOf("user-agent", "accept", "accept-language")) header(k, v)
                     }
-                }.build()
-            } else {
-                req
+                }
+            }.build()
+            val response = chain.proceed(finalReq)
+            if (response.isRedirect && req.url.isHttps) {
+                val next = response.header("Location")?.let { req.url.resolve(it) }
+                if (next != null && !next.isHttps) {
+                    response.close()
+                    throw IOException("拒绝不安全的播放重定向")
+                }
             }
-            chain.proceed(finalReq)
+            response
         }
         .build()
 }
@@ -1155,6 +1161,7 @@ internal fun buildBufferingDataSourceFactory(
     sessionCallRegistry: SessionCallRegistry? = null,
     sessionFailoverCount: AtomicInteger = AtomicInteger(0),
     expectedBitrateBpsProvider: () -> Long? = { null },
+    prefetchedHead: PrefetchedHeadChunk? = null,
 ): DataSource.Factory {
     val userAgent = resolveEffectiveUserAgent(requiredHttpHeaders)
     return DataSource.Factory {
@@ -1173,14 +1180,19 @@ internal fun buildBufferingDataSourceFactory(
             expectedBitrateBpsProvider = expectedBitrateBpsProvider,
             sessionFailoverCount = sessionFailoverCount,
         )
+        val withHeadReuse = if (prefetchedHead != null) {
+            PrefetchedHeadDataSource(withRedirect, prefetchedHead)
+        } else {
+            withRedirect
+        }
         if (bufferSlot != null && bufferSlot.capacityBytes > 0) {
             SingleStreamReadAheadDataSource(
-                upstream = withRedirect,
+                upstream = withHeadReuse,
                 bufferSlot = bufferSlot,
                 onCancelUpstream = callTracker::cancelActiveCall,
             )
         } else {
-            withRedirect
+            withHeadReuse
         }
     }
 }
@@ -1294,11 +1306,9 @@ internal fun canReusePlayerForPreloadedNextEpisode(
 ): Boolean {
     if (currentAssLikely || nextAssLikely) return false
     if (isHlsPlaySource(currentSource) || isHlsPlaySource(nextSource)) return false
-    val curHost = currentSource.streamUrl.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
-        ?: return false
-    val nextHost = nextSource.streamUrl.toHttpUrlOrNull()?.host?.takeIf { it.isNotBlank() }
-        ?: return false
-    if (!curHost.equals(nextHost, ignoreCase = true)) return false
+    if (!currentSource.directPlay || !nextSource.directPlay ||
+        !MediaBrowserApiClient.sameUrlHost(currentSource.streamUrl, nextSource.streamUrl)
+    ) return false
     if (currentSource.requestHeaders != nextSource.requestHeaders) return false
     val curReq = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(currentSource.requiredHttpHeaders)
     val nextReq = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(nextSource.requiredHttpHeaders)

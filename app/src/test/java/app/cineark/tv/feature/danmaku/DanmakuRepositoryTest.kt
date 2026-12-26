@@ -1639,4 +1639,195 @@ class DanmakuRepositoryTest {
             cacheDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun normalizeCustomApiRootAndStripPlatformTagsWorkCleanly() {
+        assertEquals(
+            "https://dm.example.com",
+            DanmakuRepository.normalizeCustomApiRoot("https://dm.example.com/api/v2/search/episodes/"),
+        )
+        assertEquals(
+            "https://dm.example.com/87654321",
+            DanmakuRepository.normalizeCustomApiRoot("https://dm.example.com/87654321/api/v2/"),
+        )
+        assertEquals(
+            "https://dm.example.com/sub",
+            DanmakuRepository.normalizeCustomApiRoot("https://dm.example.com/sub/api/v3"),
+        )
+        assertEquals(
+            "https://dm.example.com",
+            DanmakuRepository.normalizeCustomApiRoot("https://dm.example.com/api/v3/danmuInfo"),
+        )
+
+        assertEquals("庆余年", DanmakuRepository.stripPlatformSourceTags("【腾讯】庆余年"))
+        assertEquals("庆余年 (2019)", DanmakuRepository.stripPlatformSourceTags("庆余年 (2019) from tencent"))
+        assertEquals("庆余年2 (2024)", DanmakuRepository.stripPlatformSourceTags("庆余年2 (2024) [腾讯]"))
+        assertEquals("自定义剧名", DanmakuRepository.stripPlatformSourceTags("自定义剧名"))
+
+        assertTrue(
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "庆余年",
+                candidateTitle = "【腾讯】庆余年",
+                seasonNumber = 1,
+                isMovie = false,
+            ) >= 100,
+        )
+        assertTrue(
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "庆余年",
+                candidateTitle = "庆余年 (2019) from tencent",
+                seasonNumber = 1,
+                releaseYear = 2019,
+                isMovie = false,
+            ) >= 100,
+        )
+        assertTrue(
+            DanmakuRepository.scoreDanmakuTitle(
+                query = "庆余年",
+                candidateTitle = "庆余年2 (2024) [腾讯]",
+                seasonNumber = 2,
+                releaseYear = 2024,
+                isMovie = false,
+            ) >= 100,
+        )
+    }
+
+    @Test
+    fun v2FallsBackAcrossRankedCandidatesOnEmptyCommentsButShortCircuitsOn429() = runBlocking {
+        val commentCalls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val emptyFallbackRepo = DanmakuRepository(
+            http = mockHttp { req ->
+                val u = req.url.toString()
+                when {
+                    u.contains("/api/v2/search/episodes") -> 200 to """
+                        {"animes":[
+                          {"animeId":1,"animeTitle":"庆余年","type":"tvseries","episodes":[{"episodeId":101,"episodeTitle":"01集"}]},
+                          {"animeId":2,"animeTitle":"庆余年 (2019) from tencent","type":"tv","episodes":[{"episodeId":201,"episodeTitle":"01_开端"}]}
+                        ]}
+                    """.trimIndent()
+                    u.contains("/api/v2/comment/101") -> {
+                        commentCalls += "101"
+                        200 to """{"count":0,"comments":[]}"""
+                    }
+                    u.contains("/api/v2/comment/201") -> {
+                        commentCalls += "201"
+                        200 to """{"count":1,"comments":[{"cid":9,"p":"2.0,1,16777215,u","m":"第二候选弹幕"}]}"""
+                    }
+                    else -> 404 to "{}"
+                }
+            },
+        )
+        val hit = emptyFallbackRepo.fetchForTitle(
+            keyword = "庆余年",
+            episode = 1,
+            durationMs = 2_700_000L,
+            sourceSetting = "自定义",
+            customBaseUrl = "https://dm.fallback.test/api/v2/search/episodes",
+            releaseYear = 2019,
+            isMovie = false,
+        )
+        assertEquals(listOf("101", "201"), commentCalls)
+        assertEquals(listOf("第二候选弹幕"), hit.items.map { it.text })
+
+        val rateLimitCalls = AtomicInteger(0)
+        val shortCircuitRepo = DanmakuRepository(
+            http = mockHttp { req ->
+                val u = req.url.toString()
+                when {
+                    u.contains("/api/v2/search/episodes") -> 200 to """
+                        {"animes":[
+                          {"animeId":1,"animeTitle":"限流测试剧","type":"tvseries","episodes":[{"episodeId":11,"episodeTitle":"1话"}]},
+                          {"animeId":2,"animeTitle":"限流测试剧 (2024) [腾讯]","type":"tvseries","episodes":[{"episodeId":22,"episodeTitle":"1话"}]}
+                        ]}
+                    """.trimIndent()
+                    u.contains("/api/v2/comment/") -> {
+                        rateLimitCalls.incrementAndGet()
+                        429 to "{}"
+                    }
+                    else -> 404 to "{}"
+                }
+            },
+        )
+        assertTrue(
+            shortCircuitRepo.fetchForTitle(
+                keyword = "限流测试剧",
+                episode = 1,
+                durationMs = 2_400_000L,
+                sourceSetting = "自定义",
+                customBaseUrl = "https://dm.ratelimit.test",
+                isMovie = false,
+            ).items.isEmpty(),
+        )
+        assertEquals("遇到 429 必须立即短路，不继续请求下一个候选", 1, rateLimitCalls.get())
+    }
+
+    @Test
+    fun extractEpisodeNumberAndMovieMultiVersionMatchCleanly() {
+        assertEquals(1, DanmakuRepository.extractEpisodeNumber("01集"))
+        assertEquals(1, DanmakuRepository.extractEpisodeNumber("1话"))
+        assertEquals(1, DanmakuRepository.extractEpisodeNumber("01_开端"))
+        assertNull(DanmakuRepository.extractEpisodeNumber("全12集"))
+        assertNull(DanmakuRepository.extractEpisodeNumber("共24话"))
+
+        val movieVersions = listOf(
+            DanmakuRepository.DandanV2Episode("cant", "正片(粤配)"),
+            DanmakuRepository.DandanV2Episode("main", "正片"),
+        )
+        assertEquals("main", DanmakuRepository.pickDandanV2Episode(movieVersions, episode = 1, isMovie = true)?.episodeId)
+        assertNull(DanmakuRepository.pickDandanV2Episode(movieVersions, episode = 2, isMovie = true))
+    }
+
+    @Test
+    fun dandanOfficial403ReportsMissingCredentialsAndDynamicProvidersSignV2() = runBlocking {
+        var now = 1_700_000_000_000L
+        var appId = ""
+        var appSecret = ""
+        val seenHeaders = java.util.concurrent.CopyOnWriteArrayList<String?>()
+        val repo = DanmakuRepository(
+            http = mockHttp { req ->
+                val u = req.url.toString()
+                val sig = req.header("X-Signature")
+                seenHeaders += sig
+                when {
+                    u.contains("/api/v3/") -> 404 to "{}"
+                    u.contains("/api/v2/search/episodes") && sig.isNullOrBlank() -> 403 to """{"error":"forbidden"}"""
+                    u.contains("/api/v2/search/episodes") ->
+                        200 to """{"animes":[{"animeId":7,"animeTitle":"测试官方番","type":"tvseries","episodes":[{"episodeId":701,"episodeTitle":"第1话"}]}]}"""
+                    u.contains("/api/v2/comment/701") && !sig.isNullOrBlank() ->
+                        200 to """{"count":1,"comments":[{"cid":1,"p":"1.0,1,16777215,u","m":"官方签名弹幕"}]}"""
+                    else -> 403 to "{}"
+                }
+            },
+            clockMs = { now },
+            dandanAppIdProvider = { appId },
+            dandanAppSecretProvider = { appSecret },
+        )
+
+        assertFalse(repo.hasDandanCredentials())
+        val unauth = repo.fetchForTitle(
+            keyword = "测试官方番",
+            episode = 1,
+            durationMs = 1_400_000L,
+            sourceSetting = "弹弹play",
+        )
+        assertTrue(unauth.items.isEmpty())
+        assertTrue(
+            "无凭据遇 403 应明确提示 AppId：${unauth.statusMessage}",
+            unauth.statusMessage?.contains("AppId") == true,
+        )
+
+        appId = "demoId"
+        appSecret = "demoSecret"
+        now += 60_000L
+        assertTrue(repo.hasDandanCredentials())
+        val authed = repo.fetchForTitle(
+            keyword = "测试官方番",
+            episode = 1,
+            durationMs = 1_400_000L,
+            sourceSetting = "弹弹play",
+        )
+        assertEquals(listOf("官方签名弹幕"), authed.items.map { it.text })
+        assertNull(authed.statusMessage)
+        assertTrue(seenHeaders.any { !it.isNullOrBlank() })
+    }
 }

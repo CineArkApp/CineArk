@@ -192,6 +192,16 @@ internal class HomeAndAccountCoordinator(
         heroTrailerCache.clear()
     }
 
+    /** 取消所有可能在清除缓存后回写的后台任务。 */
+    fun cancelBackgroundCacheWrites() {
+        homeJob?.cancel()
+        homeJob = null
+        chartsJob?.cancel()
+        chartsJob = null
+        heroFocusJob?.cancel()
+        heroFocusJob = null
+    }
+
     fun clearMemoryCaches() {
         heroMetaCache.clear()
         heroTrailerCache.clear()
@@ -207,7 +217,28 @@ internal class HomeAndAccountCoordinator(
             var lastHideHero = initial.hideHomeRecommendations
             var lastChartsKey = Triple(initial.homeRankings, initial.tmdbApiKey.trim(), initial.preferredMetadataLang)
             var lastRatingSources = initial.ratingSources
+            var lastIsolatedMode = initial.isolatedAccountMode
             settingsFlow.collect { st ->
+                if (st.isolatedAccountMode != lastIsolatedMode) {
+                    lastIsolatedMode = st.isolatedAccountMode
+                    updateState { cur ->
+                        if (st.isolatedAccountMode) {
+                            val activeId = cur.activeServer?.id
+                            cur.copy(
+                                isolatedAccountMode = true,
+                                personal = cur.personal.copy(
+                                    historyByServer = if (activeId != null) cur.personal.historyByServer.filterKeys { it == activeId } else emptyMap(),
+                                    favoritesByServer = if (activeId != null) cur.personal.favoritesByServer.filterKeys { it == activeId } else emptyMap(),
+                                ),
+                                personalExpandedGrid = cur.personalExpandedGrid?.takeIf { it.server.id == activeId },
+                                crossServerSearchGroups = if (activeId != null) cur.crossServerSearchGroups.filter { it.server.id == activeId } else emptyList(),
+                                crossServerVersions = if (activeId != null) cur.crossServerVersions.filter { it.server.id == activeId } else emptyList(),
+                            )
+                        } else {
+                            cur.copy(isolatedAccountMode = false)
+                        }
+                    }
+                }
                 val ratingSourcesChanged = st.ratingSources != lastRatingSources
                 if (ratingSourcesChanged) {
                     lastRatingSources = st.ratingSources
@@ -367,12 +398,21 @@ internal class HomeAndAccountCoordinator(
         skipCacheRead: Boolean,
         epoch: Long,
         silentLoading: Boolean,
+        allowRouteFailover: Boolean = true,
     ) {
         val st = settingsState()
         val repo = serverRepository()
         if (!skipCacheRead) {
             // 冷启动秒开：先展示上次缓存的首页数据，再后台刷新（服务器响应慢时不再长时间空等）。
-            val cached = LibraryCache.read(appContext, server.id, server.cacheScope())
+            val cached = LibraryCache.read(
+                ctx = appContext,
+                serverId = server.id,
+                accountScope = server.cacheScope(),
+                nowMs = clockMs(),
+                hydrateBaseUrl = server.baseUrl,
+                hydrateToken = server.accessToken,
+                isEmby = server.type == ServerType.EMBY,
+            )
             currentCoroutineContext().ensureActive()
             if (epoch != currentEpoch()) return
             if (cached != null && cached.cachedAtMs > 0L) {
@@ -581,7 +621,49 @@ internal class HomeAndAccountCoordinator(
             } else {
                 resumeDeferred.cancel()
                 viewsDeferred.cancel()
-                val e = moviesRes.exceptionOrNull()
+                val e = moviesRes.exceptionOrNull() ?: seriesRes.exceptionOrNull()
+                val authFailed = isAuthExpiredHttpError(moviesRes.exceptionOrNull()) ||
+                    isAuthExpiredHttpError(seriesRes.exceptionOrNull())
+                if (authFailed) {
+                    fullHomeCachedAtMs.remove(server.cacheScope())
+                    LibraryCache.clearServer(appContext, server.id)
+                    if (!silentLoading && epoch == currentEpoch() && readState().activeServer?.id == server.id) {
+                        _heroMetadata.value = null
+                        _heroTrailerUrl.value = null
+                        updateState { cur ->
+                            cur.copy(
+                                items = emptyList(),
+                                heroItems = emptyList(),
+                                resumeItems = emptyList(),
+                                libraryViews = emptyList(),
+                                librarySections = emptyList(),
+                                loading = false,
+                                error = "账号登录凭据已失效 (HTTP 401)，请重新登录该账号",
+                            )
+                        }
+                    }
+                    return@coroutineScope
+                }
+                if (allowRouteFailover && server.routes.isNotEmpty() && epoch == currentEpoch()) {
+                    val failedOver = runCatching { repo.tryFailoverRoute(server) }.getOrNull()
+                    if (failedOver != null && epoch == currentEpoch()) {
+                        val updatedList = runCatching { repo.servers() }.getOrNull()
+                        updateState { cur ->
+                            cur.copy(
+                                servers = updatedList ?: cur.servers.map { if (it.id == failedOver.id) failedOver else it },
+                                activeServer = if (cur.activeServer?.id == failedOver.id) failedOver else cur.activeServer,
+                            )
+                        }
+                        fetchServerHome(
+                            server = failedOver,
+                            skipCacheRead = true,
+                            epoch = epoch,
+                            silentLoading = silentLoading,
+                            allowRouteFailover = false,
+                        )
+                        return@coroutineScope
+                    }
+                }
                 if (!silentLoading && epoch == currentEpoch()) {
                     updateState { cur ->
                         if (cur.items.isEmpty()) {
@@ -674,7 +756,7 @@ internal class HomeAndAccountCoordinator(
             else cur.copy(resumeItems = enrichedResume)
         }
         val preservedCachedAtMs = fullHomeCachedAtMs[accountScope]
-            ?: LibraryCache.read(appContext, server.id, accountScope)?.cachedAtMs?.takeIf { it > 0L }?.also {
+            ?: LibraryCache.read(appContext, server.id, accountScope, nowMs = clockMs())?.cachedAtMs?.takeIf { it > 0L }?.also {
                 fullHomeCachedAtMs.putIfAbsent(accountScope, it)
             }
             ?: 1L
@@ -707,10 +789,9 @@ internal class HomeAndAccountCoordinator(
             val next = repo.servers()
             updateState { it.copy(servers = next) }
             val removed = next.none { it.id == server.id }
-            if (readState().activeServer?.id == server.id && removed) {
-                onReloadServerHome(next.firstOrNull())
-            } else if (removed) {
+            if (removed) {
                 onServerRemoved(server)
+                if (readState().activeServer?.id == server.id) onReloadServerHome(next.firstOrNull())
             }
         }
     }
@@ -773,9 +854,33 @@ internal class HomeAndAccountCoordinator(
         }
     }
 
+    /** 清空线路管理浮层的验证错误提示。 */
+    fun clearRouteError() {
+        updateState { it.copy(routeError = null) }
+    }
+
+    /** 在修改或切换线路前核验物理服务器身份，防止将登录凭据发送给错误服务器。 */
+    private suspend fun ensureRouteIdentitySafe(serverId: String, routeUrl: String?): Boolean {
+        val current = readState().servers.firstOrNull { it.id == serverId }
+            ?: readState().activeServer?.takeIf { it.id == serverId }
+            ?: return true
+        val targetUrl = routeUrl?.takeIf { it.isNotBlank() } ?: current.defaultBaseUrl.ifBlank { current.baseUrl }
+        val probe = runCatching { serverRepository().verifyRouteIdentity(serverId, targetUrl) }.getOrNull()
+            ?: return true
+        if (probe.identityMismatch) {
+            updateState {
+                it.copy(routeError = "线路验证失败：${probe.errorMessage ?: "目标服务器与当前账号不匹配"}，已拒绝切换以保护登录凭据")
+            }
+            return false
+        }
+        return true
+    }
+
     /** 更新服务器连接线路（直接修改 baseUrl）。 */
     fun updateAccountRoute(serverId: String, newBaseUrl: String) {
         scope.launch {
+            updateState { it.copy(routeError = null) }
+            if (!ensureRouteIdentitySafe(serverId, newBaseUrl)) return@launch
             val updated = runCatching { serverRepository().updateBaseUrl(serverId, newBaseUrl) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
@@ -784,6 +889,8 @@ internal class HomeAndAccountCoordinator(
     /** 新增自定义服务器线路并切换为当前生效线路。 */
     fun addServerRoute(serverId: String, routeName: String, routeUrl: String) {
         scope.launch {
+            updateState { it.copy(routeError = null) }
+            if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
             val updated = runCatching {
                 serverRepository().addServerRoute(serverId, routeName, routeUrl, select = true)
             }.getOrNull()
@@ -794,6 +901,8 @@ internal class HomeAndAccountCoordinator(
     /** 切换服务器线路（`routeUrl == null` 切回默认线路）。 */
     fun selectServerRoute(serverId: String, routeUrl: String?) {
         scope.launch {
+            updateState { it.copy(routeError = null) }
+            if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
             val updated = runCatching { serverRepository().selectServerRoute(serverId, routeUrl) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
@@ -802,6 +911,8 @@ internal class HomeAndAccountCoordinator(
     /** 编辑自定义服务器线路。 */
     fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) {
         scope.launch {
+            updateState { it.copy(routeError = null) }
+            if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
             val updated = runCatching {
                 serverRepository().updateServerRoute(serverId, routeId, routeName, routeUrl)
             }.getOrNull()
@@ -812,6 +923,7 @@ internal class HomeAndAccountCoordinator(
     /** 删除自定义服务器线路。 */
     fun deleteServerRoute(serverId: String, routeId: String) {
         scope.launch {
+            updateState { it.copy(routeError = null) }
             val updated = runCatching { serverRepository().deleteServerRoute(serverId, routeId) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
@@ -851,7 +963,7 @@ internal class HomeAndAccountCoordinator(
             updateState { it.copy(loginError = null) }
             runCatching {
                 val repo = serverRepository()
-                val serverId = "srv-${System.currentTimeMillis()}"
+                val serverId = app.cineark.tv.core.auth.store.db.newAccountId()
                 repo.addServer(
                     ServerAccount(
                         serverId = serverId,

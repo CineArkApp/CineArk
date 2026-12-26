@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import android.app.Application
+import app.cineark.tv.core.auth.ActiveAccountStore
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -53,6 +54,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val recentLibraryPrefs by lazy {
         app.getSharedPreferences("cineark_recent_library_views", Context.MODE_PRIVATE)
     }
+    private val searchHistoryStore by lazy { SearchHistoryStore(app) }
+    private val activeAccountStore by lazy {
+        ActiveAccountStore(app)
+    }
     private val historyRetryJobs = mutableMapOf<String, Job>()
     private val favoritesRetryJobs = mutableMapOf<String, Job>()
     private val serverLibrariesJobs = mutableMapOf<String, Job>()
@@ -100,6 +105,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         readState = { _uiState.value },
         updateState = { transform -> updateUiState(transform) },
         currentEpoch = { accountEpoch },
+        searchHistoryStorage = searchHistoryStore,
     )
 
     private val homeAndAccountCoordinator = HomeAndAccountCoordinator(
@@ -117,6 +123,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onReloadServerHome = { server -> loadServerHome(server) },
         reportError = ::reportError,
         onServerRemoved = { server ->
+            activeAccountStore.clearIfMatches(server.id)
+            onAccountPlaybackRemoved(server.id)
             historyRetryJobs.remove(server.id)?.cancel()
             favoritesRetryJobs.remove(server.id)?.cancel()
             serverLibrariesJobs.remove(server.id)?.cancel()
@@ -188,22 +196,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
     val playbackCompleted: StateFlow<Int> get() = playbackSessionCoordinator.playbackCompleted
 
+    private val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
+    private val progressNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            graph.serverRepository.progressSync.scheduleRetry()
+        }
+    }
+
     init {
+        runCatching { connectivity?.registerDefaultNetworkCallback(progressNetwork) }
+        viewModelScope.launch(Dispatchers.IO) {
+            crossServerAndSearchCoordinator.hydrateSearchHistory()
+            graph.finishAccountCleanup()
+            val sync = graph.serverRepository.progressSync
+            if (!sync.replayPending()) sync.scheduleRetry()
+        }
         viewModelScope.launch {
             val st = settingsStore.state.value
             val ctx = getApplication<Application>()
             // 单次 IO 读取账号列表、最近打开的媒体库与首服首页缓存，原子化落定首屏路由与每日推荐 Hero，彻底消除闪烁登录页。
             val startupEpoch = homeEpoch
-            val (servers, cached, recentViews) = withContext(Dispatchers.IO) {
+            val (servers, selected, cached, recentViews) = withContext(Dispatchers.IO) {
                 val srvs = graph.serverRepository.servers()
-                val firstCache = srvs.firstOrNull()?.let { srv ->
-                    LibraryCache.read(ctx, srv.id, srv.cacheScope())
+                val picked = ActiveAccountStore.resolveStartupServer(
+                    srvs,
+                    activeAccountStore.getActiveAccountId(),
+                )
+                val firstCache = picked?.let { srv ->
+                    LibraryCache.read(
+                        ctx = ctx,
+                        serverId = srv.id,
+                        accountScope = srv.cacheScope(),
+                        hydrateBaseUrl = srv.baseUrl,
+                        hydrateToken = srv.accessToken,
+                        isEmby = srv.type == ServerType.EMBY,
+                    )
                 }
                 val recentMap = readRecentLibraryViewIds(srvs.map { it.id }.toSet())
-                Triple(srvs, firstCache, recentMap)
+                StartupSeed(srvs, picked, firstCache, recentMap)
             }
             if (startupEpoch != homeEpoch) return@launch
-            val active = servers.firstOrNull()
+            val active = selected
             if (active != null && cached != null && cached.cachedAtMs > 0L) {
                 homeAndAccountCoordinator.recordHomeCacheTimestamp(active, cached.cachedAtMs)
             }
@@ -214,6 +247,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         servers = servers,
                         serversLoaded = true,
                         activeServer = active,
+                        isolatedAccountMode = st.isolatedAccountMode,
                         items = cached.items,
                         heroItems = cachedHero,
                         resumeItems = cached.resumeItems,
@@ -234,6 +268,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         servers = servers,
                         serversLoaded = true,
                         activeServer = active,
+                        isolatedAccountMode = st.isolatedAccountMode,
                         recentLibraryViewIds = recentViews,
                         loading = true,
                         error = null,
@@ -244,6 +279,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     it.copy(
                         servers = emptyList(),
                         serversLoaded = true,
+                        isolatedAccountMode = st.isolatedAccountMode,
                         recentLibraryViewIds = emptyMap(),
                     )
                 }
@@ -297,6 +333,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _uiState.value = if (silentLoading) reset.copy(loading = false) else reset
         }
         if (server == null) return
+        activeAccountStore.setActiveAccountId(server.id)
         homeAndAccountCoordinator.startHomeLoad(
             server = server,
             skipCacheRead = skipCacheRead,
@@ -337,6 +374,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun openServer(server: MediaServer) = loadServerHome(server)
 
     /** 移除服务器账号（长按菜单「移除账号」）。 */
+    private fun onAccountPlaybackRemoved(id: String) {
+        playbackSessionCoordinator.cancelPrefetch()
+        playbackSessionCoordinator.clearPrefetchCache()
+        if (currentSession.value?.server?.id == id) stopPlayback()
+    }
+
     fun removeServer(server: MediaServer) = homeAndAccountCoordinator.removeServer(server)
 
     /** 加载已配置的在线头像图标库（编辑显示资料 → 图标库）。 */
@@ -367,6 +410,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 编辑自定义服务器线路。 */
     fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) =
         homeAndAccountCoordinator.updateServerRoute(serverId, routeId, routeName, routeUrl)
+
+    /** 清空线路管理浮层的验证错误提示。 */
+    fun clearRouteError() = homeAndAccountCoordinator.clearRouteError()
 
     /** 删除自定义服务器线路。 */
     fun deleteServerRoute(serverId: String, routeId: String) =
@@ -621,8 +667,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 统计当前本地缓存占用并刷新设置页展示。 */
     fun refreshCacheStatus() = appMaintenanceCoordinator.refreshCacheStatus()
 
-    /** 彻底清除本地缓存（元数据、榜单、首页/视图快照、在线弹幕、BIF 缩略图与 Coil 图片缓存）。 */
+    /** 彻底清除本地缓存（先取消在途后台刷新防回写，再清元数据、榜单、首页/视图快照、在线弹幕、BIF 缩略图与 Coil 图片缓存）。 */
     fun clearMediaCache() {
+        playbackSessionCoordinator.cancelPrefetch()
+        homeAndAccountCoordinator.cancelBackgroundCacheWrites()
+        libraryBrowseCoordinator.cancelBackgroundLoads()
+        graph.metadataRepository.cancelInFlightSwr()
         playbackSessionCoordinator.clearPrefetchCache()
         homeAndAccountCoordinator.clearMemoryCaches()
         libraryBrowseCoordinator.clearMemoryCache()
@@ -719,12 +769,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 清空搜索结果与进行中的搜索请求。 */
     fun clearSearch() = crossServerAndSearchCoordinator.clearSearch()
 
-    /** 关键词实时搜索：保留上一帧结果防闪烁，并发增量刷新当前/全部已登录媒体库与 TMDB/外部源。 */
-    fun search(query: String) = crossServerAndSearchCoordinator.search(query)
+    /** 确认搜索：记录共享历史搜索词，并发增量刷新当前/全部已登录媒体库与 TMDB/外部源。 */
+    fun search(query: String) = crossServerAndSearchCoordinator.search(query, recordHistory = true)
 
     fun scheduleSearch(query: String) = crossServerAndSearchCoordinator.scheduleSearch(query)
 
     fun cancelSearch() = crossServerAndSearchCoordinator.cancelSearch()
+
+    fun removeSearchHistory(query: String) = crossServerAndSearchCoordinator.removeSearchHistory(query)
+
+    fun clearSearchHistory() = crossServerAndSearchCoordinator.clearSearchHistory()
 
     /** 搜索页快捷切换「跨服搜索」开关，立即同步设置项并按当前关键词重搜。 */
     fun setCrossServerSearch(enabled: Boolean, currentQuery: String = _uiState.value.lastSearchQuery) {
@@ -872,7 +926,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         homeAndAccountCoordinator.resumeInterruptedHomeLoadIfNeeded(_uiState.value.activeServer, homeEpoch)
     }
 
+    private data class StartupSeed(
+        val servers: List<MediaServer>,
+        val selected: MediaServer?,
+        val cached: app.cineark.tv.core.data.cache.CachedHome?,
+        val recentViews: Map<String, List<String>>,
+    )
+
     override fun onCleared() {
+        runCatching { connectivity?.unregisterNetworkCallback(progressNetwork) }
         super.onCleared()
         stopPlayback()
     }
