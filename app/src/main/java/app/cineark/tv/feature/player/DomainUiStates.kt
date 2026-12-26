@@ -1,0 +1,185 @@
+package app.cineark.tv.feature.player
+
+import androidx.compose.runtime.Immutable
+import app.cineark.tv.core.auth.model.AccountLibraryIcon
+import app.cineark.tv.core.data.home.HomeChartRow
+import app.cineark.tv.feature.metadata.AggregatedMetadata
+import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
+import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import app.cineark.tv.feature.server.HomeLibrarySection
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaServer
+
+@Immutable
+data class AccountUiState(
+    val servers: List<MediaServer> = emptyList(),
+    val serversLoaded: Boolean = false,
+    val activeServer: MediaServer? = null,
+    val loginLoading: Boolean = false,
+    val loginError: String? = null,
+    val routeError: String? = null,
+    val avatarCatalog: List<AccountLibraryIcon> = emptyList(),
+    val avatarCatalogLoading: Boolean = false,
+    val avatarCatalogError: String? = null,
+    val isolatedAccountMode: Boolean = false,
+)
+
+@Immutable
+data class HomeUiState(
+    val items: List<LibraryItem> = emptyList(),
+    val resumeItems: List<LibraryItem> = emptyList(),
+    val heroItems: List<LibraryItem> = emptyList(),
+    val heroMetadata: AggregatedMetadata? = null,
+    val heroTrailerUrl: String? = null,
+    val homeCharts: List<HomeChartRow> = emptyList(),
+    val libraryViews: List<MediaLibraryView> = emptyList(),
+    val librarySections: List<HomeLibrarySection> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+@Immutable
+data class PersonalShelfUiState(
+    val favorites: List<LibraryItem> = emptyList(),
+    val personal: PersonalState = PersonalState(),
+    val personalExpandedGrid: PersonalExpandedGridTarget? = null,
+    val allServerLibraries: Map<String, ServerLibrariesState> = emptyMap(),
+    val recentLibraryViewIds: Map<String, List<String>> = emptyMap(),
+    val allLibrariesGridServer: MediaServer? = null,
+)
+
+@Immutable
+data class DetailsUiState(
+    val detailServer: MediaServer? = null,
+    val currentItem: LibraryItem? = null,
+    val currentItemFavoriteOverride: Boolean? = null,
+    val itemFavoriteOverrides: Map<Pair<String, String>, Boolean> = emptyMap(),
+    val metadata: AggregatedMetadata? = null,
+    val seasons: List<LibraryItem> = emptyList(),
+    val episodes: List<LibraryItem> = emptyList(),
+    val selectedSeasonId: String? = null,
+    val lastPlayedEpisodeId: String? = null,
+    val detailsPreviewEpisode: LibraryItem? = null,
+    val detailsNotice: Pair<Int, String>? = null,
+    val externalVideos: List<ExternalVideoProvider.ExternalVideo> = emptyList(),
+    val similarItems: List<LibraryItem> = emptyList(),
+    val crossServerVersions: List<CrossServerVersionCandidate> = emptyList(),
+    val crossServerSearching: Boolean = false,
+    val crossServerServerCount: Int = 0,
+    val failedVersionServers: List<String> = emptyList(),
+    val personDetails: PersonDetailsState? = null,
+)
+
+@Immutable
+data class LibraryUiState(
+    val libraryViewItems: List<LibraryItem>? = null,
+    val libraryTotalCount: Int = 0,
+    val libraryHasMore: Boolean = false,
+    val libraryLoadingMore: Boolean = false,
+)
+
+@Immutable
+data class SearchUiState(
+    val searchLoading: Boolean = false,
+    val searchError: String? = null,
+    val failedSearchServers: List<String> = emptyList(),
+    val searchServerScopeId: String? = null,
+    val lastSearchQuery: String = "",
+    val searchHistory: List<String> = emptyList(),
+    val searchResults: List<TmdbProvider.SearchHit> = emptyList(),
+    val serverSearchResults: List<LibraryItem> = emptyList(),
+    val crossServerSearchGroups: List<CrossServerSearchGroup> = emptyList(),
+)
+
+@Immutable
+data class MaintenanceUiState(
+    val updateStatus: String? = null,
+    val availableUpdateTag: String? = null,
+    val cacheStatus: String? = null,
+    val tmdbTestStatus: String? = null,
+    val backupStatus: String? = null,
+)
+
+internal fun MainUiState.toAccountState() = AccountUiState(
+    servers = servers,
+    serversLoaded = serversLoaded,
+    activeServer = activeServer,
+    loginLoading = loginLoading,
+    loginError = loginError,
+    routeError = routeError,
+    avatarCatalog = avatarCatalog,
+    avatarCatalogLoading = avatarCatalogLoading,
+    avatarCatalogError = avatarCatalogError,
+    isolatedAccountMode = isolatedAccountMode,
+)
+
+internal fun MainUiState.toHomeState() = HomeUiState(
+    items = items,
+    resumeItems = resumeItems,
+    heroItems = heroItems,
+    heroMetadata = heroMetadata,
+    heroTrailerUrl = heroTrailerUrl,
+    homeCharts = homeCharts,
+    libraryViews = libraryViews,
+    librarySections = librarySections,
+    loading = loading,
+    error = error,
+)
+
+internal fun MainUiState.toPersonalState() = PersonalShelfUiState(
+    favorites = favorites,
+    personal = personal,
+    personalExpandedGrid = personalExpandedGrid,
+    allServerLibraries = allServerLibraries,
+    recentLibraryViewIds = recentLibraryViewIds,
+    allLibrariesGridServer = allLibrariesGridServer,
+)
+
+internal fun MainUiState.toDetailsState() = DetailsUiState(
+    detailServer = detailServer,
+    currentItem = currentItem,
+    currentItemFavoriteOverride = currentItemFavoriteOverride,
+    itemFavoriteOverrides = itemFavoriteOverrides,
+    metadata = metadata,
+    seasons = seasons,
+    episodes = episodes,
+    selectedSeasonId = selectedSeasonId,
+    lastPlayedEpisodeId = lastPlayedEpisodeId,
+    detailsPreviewEpisode = detailsPreviewEpisode,
+    detailsNotice = detailsNotice,
+    externalVideos = externalVideos,
+    similarItems = similarItems,
+    crossServerVersions = crossServerVersions,
+    crossServerSearching = crossServerSearching,
+    crossServerServerCount = crossServerServerCount,
+    failedVersionServers = failedVersionServers,
+    personDetails = personDetails,
+)
+
+internal fun MainUiState.toLibraryState() = LibraryUiState(
+    libraryViewItems = libraryViewItems,
+    libraryTotalCount = libraryTotalCount,
+    libraryHasMore = libraryHasMore,
+    libraryLoadingMore = libraryLoadingMore,
+)
+
+internal fun MainUiState.toSearchState() = SearchUiState(
+    searchLoading = searchLoading,
+    searchError = searchError,
+    failedSearchServers = failedSearchServers,
+    searchServerScopeId = searchServerScopeId,
+    lastSearchQuery = lastSearchQuery,
+    searchHistory = searchHistory,
+    searchResults = searchResults,
+    serverSearchResults = serverSearchResults,
+    crossServerSearchGroups = crossServerSearchGroups,
+)
+
+internal fun MainUiState.toMaintenanceState() = MaintenanceUiState(
+    updateStatus = updateStatus,
+    availableUpdateTag = availableUpdateTag,
+    cacheStatus = cacheStatus,
+    tmdbTestStatus = tmdbTestStatus,
+    backupStatus = backupStatus,
+)
