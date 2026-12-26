@@ -2,6 +2,8 @@ package app.cineark.tv.feature.player
 
 import android.app.Application
 import android.content.ContextWrapper
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.auth.ActiveAccountStore
@@ -43,6 +45,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import java.io.File
 import java.nio.ByteBuffer
@@ -59,10 +62,20 @@ import app.cineark.tv.feature.state.applyRouteFailover
 
 class NonP0EmulatorVerificationTest {
 
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val app get() = context.applicationContext as Application
     private val graph get() = (context.applicationContext as CineArkApplication).graph
+
+    private fun playerDiag(ctrl: PlayerController?): String {
+        var info = "ctrl=null"
+        instrumentation.runOnMainSync {
+            val p = ctrl?.player
+            info = "err=${ctrl?.playerError}, state=${p?.playbackState}, suppress=${p?.playbackSuppressionReason}, pwr=${p?.playWhenReady}"
+        }
+        return info
+    }
 
     private fun buildWav(durationSamples: Int = 8000): ByteArray {
         val dataSize = durationSamples * 2
@@ -200,7 +213,11 @@ class NonP0EmulatorVerificationTest {
                     Thread.sleep(50L)
                 }
                 assertTrue("重新解析 PlaybackInfo 后应重新请求服务端", playbackInfoHits.get() >= 2)
-                assertTrue("新播放地址应完成播放 (err=${coordinator.controller.value?.playerError})", coordinator.playbackCompleted.value >= 1)
+                val completed = coordinator.playbackCompleted.value >= 1
+                assertTrue(
+                    if (completed) "" else "新播放地址应完成播放 (${playerDiag(coordinator.controller.value)})",
+                    completed,
+                )
             } finally {
                 instrumentation.runOnMainSync { coordinator.stopPlayback() }
                 mainScope.cancel()
@@ -265,7 +282,11 @@ class NonP0EmulatorVerificationTest {
                 ctrl.prepare(src, prefetchedHead = headChunk)
             }
             try {
-                assertTrue(ctrl.playerError ?: "ExoPlayer 复用首段后应完成播放", ended.await(15, TimeUnit.SECONDS))
+                val completed = ended.await(15, TimeUnit.SECONDS)
+                assertTrue(
+                    if (completed) "" else "ExoPlayer 复用首段后应完成播放 (${playerDiag(ctrl)})",
+                    completed,
+                )
                 assertTrue("应从偏移 $headSize 发起上游请求，实际: $rangeHeaders", rangeHeaders.any { it?.startsWith("bytes=$headSize-") == true })
                 assertFalse("不应再从 bytes=0- 重复拉取已预取首段，实际: $rangeHeaders", rangeHeaders.any { it == null || it.startsWith("bytes=0-") })
             } finally {
@@ -537,9 +558,10 @@ class NonP0EmulatorVerificationTest {
                 while (System.currentTimeMillis() < deadline && coordinator.playbackCompleted.value < 1) {
                     Thread.sleep(50L)
                 }
+                val completed = coordinator.playbackCompleted.value >= 1
                 assertTrue(
-                    "备用线路切换后真实 ExoPlayer 应顺利完成播放 (err=${coordinator.controller.value?.playerError})",
-                    coordinator.playbackCompleted.value >= 1,
+                    if (completed) "" else "备用线路切换后真实 ExoPlayer 应顺利完成播放 (${playerDiag(coordinator.controller.value)})",
+                    completed,
                 )
             } finally {
                 instrumentation.runOnMainSync { coordinator.stopPlayback() }
