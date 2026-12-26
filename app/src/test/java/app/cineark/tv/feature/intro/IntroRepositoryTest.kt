@@ -32,6 +32,9 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.IntroLookupRequest
 
 class IntroRepositoryTest {
 

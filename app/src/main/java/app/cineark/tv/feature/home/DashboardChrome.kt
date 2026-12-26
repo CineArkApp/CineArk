@@ -67,8 +67,10 @@ import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
-import app.cineark.tv.feature.search.SearchScreen
-
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.CineArkBeamBrush
+import app.cineark.tv.core.ui.theme.ResumePillShape
+import app.cineark.tv.feature.state.DashboardTab
 /**
  * CineArk 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
  * - 左翼：磨砂服务器身份卡（仅圆形账号头像 + 服务器名称，点击滑出左侧服务器与媒体库抽屉）

@@ -32,7 +32,7 @@ import app.cineark.tv.core.ui.theme.TvCard
 import app.cineark.tv.core.ui.theme.TvFocusAccent
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.R
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 
 /** 服务器类型品牌矢量图标。 */
 private fun serverTypeIcon(type: app.cineark.tv.core.auth.store.db.ServerType): Int =

@@ -38,9 +38,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.PersonDetailsState
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PersonDetailsState
 
 class DetailsSnapshotStackTest {
 

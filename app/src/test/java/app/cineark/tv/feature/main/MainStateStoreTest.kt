@@ -12,6 +12,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.MainStateStore
+import app.cineark.tv.feature.state.forAccount
 
 class MainStateStoreTest {
 

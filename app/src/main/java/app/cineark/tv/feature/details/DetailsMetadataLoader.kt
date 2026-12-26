@@ -19,7 +19,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.resolveSimilarTargetId
+import app.cineark.tv.feature.server.resolveSimilarFallbackTypes
+import app.cineark.tv.feature.server.matchServerItemForChartWork
 
 internal class DetailsMetadataLoader(
     private val serverRepository: () -> ServerRepository,

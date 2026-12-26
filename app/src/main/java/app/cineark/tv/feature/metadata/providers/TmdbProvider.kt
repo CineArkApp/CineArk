@@ -146,7 +146,7 @@ class TmdbProvider(
                     val o = json.parseToJsonElement(resp.body!!.string()).jsonObject
                     val pageType = o.str("type")
                     val extract = o.str("extract").takeIf { it.isNotBlank() } ?: return@execute null
-                    if (app.cineark.tv.feature.player.isWikipediaDisambiguation(pageType, extract)) {
+                    if (app.cineark.tv.feature.metadata.isWikipediaDisambiguation(pageType, extract)) {
                         return@execute null
                     }
                     val thumb = (o["thumbnail"] as? JsonObject)?.str("source")?.takeIf { it.isNotBlank() }

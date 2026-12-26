@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.main
+package app.cineark.tv.core.data.net
 
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.coroutineScope

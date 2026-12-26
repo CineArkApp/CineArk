@@ -14,9 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.home.cacheScope
-import app.cineark.tv.feature.details.resolveLibraryViewTypes
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.resolveLibraryViewTypes
 
 /**
  * 媒体库目录浏览、排序筛选、分页加载与收藏列表协调器。

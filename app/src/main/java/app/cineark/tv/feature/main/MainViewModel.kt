@@ -21,6 +21,7 @@ import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.state.forAccount
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,17 +29,28 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.OkHttpClient
 import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.details.DetailsNavigationCoordinator
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
 import app.cineark.tv.feature.library.LibraryBrowseCoordinator
-import app.cineark.tv.feature.home.PersonalCard
-import app.cineark.tv.feature.home.PersonalFeed
+import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.player.PlaybackSessionCoordinator
 import app.cineark.tv.feature.player.PlayerController
 import app.cineark.tv.feature.search.SearchHistoryStore
 import app.cineark.tv.feature.player.SeekThumbnailSession
-import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PlayerSession
+import app.cineark.tv.feature.state.MainStateStore
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.HomeUiState
+import app.cineark.tv.feature.state.PersonalShelfUiState
+import app.cineark.tv.feature.state.DetailsUiState
+import app.cineark.tv.feature.state.LibraryUiState
+import app.cineark.tv.feature.state.SearchUiState
+import app.cineark.tv.feature.state.MaintenanceUiState
 
 /**
  * 主 ViewModel 门面：统一对外暴露 7 个按领域拆分的只读状态流与兼容全量 [uiState]，

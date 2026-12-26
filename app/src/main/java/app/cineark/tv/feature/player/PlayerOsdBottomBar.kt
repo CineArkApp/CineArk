@@ -72,7 +72,7 @@ import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
 import app.cineark.tv.core.ui.theme.DvBadgeSize
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import app.cineark.tv.feature.server.isDolbyVisionRange
@@ -81,7 +81,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.state.PlayerSession
 
 internal val PlayerPillShape = RoundedCornerShape(50)
 internal val PlayerBadgeShape5 = RoundedCornerShape(5.dp)

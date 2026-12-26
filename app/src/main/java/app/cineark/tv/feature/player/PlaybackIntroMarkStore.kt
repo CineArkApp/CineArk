@@ -6,7 +6,7 @@ import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.buildIntroMarkScopeKey
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.intro.ChapterIntroParser
-import app.cineark.tv.feature.intro.IntroLookupRequest
+import app.cineark.tv.feature.server.IntroLookupRequest
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
@@ -17,9 +17,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.PlayerSession
-import app.cineark.tv.feature.details.resolveDanmakuMeta
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PlayerSession
+import app.cineark.tv.feature.server.resolveDanmakuMeta
 
 internal class PlaybackIntroMarkStore(
     private val serverRepository: () -> ServerRepository,

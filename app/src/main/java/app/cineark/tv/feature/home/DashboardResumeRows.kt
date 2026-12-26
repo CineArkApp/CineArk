@@ -64,6 +64,10 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.CineArkBeamBrush
+import app.cineark.tv.core.ui.theme.DashboardLibraryTileBrush
+import app.cineark.tv.core.ui.theme.ResumePillShape
 
 /**
  * 首页 TMDB / 豆瓣公共影视榜单横栏（今日热门电影 / 热门国产剧 / 高分电影等）：

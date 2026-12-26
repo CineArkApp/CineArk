@@ -1,11 +1,12 @@
 package app.cineark.tv.feature.player
 
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.MediaVersion
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
+import app.cineark.tv.feature.server.selectDefaultVideoVersion
 
 class PlaybackPrefsTest {
 

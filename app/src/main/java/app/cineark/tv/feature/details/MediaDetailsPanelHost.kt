@@ -38,11 +38,11 @@ import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.player.formatVersionCapsuleLabel
-import app.cineark.tv.feature.main.isDetailFavorite
-import app.cineark.tv.feature.main.searchWarning
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.formatVersionCapsuleLabel
+import app.cineark.tv.feature.state.isDetailFavorite
+import app.cineark.tv.feature.state.searchWarning
 
 @Composable
 internal fun BoxScope.MediaDetailsPanelHost(

@@ -41,7 +41,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
-import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.server.cacheScope
 
 class SeekThumbnailProviderTest {
     @Test

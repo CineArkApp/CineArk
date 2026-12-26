@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.account
+package app.cineark.tv.feature.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -42,8 +42,6 @@ import app.cineark.tv.core.ui.theme.CineArkWarning
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import app.cineark.tv.feature.settings.SettingsDeckPalette
-
 private val backupTime = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
 private val MobileBackupDialogShape = RoundedCornerShape(20.dp)
 private val MobileBackupMetaShape = RoundedCornerShape(12.dp)

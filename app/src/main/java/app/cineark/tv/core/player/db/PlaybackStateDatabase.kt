@@ -12,8 +12,8 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 

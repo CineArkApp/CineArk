@@ -13,15 +13,17 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.PlaybackEndedAction
-import app.cineark.tv.feature.main.PlayerSession
-import app.cineark.tv.feature.home.cacheScope
-import app.cineark.tv.feature.details.resolveCurrentWatchingEpisode
-import app.cineark.tv.feature.details.resolveDanmakuMeta
-import app.cineark.tv.feature.main.resolvePlaybackEndedAction
-import app.cineark.tv.feature.details.resolveResumePositionMs
-import app.cineark.tv.feature.details.syncCurrentEpisodeMetadata
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PlaybackEndedAction
+import app.cineark.tv.feature.state.PlayerSession
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.server.resolveDanmakuMeta
+import app.cineark.tv.feature.state.resolvePlaybackEndedAction
+import app.cineark.tv.feature.server.resolveResumePositionMs
+import app.cineark.tv.feature.server.syncCurrentEpisodeMetadata
+import app.cineark.tv.feature.server.VideoVersionRule
+import app.cineark.tv.feature.server.selectDefaultVideoVersion
 
 internal data class PreloadedNextEpisodeContext(
     val server: MediaServer,

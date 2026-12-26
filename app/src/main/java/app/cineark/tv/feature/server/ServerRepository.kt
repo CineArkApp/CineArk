@@ -9,7 +9,6 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.TimedValue
 import app.cineark.tv.core.data.net.withRequestBackoff
-import app.cineark.tv.feature.intro.IntroSegment
 import app.cineark.tv.feature.server.emby.EmbyClient
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
 import app.cineark.tv.feature.server.jellyfin.MediaSegmentsEndpointMode
@@ -30,7 +29,7 @@ class ServerRepository(
     private val syncStore: () -> app.cineark.tv.core.player.db.PlaybackSyncDao = { error("未配置播放进度存储") },
     private val deviceIdProvider: () -> String = { BuildConfig.EMBY_DEVICE_ID },
 ) {
-    internal val progressSync by lazy { app.cineark.tv.feature.player.PlaybackProgressSync(this, syncStore) }
+    internal val progressSync by lazy { PlaybackProgressSync(this, syncStore) }
     internal val routeHealth by lazy { ServerRouteHealthTracker(clockMs) }
 
     data class ServerEndpointProbe(

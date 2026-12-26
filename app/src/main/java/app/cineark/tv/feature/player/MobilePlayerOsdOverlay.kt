@@ -57,7 +57,7 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
 import app.cineark.tv.core.ui.theme.DvBadgeSize
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.server.isDolbyVisionRange
 import app.cineark.tv.feature.server.normalizeDvProfile
@@ -66,7 +66,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.state.PlayerSession
 
 /**
  * 方案 A（影院清爽风 · 紧凑提亮版）手机/平板触控播控外壳：

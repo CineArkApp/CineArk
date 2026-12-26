@@ -27,7 +27,7 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.feature.server.MediaLibraryView
-import app.cineark.tv.feature.player.VideoVersionRule
+import app.cineark.tv.feature.server.VideoVersionRule
 
 // —— 升级版多选下钻子页（Material 矢量勾选 + 返回焦点还原）——
 

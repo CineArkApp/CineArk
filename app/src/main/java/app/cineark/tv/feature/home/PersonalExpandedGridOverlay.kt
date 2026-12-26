@@ -67,6 +67,9 @@ import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
+import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalExpandedGridTarget
 
 /**
  * 行末「全部」全屏多列网格（同时支持收藏 2:3 海报网格与历史 16:9 续播网格；返回键平滑退出）。

@@ -21,7 +21,7 @@ import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.library.placeholderColor
+import app.cineark.tv.core.ui.theme.placeholderColor
 
 internal data class SearchPosterCardModel(
     val key: String,

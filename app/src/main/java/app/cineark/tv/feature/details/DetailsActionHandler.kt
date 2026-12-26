@@ -7,10 +7,11 @@ import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.home.filterAndSortResumeItems
-import app.cineark.tv.feature.main.isDetailFavorite
-import app.cineark.tv.feature.player.resetResume
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.filterAndSortResumeItems
+import app.cineark.tv.feature.state.isDetailFavorite
+import app.cineark.tv.feature.server.resetResume
+import app.cineark.tv.feature.server.shouldEmitDetailsNoticeForItem
 
 /**
  * 详情页用户操作处理器：独占维护 `detailsNoticeTick`，

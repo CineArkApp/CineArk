@@ -17,7 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import app.cineark.tv.feature.account.AccountAndRouteCoordinator
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 
 /**
  * 首页、公共榜单、Hero 预告片与服务器账号管理门面。

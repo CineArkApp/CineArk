@@ -80,8 +80,8 @@ import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.classifyDvProfileRisk
 import coil3.compose.AsyncImage
-import app.cineark.tv.feature.player.formatAudioTrackCapsuleLabel
-import app.cineark.tv.feature.player.formatVersionCapsuleLabel
+import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
+import app.cineark.tv.feature.server.formatVersionCapsuleLabel
 
 internal val DetailsSideMargin = 56.dp
 internal val DetailsGlassBg = CineArkGlassHighlight

@@ -84,6 +84,12 @@ import app.cineark.tv.feature.server.ItemType
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.CineArkBeamBrush
+import app.cineark.tv.core.ui.theme.DashboardLibraryTileBrush
+import app.cineark.tv.core.ui.theme.ResumePillShape
+import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalCard
 
 /**
  * 纯文本服务器标题行（供历史与收藏多服分组共用）：

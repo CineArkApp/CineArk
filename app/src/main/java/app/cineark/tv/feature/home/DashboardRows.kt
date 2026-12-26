@@ -89,6 +89,9 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
+import app.cineark.tv.core.ui.theme.CineArkBeamBrush
+import app.cineark.tv.core.ui.theme.DashboardLibraryTileBrush
+import app.cineark.tv.core.ui.theme.ResumePillShape
 
 @Composable
 internal fun ResumeDeleteActionRow(

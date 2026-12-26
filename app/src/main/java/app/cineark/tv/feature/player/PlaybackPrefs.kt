@@ -2,8 +2,8 @@ package app.cineark.tv.feature.player
 
 import androidx.media3.ui.AspectRatioFrameLayout
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
@@ -125,44 +125,8 @@ internal class WindowFocusPlaybackTracker {
     }
 }
 
-/** 选集分段区间（≤15 集单段；16–100 集每 20 集一段；>100 集每 50 集一段）。 */
-internal data class EpisodeRangeBucket(
-    val startIndex: Int,
-    val endIndexExclusive: Int,
-    val label: String,
-)
 
-internal fun buildEpisodeRangeBuckets(episodes: List<LibraryItem>): List<EpisodeRangeBucket> {
-    val total = episodes.size
-    if (total == 0) return emptyList()
-    val bucketSize = when {
-        total <= 15 -> total
-        total <= 100 -> 20
-        else -> 50
-    }
-    val result = mutableListOf<EpisodeRangeBucket>()
-    var start = 0
-    while (start < total) {
-        val end = (start + bucketSize).coerceAtMost(total)
-        val firstNum = episodes[start].indexNumber ?: (start + 1)
-        val lastNum = episodes[end - 1].indexNumber ?: end
-        val label = if (firstNum == lastNum) "$firstNum" else "$firstNum-$lastNum"
-        result += EpisodeRangeBucket(start, end, label)
-        start = end
-    }
-    return result
-}
 
-internal fun findEpisodeBucketIndex(
-    buckets: List<EpisodeRangeBucket>,
-    episodes: List<LibraryItem>,
-    currentItemId: String?,
-): Int {
-    if (buckets.isEmpty()) return 0
-    val epIdx = currentItemId?.let { id -> episodes.indexOfFirst { it.id == id } } ?: -1
-    if (epIdx < 0) return 0
-    return buckets.indexOfFirst { epIdx in it.startIndex until it.endIndexExclusive }.coerceAtLeast(0)
-}
 
 /** 长按/连按快进退加速步进（1x → 2x → 4x，上限 120s）。 */
 internal fun computeAcceleratedSeekStepMs(
@@ -201,11 +165,5 @@ internal class DoubleBackExitGuard(private val windowMs: Long = 2_000L) {
     }
 }
 
-/** 过滤 Wikipedia 消歧义页面（例如「西都可以指：…」）。 */
-internal fun isWikipediaDisambiguation(pageType: String?, extract: String): Boolean {
-    if (pageType.equals("disambiguation", ignoreCase = true)) return true
-    val lower = extract.lowercase()
-    return "可以指：" in extract || "可以指:" in extract || "may refer to:" in lower
-}
 
 

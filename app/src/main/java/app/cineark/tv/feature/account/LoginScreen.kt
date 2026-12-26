@@ -41,7 +41,7 @@ import app.cineark.tv.core.ui.theme.TvActionPill
 import app.cineark.tv.core.ui.theme.TvButton
 import app.cineark.tv.core.ui.theme.TvTextField
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 
 @Composable
 internal fun PasswordVisibilityButton(visible: Boolean, onClick: () -> Unit) {

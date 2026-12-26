@@ -28,17 +28,14 @@ import java.time.LocalDate
 import java.util.Random
 import java.util.concurrent.ConcurrentHashMap
 import app.cineark.tv.feature.library.LibraryBrowseCoordinator
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.details.computeExcludedViewItemIds
-import app.cineark.tv.feature.details.filterHeroCandidates
-import app.cineark.tv.feature.main.forEachConcurrentResult
-import app.cineark.tv.feature.player.isAuthExpiredHttpError
-import app.cineark.tv.feature.details.resolveLibraryViewTypes
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.computeExcludedViewItemIds
+import app.cineark.tv.feature.server.filterHeroCandidates
+import app.cineark.tv.core.data.net.forEachConcurrentResult
+import app.cineark.tv.core.data.net.isAuthExpiredHttpError
+import app.cineark.tv.feature.server.resolveLibraryViewTypes
+import app.cineark.tv.feature.server.cacheScope
 
-internal fun MediaServer.cacheScope(): String {
-    val identity = listOf(id, type.name, userId, baseUrl, accessToken).joinToString("|") { "${it?.length}:$it" }
-    return java.util.UUID.nameUUIDFromBytes(identity.toByteArray()).toString()
-}
 
 internal fun CachedHome.isFreshFor(server: MediaServer, now: Long): Boolean =
     accountScope == server.cacheScope() && (items.isNotEmpty() || librarySections.isNotEmpty()) && cachedAtMs > 1L &&

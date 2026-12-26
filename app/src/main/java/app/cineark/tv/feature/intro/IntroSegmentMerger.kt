@@ -1,4 +1,6 @@
 package app.cineark.tv.feature.intro
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 
 internal val INTRO_SOURCE_TIERS = mapOf(
     "manual" to 0,

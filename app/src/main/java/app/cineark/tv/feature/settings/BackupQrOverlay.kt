@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.account
+package app.cineark.tv.feature.settings
 
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import androidx.compose.animation.core.Spring
@@ -68,6 +68,7 @@ import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.PanelBg
+import app.cineark.tv.core.ui.theme.encodeQrBitmap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -253,7 +254,7 @@ fun BackupQrOverlay(
                     )
                     val qrBitmap by produceState<android.graphics.Bitmap?>(null, st.url) {
                         value = withContext(Dispatchers.Default) {
-                            runCatching { QrLoginServer.qrBitmap(st.url) }.getOrNull()
+                            runCatching { encodeQrBitmap(st.url) }.getOrNull()
                         }
                     }
                     Box(

@@ -48,16 +48,16 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
 import app.cineark.tv.feature.library.LibraryBrowseCoordinator
 import app.cineark.tv.feature.library.LibrarySortBy
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.player.PlaybackSessionCoordinator
-import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.player.createStreamingHttpClient
-import app.cineark.tv.feature.main.forAccount
-import app.cineark.tv.feature.main.searchWarning
+import app.cineark.tv.feature.state.forAccount
+import app.cineark.tv.feature.state.searchWarning
 
 class AccountSwitchTest {
     @Test

@@ -64,7 +64,7 @@ import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.home.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable

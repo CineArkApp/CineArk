@@ -71,10 +71,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.feature.server.MediaLibraryView
 import kotlinx.coroutines.flow.MutableStateFlow
-import app.cineark.tv.feature.account.BackupQrMode
-import app.cineark.tv.feature.account.BackupQrOverlay
-import app.cineark.tv.feature.account.rememberMobileBackupActions
-
 /**
  * CineArk 设置中心（Cinema Control Deck 三栏联动版）：
  * 左栏图标胶囊导航（6 类一屏直达） + 中栏玻璃分组卡片（支持 ←/→ 分档步进） + 右栏实时视觉预览与动态说明。

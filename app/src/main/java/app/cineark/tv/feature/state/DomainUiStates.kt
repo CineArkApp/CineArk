@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.main
+package app.cineark.tv.feature.state
 
 import androidx.compose.runtime.Immutable
 import app.cineark.tv.core.auth.model.AccountLibraryIcon
@@ -10,9 +10,8 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.home.PersonalExpandedGridTarget
-import app.cineark.tv.feature.home.PersonalState
-import app.cineark.tv.feature.home.ServerLibrariesState
+import app.cineark.tv.feature.server.CrossServerSearchGroup
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
 
 @Immutable
 data class AccountUiState(

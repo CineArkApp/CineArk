@@ -82,7 +82,7 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
-import app.cineark.tv.feature.home.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 
 // —— 统一左侧滑出「服务器与媒体库」抽屉（TV 与手机统一从屏幕左侧滑入）——
 

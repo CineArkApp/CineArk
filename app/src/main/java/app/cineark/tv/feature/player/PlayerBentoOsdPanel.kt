@@ -84,7 +84,7 @@ import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.isDolbyVisionRange
 import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlinx.coroutines.delay
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.state.PlayerSession
 
 /** 方案 C：右下角 Bento 磨砂磁贴浮窗（自适应内容高度，零空黑区）。 */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)

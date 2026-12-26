@@ -74,8 +74,8 @@ import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlinx.coroutines.yield
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
-import app.cineark.tv.feature.player.formatAudioTrackCapsuleLabel
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
 
 internal val DetailsPosterShape14 = RoundedCornerShape(14.dp)
 internal val DetailsSidePanelShape = RoundedCornerShape(18.dp)

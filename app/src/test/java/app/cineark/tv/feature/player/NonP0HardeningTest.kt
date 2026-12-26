@@ -66,10 +66,11 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.main.RecordingTestScope
-import app.cineark.tv.feature.main.forAccount
-import app.cineark.tv.feature.home.personalServers
+import app.cineark.tv.feature.state.forAccount
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.core.data.net.isAuthExpiredHttpError
 
 class NonP0HardeningTest {
 

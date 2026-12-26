@@ -65,7 +65,7 @@ import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.adaptive.ArkTextField
-import app.cineark.tv.feature.library.placeholderColor
+import app.cineark.tv.core.ui.theme.placeholderColor
 
 /** 尚未配置第三方图标包时的静态预留空态卡（不发起无效网络请求）。 */
 @Composable

@@ -59,8 +59,17 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.details.MediaDetailsScreen
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalHistoryServerSection
+import app.cineark.tv.feature.state.PersonalHistoryShelf
+import app.cineark.tv.feature.state.PersonalFavoriteTypeRow
+import app.cineark.tv.feature.state.PersonalFavoritesServerSection
+import app.cineark.tv.feature.state.PersonalFavoritesShelf
+import app.cineark.tv.feature.state.PersonalExpandedGridTarget
 
 /** 收藏与历史分支双端回归：TV 验证焦点落点与跳行稳定性，手机验证列表滚动位置、多服纯文本分组与行末「全部」网格。 */
 @OptIn(ExperimentalTestApi::class)

@@ -1,10 +1,8 @@
-package app.cineark.tv.feature.player
+package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.player.db.PlaybackSyncDao
-import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.server.ServerRepository
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
@@ -20,8 +18,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import app.cineark.tv.feature.details.hasPriorityOver
-
 /** 应用级队列。磁盘与网络分开排队，慢请求不会阻塞下一次本地保存。 */
 internal class PlaybackProgressSync(
     private val repo: ServerRepository,

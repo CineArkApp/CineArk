@@ -74,13 +74,13 @@ import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
-import app.cineark.tv.feature.intro.IntroKind
+import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import app.cineark.tv.feature.server.isDolbyVisionRange
 import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlin.math.abs
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.state.PlayerSession
 
 internal enum class MobileSheetTab(val label: String) {
     SUBTITLE("字幕"),

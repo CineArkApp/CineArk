@@ -62,8 +62,9 @@ import kotlinx.coroutines.yield
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
-import app.cineark.tv.feature.account.GlobalHintText
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.core.ui.theme.GlobalHintText
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.core.ui.theme.placeholderColor
 
 /**
  * 媒体库网格页。

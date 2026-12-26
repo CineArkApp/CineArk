@@ -16,11 +16,11 @@ import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.danmaku.ak.DanmakuConfig
 import app.cineark.tv.feature.danmaku.ak.DanmakuContext
 import app.cineark.tv.feature.danmaku.ak.DanmakuTimeline
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroLookupRequest
-import app.cineark.tv.feature.intro.IntroMap
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroLookupRequest
+import app.cineark.tv.feature.server.IntroMap
 import app.cineark.tv.feature.intro.IntroRepository
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.PlaySource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope

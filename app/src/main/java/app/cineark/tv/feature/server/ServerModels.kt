@@ -230,3 +230,8 @@ data class PlaySource(
     val requestHeaders: Map<String, String> = emptyMap(),
     val requiredHttpHeaders: Map<String, String> = emptyMap(),
 )
+
+internal fun MediaServer.cacheScope(): String {
+    val identity = listOf(id, type.name, userId, baseUrl, accessToken).joinToString("|") { "${it?.length}:$it" }
+    return java.util.UUID.nameUUIDFromBytes(identity.toByteArray()).toString()
+}

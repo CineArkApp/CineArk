@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.main
+package app.cineark.tv.feature.state
 
 import androidx.compose.runtime.Immutable
 import app.cineark.tv.core.data.home.ChartWork
@@ -9,29 +9,10 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.PlaySource
-import app.cineark.tv.feature.home.PersonalExpandedGridTarget
-import app.cineark.tv.feature.home.PersonalState
-import app.cineark.tv.feature.home.ServerLibrariesState
+import app.cineark.tv.feature.server.CrossServerSearchGroup
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
 
-/** 跨服务器搜索分组结果（携带所属服务器以便跨服直开详情与播放）。 */
-@Immutable
-data class CrossServerSearchGroup(
-    val server: MediaServer,
-    val items: List<LibraryItem>,
-)
 
-/** 详情页「搜索其它版本」候选条目（跨服务器同源匹配结果）。 */
-@Immutable
-data class CrossServerVersionCandidate(
-    val key: String,
-    val server: MediaServer,
-    val item: LibraryItem,
-    val version: MediaVersion? = null,
-    val serverLabel: String,
-    val displayName: String,
-    val resolutionSpec: String,
-    val detailSpec: String,
-)
 
 /** 演员/演职员详情页状态。 */
 @Immutable

@@ -72,11 +72,11 @@ import java.util.concurrent.atomic.AtomicInteger
 import app.cineark.tv.feature.account.AccountPasswordField
 import app.cineark.tv.feature.home.HeroFacts
 import app.cineark.tv.feature.main.MainViewModel
-import app.cineark.tv.feature.main.PlayerSession
-import app.cineark.tv.feature.details.buildCrossServerCandidates
+import app.cineark.tv.feature.state.PlayerSession
+import app.cineark.tv.feature.server.buildCrossServerCandidates
 import app.cineark.tv.feature.details.buildRatingBadges
-import app.cineark.tv.feature.home.cacheScope
-import app.cineark.tv.feature.main.isDetailFavorite
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.state.isDetailFavorite
 
 class DeviceRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()

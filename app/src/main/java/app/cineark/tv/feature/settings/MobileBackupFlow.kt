@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.account
+package app.cineark.tv.feature.settings
 
 import android.app.Activity
 import android.content.ClipData

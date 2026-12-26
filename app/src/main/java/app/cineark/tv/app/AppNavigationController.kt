@@ -8,13 +8,13 @@ import androidx.compose.runtime.setValue
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
 import app.cineark.tv.feature.home.DashboardReturnFocus
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.library.LibrarySortBy
 import app.cineark.tv.feature.library.LibraryStatusFilter
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.account.WatchAccount
-import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView

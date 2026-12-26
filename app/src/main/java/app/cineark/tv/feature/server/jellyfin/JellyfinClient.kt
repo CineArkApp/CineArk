@@ -5,8 +5,8 @@ import app.cineark.tv.core.data.net.BackgroundPlaybackLookupRequest
 import app.cineark.tv.core.data.net.PlaybackSetupRequest
 import app.cineark.tv.core.data.net.RequestBackoffException
 import app.cineark.tv.core.data.net.execute
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaBrowserApiClient

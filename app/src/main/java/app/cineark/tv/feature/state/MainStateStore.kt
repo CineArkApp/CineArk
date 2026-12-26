@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.main
+package app.cineark.tv.feature.state
 
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow

@@ -49,7 +49,7 @@ import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.SubtitleParser
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
 import app.cineark.tv.feature.player.ass.CineArkAssSubtitleParserFactory
 import app.cineark.tv.feature.player.ass.createCineArkAssHandler

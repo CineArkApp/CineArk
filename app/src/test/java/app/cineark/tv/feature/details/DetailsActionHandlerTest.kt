@@ -35,16 +35,18 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import app.cineark.tv.feature.home.DashboardTab
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.home.PersonalServerFeedState
-import app.cineark.tv.feature.home.PersonalState
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PersonalServerFeedState
+import app.cineark.tv.feature.state.PersonalState
 import app.cineark.tv.feature.main.RecordingTestScope
-import app.cineark.tv.feature.home.cacheScope
-import app.cineark.tv.feature.main.isDetailFavorite
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.state.isDetailFavorite
 import app.cineark.tv.feature.home.observePersonalShelf
-import app.cineark.tv.feature.home.personalHistoryShelf
-import app.cineark.tv.feature.player.resetResume
+import app.cineark.tv.feature.state.personalHistoryShelf
+import app.cineark.tv.feature.server.resetResume
+import app.cineark.tv.feature.server.resolveResumePositionMs
+import app.cineark.tv.feature.server.mergeLocalPlaybackProgress
 
 class DetailsActionHandlerTest {
 

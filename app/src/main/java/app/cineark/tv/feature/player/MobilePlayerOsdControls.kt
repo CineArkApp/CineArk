@@ -57,7 +57,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroSegment
 import kotlin.math.roundToInt
 
 @Composable

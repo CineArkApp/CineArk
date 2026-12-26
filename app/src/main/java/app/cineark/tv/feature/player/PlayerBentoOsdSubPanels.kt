@@ -49,12 +49,12 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
-import app.cineark.tv.feature.intro.IntroKind
+import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.state.PlayerSession
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable

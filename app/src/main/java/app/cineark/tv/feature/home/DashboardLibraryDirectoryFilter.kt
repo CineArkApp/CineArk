@@ -66,6 +66,10 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.feature.server.MediaLibraryView
 import coil3.compose.AsyncImage
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.CineArkBeamBrush
+import app.cineark.tv.core.ui.theme.DashboardLibraryTileBrush
+import app.cineark.tv.core.ui.theme.ResumePillShape
 
 /** 全屏媒体库目录网格的分类筛选标签（仅在目录数 > 8 且存在多类目时展示）。 */
 internal enum class LibraryDirectoryFilter(val label: String) {

@@ -42,6 +42,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.feature.state.DashboardTab
 
 /** 手机竖屏/窄窗精简顶栏：服务器身份卡（左），设置图标按钮（右）；搜索已下沉底栏。 */
 @Composable

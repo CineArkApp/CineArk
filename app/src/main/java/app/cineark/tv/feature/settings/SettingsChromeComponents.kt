@@ -52,7 +52,7 @@ import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.TvDeferredInputPhase
 import app.cineark.tv.core.ui.theme.tvDeferredContainerCanFocus
 import app.cineark.tv.core.ui.theme.tvDeferredContainerUsesLeftRail
-import app.cineark.tv.feature.library.placeholderColor
+import app.cineark.tv.core.ui.theme.placeholderColor
 
 private val RailItemShape = RoundedCornerShape(13.dp)
 internal val StatusBannerShape = RoundedCornerShape(8.dp)

@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.account
+package app.cineark.tv.feature.settings
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,9 +35,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import java.time.Instant
-import app.cineark.tv.feature.settings.SettingsDeckPalette
-import app.cineark.tv.feature.settings.SettingsSectionScope
-
 private val MobileBackupCardShape = RoundedCornerShape(14.dp)
 private val MobileBackupBtnShape = RoundedCornerShape(10.dp)
 

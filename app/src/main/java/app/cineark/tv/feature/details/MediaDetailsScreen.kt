@@ -56,12 +56,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import kotlin.math.roundToInt
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.player.VideoVersionRule
-import app.cineark.tv.feature.main.isDetailFavorite
-import app.cineark.tv.feature.player.isWikipediaDisambiguation
-import app.cineark.tv.feature.player.selectDefaultVideoVersion
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.VideoVersionRule
+import app.cineark.tv.feature.state.isDetailFavorite
+import app.cineark.tv.feature.metadata.isWikipediaDisambiguation
+import app.cineark.tv.feature.server.selectDefaultVideoVersion
+import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
 
 /**
  * 媒体详情页 V2（Cinema Details）：

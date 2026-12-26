@@ -32,10 +32,10 @@ import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.LibraryItem
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.state.PlayerSession
 
 @Composable
 internal fun BoxScope.PlayerHudPromptHost(

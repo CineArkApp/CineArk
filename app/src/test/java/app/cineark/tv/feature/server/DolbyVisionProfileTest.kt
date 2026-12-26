@@ -3,16 +3,13 @@ package app.cineark.tv.feature.server
 import androidx.media3.common.PlaybackException
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.feature.details.DetailsSpecBadgeItem
-import app.cineark.tv.feature.details.buildCrossServerCandidates
 import app.cineark.tv.feature.details.buildDetailsSpecBadgeItems
 import app.cineark.tv.feature.details.buildDetailsSpecBadges
-import app.cineark.tv.feature.details.mergeLibraryItemPreservingExisting
 import app.cineark.tv.feature.player.DecoderFailureContext
 import app.cineark.tv.feature.player.DecoderFallbackAction
 import app.cineark.tv.feature.player.PlayerMediaStats
 import app.cineark.tv.feature.player.decideDecoderFallback
 import app.cineark.tv.feature.player.formatHudVideoCodec
-import app.cineark.tv.feature.player.formatVersionCapsuleLabel
 import app.cineark.tv.feature.player.formatVideoCodecLabel
 import app.cineark.tv.feature.player.isDolbyVisionCodecLabel
 import kotlinx.serialization.json.Json

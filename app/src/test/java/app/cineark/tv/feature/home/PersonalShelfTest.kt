@@ -11,6 +11,12 @@ import app.cineark.tv.feature.server.LibraryItemParser
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
+import app.cineark.tv.feature.state.orderedServerLibraries
+import app.cineark.tv.feature.state.personalExpandedGridCards
+import app.cineark.tv.feature.state.personalFavoritesShelf
+import app.cineark.tv.feature.state.personalHistoryShelf
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.feature.state.rawServerLibraries
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -40,11 +46,21 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.details.combineDetailsEyebrowText
 import app.cineark.tv.feature.details.formatDetailsCrossServerOriginLabel
 import app.cineark.tv.feature.search.shouldShowSearchCardServerBadge
 import app.cineark.tv.feature.search.shouldShowSearchMultiServerRow
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.isUnfinishedResumeItem
+import app.cineark.tv.feature.server.filterAndSortResumeItems
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalServerFeedState
+import app.cineark.tv.feature.state.PersonalState
+import app.cineark.tv.feature.state.PersonalExpandedGridTarget
+import app.cineark.tv.feature.state.selectDrawerLibraryViews
+import app.cineark.tv.feature.state.prependRecentLibraryViewId
 
 class PersonalShelfTest {
     private val serverA = MediaServer("srv-a", "家里NAS", "https://a.test", ServerType.JELLYFIN, "tok-a", "u1")

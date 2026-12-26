@@ -26,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import app.cineark.tv.feature.state.MainUiState
 
 /**
  * 应用维护协调器：缓存统计与清理、启动定时清理、备份导出/恢复、TMDB 连通性测试及应用更新检查。

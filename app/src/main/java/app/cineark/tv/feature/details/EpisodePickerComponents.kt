@@ -70,9 +70,6 @@ import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.feature.server.LibraryItem
-import app.cineark.tv.feature.player.buildEpisodeRangeBuckets
-import app.cineark.tv.feature.player.findEpisodeBucketIndex
-
 /** 选集展示视图模式：剧照卡片 / 数字网格。 */
 enum class EpisodeViewMode { CARDS, GRID }
 

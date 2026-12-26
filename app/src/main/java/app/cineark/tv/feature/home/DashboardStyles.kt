@@ -42,15 +42,6 @@ import kotlinx.coroutines.flow.StateFlow
 internal val DashboardBg = ArkBgDeep
 private val DashboardHeroGradientTop = ArkAccentGold
 internal val DashboardCardBg = CardIdleBg
-internal val CineArkGoldBrush = Brush.horizontalGradient(
-    listOf(CineArkGoldLight, CineArkPrimary),
-)
-internal val CineArkBeamBrush = Brush.horizontalGradient(
-    listOf(CineArkGoldLight, CineArkPrimary, CineArkAccent),
-)
-internal val DashboardLibraryTileBrush = Brush.linearGradient(
-    listOf(CineArkSurfaceWarm, CineArkSurface),
-)
 internal val ViewAllIdleBrush = Brush.linearGradient(
     listOf(CineArkSurfaceElevated, ArkBgDeep),
 )
@@ -104,7 +95,6 @@ internal val MobileTopBarScrimBrush = Brush.verticalGradient(
         1.00f to Color.Transparent,
     ),
 )
-internal val ResumePillShape = RoundedCornerShape(percent = 50)
 internal val TopBarDockShape = RoundedCornerShape(ArkCardMetrics.DockCornerRadius)
 internal val TopBarItemShape = RoundedCornerShape(ArkCardMetrics.DockItemCornerRadius)
 internal val TopBarLogoShape = RoundedCornerShape(6.dp)

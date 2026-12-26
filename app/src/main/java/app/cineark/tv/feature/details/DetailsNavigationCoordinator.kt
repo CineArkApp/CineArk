@@ -18,10 +18,14 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.MainViewModel
-import app.cineark.tv.feature.main.PersonDetailsState
-import app.cineark.tv.feature.player.isWikipediaDisambiguation
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PersonDetailsState
+import app.cineark.tv.feature.metadata.isWikipediaDisambiguation
+import app.cineark.tv.feature.server.mergeLibraryItemPreservingExisting
+import app.cineark.tv.feature.server.resolveSimilarTargetId
+import app.cineark.tv.feature.server.resolveSimilarFallbackTypes
+import app.cineark.tv.feature.server.mergeCastMembers
+import app.cineark.tv.feature.server.mergeLocalPlaybackProgress
 
 /**
  * 详情页与演职员页协调入口：维护详情、演职员任务与详情所属服务器，

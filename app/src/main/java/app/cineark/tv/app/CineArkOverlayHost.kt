@@ -14,20 +14,20 @@ import app.cineark.tv.feature.account.AccountEditProfileOverlay
 import app.cineark.tv.feature.account.AccountMenuAction
 import app.cineark.tv.feature.account.AccountMenuOverlay
 import app.cineark.tv.feature.account.AccountServerRouteOverlay
-import app.cineark.tv.feature.main.AccountUiState
+import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
 import app.cineark.tv.feature.home.DashboardLibraryDirectoriesGrid
 import app.cineark.tv.feature.home.DashboardReturnFocus
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.account.DrawerServerLibraries
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.account.ServerLibraryDrawerOverlay
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.account.WatchAccount
-import app.cineark.tv.feature.home.orderedServerLibraries
-import app.cineark.tv.feature.home.personalServers
-import app.cineark.tv.feature.home.rawServerLibraries
+import app.cineark.tv.feature.state.orderedServerLibraries
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.feature.state.rawServerLibraries
 
 @Composable
 internal fun CineArkAccountOverlaysHost(

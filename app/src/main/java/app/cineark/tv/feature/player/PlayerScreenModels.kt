@@ -4,8 +4,8 @@ import android.graphics.Typeface
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 
 internal enum class SubtitleBottomMode { NORMAL, SEEK_BAR, OSD, EPISODE_DRAWER }
 

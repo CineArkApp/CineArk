@@ -117,11 +117,11 @@ class MainActivityRoutingTest {
         assertEquals(Route.Dashboard, MainActivity.startupRoute("收藏"))
 
         assertEquals(
-            app.cineark.tv.feature.home.DashboardTab.HOME,
+            app.cineark.tv.feature.state.DashboardTab.HOME,
             MainActivity.startupDashboardTab("首页推荐"),
         )
         assertEquals(
-            app.cineark.tv.feature.home.DashboardTab.FAVORITES,
+            app.cineark.tv.feature.state.DashboardTab.FAVORITES,
             MainActivity.startupDashboardTab("收藏"),
         )
 
@@ -138,7 +138,7 @@ class MainActivityRoutingTest {
 
     @Test
     fun mainUiStateStartsWithServersLoadedFalse() {
-        val initial = app.cineark.tv.feature.main.MainUiState()
+        val initial = app.cineark.tv.feature.state.MainUiState()
         assertFalse("冷启动数据库查询完成前 serversLoaded 必须为 false", initial.serversLoaded)
     }
 
@@ -147,7 +147,7 @@ class MainActivityRoutingTest {
         // 收藏页按返回先回首页每日推荐
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.FAVORITES,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.FAVORITES,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,
@@ -157,7 +157,7 @@ class MainActivityRoutingTest {
         // 第二屏及以下按返回先回 Hero
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = true,
                 firstVisibleItemIndex = 1,
                 firstVisibleItemScrollOffset = 0,
@@ -167,7 +167,7 @@ class MainActivityRoutingTest {
         // Hero 位置存在滚动偏移时先回 (0, 0)
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 120,
@@ -177,7 +177,7 @@ class MainActivityRoutingTest {
         // 停在顶部但焦点在顶栏（未聚焦 Hero）时先回到 Hero
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,
@@ -187,7 +187,7 @@ class MainActivityRoutingTest {
         // 已处于第一屏每日推荐且 Hero 聚焦：放行返回退出到桌面
         assertFalse(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,
@@ -197,7 +197,7 @@ class MainActivityRoutingTest {
         // 隐藏每日推荐时：滚动过则先回顶部，已在顶部则退出
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = false,
                 firstVisibleItemIndex = 2,
                 firstVisibleItemScrollOffset = 0,
@@ -206,7 +206,7 @@ class MainActivityRoutingTest {
         )
         assertFalse(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = false,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,
@@ -418,7 +418,7 @@ class MainActivityRoutingTest {
     fun dashboardBackReturnsToHeroFromLibraryTab() {
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.LIBRARY,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.LIBRARY,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,
@@ -431,7 +431,7 @@ class MainActivityRoutingTest {
     fun dashboardBackExitsDirectlyAtTopOnTouchDevicesWithoutHeroFocus() {
         assertFalse(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,
@@ -441,7 +441,7 @@ class MainActivityRoutingTest {
         )
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.HOME,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.HOME,
                 showHero = true,
                 firstVisibleItemIndex = 1,
                 firstVisibleItemScrollOffset = 0,
@@ -451,7 +451,7 @@ class MainActivityRoutingTest {
         )
         assertTrue(
             app.cineark.tv.feature.home.shouldDashboardBackReturnToHero(
-                selectedTab = app.cineark.tv.feature.home.DashboardTab.LIBRARY,
+                selectedTab = app.cineark.tv.feature.state.DashboardTab.LIBRARY,
                 showHero = true,
                 firstVisibleItemIndex = 0,
                 firstVisibleItemScrollOffset = 0,

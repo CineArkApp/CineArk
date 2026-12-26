@@ -49,8 +49,8 @@ import app.cineark.tv.core.ui.theme.CineArkInfo
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 
 /** 停靠在进度条右上方的瞬态「跳过片头/片尾」胶囊（32dp 紧凑暖琥珀描边）。 */
 @Composable

@@ -8,8 +8,18 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withTimeoutOrNull
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.forEachConcurrentResult
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.core.data.net.forEachConcurrentResult
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.filterAndSortResumeItems
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.PERSONAL_REQUEST_TIMEOUT_MS
+import app.cineark.tv.feature.state.PERSONAL_REVISION_COALESCE_MS
+import app.cineark.tv.feature.state.PERSONAL_RESUME_LIMIT
+import app.cineark.tv.feature.state.PersonalServerFeedState
+import app.cineark.tv.feature.state.ServerLibrariesState
+import app.cineark.tv.feature.state.PersonalFetchResult
+import app.cineark.tv.feature.state.personalServers
 
 internal suspend fun <T> fetchWithPersonalTimeout(
     timeoutMs: Long = PERSONAL_REQUEST_TIMEOUT_MS,

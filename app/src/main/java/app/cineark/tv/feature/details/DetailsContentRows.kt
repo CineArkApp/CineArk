@@ -80,7 +80,7 @@ import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.LibraryItem
 import coil3.compose.AsyncImage
 import java.util.Locale
-import app.cineark.tv.feature.library.placeholderColor
+import app.cineark.tv.core.ui.theme.placeholderColor
 
 private val DetailsCaptionShiftSpring = spring<Float>(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 440f)
 private val DetailsTrailerBadgeShape = RoundedCornerShape(6.dp)

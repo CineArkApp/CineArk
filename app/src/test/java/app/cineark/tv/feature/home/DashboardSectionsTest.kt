@@ -13,6 +13,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.orderFavoriteDashboardTypes
 
 class DashboardSectionsTest {
     private fun item(id: String, type: ItemType) = LibraryItem(id = id, name = "Item $id", type = type)

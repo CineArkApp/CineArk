@@ -55,8 +55,9 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.details.MediaDetailsScreen
+import app.cineark.tv.feature.state.DashboardTab
 
 /** 首页列表分支双端回归：覆盖隐藏推荐首行、TV 初始落焦/顶栏往返/多行上下跳转与回顶、手机滚动与底栏切换及返原卡。 */
 @OptIn(ExperimentalTestApi::class)

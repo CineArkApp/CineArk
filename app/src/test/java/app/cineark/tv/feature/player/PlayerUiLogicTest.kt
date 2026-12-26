@@ -10,12 +10,18 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import app.cineark.tv.feature.details.EpisodeHeaderFocusTarget
-import app.cineark.tv.feature.main.PlaybackEndedAction
-import app.cineark.tv.feature.details.mergeLibraryItemPreservingExisting
-import app.cineark.tv.feature.details.resolveDanmakuMeta
+import app.cineark.tv.feature.state.PlaybackEndedAction
+import app.cineark.tv.feature.server.mergeLibraryItemPreservingExisting
+import app.cineark.tv.feature.server.resolveDanmakuMeta
 import app.cineark.tv.feature.details.resolveEpisodeHeaderUpTarget
-import app.cineark.tv.feature.main.resolvePlaybackEndedAction
-import app.cineark.tv.feature.details.resolveResumePositionMs
+import app.cineark.tv.feature.state.resolvePlaybackEndedAction
+import app.cineark.tv.feature.server.resolveResumePositionMs
+import app.cineark.tv.feature.metadata.isWikipediaDisambiguation
+import app.cineark.tv.feature.server.formatTrackLanguageName
+import app.cineark.tv.feature.server.formatVersionCapsuleLabel
+import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
+import app.cineark.tv.feature.details.buildEpisodeRangeBuckets
+import app.cineark.tv.feature.details.findEpisodeBucketIndex
 
 class PlayerUiLogicTest {
 
@@ -407,14 +413,14 @@ class PlayerUiLogicTest {
 
     @Test
     fun skipIntroAndOutroLabelsAndAutoFocusRulesWork() {
-        val op = app.cineark.tv.feature.intro.IntroSegment(
-            kind = app.cineark.tv.feature.intro.IntroKind.OP,
+        val op = app.cineark.tv.feature.server.IntroSegment(
+            kind = app.cineark.tv.feature.server.IntroKind.OP,
             startMs = 0L,
             endMs = 90_000L,
             source = "server",
         )
-        val ed = app.cineark.tv.feature.intro.IntroSegment(
-            kind = app.cineark.tv.feature.intro.IntroKind.ED,
+        val ed = app.cineark.tv.feature.server.IntroSegment(
+            kind = app.cineark.tv.feature.server.IntroKind.ED,
             startMs = 1_200_000L,
             endMs = 1_320_000L,
             source = "server",

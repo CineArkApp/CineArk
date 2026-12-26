@@ -404,22 +404,7 @@ class QrLoginServer(
         }
 
         /** 把 URL 编成黑白二维码 Bitmap（白底黑块，手机扫得动）。 */
-        fun qrBitmap(content: String, sizePx: Int = 512): Bitmap {
-            val hints = mapOf(EncodeHintType.MARGIN to 1)
-            val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, sizePx, sizePx, hints)
-            val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-            val w = matrix.width
-            val h = matrix.height
-            // 逐像素直写，避免行打包移位把黑白写反。
-            val pixels = IntArray(w * h)
-            for (y in 0 until h) {
-                val off = y * w
-                for (x in 0 until w) {
-                    pixels[off + x] = if (matrix.get(x, y)) Color.BLACK else Color.WHITE
-                }
-            }
-            bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-            return bmp
-        }
+        fun qrBitmap(content: String, sizePx: Int = 512): Bitmap =
+            app.cineark.tv.core.ui.theme.encodeQrBitmap(content, sizePx)
     }
 }

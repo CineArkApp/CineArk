@@ -58,9 +58,9 @@ import org.junit.Test
 import app.cineark.tv.feature.home.DashboardLibraryDirectoriesGrid
 import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.home.DashboardScreen
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.library.LibraryScreen
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 
 /**
  * 左侧「服务器与媒体库」抽屉默认折叠与 TV 焦点传递回归测试：

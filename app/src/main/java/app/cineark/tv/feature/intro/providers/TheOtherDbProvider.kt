@@ -3,8 +3,8 @@ package app.cineark.tv.feature.intro.providers
 import app.cineark.tv.BuildConfig
 
 import app.cineark.tv.core.data.net.execute
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject

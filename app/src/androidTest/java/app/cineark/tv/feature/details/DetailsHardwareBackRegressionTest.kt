@@ -68,15 +68,15 @@ import org.junit.Rule
 import org.junit.Test
 import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.home.DashboardScreen
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.home.DashboardTopBar
 import app.cineark.tv.feature.home.DashboardTopBarGlassPill
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.search.SearchScreen
 import app.cineark.tv.feature.home.TOPBAR_IDX_HISTORY
 import app.cineark.tv.feature.home.TOPBAR_IDX_HOME
 import app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT
-import app.cineark.tv.feature.player.formatAudioTrackCapsuleLabel
+import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
 
 /**
  * 硬件遥控器 `KEYCODE_BACK` 真实按键分发回归测试：

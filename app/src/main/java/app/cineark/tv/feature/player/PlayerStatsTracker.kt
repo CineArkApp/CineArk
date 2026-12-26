@@ -9,6 +9,7 @@ import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.extractDvProfileFromCodecs
 import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.feature.server.formatTrackLanguageName
 
 /** 播放中实时媒体信息（供左上角播放信息 HUD 与 OSD 技术徽章展示）。 */
 @androidx.compose.runtime.Immutable

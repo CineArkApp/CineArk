@@ -10,7 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.server.syncCurrentEpisodeMetadata
+import app.cineark.tv.feature.server.mergeLocalPlaybackProgress
+import app.cineark.tv.feature.server.inferLatestLocalEpisodeId
 
 /**
  * 详情页季集加载器：独占维护 `episodesJob` 与 `episodeGeneration`，

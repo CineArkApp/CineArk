@@ -15,15 +15,14 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.main.CrossServerSearchGroup
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.MainViewModel
-import app.cineark.tv.feature.details.buildCrossServerCandidates
-import app.cineark.tv.feature.details.buildProviderIdQueries
-import app.cineark.tv.feature.home.cacheScope
-import app.cineark.tv.feature.main.forEachConcurrentResult
-import app.cineark.tv.feature.details.matchCrossServerItem
+import app.cineark.tv.feature.server.CrossServerSearchGroup
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.buildCrossServerCandidates
+import app.cineark.tv.feature.server.buildProviderIdQueries
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.core.data.net.forEachConcurrentResult
+import app.cineark.tv.feature.server.matchCrossServerItem
 
 /**
  * 关键词实时搜索与跨服务器版本查询协调器。

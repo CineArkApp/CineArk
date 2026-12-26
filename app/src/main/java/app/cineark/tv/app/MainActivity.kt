@@ -26,7 +26,7 @@ import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
 import app.cineark.tv.core.ui.platform.android.detectIsAndroidTv
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.core.ui.theme.GlobalTvLongPressKeyGuard
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.main.TvKeyState
 import app.cineark.tv.feature.server.MediaServer

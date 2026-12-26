@@ -1,6 +1,8 @@
 package app.cineark.tv.feature.intro
 
 import app.cineark.tv.feature.server.MediaChapter
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
 
 /**
  * 解析 Emby / Jellyfin 返回的 Chapters 列表：

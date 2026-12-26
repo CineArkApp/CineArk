@@ -16,8 +16,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.cacheScope
 
 internal class AccountAndRouteCoordinator(
     private val appContext: Application,

@@ -37,7 +37,8 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.server.cacheScope
 
 class HomeLibrarySectionsTest {
     private class InMemoryServerDao : ServerAccountDao {

@@ -1,4 +1,4 @@
-package app.cineark.tv.feature.intro
+package app.cineark.tv.feature.server
 
 import kotlinx.serialization.Serializable
 

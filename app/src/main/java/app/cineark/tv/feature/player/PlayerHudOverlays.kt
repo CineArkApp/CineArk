@@ -57,8 +57,8 @@ import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
-import app.cineark.tv.feature.intro.IntroSegment
-import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.server.DvProfileRisk
 import app.cineark.tv.feature.server.classifyDvProfileRisk

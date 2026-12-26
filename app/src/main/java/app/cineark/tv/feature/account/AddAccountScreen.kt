@@ -104,7 +104,10 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.TvCardBorder
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.settings.BackupQrMode
+import app.cineark.tv.feature.settings.BackupQrOverlay
+import app.cineark.tv.feature.settings.rememberMobileBackupActions
 
 private val AddAccountLogoShape = RoundedCornerShape(6.dp)
 internal val AddAccountFieldShape = RoundedCornerShape(12.dp)

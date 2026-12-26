@@ -9,10 +9,12 @@ import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.PlayerSession
-import app.cineark.tv.feature.home.cacheScope
-import app.cineark.tv.feature.details.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PlayerSession
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.server.VideoVersionRule
+import app.cineark.tv.feature.server.selectDefaultVideoVersion
 
 internal class PlaybackSourceResolver(
     private val serverRepository: () -> ServerRepository,

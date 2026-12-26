@@ -90,19 +90,18 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.core.ui.theme.GlobalHintText
 
 /** 账号选择页色板（映射至 CineArkTheme 语义色板）。 */
 private val WhoBg = ArkBgDeep
 private val WhoTextPrimary = ArkTextPrimary
 private val WhoTextSecondary = ArkTextSecondary
-private val WhoHintColor = ArkHintGrey
 private val WhoIdleBg = ArkBtnUnfocused
 private val WhoFocusBg = ArkFocusBg
 private val WhoFocusText = ArkFocusText
 private val WhoDefaultGlow = CineArkPalette.Ambient.DefaultGlow
 private val WhoBgBrush = Brush.verticalGradient(colors = listOf(CineArkCanvasElevated, WhoBg))
 private val WhoLogoShape = RoundedCornerShape(7.dp)
-private val GlobalHintShape = RoundedCornerShape(percent = 50)
 
 /** 观看账号（含头像、用户名、服务器名与多线路）。 */
 data class WatchAccount(
@@ -119,27 +118,6 @@ data class WatchAccount(
     val selectedRouteUrl: String? = null,
 )
 
-/** 右下角 CineArk 遥控键位提示胶囊。 */
-@Composable
-fun GlobalHintText(
-    modifier: Modifier = Modifier.padding(24.dp),
-    text: String = "长按确定更多选项",
-) {
-    if (!resolveShouldShowTvHints(LocalArkUiProfile.current)) return
-    Box(
-        modifier = modifier
-            .clip(GlobalHintShape)
-            .background(CineArkGlassFill, GlobalHintShape)
-            .border(1.dp, CineArkBorderSubtle, GlobalHintShape)
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            color = WhoHintColor,
-        )
-    }
-}
 
 /** 账号选择页：居中大标题 + 账号卡行 + 添加账号 + 全局提示。 */
 @Composable

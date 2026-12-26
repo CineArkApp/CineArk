@@ -24,12 +24,6 @@ internal fun groupFavoriteDashboardItems(
     items: List<LibraryItem>,
 ): Map<ItemType, List<LibraryItem>> = items.groupBy { it.type }
 
-internal fun orderFavoriteDashboardTypes(
-    favGroups: Map<ItemType, *>,
-    typeOrder: List<ItemType> = FAVORITES_TYPE_ORDER,
-): List<ItemType> =
-    typeOrder.filter { favGroups.containsKey(it) } +
-        favGroups.keys.filterNot { it in typeOrder }
 
 internal fun buildFavoriteDashboardSectionEntries(
     favTypes: List<ItemType>,

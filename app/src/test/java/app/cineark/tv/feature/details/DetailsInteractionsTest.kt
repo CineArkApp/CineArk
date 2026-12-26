@@ -19,6 +19,17 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.cineark.tv.feature.server.resolveSimilarTargetId
+import app.cineark.tv.feature.server.resolveSimilarFallbackTypes
+import app.cineark.tv.feature.server.shouldEmitDetailsNoticeForItem
+import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.server.syncCurrentEpisodeMetadata
+import app.cineark.tv.feature.server.mergeCastMembers
+import app.cineark.tv.feature.server.buildCrossServerCandidates
+import app.cineark.tv.feature.server.buildProviderIdQueries
+import app.cineark.tv.feature.server.matchCrossServerItem
+import app.cineark.tv.feature.server.mergeLocalPlaybackProgress
+import app.cineark.tv.feature.server.inferLatestLocalEpisodeId
 
 class DetailsInteractionsTest {
 

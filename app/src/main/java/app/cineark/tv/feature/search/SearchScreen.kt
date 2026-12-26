@@ -92,14 +92,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.home.DashboardMobileBottomBar
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.home.DashboardTopBar
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.home.TOPBAR_IDX_SEARCH
 import app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT
-import app.cineark.tv.feature.home.personalServers
-import app.cineark.tv.feature.main.searchWarning
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.feature.state.searchWarning
 
 internal val SearchFieldShape = RoundedCornerShape(10.dp)
 internal val SearchPillShape = RoundedCornerShape(50)

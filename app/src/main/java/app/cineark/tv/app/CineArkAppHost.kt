@@ -25,11 +25,11 @@ import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.feature.account.AddAccountScreen
-import app.cineark.tv.feature.main.CrossServerVersionCandidate
+import app.cineark.tv.feature.server.CrossServerVersionCandidate
 import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
 import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.home.DashboardScreen
-import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.library.LibraryScreen
 import app.cineark.tv.feature.account.LoginScreen
 import app.cineark.tv.feature.main.MainViewModel
@@ -44,10 +44,10 @@ import app.cineark.tv.feature.home.TOPBAR_IDX_HISTORY
 import app.cineark.tv.feature.home.TOPBAR_IDX_HOME
 import app.cineark.tv.feature.account.WatchAccount
 import app.cineark.tv.feature.account.WhoIsWatchingScreen
-import app.cineark.tv.feature.home.personalExpandedGridCards
-import app.cineark.tv.feature.home.personalFavoritesShelf
-import app.cineark.tv.feature.home.personalHistoryShelf
-import app.cineark.tv.feature.account.resolveBackupRestoreSourceLabel
+import app.cineark.tv.feature.state.personalExpandedGridCards
+import app.cineark.tv.feature.state.personalFavoritesShelf
+import app.cineark.tv.feature.state.personalHistoryShelf
+import app.cineark.tv.feature.settings.resolveBackupRestoreSourceLabel
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.MediaServer
 

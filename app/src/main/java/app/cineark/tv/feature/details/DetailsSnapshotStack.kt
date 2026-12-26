@@ -4,8 +4,8 @@ import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.main.MainUiState
-import app.cineark.tv.feature.main.PersonDetailsState
+import app.cineark.tv.feature.state.MainUiState
+import app.cineark.tv.feature.state.PersonDetailsState
 
 /** 单级详情页快照（保留原始可空 detailServer，不经过 activeServer 回退）。 */
 internal data class DetailSnapshot(

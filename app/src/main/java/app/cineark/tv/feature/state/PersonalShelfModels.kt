@@ -1,11 +1,12 @@
-package app.cineark.tv.feature.home
+package app.cineark.tv.feature.state
 
 import androidx.compose.runtime.Immutable
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.filterAndSortResumeItems
 
 internal const val PERSONAL_REQUEST_TIMEOUT_MS = 8_000L
 internal const val PERSONAL_REVISION_COALESCE_MS = 180L
@@ -144,24 +145,7 @@ internal fun MainUiState.personalServers(): List<MediaServer> {
     }
 }
 
-/** 历史页严格过滤：仅保留未播完的续播条目，彻底排除已播完（userDataPlayed == true 或进度 >= 100%）。 */
-internal fun isUnfinishedResumeItem(item: LibraryItem): Boolean {
-    if (item.id.isBlank()) return false
-    if (item.userDataPlayed) return false
-    val run = item.runTicks
-    val pos = item.playbackPositionTicks
-    if (run != null && run > 0L && pos != null && pos >= run) return false
-    return true
-}
 
-/** 对单服续播列表执行未完成过滤、去重，并按最近播放时间降序排列。 */
-internal fun filterAndSortResumeItems(items: List<LibraryItem>): List<LibraryItem> =
-    items
-        .asSequence()
-        .filter(::isUnfinishedResumeItem)
-        .distinctBy { it.id }
-        .sortedByDescending { it.lastPlayedMs ?: Long.MIN_VALUE }
-        .toList()
 
 /** 单服收藏按媒体类型拆分为「电影」「剧集」等非空行，自动跳过空行。 */
 internal fun buildFavoriteTypeRows(

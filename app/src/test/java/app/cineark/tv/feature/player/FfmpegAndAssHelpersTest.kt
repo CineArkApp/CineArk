@@ -2,7 +2,7 @@ package app.cineark.tv.feature.player
 
 import androidx.media3.common.MimeTypes
 import androidx.media3.decoder.ffmpeg.FfmpegLibrary
-import app.cineark.tv.feature.intro.IntroKind
+import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.player.ass.ASS_MAX_RENDER_PIXELS
 import app.cineark.tv.feature.player.ass.createCineArkAssHandler
 import app.cineark.tv.feature.player.ass.extractAssIntroSegments

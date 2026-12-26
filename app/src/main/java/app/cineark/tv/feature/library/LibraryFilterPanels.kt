@@ -541,11 +541,3 @@ internal fun LibraryPosterCard(
     )
 }
 
-internal fun placeholderColor(t: ItemType): Color = when (t) {
-    ItemType.MOVIE -> CineArkPalette.MediaPlaceholders.Movie
-    ItemType.EPISODE -> CineArkPalette.MediaPlaceholders.Episode
-    ItemType.SEASON -> CineArkPalette.MediaPlaceholders.Season
-    ItemType.SERIES -> CineArkPalette.MediaPlaceholders.Series
-    ItemType.MUSIC -> CineArkPalette.MediaPlaceholders.Music
-    ItemType.OTHER -> CineArkPalette.MediaPlaceholders.Other
-}

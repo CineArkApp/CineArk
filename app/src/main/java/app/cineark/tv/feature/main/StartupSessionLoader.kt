@@ -13,8 +13,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
-import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.home.isFreshFor
+import app.cineark.tv.feature.state.MainUiState
 
 /**
  * 冷启动会话加载器：负责历史搜索回填、账号残留清理、离线进度重放及单次 IO 原子首屏缓存落定。

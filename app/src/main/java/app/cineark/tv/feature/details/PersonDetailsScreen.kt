@@ -81,8 +81,8 @@ import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.LibraryItem
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-import app.cineark.tv.feature.main.PersonDetailsState
-import app.cineark.tv.feature.library.placeholderColor
+import app.cineark.tv.feature.state.PersonDetailsState
+import app.cineark.tv.core.ui.theme.placeholderColor
 
 private val PersonBioShape = RoundedCornerShape(8.dp)
 

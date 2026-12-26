@@ -17,10 +17,10 @@ import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.feature.intro.IntroKind
-import app.cineark.tv.feature.intro.IntroLookupRequest
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroLookupRequest
 import app.cineark.tv.feature.intro.IntroRepository
-import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
@@ -52,7 +52,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.state.MainUiState
 
 class NonP0EmulatorVerificationTest {
 

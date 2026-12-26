@@ -12,10 +12,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import app.cineark.tv.feature.details.computeExcludedViewItemIds
-import app.cineark.tv.feature.details.filterHeroCandidates
-import app.cineark.tv.feature.details.matchServerItemForChartWork
-import app.cineark.tv.feature.details.resolveLibraryViewTypes
+import app.cineark.tv.feature.server.computeExcludedViewItemIds
+import app.cineark.tv.feature.server.filterHeroCandidates
+import app.cineark.tv.feature.server.matchServerItemForChartWork
+import app.cineark.tv.feature.server.resolveLibraryViewTypes
+import app.cineark.tv.feature.state.DashboardTab
 
 class DashboardItemsTest {
     private val films = List(18) { LibraryItem("m$it", "Movie $it", ItemType.MOVIE) }

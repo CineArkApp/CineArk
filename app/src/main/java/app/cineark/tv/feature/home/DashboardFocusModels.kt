@@ -17,12 +17,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import app.cineark.tv.feature.state.DashboardTab
 
-/**
- * Dashboard 主导航标签（顶栏/底栏呈现：首页 / 历史 / 收藏）。
- * 保留 [LIBRARY] 兼容旧单测与历史路由入口，不再作为顶栏/底栏标签展示。
- */
-enum class DashboardTab { HOME, HISTORY, FAVORITES, LIBRARY }
 
 /** 首页返回焦点目标（精确记录来源分区与条目键，避免跨栏同 ID 串位）。 */
 data class DashboardReturnFocus(
@@ -79,19 +75,7 @@ internal val DASHBOARD_TYPE_ORDER = listOf(
     ItemType.MOVIE, ItemType.SERIES, ItemType.EPISODE,
     ItemType.SEASON, ItemType.MUSIC, ItemType.OTHER,
 )
-internal val FAVORITES_TYPE_ORDER = listOf(
-    ItemType.MOVIE, ItemType.EPISODE, ItemType.SERIES,
-    ItemType.SEASON, ItemType.MUSIC, ItemType.OTHER,
-)
 
-internal fun typeGroupLabel(t: ItemType) = when (t) {
-    ItemType.MOVIE -> "电影"
-    ItemType.EPISODE -> "分集"
-    ItemType.SEASON -> "季"
-    ItemType.SERIES -> "剧集"
-    ItemType.MUSIC -> "音乐"
-    ItemType.OTHER -> "其他"
-}
 
 internal fun formatTopBarClock(
     epochMillis: Long,

@@ -99,6 +99,9 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import app.cineark.tv.feature.details.buildRatingBadges
+import app.cineark.tv.core.ui.theme.CineArkGoldBrush
+import app.cineark.tv.core.ui.theme.ResumePillShape
+import app.cineark.tv.feature.state.typeGroupLabel
 
 /**
  * 全屏 Hero 聚光灯：右侧 Backdrop + 左/底深色渐暗遮罩；

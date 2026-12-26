@@ -42,6 +42,11 @@ import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.yield
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalHistoryShelf
+import app.cineark.tv.feature.state.PersonalFavoritesShelf
 
 @Immutable
 internal data class DashboardCardAppearance(

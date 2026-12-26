@@ -31,6 +31,10 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import app.cineark.tv.feature.server.IntroKind
+import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.IntroMap
+import app.cineark.tv.feature.server.IntroLookupRequest
 
 /**
  * 片头片尾统一聚合仓库：

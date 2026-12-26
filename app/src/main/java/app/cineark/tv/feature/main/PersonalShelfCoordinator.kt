@@ -8,19 +8,20 @@ import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import app.cineark.tv.feature.home.DashboardTab
-import app.cineark.tv.feature.home.PersonalCard
-import app.cineark.tv.feature.home.PersonalExpandedGridTarget
-import app.cineark.tv.feature.home.PersonalFeed
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalExpandedGridTarget
+import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.home.observePersonalShelf
 import app.cineark.tv.feature.home.performLoadAllServerLibraries
 import app.cineark.tv.feature.home.performRetryPersonalFavoritesServer
 import app.cineark.tv.feature.home.performRetryPersonalHistoryServer
 import app.cineark.tv.feature.home.performRetryServerLibraries
-import app.cineark.tv.feature.home.personalServers
-import app.cineark.tv.feature.home.prependRecentLibraryViewId
-import app.cineark.tv.feature.home.rawServerLibraries
-import app.cineark.tv.feature.home.typeGroupLabel
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.feature.state.prependRecentLibraryViewId
+import app.cineark.tv.feature.state.rawServerLibraries
+import app.cineark.tv.feature.state.typeGroupLabel
+import app.cineark.tv.feature.state.MainUiState
 
 /**
  * 跨服个人架与抽屉媒体库协调器：独占维护历史/收藏重试任务、多服媒体库加载任务与最近打开库偏好。
