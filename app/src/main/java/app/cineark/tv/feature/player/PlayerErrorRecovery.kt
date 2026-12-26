@@ -1,0 +1,133 @@
+package app.cineark.tv.feature.player
+
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.exoplayer.ExoPlaybackException
+import androidx.media3.exoplayer.mediacodec.MediaCodecDecoderException
+import androidx.media3.exoplayer.mediacodec.MediaCodecRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.video.MediaCodecVideoDecoderException
+
+internal data class ResolvedPlaybackError(
+    val failureInfo: PlaybackFailureInfo,
+    val displayMessage: String,
+)
+
+internal enum class PlayerRecoveryAction {
+    NONE,
+    FALLBACK_DOLBY_VISION_TO_BASE,
+    EXCLUDE_VIDEO_DECODER,
+    FALLBACK_AUDIO_FFMPEG,
+}
+
+internal data class PlayerDecoderRecoveryDecision(
+    val action: PlayerRecoveryAction,
+    val failedCodecName: String? = null,
+)
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun extractDecoderFailureContext(
+    error: PlaybackException,
+    currentVideoCodecLabel: String?,
+): DecoderFailureContext {
+    val exoError = error as? ExoPlaybackException
+    val causeChain = generateSequence<Throwable>(error.cause) { it.cause }.take(8).toList()
+    val videoDecoderEx = causeChain.firstOrNull { it is MediaCodecVideoDecoderException } as? MediaCodecVideoDecoderException
+    val codecDecoderEx = videoDecoderEx ?: causeChain.firstOrNull { it is MediaCodecDecoderException } as? MediaCodecDecoderException
+    val initEx = causeChain.firstOrNull { it is MediaCodecRenderer.DecoderInitializationException } as? MediaCodecRenderer.DecoderInitializationException
+    val failedCodecInfo = codecDecoderEx?.codecInfo ?: initEx?.codecInfo
+    return DecoderFailureContext(
+        errorCode = error.errorCode,
+        errorCodeName = error.errorCodeName,
+        rendererName = exoError?.rendererName,
+        rendererMimeType = exoError?.rendererFormat?.sampleMimeType,
+        rendererCodecs = exoError?.rendererFormat?.codecs,
+        failedCodecName = failedCodecInfo?.name,
+        failedCodecMimeType = failedCodecInfo?.mimeType ?: initEx?.mimeType,
+        isVideoDecoderException = videoDecoderEx != null,
+        currentVideoCodecLabel = currentVideoCodecLabel,
+    )
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun hasAlternativeVideoDecoder(
+    failureCtx: DecoderFailureContext,
+    forceDvFallback: Boolean,
+    excludedVideoDecoders: Set<String>,
+): Boolean {
+    val failedName = failureCtx.failedCodecName ?: return false
+    if (failedName.isBlank()) return false
+    val rawMime = failureCtx.failedCodecMimeType ?: failureCtx.rendererMimeType ?: return false
+    val candidateMime = if (forceDvFallback && MimeTypes.VIDEO_DOLBY_VISION.equals(rawMime, ignoreCase = true)) {
+        MimeTypes.VIDEO_H265
+    } else {
+        rawMime
+    }
+    return runCatching {
+        MediaCodecSelector.DEFAULT.getDecoderInfos(candidateMime, false, false)
+            .any { it.name !in (excludedVideoDecoders + failedName) }
+    }.getOrDefault(false)
+}
+
+internal fun resolvePlayerDecoderRecovery(
+    error: PlaybackException,
+    currentVideoCodecLabel: String?,
+    usePreferFfmpeg: Boolean,
+    retriedWithFfmpegFallback: Boolean,
+    retriedWithDvFallback: Boolean,
+    forceDvFallback: Boolean,
+    excludedVideoDecoders: Set<String>,
+): PlayerDecoderRecoveryDecision {
+    val failureCtx = extractDecoderFailureContext(error, currentVideoCodecLabel)
+    return when (
+        decideDecoderFallback(
+            failure = failureCtx,
+            usePreferFfmpeg = usePreferFfmpeg,
+            retriedWithFfmpegFallback = retriedWithFfmpegFallback,
+            retriedWithDvFallback = retriedWithDvFallback,
+            excludedVideoDecoders = excludedVideoDecoders,
+        )
+    ) {
+        DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE ->
+            PlayerDecoderRecoveryDecision(PlayerRecoveryAction.FALLBACK_DOLBY_VISION_TO_BASE, failureCtx.failedCodecName)
+        DecoderFallbackAction.EXCLUDE_VIDEO_DECODER -> {
+            if (hasAlternativeVideoDecoder(failureCtx, forceDvFallback, excludedVideoDecoders)) {
+                PlayerDecoderRecoveryDecision(PlayerRecoveryAction.EXCLUDE_VIDEO_DECODER, failureCtx.failedCodecName)
+            } else {
+                PlayerDecoderRecoveryDecision(PlayerRecoveryAction.NONE)
+            }
+        }
+        DecoderFallbackAction.FALLBACK_AUDIO_FFMPEG ->
+            PlayerDecoderRecoveryDecision(PlayerRecoveryAction.FALLBACK_AUDIO_FFMPEG)
+        DecoderFallbackAction.NONE ->
+            PlayerDecoderRecoveryDecision(PlayerRecoveryAction.NONE)
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun formatPlaybackError(error: PlaybackException): ResolvedPlaybackError {
+    val rootCause = error.cause
+    val httpCode = extractHttpStatusCode(error)
+    val detail = when {
+        httpCode != null -> {
+            val httpCause = generateSequence(rootCause) { it.cause }
+                .take(8)
+                .firstOrNull { it is HttpDataSource.InvalidResponseCodeException }
+                as? HttpDataSource.InvalidResponseCodeException
+            "HTTP $httpCode ${httpCause?.responseMessage.orEmpty()}".trim()
+        }
+        else -> formatReadableCauseDetail(
+            causeSimpleName = rootCause?.javaClass?.simpleName,
+            causeMessage = rootCause?.localizedMessage,
+            fallbackMessage = error.message,
+        )
+    }
+    val failureInfo = classifyPlaybackFailure(error.errorCodeName, httpCode, detail)
+    val message = when (httpCode) {
+        401 -> "账号登录凭据已失效 (HTTP 401)，请返回重新登录该账号"
+        403, 410 -> "播放地址已失效 (HTTP $httpCode)，点击重试将重新获取播放源"
+        else -> "${error.errorCodeName}: $detail"
+    }
+    return ResolvedPlaybackError(failureInfo, message)
+}
