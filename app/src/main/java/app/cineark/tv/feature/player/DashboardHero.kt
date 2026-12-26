@@ -1,19 +1,15 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -35,11 +31,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,15 +68,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
-import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.HeroThumbClickAction
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
@@ -103,7 +88,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
-import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -114,7 +98,6 @@ import app.cineark.tv.feature.server.LibraryItem
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.launch
 
 /**
  * 全屏 Hero 聚光灯：右侧 Backdrop + 左/底深色渐暗遮罩；
@@ -221,78 +204,16 @@ internal fun DashboardHero(
             latestOnHeroActiveVisible(activeHero)
         }
     }
-    // 防抖释放/创建宣传片播放器：紧凑竖屏手机默认不自动播宣传片以省流量和电量；应用退后台立即停播释放。
-    var trailerActive by remember(hero?.id, collectedTrailer, allowAutoTrailer) { mutableStateOf(false) }
-    var trailerReady by remember(hero?.id, collectedTrailer, trailerActive) { mutableStateOf(false) }
-    LaunchedEffect(effectiveHeroVisible, lifecycleStarted, hero?.id, collectedTrailer, allowAutoTrailer) {
-        if (!lifecycleStarted) {
-            trailerActive = false
-        } else if (allowAutoTrailer && effectiveHeroVisible && !collectedTrailer.isNullOrBlank()) {
-            delay(350)
-            trailerActive = true
-        } else {
-            delay(360)
-            trailerActive = false
-        }
-    }
-    val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
-    val activeTrailerSession = remember(hero?.id, collectedTrailer, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
-        if (!collectedTrailer.isNullOrBlank() && trailerActive) {
-            val callRegistry = SessionCallRegistry()
-            val player = runCatching {
-                val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
-                    ?: fallbackHttpClientLazy.value
-                val trailerHttp = createStreamingHttpClient(
-                    baseClient = baseHttp,
-                    primaryUrl = heroTrailerAuthUrl,
-                    primaryHostHeaders = heroTrailerAuthHeaders,
-                )
-                val httpFactory = buildSessionTrackedHttpDataSourceFactory(
-                    streamingClient = trailerHttp,
-                    userAgent = "CineArk/${BuildConfig.VERSION_NAME}",
-                    sessionCallRegistry = callRegistry,
-                )
-                ExoPlayer.Builder(context)
-                    .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
-                    .build()
-                    .apply {
-                        volume = 0f
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        addListener(object : Player.Listener {
-                            override fun onRenderedFirstFrame() {
-                                trailerReady = true
-                            }
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                android.util.Log.w("CineArkHeroTrailer", "Trailer playback failed: ${error.errorCodeName}", error)
-                                trailerReady = false
-                                latestOnHeroTrailerError(collectedTrailer)
-                            }
-                        })
-                        setMediaItem(MediaItem.fromUri(collectedTrailer))
-                        prepare()
-                        playWhenReady = effectiveHeroVisible
-                    }
-            }.getOrNull()
-            if (player != null) {
-                player to callRegistry
-            } else {
-                callRegistry.cancelAll()
-                null
-            }
-        } else null
-    }
-    val activeTrailerPlayer = activeTrailerSession?.first
-    LaunchedEffect(activeTrailerPlayer, effectiveHeroVisible) {
-        activeTrailerPlayer?.let { p ->
-            runCatching { p.playWhenReady = effectiveHeroVisible }
-        }
-    }
-    DisposableEffect(activeTrailerSession) {
-        onDispose {
-            activeTrailerSession?.second?.cancelAll()
-            runCatching { activeTrailerSession?.first?.release() }
-        }
-    }
+    val (activeTrailerPlayer, trailerReady) = rememberHeroTrailerPlayer(
+        heroId = hero?.id,
+        collectedTrailer = collectedTrailer,
+        allowAutoTrailer = allowAutoTrailer,
+        effectiveHeroVisible = effectiveHeroVisible,
+        lifecycleStarted = lifecycleStarted,
+        heroTrailerAuthUrl = heroTrailerAuthUrl,
+        heroTrailerAuthHeaders = heroTrailerAuthHeaders,
+        onTrailerError = latestOnHeroTrailerError,
+    )
 
     val backdropAlpha by animateFloatAsState(
         targetValue = if (trailerReady) 0f else 1f,
@@ -301,32 +222,9 @@ internal fun DashboardHero(
     )
 
     Box(modifier.fillMaxSize()) {
-        // 视频层固定以 alpha=1f 置于 Backdrop 下方，确保 Android TV 上 TextureView 立即创建 SurfaceTexture 并触发 onRenderedFirstFrame；
-        // 首帧就绪后由上层 Backdrop 平滑淡出露出预告片，避免黑屏闪烁与 alpha=0f 跳过绘制死锁。
         if (activeTrailerPlayer != null) {
-            AndroidView(
-                factory = { ctx ->
-                    runCatching {
-                        android.view.LayoutInflater.from(ctx)
-                            .inflate(app.cineark.tv.R.layout.hero_trailer_player_view, null) as PlayerView
-                    }.getOrElse {
-                        PlayerView(ctx).apply {
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                        }
-                    }.apply {
-                        layoutParams = android.view.ViewGroup.LayoutParams(
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                            android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        )
-                    }
-                },
-                update = { view ->
-                    if (view.player !== activeTrailerPlayer) view.player = activeTrailerPlayer
-                },
-                onRelease = { view ->
-                    view.player = null
-                },
+            DashboardHeroTrailerView(
+                player = activeTrailerPlayer,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -733,124 +631,3 @@ internal fun DashboardHero(
     }
 }
 
-/** 每日推荐首屏底部轻量引导动画：轻缓浮动向下箭头 + 低调文案。 */
-@Composable
-private fun HeroScrollDownCue(
-    visible: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    if (!visible) return
-    val offsetY = remember { Animatable(0f) }
-    val pulseAlpha = remember { Animatable(0.45f) }
-    LaunchedEffect(visible) {
-        launch {
-            offsetY.animateTo(
-                targetValue = 4f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-            )
-        }
-        launch {
-            pulseAlpha.animateTo(
-                targetValue = 0.92f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-            )
-        }
-    }
-    Column(
-        modifier = modifier.graphicsLayer {
-            translationY = offsetY.value * density
-            alpha = pulseAlpha.value
-        },
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(0.dp),
-    ) {
-        Text(
-            text = "向下浏览媒体库",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
-            color = CineArkTextBody.copy(alpha = 0.82f),
-            maxLines = 1,
-        )
-        Icon(
-            imageVector = Icons.Filled.KeyboardArrowDown,
-            contentDescription = "向下浏览媒体库",
-            tint = CineArkGoldLight.copy(alpha = 0.90f),
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-/** 窄屏给评分独立的横向空间，切片时由外层 key 重置滚动位置。 */
-@Composable
-internal fun HeroFacts(summary: String, badges: List<RatingBadgeModel>, compact: Boolean) {
-    val summaryText: @Composable (Modifier) -> Unit = { modifier ->
-        Text(
-            text = summary,
-            modifier = modifier,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-            color = CineArkTextBody,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-    val ratings: @Composable () -> Unit = {
-        badges.forEach { badge ->
-            HeroRatingPill(badge.source, badge.scoreText, badge.accentColor, badge.contentColor)
-        }
-    }
-    if (compact) {
-        summaryText(Modifier.fillMaxWidth())
-        if (badges.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) { ratings() }
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            summaryText(Modifier.weight(1f, fill = false))
-            ratings()
-        }
-    }
-}
-
-@Composable
-private fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Box(
-            Modifier
-                .clip(HeroRatingPillShape)
-                .background(bg)
-                .padding(horizontal = 4.dp, vertical = 1.dp),
-        ) {
-            Text(
-                text = label,
-                maxLines = 1,
-                softWrap = false,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
-                fontWeight = FontWeight.ExtraBold,
-                color = fg,
-            )
-        }
-        Text(
-            text = score,
-            maxLines = 1,
-            softWrap = false,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-            color = ArkTextPrimary,
-        )
-    }
-}

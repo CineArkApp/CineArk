@@ -9,24 +9,17 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
@@ -50,7 +43,6 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
@@ -61,17 +53,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import app.cineark.tv.core.ui.adaptive.arkInteractive
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
-import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
-import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
@@ -79,118 +67,6 @@ import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
-
-/** 手机竖屏/窄窗精简顶栏：服务器身份卡（左），设置图标按钮（右）；搜索已下沉底栏。 */
-@Composable
-internal fun DashboardCompactTopBar(
-    accountLabel: String?,
-    accountAvatarUrl: String?,
-    onAccountClick: () -> Unit,
-    onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier.height(44.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        DashboardServerIdentityChip(
-            label = accountLabel,
-            avatarUrl = accountAvatarUrl,
-            onClick = onAccountClick,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(end = 12.dp),
-        )
-        DashboardGlassIconButton(
-            icon = Icons.Filled.Settings,
-            contentDescription = "设置",
-            onClick = onSettingsClick,
-        )
-    }
-}
-
-private val FloatingDockShape = RoundedCornerShape(28.dp)
-private val FloatingDockTabShape = RoundedCornerShape(20.dp)
-private val FloatingDockBottomScrim = Brush.verticalGradient(
-    listOf(Color.Transparent, CineArkBg.copy(alpha = 0.84f), CineArkBg),
-)
-
-/** 手机竖屏/窄窗底部悬浮磨砂胶囊坞（四键）：首页 / 历史 / 收藏 / 搜索。 */
-@Composable
-internal fun DashboardMobileBottomBar(
-    selectedTab: DashboardTab?,
-    onTabSelected: (DashboardTab) -> Unit,
-    onSearchClick: () -> Unit,
-    searchSelected: Boolean = false,
-    modifier: Modifier = Modifier,
-) {
-    data class DockItem(
-        val label: String,
-        val icon: ImageVector,
-        val selected: Boolean,
-        val onClick: () -> Unit,
-    )
-    val items = listOf(
-        DockItem("首页", Icons.Filled.Home, selectedTab == DashboardTab.HOME) { onTabSelected(DashboardTab.HOME) },
-        DockItem("历史", Icons.Filled.History, selectedTab == DashboardTab.HISTORY) { onTabSelected(DashboardTab.HISTORY) },
-        DockItem("收藏", Icons.Filled.Favorite, selectedTab == DashboardTab.FAVORITES) { onTabSelected(DashboardTab.FAVORITES) },
-        DockItem("搜索", Icons.Filled.Search, searchSelected, onSearchClick),
-    )
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(FloatingDockBottomScrim)
-            .horizontalDisplayCutoutPadding()
-            .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(58.dp)
-                .clip(FloatingDockShape)
-                .background(CineArkGlassFillStrong, FloatingDockShape)
-                .border(1.dp, CineArkGlassBorder, FloatingDockShape)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items.forEach { item ->
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clip(FloatingDockTabShape)
-                        .then(
-                            if (item.selected) {
-                                Modifier.background(CineArkPrimary.copy(alpha = 0.14f), FloatingDockTabShape)
-                            } else {
-                                Modifier
-                            },
-                        )
-                        .arkInteractive(onClick = item.onClick),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = item.label,
-                        tint = if (item.selected) CineArkPrimary else ArkTextSecondary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Text(
-                        text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                        fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (item.selected) CineArkGoldLight else ArkTextSecondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
-    }
-}
 
 /**
  * CineArk 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
@@ -337,9 +213,9 @@ internal fun DashboardTopBar(
     }
 }
 
-private val TopBarGlassBg = CineArkGlassFill
-private val TopBarGlassBorder = CineArkGlassBorder
-private val TopBarTextShadow = Shadow(
+internal val TopBarGlassBg = CineArkGlassFill
+internal val TopBarGlassBorder = CineArkGlassBorder
+internal val TopBarTextShadow = Shadow(
     color = CineArkScrimSolid.copy(alpha = 0.72f),
     offset = Offset(0f, 1.5f),
     blurRadius = 8f,
@@ -349,7 +225,7 @@ private val TopBarTextShadow = Shadow(
  * 顶栏统一磨砂/琥珀金聚焦胶囊壳（绘制层 `graphicsLayer` 读取缩放状态，消除 60fps 聚焦重组）。
  */
 @Composable
-private fun DashboardTopBarGlassPill(
+internal fun DashboardTopBarGlassPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     canFocus: Boolean = true,
@@ -425,7 +301,7 @@ private fun DashboardTopBarGlassPill(
 
 /** 顶栏左侧只标识当前账号和服务器，不暗示连接状态。 */
 @Composable
-private fun DashboardServerIdentityChip(
+internal fun DashboardServerIdentityChip(
     label: String?,
     avatarUrl: String?,
     canFocus: Boolean = true,
@@ -512,7 +388,7 @@ private fun DashboardServerIdentityChip(
 
 /** 顶栏居中 Ark Dock 导航标签：聚焦实心琥珀金带微光晕，选中呈暖棕金玻璃舱+放映光束底条。 */
 @Composable
-private fun DashboardArkNavTab(
+internal fun DashboardArkNavTab(
     text: String,
     selected: Boolean,
     canFocus: Boolean = true,
@@ -566,7 +442,7 @@ private fun DashboardArkNavTab(
 
 /** 顶栏右侧：CineArk 磨砂「搜索」按钮（聚焦实心琥珀金，搜索页选中呈暖金玻璃舱）。 */
 @Composable
-private fun DashboardSearchChip(
+internal fun DashboardSearchChip(
     selected: Boolean,
     canFocus: Boolean = true,
     onClick: () -> Unit,
@@ -611,7 +487,7 @@ private fun DashboardSearchChip(
 
 /** 顶栏右侧：CineArk 方圆磨砂工具按钮（设置）。 */
 @Composable
-private fun DashboardGlassIconButton(
+internal fun DashboardGlassIconButton(
     icon: ImageVector,
     contentDescription: String,
     canFocus: Boolean = true,
@@ -635,7 +511,7 @@ private fun DashboardGlassIconButton(
 
 /** 顶栏最右：独立等宽 TV 实时时钟（每分钟整点唤醒一次，零外溢重组）。 */
 @Composable
-private fun DashboardLiveClock(modifier: Modifier = Modifier) {
+internal fun DashboardLiveClock(modifier: Modifier = Modifier) {
     var clockText by remember { mutableStateOf(formatTopBarClock(System.currentTimeMillis())) }
     LaunchedEffect(Unit) {
         while (true) {
