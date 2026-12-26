@@ -5,8 +5,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.feature.player.MainViewModel
-import app.cineark.tv.feature.player.QrLoginServer
+import app.cineark.tv.feature.main.MainViewModel
+import app.cineark.tv.feature.account.QrLoginServer
 import app.cineark.tv.feature.server.MediaServer
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong

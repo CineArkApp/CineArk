@@ -6,7 +6,7 @@ import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.feature.player.QrLoginServer
+import app.cineark.tv.feature.account.QrLoginServer
 import app.cineark.tv.feature.server.emby.EmbyClient
 import app.cineark.tv.feature.server.jellyfin.JellyfinClient
 import kotlinx.coroutines.CancellationException

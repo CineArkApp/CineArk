@@ -1,6 +1,6 @@
 package app.cineark.tv.core.data.backup
 
-import app.cineark.tv.feature.player.QrLoginServer
+import app.cineark.tv.feature.account.QrLoginServer
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

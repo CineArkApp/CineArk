@@ -9,6 +9,13 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import app.cineark.tv.feature.details.EpisodeHeaderFocusTarget
+import app.cineark.tv.feature.main.PlaybackEndedAction
+import app.cineark.tv.feature.details.mergeLibraryItemPreservingExisting
+import app.cineark.tv.feature.details.resolveDanmakuMeta
+import app.cineark.tv.feature.details.resolveEpisodeHeaderUpTarget
+import app.cineark.tv.feature.main.resolvePlaybackEndedAction
+import app.cineark.tv.feature.details.resolveResumePositionMs
 
 class PlayerUiLogicTest {
 

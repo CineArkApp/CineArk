@@ -64,6 +64,12 @@ import java.io.IOException
 import java.nio.file.Files
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
+import app.cineark.tv.feature.home.HomeAndAccountCoordinator
+import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.main.RecordingTestScope
+import app.cineark.tv.feature.main.forAccount
+import app.cineark.tv.feature.home.personalServers
 
 class NonP0HardeningTest {
 

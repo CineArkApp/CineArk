@@ -74,6 +74,7 @@ import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
 import kotlin.math.abs
+import app.cineark.tv.feature.main.PlayerSession
 
 internal enum class MobileSheetTab(val label: String) {
     SUBTITLE("字幕"),

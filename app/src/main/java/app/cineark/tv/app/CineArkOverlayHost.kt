@@ -10,24 +10,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.feature.player.AccountEditProfileOverlay
-import app.cineark.tv.feature.player.AccountMenuAction
-import app.cineark.tv.feature.player.AccountMenuOverlay
-import app.cineark.tv.feature.player.AccountServerRouteOverlay
-import app.cineark.tv.feature.player.AccountUiState
-import app.cineark.tv.feature.player.DASHBOARD_RETURN_TOPBAR_SECTION
-import app.cineark.tv.feature.player.DashboardLibraryDirectoriesGrid
-import app.cineark.tv.feature.player.DashboardReturnFocus
-import app.cineark.tv.feature.player.DashboardTab
-import app.cineark.tv.feature.player.DrawerServerLibraries
-import app.cineark.tv.feature.player.MainUiState
-import app.cineark.tv.feature.player.MainViewModel
-import app.cineark.tv.feature.player.ServerLibraryDrawerOverlay
-import app.cineark.tv.feature.player.TOPBAR_IDX_ACCOUNT
-import app.cineark.tv.feature.player.WatchAccount
-import app.cineark.tv.feature.player.orderedServerLibraries
-import app.cineark.tv.feature.player.personalServers
-import app.cineark.tv.feature.player.rawServerLibraries
+import app.cineark.tv.feature.account.AccountEditProfileOverlay
+import app.cineark.tv.feature.account.AccountMenuAction
+import app.cineark.tv.feature.account.AccountMenuOverlay
+import app.cineark.tv.feature.account.AccountServerRouteOverlay
+import app.cineark.tv.feature.main.AccountUiState
+import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
+import app.cineark.tv.feature.home.DashboardLibraryDirectoriesGrid
+import app.cineark.tv.feature.home.DashboardReturnFocus
+import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.account.DrawerServerLibraries
+import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.main.MainViewModel
+import app.cineark.tv.feature.account.ServerLibraryDrawerOverlay
+import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
+import app.cineark.tv.feature.account.WatchAccount
+import app.cineark.tv.feature.home.orderedServerLibraries
+import app.cineark.tv.feature.home.personalServers
+import app.cineark.tv.feature.home.rawServerLibraries
 
 @Composable
 internal fun CineArkAccountOverlaysHost(

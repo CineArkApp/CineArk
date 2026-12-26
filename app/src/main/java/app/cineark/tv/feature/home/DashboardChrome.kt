@@ -1,0 +1,538 @@
+package app.cineark.tv.feature.home
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import app.cineark.tv.core.ui.theme.ArkCardMetrics
+import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.CineArkBg
+import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import coil3.compose.AsyncImage
+import kotlinx.coroutines.delay
+import app.cineark.tv.feature.search.SearchScreen
+
+/**
+ * CineArk 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
+ * - 左翼：磨砂服务器身份卡（仅圆形账号头像 + 服务器名称，点击滑出左侧服务器与媒体库抽屉）
+ * - 中翼：绝对居中的悬浮磨砂 Ark Dock 胶囊舱（首页 / 历史 / 收藏，选中琥珀金暖舱+底光束，聚焦实心琥珀金）
+ * - 右翼：磨砂「搜索」胶囊 + 设置方圆钮 + 等宽 TV 实时时钟
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+internal fun DashboardTopBar(
+    selectedTab: DashboardTab?,
+    onTabSelected: (DashboardTab) -> Unit,
+    onSearchClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    onAccountClick: () -> Unit,
+    searchSelected: Boolean = false,
+    accountLabel: String? = null,
+    accountAvatarUrl: String? = null,
+    canFocus: Boolean = true,
+    itemFocusRequesters: List<FocusRequester>? = null,
+    onItemFocused: (Int) -> Unit = {},
+    onFocusChanged: (Boolean) -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
+    fun slotMod(idx: Int, prevIdx: Int?, nextIdx: Int?): Modifier {
+        val selfReq = itemFocusRequesters?.getOrNull(idx)
+        val prevReq = prevIdx?.let { itemFocusRequesters?.getOrNull(it) }
+        val nextReq = nextIdx?.let { itemFocusRequesters?.getOrNull(it) }
+        return Modifier
+            .then(if (selfReq != null) Modifier.focusRequester(selfReq) else Modifier)
+            .focusProperties {
+                this.canFocus = canFocus
+                left = prevReq ?: FocusRequester.Cancel
+                right = nextReq ?: FocusRequester.Cancel
+            }
+            .onFocusChanged { if (it.isFocused) onItemFocused(idx) }
+    }
+
+    Box(
+        modifier = modifier
+            .height(48.dp)
+            .onFocusChanged { onFocusChanged(it.hasFocus) }
+            .focusProperties {
+                enter = { if (canFocus) FocusRequester.Default else FocusRequester.Cancel }
+            }
+            .focusGroup(),
+    ) {
+        // 左翼：仅磨砂服务器身份卡（圆形头像 + 服务器名称，无 Logo/箭标/彩点）
+        DashboardServerIdentityChip(
+            label = accountLabel,
+            avatarUrl = accountAvatarUrl,
+            canFocus = canFocus,
+            onClick = onAccountClick,
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .then(slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME)),
+        )
+
+        // 中翼：悬浮磨砂 Ark Dock 主导航（不 clip 外层，确保聚焦 1.05x 发光不被裁切）
+        Row(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .height(42.dp)
+                .background(CineArkGlassFill, TopBarDockShape)
+                .border(
+                    width = 1.dp,
+                    brush = TopBarDockBorderBrush,
+                    shape = TopBarDockShape,
+                )
+                .padding(horizontal = 5.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            DashboardArkNavTab(
+                text = "首页",
+                selected = selectedTab == DashboardTab.HOME,
+                canFocus = canFocus,
+                onClick = { onTabSelected(DashboardTab.HOME) },
+                modifier = slotMod(
+                    idx = TOPBAR_IDX_HOME,
+                    prevIdx = TOPBAR_IDX_ACCOUNT,
+                    nextIdx = TOPBAR_IDX_HISTORY,
+                ),
+            )
+            DashboardArkNavTab(
+                text = "历史",
+                selected = selectedTab == DashboardTab.HISTORY,
+                canFocus = canFocus,
+                onClick = { onTabSelected(DashboardTab.HISTORY) },
+                modifier = slotMod(
+                    idx = TOPBAR_IDX_HISTORY,
+                    prevIdx = TOPBAR_IDX_HOME,
+                    nextIdx = TOPBAR_IDX_FAVORITES,
+                ),
+            )
+            DashboardArkNavTab(
+                text = "收藏",
+                selected = selectedTab == DashboardTab.FAVORITES,
+                canFocus = canFocus,
+                onClick = { onTabSelected(DashboardTab.FAVORITES) },
+                modifier = slotMod(
+                    idx = TOPBAR_IDX_FAVORITES,
+                    prevIdx = TOPBAR_IDX_HISTORY,
+                    nextIdx = TOPBAR_IDX_SEARCH,
+                ),
+            )
+        }
+
+        // 右翼：搜索胶囊 + 设置方圆钮 + 细竖线 + 等宽实时 TV 时钟
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            DashboardSearchChip(
+                selected = searchSelected,
+                canFocus = canFocus,
+                onClick = onSearchClick,
+                modifier = slotMod(
+                    idx = TOPBAR_IDX_SEARCH,
+                    prevIdx = TOPBAR_IDX_FAVORITES,
+                    nextIdx = TOPBAR_IDX_SETTINGS,
+                ),
+            )
+            DashboardGlassIconButton(
+                icon = Icons.Filled.Settings,
+                contentDescription = "设置",
+                canFocus = canFocus,
+                onClick = onSettingsClick,
+                modifier = slotMod(
+                    idx = TOPBAR_IDX_SETTINGS,
+                    prevIdx = TOPBAR_IDX_SEARCH,
+                    nextIdx = null,
+                ),
+            )
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(14.dp)
+                    .background(CineArkGlassBorder),
+            )
+            DashboardLiveClock()
+        }
+    }
+}
+
+internal val TopBarGlassBg = CineArkGlassFill
+internal val TopBarGlassBorder = CineArkGlassBorder
+internal val TopBarTextShadow = Shadow(
+    color = CineArkScrimSolid.copy(alpha = 0.72f),
+    offset = Offset(0f, 1.5f),
+    blurRadius = 8f,
+)
+
+/**
+ * 顶栏统一磨砂/琥珀金聚焦胶囊壳（绘制层 `graphicsLayer` 读取缩放状态，消除 60fps 聚焦重组）。
+ */
+@Composable
+internal fun DashboardTopBarGlassPill(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    canFocus: Boolean = true,
+    focusedScale: Float = 1.05f,
+    selected: Boolean = false,
+    idleGlass: Boolean = true,
+    showFocusGlow: Boolean = false,
+    selectedBorderAlpha: Float = 0.48f,
+    content: @Composable BoxScope.(focused: Boolean) -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) focusedScale else 1f,
+        animationSpec = TopBarScaleSpec,
+        label = "topBarPillScale",
+    )
+    Box(
+        modifier = modifier
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .then(
+                if (showFocusGlow) {
+                    Modifier.drawBehind {
+                        if (focused) {
+                            val spread = 6.dp.toPx()
+                            val r = ArkCardMetrics.DockItemCornerRadius.toPx() + spread * 0.5f
+                            drawRoundRect(
+                                color = CineArkPrimary.copy(alpha = 0.24f),
+                                topLeft = Offset(-spread * 0.6f, -spread * 0.6f),
+                                size = Size(
+                                    width = size.width + spread * 1.2f,
+                                    height = size.height + spread * 1.2f,
+                                ),
+                                cornerRadius = CornerRadius(r, r),
+                            )
+                        }
+                    }
+                } else {
+                    Modifier
+                },
+            )
+            .then(
+                when {
+                    focused -> Modifier
+                        .background(CineArkGoldBrush, TopBarItemShape)
+                        .border(1.dp, CineArkGoldLight, TopBarItemShape)
+                    selected -> Modifier
+                        .background(CineArkGlassFillWarm, TopBarItemShape)
+                        .border(1.dp, CineArkPrimary.copy(alpha = selectedBorderAlpha), TopBarItemShape)
+                    idleGlass -> Modifier
+                        .background(TopBarGlassBg, TopBarItemShape)
+                        .border(1.dp, TopBarGlassBorder, TopBarItemShape)
+                    else -> Modifier
+                },
+            )
+            .clip(TopBarItemShape)
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .focusProperties { this.canFocus = canFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        content(focused)
+    }
+}
+
+/** 顶栏左侧只标识当前账号和服务器，不暗示连接状态。 */
+@Composable
+internal fun DashboardServerIdentityChip(
+    label: String?,
+    avatarUrl: String?,
+    canFocus: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val parsedEmoji = remember(avatarUrl) {
+        app.cineark.tv.core.auth.model.AccountAvatarPresets.parseEmojiAvatarUri(avatarUrl)
+    }
+    val optimizedAvatarUrl = remember(avatarUrl) { optimizeCardImageUrl(avatarUrl, 128) }
+    var avatarLoaded by remember(optimizedAvatarUrl) { mutableStateOf(false) }
+    var avatarFailed by remember(optimizedAvatarUrl) { mutableStateOf(false) }
+    val hasVisualAvatar = parsedEmoji != null || (!optimizedAvatarUrl.isNullOrBlank() && avatarLoaded && !avatarFailed)
+    val displayText = label?.trim()?.takeIf { it.isNotEmpty() } ?: "账号"
+
+    DashboardTopBarGlassPill(
+        onClick = onClick,
+        canFocus = canFocus,
+        modifier = modifier
+            .height(36.dp)
+            .widthIn(max = 196.dp),
+    ) { focused ->
+        Row(
+            modifier = Modifier.padding(start = 5.dp, end = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(25.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (focused && !hasVisualAvatar) CineArkBg.copy(alpha = 0.14f) else CineArkControlIdle,
+                    )
+                    .border(
+                        width = 1.dp,
+                        color = if (focused) CineArkBg.copy(alpha = 0.25f) else CineArkPrimary.copy(alpha = 0.50f),
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!hasVisualAvatar) {
+                    Icon(
+                        imageVector = Icons.Filled.AccountCircle,
+                        contentDescription = "账号",
+                        tint = if (focused) ArkFocusText else ArkTextPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (parsedEmoji != null) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color(parsedEmoji.second)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(text = parsedEmoji.first, fontSize = 13.sp)
+                    }
+                } else if (!optimizedAvatarUrl.isNullOrBlank() && !avatarFailed) {
+                    AsyncImage(
+                        model = optimizedAvatarUrl,
+                        contentDescription = "账号",
+                        contentScale = ContentScale.Crop,
+                        onSuccess = { avatarLoaded = true },
+                        onError = { avatarFailed = true },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+            Text(
+                text = displayText,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                ),
+                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
+                color = if (focused) ArkFocusText else ArkTextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** 顶栏居中 Ark Dock 导航标签：聚焦实心琥珀金带微光晕，选中呈暖棕金玻璃舱+放映光束底条。 */
+@Composable
+internal fun DashboardArkNavTab(
+    text: String,
+    selected: Boolean,
+    canFocus: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DashboardTopBarGlassPill(
+        onClick = onClick,
+        canFocus = canFocus,
+        selected = selected,
+        idleGlass = false,
+        showFocusGlow = true,
+        selectedBorderAlpha = 0.48f,
+        modifier = modifier.height(34.dp),
+    ) { focused ->
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 18.sp,
+                    shadow = if (focused || selected) null else TopBarTextShadow,
+                ),
+                fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                color = when {
+                    focused -> ArkFocusText
+                    selected -> CineArkGoldLight
+                    else -> ArkTextPrimary.copy(alpha = 0.76f)
+                },
+                maxLines = 1,
+            )
+            if (selected && !focused) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .width(18.dp)
+                        .height(2.5.dp)
+                        .clip(ResumePillShape)
+                        .background(CineArkBeamBrush),
+                )
+            }
+        }
+    }
+}
+
+/** 顶栏右侧：CineArk 磨砂「搜索」按钮（聚焦实心琥珀金，搜索页选中呈暖金玻璃舱）。 */
+@Composable
+internal fun DashboardSearchChip(
+    selected: Boolean,
+    canFocus: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DashboardTopBarGlassPill(
+        onClick = onClick,
+        canFocus = canFocus,
+        focusedScale = 1.06f,
+        selected = selected,
+        selectedBorderAlpha = 0.60f,
+        modifier = modifier.height(36.dp),
+    ) { focused ->
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search,
+                contentDescription = "搜索",
+                tint = if (focused) ArkFocusText else CineArkGoldLight,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = "搜索",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 16.sp,
+                ),
+                fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
+                color = when {
+                    focused -> ArkFocusText
+                    selected -> CineArkGoldLight
+                    else -> ArkTextPrimary
+                },
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+/** 顶栏右侧：CineArk 方圆磨砂工具按钮（设置）。 */
+@Composable
+internal fun DashboardGlassIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    canFocus: Boolean = true,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    DashboardTopBarGlassPill(
+        onClick = onClick,
+        canFocus = canFocus,
+        focusedScale = 1.07f,
+        modifier = modifier.size(36.dp),
+    ) { focused ->
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (focused) ArkFocusText else ArkTextPrimary,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+/** 顶栏最右：独立等宽 TV 实时时钟（每分钟整点唤醒一次，零外溢重组）。 */
+@Composable
+internal fun DashboardLiveClock(modifier: Modifier = Modifier) {
+    var clockText by remember { mutableStateOf(formatTopBarClock(System.currentTimeMillis())) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = System.currentTimeMillis()
+            clockText = formatTopBarClock(now)
+            val waitMs = (60_000L - (now % 60_000L)).coerceAtLeast(1_000L)
+            delay(waitMs)
+        }
+    }
+    Text(
+        text = clockText,
+        style = MaterialTheme.typography.bodyMedium.copy(
+            fontSize = 13.5.sp,
+            lineHeight = 16.sp,
+            fontFeatureSettings = "tnum",
+            shadow = TopBarTextShadow,
+        ),
+        fontWeight = FontWeight.SemiBold,
+        color = CineArkTextBody,
+        maxLines = 1,
+        modifier = modifier,
+    )
+}

@@ -11,6 +11,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.charset.Charset
+import app.cineark.tv.feature.settings.formatRatingSourcesSummary
+import app.cineark.tv.feature.settings.formatVideoVersionRuleSummary
 
 class VideoVersionAndSubtitleTest {
 

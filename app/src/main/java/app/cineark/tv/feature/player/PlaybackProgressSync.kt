@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import app.cineark.tv.feature.details.hasPriorityOver
 
 /** 应用级队列。磁盘与网络分开排队，慢请求不会阻塞下一次本地保存。 */
 internal class PlaybackProgressSync(

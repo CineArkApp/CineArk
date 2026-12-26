@@ -75,6 +75,7 @@ import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import app.cineark.tv.feature.main.PlayerSession
 
 internal val PlayerPillShape = RoundedCornerShape(50)
 internal val PlayerBadgeShape5 = RoundedCornerShape(5.dp)

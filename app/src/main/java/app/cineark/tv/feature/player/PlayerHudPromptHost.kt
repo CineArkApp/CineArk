@@ -35,6 +35,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.intro.IntroSegment
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.main.PlayerSession
 
 @Composable
 internal fun BoxScope.PlayerHudPromptHost(

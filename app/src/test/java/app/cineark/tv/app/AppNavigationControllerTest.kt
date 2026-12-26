@@ -1,6 +1,6 @@
 package app.cineark.tv.app
 
-import app.cineark.tv.feature.player.DashboardTab
+import app.cineark.tv.feature.home.DashboardTab
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

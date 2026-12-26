@@ -80,6 +80,7 @@ import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaVersion
 import kotlinx.coroutines.delay
+import app.cineark.tv.feature.main.PlayerSession
 
 /** 方案 C：右下角 Bento 磨砂磁贴浮窗（自适应内容高度，零空黑区）。 */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)

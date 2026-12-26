@@ -33,6 +33,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import okhttp3.ResponseBody
+import app.cineark.tv.feature.home.cacheScope
 
 /**
  * 播放器快进/快退缩略图预览会话（三级回退，零阻塞）：

@@ -1,7 +1,7 @@
 package app.cineark.tv.core.ui.theme
 
 import androidx.compose.animation.core.SpringSpec
-import app.cineark.tv.feature.player.optimizeCardImageUrl
+import app.cineark.tv.feature.home.optimizeCardImageUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

@@ -27,6 +27,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import java.util.UUID
+import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.home.cacheScope
+import app.cineark.tv.feature.details.resolveDanmakuMeta
+import app.cineark.tv.feature.details.resolveResumePositionMs
 
 /**
  * 播放会话门面协调器：编排控制器生命周期、会话切换、重试与窗口焦点，

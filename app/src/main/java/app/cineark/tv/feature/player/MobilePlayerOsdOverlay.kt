@@ -60,6 +60,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+import app.cineark.tv.feature.main.PlayerSession
 
 /**
  * 方案 A（影院清爽风 · 紧凑提亮版）手机/平板触控播控外壳：

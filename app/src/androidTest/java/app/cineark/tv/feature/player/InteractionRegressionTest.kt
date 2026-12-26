@@ -33,6 +33,15 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
+import app.cineark.tv.feature.home.DashboardReturnFocus
+import app.cineark.tv.feature.home.DashboardScreen
+import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.main.MainUiState
+import app.cineark.tv.feature.details.MediaDetailsScreen
+import app.cineark.tv.feature.details.PersonDetailsScreen
+import app.cineark.tv.feature.main.PersonDetailsState
+import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.settings.SettingsScreenV2
 
 /** 使用真实窗口尺寸。手机在竖屏启动，电视使用遥控器焦点模式。 */
 @OptIn(ExperimentalTestApi::class)

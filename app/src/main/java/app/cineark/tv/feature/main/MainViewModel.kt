@@ -1,0 +1,479 @@
+package app.cineark.tv.feature.main
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import app.cineark.tv.app.CineArkApplication
+import app.cineark.tv.core.auth.ActiveAccountStore
+import app.cineark.tv.core.auth.model.AccountAvatar
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.backup.BackupManager
+import app.cineark.tv.core.data.home.ChartWork
+import app.cineark.tv.core.startup.ServerDiscoveryInitializer
+import app.cineark.tv.feature.metadata.AggregatedMetadata
+import app.cineark.tv.feature.metadata.CastMember
+import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
+import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaAudioTrack
+import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.MediaVersion
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import okhttp3.OkHttpClient
+import app.cineark.tv.feature.search.CrossServerAndSearchCoordinator
+import app.cineark.tv.feature.home.DashboardTab
+import app.cineark.tv.feature.details.DetailsNavigationCoordinator
+import app.cineark.tv.feature.home.HomeAndAccountCoordinator
+import app.cineark.tv.feature.library.LibraryBrowseCoordinator
+import app.cineark.tv.feature.home.PersonalCard
+import app.cineark.tv.feature.home.PersonalFeed
+import app.cineark.tv.feature.player.PlaybackSessionCoordinator
+import app.cineark.tv.feature.player.PlayerController
+import app.cineark.tv.feature.search.SearchHistoryStore
+import app.cineark.tv.feature.player.SeekThumbnailSession
+import app.cineark.tv.feature.home.cacheScope
+
+/**
+ * 主 ViewModel 门面：统一对外暴露 7 个按领域拆分的只读状态流与兼容全量 [uiState]，
+ * 编排 `accountEpoch`、跨域任务取消顺序、切号重置与生命周期收尾；
+ * 领域状态与协程分别由 [MainStateStore]、[StartupSessionLoader]、[PersonalShelfCoordinator] 及各业务 Coordinator 维护。
+ */
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val graph = (app as CineArkApplication).graph
+    val previewHttpClient: OkHttpClient get() = graph.previewHttpClient
+    val settingsStore get() = graph.settingsStore
+    val discovered = androidx.startup.AppInitializer.getInstance(app)
+        .initializeComponent(ServerDiscoveryInitializer::class.java).found
+
+    private val stateStore = MainStateStore()
+    val uiState: StateFlow<MainUiState> = stateStore.uiState
+    val accountState: StateFlow<AccountUiState> = stateStore.accountState
+    val homeState: StateFlow<HomeUiState> = stateStore.homeState
+    val personalState: StateFlow<PersonalShelfUiState> = stateStore.personalState
+    val detailsState: StateFlow<DetailsUiState> = stateStore.detailsState
+    val libraryState: StateFlow<LibraryUiState> = stateStore.libraryState
+    val searchState: StateFlow<SearchUiState> = stateStore.searchState
+    val maintenanceState: StateFlow<MaintenanceUiState> = stateStore.maintenanceState
+
+    private val externalVideoProvider by lazy { ExternalVideoProvider(graph.httpClient) }
+    private val searchHistoryStore by lazy { SearchHistoryStore(app) }
+    private val activeAccountStore by lazy { ActiveAccountStore(app) }
+    private var homeEpoch = 0L
+    private var accountEpoch = 0L
+
+    private fun updateUiState(transform: (MainUiState) -> MainUiState) = stateStore.update(transform)
+
+    private val personalShelfCoordinator = PersonalShelfCoordinator(
+        appContext = app,
+        serverRepository = { graph.serverRepository },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+        currentAccountEpoch = { accountEpoch },
+    )
+
+    private val libraryBrowseCoordinator = LibraryBrowseCoordinator(
+        appContext = app,
+        serverRepository = graph.serverRepository,
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+        currentEpoch = { accountEpoch },
+        reportError = ::reportError,
+    )
+
+    private val appMaintenanceCoordinator = AppMaintenanceCoordinator(
+        appContext = app,
+        httpClient = { graph.httpClient },
+        serverRepository = { graph.serverRepository },
+        serverAccountDao = { graph.serverAccountDao },
+        metadataCacheDao = { graph.metadataCacheDao },
+        homeChartsRepository = { graph.homeChartsRepository },
+        metadataRepository = { graph.metadataRepository },
+        danmakuDiskCache = { graph.danmakuDiskCache },
+        bifDiskCache = { graph.bifDiskCache },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+    )
+
+    private val crossServerAndSearchCoordinator = CrossServerAndSearchCoordinator(
+        serverRepository = { graph.serverRepository },
+        metadataRepository = { graph.metadataRepository },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+        currentEpoch = { accountEpoch },
+        searchHistoryStorage = searchHistoryStore,
+    )
+
+    private val homeAndAccountCoordinator = HomeAndAccountCoordinator(
+        appContext = app,
+        serverRepository = { graph.serverRepository },
+        accountIconCatalogRepository = { graph.accountIconCatalogRepository },
+        homeChartsRepository = { graph.homeChartsRepository },
+        metadataRepository = { graph.metadataRepository },
+        externalVideoProvider = { externalVideoProvider },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+        currentEpoch = { homeEpoch },
+        onReloadServerHome = { server -> loadServerHome(server) },
+        reportError = ::reportError,
+        onServerRemoved = { server ->
+            activeAccountStore.clearIfMatches(server.id)
+            onAccountPlaybackRemoved(server.id)
+            personalShelfCoordinator.onServerRemoved(server.id)
+            crossServerAndSearchCoordinator.onServerRemoved(server.id)
+            detailsNavigationCoordinator.onServerRemoved(server.id)
+        },
+    )
+
+    private val detailsNavigationCoordinator: DetailsNavigationCoordinator = DetailsNavigationCoordinator(
+        serverRepository = { graph.serverRepository },
+        metadataRepository = { graph.metadataRepository },
+        playbackPositionDao = { graph.playbackPositionDao },
+        externalVideoProvider = { externalVideoProvider },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+        currentEpoch = { accountEpoch },
+        currentSessionItemSeriesId = { playbackSessionCoordinator.currentSession.value?.item?.seriesId },
+        onLoadFavorites = { libraryBrowseCoordinator.loadFavorites() },
+        onRefreshResumeFromServer = { server -> homeAndAccountCoordinator.refreshResumeFromServer(server) },
+        onSchedulePrefetch = { server, item -> playbackSessionCoordinator.schedulePrefetch(server, item) },
+    )
+
+    private val playbackSessionCoordinator: PlaybackSessionCoordinator = PlaybackSessionCoordinator(
+        appContext = app,
+        httpClient = { graph.httpClient },
+        danmakuRepository = { graph.danmakuRepository },
+        introRepository = { graph.introRepository },
+        serverRepository = { graph.serverRepository },
+        playbackPositionDao = { graph.playbackPositionDao },
+        introManualMarkDao = { graph.introManualMarkDao },
+        settingsState = { settingsStore.state.value },
+        onEnableFfmpegAudioDecode = { settingsStore.setFfmpegAudioDecode(true) },
+        scope = viewModelScope,
+        readState = { stateStore.value },
+        updateState = ::updateUiState,
+        currentEpoch = { accountEpoch },
+        detailServer = { detailsNavigationCoordinator.detailServer() },
+        onEnsureEpisodesLoaded = { server, ep -> detailsNavigationCoordinator.ensureEpisodesLoadedForEpisode(server, ep) },
+        onRefreshResumeFromServer = { server -> homeAndAccountCoordinator.refreshResumeFromServer(server) },
+        onRefreshSeriesEpisodesAfterPlayback = { server, item ->
+            detailsNavigationCoordinator.refreshSeriesEpisodesAfterPlayback(server, item)
+        },
+        onBeforePlaybackStart = {
+            detailsNavigationCoordinator.cancelDetailMetadataLoadForPlayback()
+            homeAndAccountCoordinator.cancelHomeLoadForPlayback()
+        },
+    )
+
+    private val startupLoader = StartupSessionLoader(
+        appContext = app,
+        serverRepository = { graph.serverRepository },
+        activeAccountStore = { activeAccountStore },
+        settingsState = { settingsStore.state.value },
+        scope = viewModelScope,
+        currentHomeEpoch = { homeEpoch },
+        updateState = ::updateUiState,
+        hydrateSearchHistory = { crossServerAndSearchCoordinator.hydrateSearchHistory() },
+        finishAccountCleanup = { graph.finishAccountCleanup() },
+        readRecentLibraryViewIds = personalShelfCoordinator::readRecentLibraryViewIds,
+        homeCoordinator = homeAndAccountCoordinator,
+        maintenanceCoordinator = appMaintenanceCoordinator,
+        onLoadServerHome = { server, skipCache -> loadServerHome(server, skipCacheRead = skipCache) },
+    )
+
+    val heroMetadata: StateFlow<AggregatedMetadata?> get() = homeAndAccountCoordinator.heroMetadata
+    val heroTrailerUrl: StateFlow<String?> get() = homeAndAccountCoordinator.heroTrailerUrl
+    val currentSession: StateFlow<PlayerSession?> get() = playbackSessionCoordinator.currentSession
+    val controller: StateFlow<PlayerController?> get() = playbackSessionCoordinator.controller
+    private val _navigateToPlayer = MutableStateFlow(0)
+    val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
+    val playbackCompleted: StateFlow<Int> get() = playbackSessionCoordinator.playbackCompleted
+
+    private val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
+    private val progressNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            graph.serverRepository.progressSync.scheduleRetry()
+        }
+    }
+
+    init {
+        runCatching { connectivity?.registerDefaultNetworkCallback(progressNetwork) }
+        startupLoader.start()
+        homeAndAccountCoordinator.startSettingsObserver(settingsStore.state)
+    }
+
+    private fun reportError(action: String, e: Throwable): String {
+        android.util.Log.e("CineArkVM", "$action failed", e)
+        return e.message?.takeIf { it.isNotBlank() } ?: e.javaClass.simpleName
+    }
+
+    private fun loadServerHome(server: MediaServer?, skipCacheRead: Boolean = false, silentLoading: Boolean = false) {
+        val previous = stateStore.value
+        val switched = server == null || previous.activeServer?.cacheScope() != server.cacheScope()
+        homeEpoch++
+        if (switched) accountEpoch++
+        homeAndAccountCoordinator.cancelHomeLoad()
+        if (switched) {
+            if (playbackSessionCoordinator.hasActivePlayback()) stopPlayback()
+            libraryBrowseCoordinator.onAccountSwitched()
+            crossServerAndSearchCoordinator.onAccountSwitched()
+            homeAndAccountCoordinator.onAccountSwitched()
+            playbackSessionCoordinator.onAccountSwitched()
+            detailsNavigationCoordinator.onAccountSwitched()
+            val reset = previous.forAccount(server)
+            stateStore.replace(if (silentLoading) reset.copy(loading = false) else reset)
+        }
+        if (server == null) return
+        activeAccountStore.setActiveAccountId(server.id)
+        homeAndAccountCoordinator.startHomeLoad(server, skipCacheRead, homeEpoch, silentLoading)
+    }
+
+    fun pushDetailSnapshot() = detailsNavigationCoordinator.pushDetailSnapshot()
+    fun popDetailSnapshot(): Boolean = detailsNavigationCoordinator.popDetailSnapshot()
+    fun pushPersonSnapshot() = detailsNavigationCoordinator.pushPersonSnapshot()
+    fun popPersonSnapshot(): Boolean = detailsNavigationCoordinator.popPersonSnapshot()
+    fun clearNavigationSnapshots() = detailsNavigationCoordinator.clearNavigationSnapshots()
+    fun cancelPendingDetailLoad() = detailsNavigationCoordinator.cancelPendingDetailLoad()
+
+    fun loadHomeCharts(forceRefresh: Boolean = false) = homeAndAccountCoordinator.loadHomeCharts(forceRefresh)
+    fun refreshAccountProfiles() = homeAndAccountCoordinator.refreshAccountProfiles()
+    fun openServer(server: MediaServer) = loadServerHome(server)
+
+    private fun onAccountPlaybackRemoved(id: String) {
+        playbackSessionCoordinator.cancelPrefetch()
+        playbackSessionCoordinator.clearPrefetchCache()
+        if (currentSession.value?.server?.id == id) stopPlayback()
+    }
+
+    fun removeServer(server: MediaServer) = homeAndAccountCoordinator.removeServer(server)
+    fun loadAccountIconCatalog(forceRefresh: Boolean = false) = homeAndAccountCoordinator.loadAccountIconCatalog(forceRefresh)
+    fun updateAccountProfile(serverId: String, displayName: String, username: String, avatarOverride: AccountAvatar? = null, updateAvatar: Boolean = false) =
+        homeAndAccountCoordinator.updateAccountProfile(serverId, displayName, username, avatarOverride, updateAvatar)
+    fun updateAccountRoute(serverId: String, newBaseUrl: String) = homeAndAccountCoordinator.updateAccountRoute(serverId, newBaseUrl)
+    fun addServerRoute(serverId: String, routeName: String, routeUrl: String) = homeAndAccountCoordinator.addServerRoute(serverId, routeName, routeUrl)
+    fun selectServerRoute(serverId: String, routeUrl: String?) = homeAndAccountCoordinator.selectServerRoute(serverId, routeUrl)
+    fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) =
+        homeAndAccountCoordinator.updateServerRoute(serverId, routeId, routeName, routeUrl)
+    fun clearRouteError() = homeAndAccountCoordinator.clearRouteError()
+    fun deleteServerRoute(serverId: String, routeId: String) = homeAndAccountCoordinator.deleteServerRoute(serverId, routeId)
+    fun promoteAccount(serverId: String) = homeAndAccountCoordinator.promoteAccount(serverId)
+    fun addServer(name: String, baseUrl: String, type: ServerType, onDone: () -> Unit = {}) =
+        homeAndAccountCoordinator.addServer(name, baseUrl, type, onDone)
+    fun loginServer(server: MediaServer, username: String, password: String, autoDetectType: Boolean = true, onDone: (MediaServer) -> Unit = {}) =
+        homeAndAccountCoordinator.loginServer(server, username, password, autoDetectType, onDone)
+    fun clearLoginState() = homeAndAccountCoordinator.clearLoginState()
+    fun onHeroItemFocused(item: LibraryItem) = homeAndAccountCoordinator.onHeroItemFocused(item)
+    fun onHeroTrailerPlaybackError(failedUrl: String) = homeAndAccountCoordinator.onHeroTrailerPlaybackError(failedUrl)
+
+    internal suspend fun observePersonal(tab: DashboardTab) = personalShelfCoordinator.observePersonal(tab)
+    fun retryPersonalHistoryServer(serverId: String) = personalShelfCoordinator.retryPersonalHistoryServer(serverId)
+    fun retryPersonalFavoritesServer(serverId: String) = personalShelfCoordinator.retryPersonalFavoritesServer(serverId)
+    fun removePersonalResumeItem(card: PersonalCard) = detailsNavigationCoordinator.removeFromResume(card.item, card.server)
+    fun removePersonalFavorite(card: PersonalCard) = personalShelfCoordinator.removePersonalFavorite(card)
+    fun openPersonalExpandedGrid(server: MediaServer, feed: PersonalFeed, itemType: ItemType? = null, title: String? = null) =
+        personalShelfCoordinator.openPersonalExpandedGrid(server, feed, itemType, title)
+    fun closePersonalExpandedGrid() = personalShelfCoordinator.closePersonalExpandedGrid()
+    fun loadAllServerLibraries(forceRefresh: Boolean = false) = personalShelfCoordinator.loadAllServerLibraries(forceRefresh)
+    fun retryServerLibraries(serverId: String) = personalShelfCoordinator.retryServerLibraries(serverId)
+
+    fun openServerLibrary(server: MediaServer, view: MediaLibraryView) {
+        personalShelfCoordinator.recordRecentLibraryView(server.id, view.id)
+        if (stateStore.value.allLibrariesGridServer != null) {
+            updateUiState { it.copy(allLibrariesGridServer = null) }
+        }
+        if (server.cacheScope() != stateStore.value.activeServer?.cacheScope()) {
+            loadServerHome(server, skipCacheRead = false, silentLoading = true)
+        }
+        libraryBrowseCoordinator.openLibraryView(view)
+    }
+
+    fun openAllLibrariesGrid(server: MediaServer) = personalShelfCoordinator.openAllLibrariesGrid(server)
+    fun closeAllLibrariesGrid() = personalShelfCoordinator.closeAllLibrariesGrid()
+    fun refreshLibraryViewsIfNeeded() = libraryBrowseCoordinator.refreshLibraryViewsIfNeeded()
+
+    fun openLibraryView(view: MediaLibraryView?, typeFilter: ItemType? = null) {
+        if (view != null) stateStore.value.activeServer?.id?.let { personalShelfCoordinator.recordRecentLibraryView(it, view.id) }
+        libraryBrowseCoordinator.openLibraryView(view, typeFilter)
+    }
+
+    fun reloadLibraryWithOptions(sortBy: String, descending: Boolean, collapseBoxSetItems: Boolean, filters: String?, typeOverride: ItemType? = null) =
+        libraryBrowseCoordinator.reloadLibraryWithOptions(sortBy, descending, collapseBoxSetItems, filters, typeOverride)
+    fun loadMoreLibrary() = libraryBrowseCoordinator.loadMoreLibrary()
+    suspend fun observeLibraryChanges() = libraryBrowseCoordinator.observeLibraryChanges()
+
+    fun refreshCacheStatus() = appMaintenanceCoordinator.refreshCacheStatus()
+
+    fun clearMediaCache() {
+        playbackSessionCoordinator.cancelPrefetch()
+        homeAndAccountCoordinator.cancelBackgroundCacheWrites()
+        libraryBrowseCoordinator.cancelBackgroundLoads()
+        graph.metadataRepository.cancelInFlightSwr()
+        playbackSessionCoordinator.clearPrefetchCache()
+        homeAndAccountCoordinator.clearMemoryCaches()
+        libraryBrowseCoordinator.clearMemoryCache()
+        graph.serverRepository.clearMemoryCache()
+        graph.danmakuRepository.clearMemoryCache()
+        SeekThumbnailSession.clearBifNegativeCache()
+        appMaintenanceCoordinator.clearDiskCache()
+    }
+
+    fun exportBackup() = appMaintenanceCoordinator.exportBackup()
+    suspend fun exportBackupSnapshotJson(): String = appMaintenanceCoordinator.exportBackupSnapshotJson()
+
+    private suspend fun onBackupRestored(res: BackupManager.BackupResult) {
+        settingsStore.reload()
+        val servers = graph.serverRepository.servers()
+        updateUiState {
+            it.copy(servers = servers, backupStatus = "已恢复 ${res.accountCount} 账号 · ${res.settingCount} 设置")
+        }
+        loadServerHome(servers.firstOrNull())
+    }
+
+    suspend fun applyRestoredBackup(data: BackupManager.RestoreData, sourceLabel: String = "手机扫码上传", onSuccess: () -> Unit = {}): Result<BackupManager.BackupResult> =
+        appMaintenanceCoordinator.applyRestoredBackup(data, ::onBackupRestored, sourceLabel, onSuccess)
+    fun restoreBackup(onSuccess: () -> Unit = {}) = appMaintenanceCoordinator.restoreBackup(::onBackupRestored, onSuccess)
+    fun testTmdbConnection() = appMaintenanceCoordinator.testTmdbConnection()
+    fun checkUpdate() = appMaintenanceCoordinator.checkUpdate()
+
+    fun openItem(item: LibraryItem) = openItemOnServer(stateStore.value.activeServer, item, fromCrossServer = false)
+    fun openSimilarItem(item: LibraryItem) {
+        val srv = detailsNavigationCoordinator.detailServer()
+        openItemOnServer(srv, item, fromCrossServer = srv != null && srv.id != stateStore.value.activeServer?.id)
+    }
+
+    fun openItemOnServer(targetServer: MediaServer?, item: LibraryItem, fromCrossServer: Boolean = true) {
+        crossServerAndSearchCoordinator.cancelSearch()
+        detailsNavigationCoordinator.cancelPendingDetailLoad()
+        playbackSessionCoordinator.cancelPrefetch()
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
+        detailsNavigationCoordinator.loadItemOnServer(targetServer, item, fromCrossServer)
+    }
+
+    fun openSearchHit(hit: TmdbProvider.SearchHit) {
+        crossServerAndSearchCoordinator.cancelSearch()
+        detailsNavigationCoordinator.cancelPendingDetailLoad()
+        playbackSessionCoordinator.cancelPrefetch()
+        detailsNavigationCoordinator.loadSearchHit(hit)
+    }
+
+    fun openChartWork(work: ChartWork) {
+        crossServerAndSearchCoordinator.cancelSearch()
+        playbackSessionCoordinator.cancelPrefetch()
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
+        detailsNavigationCoordinator.cancelPendingDetailLoad()
+        detailsNavigationCoordinator.loadChartWork(work)
+    }
+
+    fun clearSearch() = crossServerAndSearchCoordinator.clearSearch()
+    fun search(query: String) = crossServerAndSearchCoordinator.search(query, recordHistory = true)
+    fun scheduleSearch(query: String) = crossServerAndSearchCoordinator.scheduleSearch(query)
+    fun cancelSearch() = crossServerAndSearchCoordinator.cancelSearch()
+    fun removeSearchHistory(query: String) = crossServerAndSearchCoordinator.removeSearchHistory(query)
+    fun clearSearchHistory() = crossServerAndSearchCoordinator.clearSearchHistory()
+
+    fun setCrossServerSearch(enabled: Boolean, currentQuery: String = stateStore.value.lastSearchQuery) {
+        settingsStore.setCrossServerSearch(enabled)
+        updateUiState { it.copy(searchServerScopeId = null) }
+        val q = currentQuery.trim()
+        if (q.isNotEmpty()) crossServerAndSearchCoordinator.search(q, force = true)
+    }
+
+    fun selectSearchServerScope(serverId: String?, currentQuery: String = stateStore.value.lastSearchQuery) {
+        if (serverId == null && !settingsStore.state.value.crossServerSearch) settingsStore.setCrossServerSearch(true)
+        updateUiState { it.copy(searchServerScopeId = serverId) }
+        val q = currentQuery.trim()
+        if (q.isNotEmpty()) crossServerAndSearchCoordinator.search(q, force = true)
+    }
+
+    fun searchCrossServerVersions() =
+        crossServerAndSearchCoordinator.searchCrossServerVersions(detailsNavigationCoordinator.detailServer())
+    fun toggleFavorite(onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.toggleFavorite(onResult)
+    fun consumeDetailsNotice(tick: Int) = detailsNavigationCoordinator.consumeDetailsNotice(tick)
+    fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.toggleItemFavorite(item, onResult)
+    fun togglePlayed(onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.togglePlayed(onResult)
+    fun toggleItemPlayed(item: LibraryItem, onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.toggleItemPlayed(item, onResult)
+    fun loadSeasons(seriesId: String) = detailsNavigationCoordinator.loadSeasons(seriesId)
+    fun selectSeason(seasonId: String) = detailsNavigationCoordinator.selectSeason(seasonId)
+    fun openPerson(member: CastMember) = detailsNavigationCoordinator.openPerson(member)
+    fun removeFromResume(item: LibraryItem) {
+        val server = stateStore.value.activeServer ?: return
+        detailsNavigationCoordinator.removeFromResume(item, server)
+    }
+    fun loadExternalVideos() = detailsNavigationCoordinator.loadExternalVideos()
+
+    fun playCrossServerCandidate(candidate: CrossServerVersionCandidate) {
+        crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
+        playbackSessionCoordinator.cancelPrefetch()
+        detailsNavigationCoordinator.beginCandidatePlayback(candidate.server, candidate.item)
+        playbackSessionCoordinator.playOnServer(candidate.server, candidate.item, candidate.version)
+    }
+
+    fun play(item: LibraryItem, version: MediaVersion? = null, preferredAudio: MediaAudioTrack? = null) =
+        playbackSessionCoordinator.play(item, version, preferredAudio)
+    fun switchPlaybackVersion(version: MediaVersion) = playbackSessionCoordinator.switchPlaybackVersion(version)
+    fun retryPlayback(preferFfmpeg: Boolean = false) = playbackSessionCoordinator.retryPlayback(preferFfmpeg)
+    fun setAutoNextSuppressed(itemId: String?) = playbackSessionCoordinator.setAutoNextSuppressed(itemId)
+
+    fun deepLinkOpen(itemId: String) {
+        if (itemId.isBlank()) return
+        val epoch = accountEpoch
+        playbackSessionCoordinator.playWhenResolved(
+            resolve = {
+                val repo = graph.serverRepository
+                val server = stateStore.value.activeServer ?: repo.activeServer() ?: return@playWhenResolved null
+                val item = repo.itemDetail(server, itemId) ?: run {
+                    currentCoroutineContext().ensureActive()
+                    runCatching { repo.browse(server).firstOrNull { it.id == itemId } }.getOrNull()
+                }
+                currentCoroutineContext().ensureActive()
+                if (item == null || epoch != accountEpoch) return@playWhenResolved null
+                val sameTarget = detailsNavigationCoordinator.detailServer()?.id == server.id &&
+                    stateStore.value.currentItem?.id == item.id
+                if (!sameTarget) {
+                    detailsNavigationCoordinator.cancelPendingDetailLoad()
+                    playbackSessionCoordinator.cancelPrefetch()
+                    crossServerAndSearchCoordinator.cancelCrossServerVersionSearch()
+                    detailsNavigationCoordinator.prepareItem(server, item)
+                }
+                server to item
+            },
+            onReady = { if (epoch == accountEpoch) _navigateToPlayer.value += 1 },
+        )
+    }
+
+    fun playExternal(url: String) = playbackSessionCoordinator.playExternal(url)
+    fun saveManualIntroMark(item: LibraryItem, introStartMs: Long? = null, introEndMs: Long? = null, outroStartMs: Long? = null, durationMs: Long) =
+        playbackSessionCoordinator.saveManualIntroMark(item, introStartMs, introEndMs, outroStartMs, durationMs)
+    fun clearManualIntroMark(item: LibraryItem, durationMs: Long) = playbackSessionCoordinator.clearManualIntroMark(item, durationMs)
+    fun onWindowFocus(hasFocus: Boolean) = playbackSessionCoordinator.onWindowFocus(hasFocus)
+    fun onActivityStop() = playbackSessionCoordinator.onActivityStop()
+
+    fun stopPlayback() {
+        playbackSessionCoordinator.stopPlayback()
+        detailsNavigationCoordinator.finishCandidatePlayback()
+        homeAndAccountCoordinator.resumeInterruptedHomeLoadIfNeeded(stateStore.value.activeServer, homeEpoch)
+    }
+
+    override fun onCleared() {
+        runCatching { connectivity?.unregisterNetworkCallback(progressNetwork) }
+        super.onCleared()
+        stopPlayback()
+    }
+}
