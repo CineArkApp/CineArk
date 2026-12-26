@@ -1,38 +1,17 @@
 package app.cineark.tv.feature.player
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.wrapContentWidth
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.rounded.Audiotrack
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
-import androidx.compose.material.icons.rounded.SpeakerNotesOff
-import androidx.compose.material.icons.rounded.Speed
-import androidx.compose.material.icons.rounded.Subtitles
-import androidx.compose.material.icons.rounded.SubtitlesOff
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,42 +25,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkGlassBorder
-import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
-import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
-import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
-import app.cineark.tv.core.ui.theme.DvBadgeSize
 import app.cineark.tv.feature.server.IntroSegment
-import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
-import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import app.cineark.tv.feature.server.isDolbyVisionRange
 import app.cineark.tv.feature.server.normalizeDvProfile
+import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import app.cineark.tv.feature.state.PlayerSession
 
 internal val PlayerPillShape = RoundedCornerShape(50)
 internal val PlayerBadgeShape5 = RoundedCornerShape(5.dp)
@@ -131,16 +97,9 @@ internal fun MinimalPauseBar(
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(16.dp))
-            Text(
-                text = "确定继续 · ↓ 控制栏",
-                style = MaterialTheme.typography.bodySmall,
-                color = OsdTextSecondary,
-            )
+            Text(text = "确定继续 · ↓ 控制栏", style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary)
         }
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(fmtMs(positionMs), style = MaterialTheme.typography.bodySmall, color = OsdTextPrimary)
             Box(
                 Modifier
@@ -149,20 +108,14 @@ internal fun MinimalPauseBar(
                     .clip(PlayerTrackShape2)
                     .background(CineArkOnDark.copy(alpha = 0.24f)),
             ) {
-                Box(
-                    Modifier
-                        .fillMaxWidth(frac)
-                        .fillMaxHeight()
-                        .background(ArkAccentGold),
-                )
+                Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(ArkAccentGold))
             }
-            val remain = (durationMs - positionMs).coerceAtLeast(0L)
-            Text("-${fmtMs(remain)}", style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary)
+            Text("-${fmtMs((durationMs - positionMs).coerceAtLeast(0L))}", style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary)
         }
     }
 }
 
-/** 底部播控栏 V2（紧凑提亮版）：跳过片头停靠进度条右上方 / 片名+徽章+ETA / 可拖动进度条 / 按需显隐 34dp 等宽下限图文胶囊。 */
+/** 底部播控栏 V2（紧凑提亮版）。 */
 @Composable
 internal fun OsdBottomBarV2(
     session: PlayerSession,
@@ -191,8 +144,7 @@ internal fun OsdBottomBarV2(
     val subTrackCount = remember(tracksRev, controller) { controller.subtitleTracks().size }
     val audioTrackCount = remember(tracksRev, controller) { controller.audioTracks().size }
     val hasActiveSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() != null }
-    val danmakuOn = controller.isDanmakuEnabled()
-    val danmakuActive = danmakuOn && dmState.count > 0
+    val danmakuActive = controller.isDanmakuEnabled() && dmState.count > 0
     val isNonDefaultSpeed = kotlin.math.abs(speed - 1f) > 0.02f
 
     val timeSnapshot by produceState(initialValue = Triple(0L, 0L, 0L), player) {
@@ -206,44 +158,18 @@ internal fun OsdBottomBarV2(
             delay(400)
         }
     }
-    val position = timeSnapshot.first
-    val duration = timeSnapshot.second
-    val bufferedPos = timeSnapshot.third
+    val (position, duration, bufferedPos) = timeSnapshot
 
-    val capabilities = remember(
-        hasEpisodes,
-        subTrackCount,
-        audioTrackCount,
-        danmakuSourceSetting,
-        dmState.count,
-        session.item.mediaVersions.size,
-    ) {
-        resolvePlayerOsdCapabilities(
-            hasEpisodes = hasEpisodes,
-            subtitleTrackCount = subTrackCount,
-            audioTrackCount = audioTrackCount,
-            danmakuSourceSetting = danmakuSourceSetting,
-            danmakuLoadedCount = dmState.count,
-            mediaVersionCount = session.item.mediaVersions.size,
-        )
+    val capabilities = remember(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size) {
+        resolvePlayerOsdCapabilities(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size)
     }
     val activeVersion = remember(session.item.mediaVersions, session.activeVersionId) {
-        session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
-            ?: session.item.mediaVersions.firstOrNull()
+        session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } } ?: session.item.mediaVersions.firstOrNull()
     }
-    val resolvedInitialTarget = remember(
-        initialFocusTarget,
-        activeIntroPrompt != null,
-        capabilities,
-    ) {
+    val resolvedInitialTarget = remember(initialFocusTarget, activeIntroPrompt != null, capabilities) {
         resolveOsdInitialPillTarget(
-            initialFocusTarget = initialFocusTarget,
-            hasActiveIntroPrompt = activeIntroPrompt != null,
-            hasEpisodes = capabilities.showEpisodes,
-            hasMultipleVersions = capabilities.showVersion,
-            hasSubtitles = capabilities.showSubtitle,
-            hasMultipleAudio = capabilities.showAudio,
-            showDanmaku = capabilities.showDanmaku,
+            initialFocusTarget, activeIntroPrompt != null, capabilities.showEpisodes,
+            capabilities.showVersion, capabilities.showSubtitle, capabilities.showAudio, capabilities.showDanmaku,
         )
     }
     val pillFocusMap = remember { OsdPillTarget.entries.associateWith { FocusRequester() } }
@@ -251,9 +177,7 @@ internal fun OsdBottomBarV2(
     var lastFocusedPill by remember(resolvedInitialTarget) { mutableStateOf(resolvedInitialTarget) }
     var barFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        runCatching { pillFocusMap.getValue(resolvedInitialTarget).requestFocus() }
-    }
+    LaunchedEffect(Unit) { runCatching { pillFocusMap.getValue(resolvedInitialTarget).requestFocus() } }
     val activeIntroKey = activeIntroPrompt?.let { "${it.kind}:${it.startMs}:${it.endMs}" }
     LaunchedEffect(activeIntroKey) {
         if (activeIntroKey != null && initialFocusTarget == null) {
@@ -265,15 +189,9 @@ internal fun OsdBottomBarV2(
     val hasVersions = session.item.mediaVersions.isNotEmpty()
     val effectiveVideoRange = if (hasVersions) activeVersion?.videoRange else session.item.videoRange
     val effectiveDvProfile = remember(activeVersion?.dvProfile, session.item.dvProfile, hasVersions, stats.dvProfile) {
-        normalizeDvProfile(
-            if (hasVersions) activeVersion?.dvProfile else session.item.dvProfile,
-        ) ?: normalizeDvProfile(stats.dvProfile)
+        normalizeDvProfile(if (hasVersions) activeVersion?.dvProfile else session.item.dvProfile) ?: normalizeDvProfile(stats.dvProfile)
     }
-    val showDvFallback = stats.dvFallbackActive && (
-        effectiveDvProfile != null ||
-            isDolbyVisionRange(effectiveVideoRange) ||
-            isDolbyVisionCodecLabel(stats.videoCodec)
-        )
+    val showDvFallback = stats.dvFallbackActive && (effectiveDvProfile != null || isDolbyVisionRange(effectiveVideoRange) || isDolbyVisionCodecLabel(stats.videoCodec))
     val resBadge = remember(stats.videoHeight, activeVersion?.resolution, session.item.resolution, hasVersions) {
         when {
             stats.videoHeight >= 2000 -> "4K"
@@ -285,10 +203,7 @@ internal fun OsdBottomBarV2(
         }
     }
     val audioBadge = remember(stats.audioCodec, stats.audioChannels, activeVersion?.audioSummary, session.item.audioSummary, hasVersions) {
-        listOfNotNull(
-            stats.audioCodec,
-            formatChannelLayout(stats.audioChannels),
-        ).joinToString(" ").takeIf { it.isNotBlank() }
+        listOfNotNull(stats.audioCodec, formatChannelLayout(stats.audioChannels)).joinToString(" ").takeIf { it.isNotBlank() }
             ?: activeVersion?.audioSummary?.takeIf { it.isNotBlank() }
             ?: if (!hasVersions) session.item.audioSummary?.takeIf { it.isNotBlank() } else null
     }
@@ -298,7 +213,6 @@ internal fun OsdBottomBarV2(
             if (aspectMode != PlayerAspectMode.FIT) add(aspectMode.shortLabel)
         }
     }
-
     val nowBucket = System.currentTimeMillis() / 30_000L
     val remainBucket = if (duration > 0L && position < duration) (duration - position) / 30_000L else -1L
     val timeMeta = remember(nowBucket, remainBucket, speed) {
@@ -307,8 +221,7 @@ internal fun OsdBottomBarV2(
         val nowStr = fmt.format(Date(nowMs))
         if (duration > 0L && position < duration) {
             val remainRealMs = ((duration - position).toDouble() / speed.coerceAtLeast(0.25f)).toLong()
-            val endStr = fmt.format(Date(nowMs + remainRealMs))
-            "$nowStr · $endStr 结束"
+            "$nowStr · ${fmt.format(Date(nowMs + remainRealMs))} 结束"
         } else nowStr
     }
 
@@ -319,394 +232,47 @@ internal fun OsdBottomBarV2(
             .padding(top = 24.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 停靠在进度条右上方的「跳过片头/片尾」瞬态胶囊（不挤占底部常规胶囊排布）
         if (activeIntroPrompt != null) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 48.dp),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
+            Box(Modifier.fillMaxWidth().padding(horizontal = 48.dp), contentAlignment = Alignment.CenterEnd) {
                 OsdDockedSkipPill(
                     label = resolveSkipSegmentLabel(activeIntroPrompt.kind),
                     focusRequester = pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO),
-                    onFocused = {
-                        lastFocusedPill = OsdPillTarget.SKIP_INTRO
-                        onUserInteraction()
-                    },
+                    onFocused = { lastFocusedPill = OsdPillTarget.SKIP_INTRO; onUserInteraction() },
                     onMoveUp = { onDismissOsd() },
-                    onMoveDown = {
-                        runCatching { progressFocus.requestFocus() }
-                        onUserInteraction()
-                    },
+                    onMoveDown = { runCatching { progressFocus.requestFocus() }; onUserInteraction() },
                     onClick = { onSkipIntro(activeIntroPrompt) },
                 )
             }
         }
-
-        // 第 1 行：片名 + 极简徽章 | 当前时间 / 预计结束时间
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 48.dp),
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Row(
-                modifier = Modifier.weight(1f),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = title.ifBlank { "正在播放" },
-                    style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.5.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = OsdTextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+        OsdBottomBarHeaderRow(
+            title = title, resBadge = resBadge, dvPath = stats.dvRuntimeState.activePath,
+            effectiveDvProfile = effectiveDvProfile, effectiveVideoRange = effectiveVideoRange,
+            showDvFallback = showDvFallback, videoBaseCodec = stats.videoBaseCodec,
+            trailingBadges = trailingBadges, timeMeta = timeMeta,
+        )
+        OsdBottomBarProgressRow(
+            controller = controller, position = position, duration = duration, bufferedPos = bufferedPos,
+            seekStepMs = seekStepMs, markIntroOnBar = markIntroOnBar, barFocused = barFocused,
+            progressFocus = progressFocus, hasActiveIntroPrompt = activeIntroPrompt != null,
+            onBarFocusChanged = { barFocused = it },
+            onMoveUpToSkip = { runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requestFocus() }; onUserInteraction() },
+            onDismissOsd = onDismissOsd,
+            onMoveDownToPills = {
+                val target = resolveOsdInitialPillTarget(
+                    lastFocusedPill, false, capabilities.showEpisodes, capabilities.showVersion,
+                    capabilities.showSubtitle, capabilities.showAudio, capabilities.showDanmaku,
                 )
-                resBadge?.let { b ->
-                    Box(
-                        Modifier
-                            .height(22.dp)
-                            .clip(PlayerBadgeShape5)
-                            .background(CineArkGlassHighlight)
-                            .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
-                            .padding(horizontal = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary, maxLines = 1)
-                    }
-                }
-                val dvPath = stats.dvRuntimeState.activePath
-                when {
-                    dvPath == ActiveDvOutputPath.CONVERTED_P81 -> DolbyVisionSplitBadge(
-                        dvProfile = effectiveDvProfile,
-                        size = DvBadgeSize.TV_OSD,
-                        convertedToP81 = true,
-                    )
-                    dvPath == ActiveDvOutputPath.CONVERTED_HDR10 -> DolbyVisionSplitBadge(
-                        dvProfile = effectiveDvProfile,
-                        size = DvBadgeSize.TV_OSD,
-                        dvFallbackActive = true,
-                        fallbackBaseCodec = "HDR10",
-                    )
-                    showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10 || effectiveDvProfile != null -> DolbyVisionSplitBadge(
-                        dvProfile = effectiveDvProfile,
-                        size = DvBadgeSize.TV_OSD,
-                        dvFallbackActive = showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10,
-                        fallbackBaseCodec = stats.videoBaseCodec ?: "HEVC",
-                    )
-                    else -> {
-                        effectiveVideoRange?.takeIf { it.isNotBlank() }?.let { vr ->
-                            Box(
-                                Modifier
-                                    .height(22.dp)
-                                    .clip(PlayerBadgeShape5)
-                                    .background(CineArkGlassHighlight)
-                                    .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
-                                    .padding(horizontal = 7.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(vr, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary, maxLines = 1)
-                            }
-                        }
-                    }
-                }
-                trailingBadges.forEach { b ->
-                    Box(
-                        Modifier
-                            .height(22.dp)
-                            .clip(PlayerBadgeShape5)
-                            .background(CineArkGlassHighlight)
-                            .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
-                            .padding(horizontal = 7.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary, maxLines = 1)
-                    }
-                }
-            }
-            Text(timeMeta, style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary)
-        }
-
-        // 第 2 行：可拖动进度条（左右微调 + 确认播放/暂停 + ↓ 回到胶囊 + ↑ 收起底栏）
-        Row(
-            modifier = Modifier.padding(horizontal = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                fmtMs(position),
-                style = MaterialTheme.typography.bodySmall,
-                fontWeight = if (barFocused) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (barFocused) Color.White else OsdTextSecondary,
-            )
-            Box(
-                Modifier
-                    .weight(1f)
-                    .height(22.dp)
-                    .focusRequester(progressFocus)
-                    .onFocusChanged {
-                        val f = it.isFocused || it.hasFocus
-                        barFocused = f
-                        if (f) onUserInteraction()
-                    }
-                    .onPreviewKeyEvent { event ->
-                        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                        when (event.key) {
-                            Key.DirectionLeft, Key.DirectionRight -> {
-                                val p = controller.player ?: return@onPreviewKeyEvent true
-                                if (p.duration > 0L) {
-                                    val step = seekStepMs.coerceAtLeast(10_000L)
-                                    val dir = if (event.key == Key.DirectionRight) 1 else -1
-                                    val target = (p.currentPosition.coerceAtLeast(0L) + dir * step).coerceIn(0L, p.duration)
-                                    p.seekTo(target)
-                                }
-                                onUserInteraction()
-                                true
-                            }
-                            Key.DirectionCenter, Key.Enter -> {
-                                onTogglePlayPause()
-                                true
-                            }
-                            Key.DirectionUp -> {
-                                if (activeIntroPrompt != null) {
-                                    runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requestFocus() }
-                                    onUserInteraction()
-                                } else {
-                                    onDismissOsd()
-                                }
-                                true
-                            }
-                            Key.DirectionDown -> {
-                                val target = resolveOsdInitialPillTarget(
-                                    initialFocusTarget = lastFocusedPill,
-                                    hasActiveIntroPrompt = false,
-                                    hasEpisodes = capabilities.showEpisodes,
-                                    hasMultipleVersions = capabilities.showVersion,
-                                    hasSubtitles = capabilities.showSubtitle,
-                                    hasMultipleAudio = capabilities.showAudio,
-                                    showDanmaku = capabilities.showDanmaku,
-                                )
-                                runCatching { pillFocusMap.getValue(target).requestFocus() }
-                                onUserInteraction()
-                                true
-                            }
-                            else -> false
-                        }
-                    }
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onTogglePlayPause,
-                    )
-                    .focusable(),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                val trackHeight = if (barFocused) 10.dp else 6.dp
-                val frac = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                val bufFrac = if (duration > 0) (bufferedPos.toFloat() / duration).coerceIn(frac, 1f) else 0f
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(trackHeight)
-                        .clip(PlayerBadgeShape5)
-                        .background(CineArkGlassBorder)
-                        .then(
-                            if (barFocused) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.72f), PlayerBadgeShape5)
-                            else Modifier,
-                        ),
-                )
-                if (bufFrac > 0f) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(bufFrac)
-                            .height(trackHeight)
-                            .clip(PlayerBadgeShape5)
-                            .background(CineArkOnDark.copy(alpha = 0.36f)),
-                    )
-                }
-                if (frac > 0f) {
-                    Box(
-                        Modifier
-                            .fillMaxWidth(frac)
-                            .height(trackHeight)
-                            .clip(PlayerBadgeShape5)
-                            .background(ArkAccentGold),
-                    )
-                }
-                if (markIntroOnBar && duration > 0L && controller.introSegments.isNotEmpty()) {
-                    ProgressBarIntroMarkers(
-                        segments = controller.introSegments,
-                        durationMs = duration,
-                        modifier = Modifier.fillMaxWidth().height(trackHeight),
-                    )
-                }
-                Box(
-                    Modifier
-                        .fillMaxWidth(frac.coerceAtLeast(0.005f))
-                        .wrapContentWidth(Alignment.End),
-                ) {
-                    Box(
-                        Modifier
-                            .size(if (barFocused) 16.dp else 10.dp)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .then(
-                                if (barFocused) Modifier.border(2.dp, ArkFocusText, CircleShape)
-                                else Modifier,
-                            ),
-                    )
-                }
-            }
-            val remain = (duration - position).coerceAtLeast(0L)
-            Text("-${fmtMs(remain)}", style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary)
-        }
-
-        // 第 3 行：横向可滚动图文胶囊（防止 960dp 屏幕下跳过片头+版本同时出现时挤压倍速/设置）
-        // Row 左边距退让 8dp 并交给 LazyRow contentPadding，确保首尾胶囊聚焦 1.06x 缩放不被裁剪且静息时与上方 48dp 左对齐。
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 40.dp, end = 48.dp)
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionUp -> {
-                            runCatching { progressFocus.requestFocus() }
-                            onUserInteraction()
-                            true
-                        }
-                        Key.DirectionDown -> {
-                            if (capabilities.showEpisodes) {
-                                onOpenEpisodes()
-                                true
-                            } else {
-                                false
-                            }
-                        }
-                        else -> false
-                    }
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (capabilities.showEpisodes) {
-                    item(key = "pill_episodes") {
-                        OsdActionPill(
-                            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                            label = "选集",
-                            focusRequester = pillFocusMap.getValue(OsdPillTarget.EPISODES),
-                            onFocused = {
-                                lastFocusedPill = OsdPillTarget.EPISODES
-                                onUserInteraction()
-                            },
-                            onClick = onOpenEpisodes,
-                        )
-                    }
-                }
-                if (capabilities.showSubtitle) {
-                    item(key = "pill_subtitle") {
-                        OsdActionPill(
-                            icon = if (hasActiveSub) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff,
-                            label = "字幕",
-                            offState = !hasActiveSub,
-                            focusRequester = pillFocusMap.getValue(OsdPillTarget.SUBTITLE),
-                            onFocused = {
-                                lastFocusedPill = OsdPillTarget.SUBTITLE
-                                onUserInteraction()
-                            },
-                            onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null, OsdPillTarget.SUBTITLE) },
-                        )
-                    }
-                }
-                if (capabilities.showAudio) {
-                    item(key = "pill_audio") {
-                        OsdActionPill(
-                            icon = Icons.Rounded.Audiotrack,
-                            label = "音轨",
-                            focusRequester = pillFocusMap.getValue(OsdPillTarget.AUDIO),
-                            onFocused = {
-                                lastFocusedPill = OsdPillTarget.AUDIO
-                                onUserInteraction()
-                            },
-                            onClick = { onOpenPanelTab(OsdPanel.AUDIO, null, OsdPillTarget.AUDIO) },
-                        )
-                    }
-                }
-                if (capabilities.showDanmaku) {
-                    item(key = "pill_danmaku") {
-                        OsdActionPill(
-                            icon = if (danmakuActive) Icons.Rounded.ChatBubbleOutline else Icons.Rounded.SpeakerNotesOff,
-                            label = "弹幕",
-                            offState = !danmakuActive,
-                            focusRequester = pillFocusMap.getValue(OsdPillTarget.DANMAKU),
-                            onFocused = {
-                                lastFocusedPill = OsdPillTarget.DANMAKU
-                                onUserInteraction()
-                            },
-                            onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null, OsdPillTarget.DANMAKU) },
-                        )
-                    }
-                }
-                if (capabilities.showVersion) {
-                    item(key = "pill_version") {
-                        val verLabel = formatDynamicRangeLabel(activeVersion?.videoRange, activeVersion?.dvProfile)
-                            ?.let { "版本 · $it" }
-                            ?: activeVersion?.resolution?.takeIf { it.isNotBlank() }
-                            ?: "版本"
-                        OsdActionPill(
-                            icon = Icons.Filled.Layers,
-                            label = verLabel,
-                            focusRequester = pillFocusMap.getValue(OsdPillTarget.VERSION),
-                            onFocused = {
-                                lastFocusedPill = OsdPillTarget.VERSION
-                                onUserInteraction()
-                            },
-                            onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.VERSION, OsdPillTarget.VERSION) },
-                        )
-                    }
-                }
-                item(key = "pill_speed") {
-                    OsdActionPill(
-                        icon = Icons.Rounded.Speed,
-                        label = formatSpeedLabel(speed),
-                        speedHint = isNonDefaultSpeed,
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.SPEED),
-                        onFocused = {
-                            lastFocusedPill = OsdPillTarget.SPEED
-                            onUserInteraction()
-                        },
-                        onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED, OsdPillTarget.SPEED) },
-                    )
-                }
-                item(key = "pill_settings") {
-                    OsdActionPill(
-                        icon = Icons.Rounded.Tune,
-                        label = "设置",
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.SETTINGS),
-                        onFocused = {
-                            lastFocusedPill = OsdPillTarget.SETTINGS
-                            onUserInteraction()
-                        },
-                        onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, null, OsdPillTarget.SETTINGS) },
-                    )
-                }
-            }
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = if (capabilities.showEpisodes) "↓ 选集 · ↑ 进度" else "↑ 进度",
-                style = MaterialTheme.typography.bodySmall,
-                color = ArkTextSecondary,
-                maxLines = 1,
-            )
-        }
+                runCatching { pillFocusMap.getValue(target).requestFocus() }
+                onUserInteraction()
+            },
+            onTogglePlayPause = onTogglePlayPause, onUserInteraction = onUserInteraction,
+        )
+        OsdBottomBarActionPillsRow(
+            capabilities = capabilities, hasActiveSub = hasActiveSub, danmakuActive = danmakuActive,
+            activeVersion = activeVersion, speed = speed, isNonDefaultSpeed = isNonDefaultSpeed,
+            pillFocusMap = pillFocusMap, progressFocus = progressFocus,
+            onPillFocused = { lastFocusedPill = it; onUserInteraction() },
+            onOpenEpisodes = onOpenEpisodes, onOpenPanelTab = onOpenPanelTab, onUserInteraction = onUserInteraction,
+        )
     }
 }
-

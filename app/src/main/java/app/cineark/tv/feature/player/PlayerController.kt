@@ -17,7 +17,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
-import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.player.db.IntroManualMark
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -25,16 +24,13 @@ import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
 import app.cineark.tv.feature.danmaku.DanmakuCandidateEpisode
 import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.danmaku.ak.DanmakuContext
-import app.cineark.tv.feature.server.IntroLookupRequest
 import app.cineark.tv.feature.intro.IntroRepository
-import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.player.ass.loadLocalFontsIntoAss
-import app.cineark.tv.feature.player.audio.ActiveAudioOutputPath
 import app.cineark.tv.feature.player.audio.AudioOutputMode
-import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
-import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
+import app.cineark.tv.feature.server.IntroLookupRequest
+import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.PlaySource
 import io.github.peerless2012.ass.media.AssHandler
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -50,8 +46,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 播放控制器门面：管理 ExoPlayer 生命周期、起播/重试/容灾降级与进度上报，
- * 具体职责委托给 [SerializedProgressPersister]、[PlayerTrackManager]、[PlayerIntroDanmakuController]、
- * [PlayerPreloadSlot]、[PlayerRendererFactory] 与 [PlayerStatsTracker]。
+ * 具体职责委托给 [PlayerOutputModeController]、[PlayerPipelineLifecycle]、[PlayerProgressReporter]、
+ * [PlayerTrackManager]、[PlayerIntroDanmakuController]、[PlayerPreloadSlot] 与 [PlayerStatsTracker]。
  */
 class PlayerController(
     private val context: Context,
@@ -98,26 +94,11 @@ class PlayerController(
     var isAssActive by mutableStateOf(false)
         private set
     private var currentAssFontScale: Float = 0.96f
-    private var audioOutputModeState by mutableStateOf(AudioOutputMode.defaultForPlatform(BuildConfig.IS_TV_FLAVOR))
-    val audioOutputMode: AudioOutputMode get() = audioOutputModeState
-    private var audioRuntimeState by mutableStateOf(
-        AudioOutputRuntimeState(
-            configuredMode = audioOutputModeState,
-            activePath = if (audioOutputModeState == AudioOutputMode.PCM) {
-                ActiveAudioOutputPath.FFMPEG_PCM
-            } else {
-                ActiveAudioOutputPath.SYSTEM_PASSTHROUGH
-            },
-        ),
-    )
-    private val audioRuntimeGeneration = AtomicInteger(0)
-    private var forcePcmAudioForSpeed = false
-    private var dvCompatModeState by mutableStateOf(DolbyVisionCompatMode.DEFAULT)
-    val dvCompatMode: DolbyVisionCompatMode get() = dvCompatModeState
-    var dvRuntimeState by mutableStateOf(DolbyVisionRuntimeState())
-        private set
-    private val dvRuntimeGeneration = AtomicInteger(0)
-    private var currentSourceDvProfile: String? = null
+
+    private val outputMode = PlayerOutputModeController()
+    val audioOutputMode: AudioOutputMode get() = outputMode.audioOutputMode
+    val dvCompatMode: DolbyVisionCompatMode get() = outputMode.dvCompatMode
+    val dvRuntimeState: DolbyVisionRuntimeState get() = outputMode.dvRuntimeState
 
     private val coroutineErrorHandler = CoroutineExceptionHandler { _, t ->
         android.util.Log.e("CineArkPlayer", "Uncaught player coroutine error", t)
@@ -149,7 +130,6 @@ class PlayerController(
         onStartTicker = ::startTicker,
     )
 
-    // Compose 状态委托（保持对外 API 与重组行为完全兼容）
     val isNextEpisodePreloaded: Boolean get() = preloadSlot.isNextEpisodePreloaded
     val danmakuState: DanmakuLoadState get() = introDanmaku.danmakuState
     val danmakuOffsetMs: Long get() = introDanmaku.danmakuOffsetMsState
@@ -166,14 +146,12 @@ class PlayerController(
     private var onPreloadCheckTick: ((posMs: Long, durMs: Long, bufferedPosMs: Long) -> Unit)? = null
     private var pendingPrefetchedHead: PrefetchedHeadChunk? = null
     private var lastSource: PlaySource? = null
-    @Volatile
-    private var lastBufferConfig: PlaybackBufferConfig? = null
+    @Volatile private var lastBufferConfig: PlaybackBufferConfig? = null
     private var activeBandwidthMeter: RealtimeBandwidthMeter? = null
     private var activeBufferSlot: SessionDirectBufferSlot? = null
     private var activeCallRegistry: SessionCallRegistry? = null
     private val sessionSlowFailoverCount = AtomicInteger(0)
-    @Volatile
-    private var detectedBitrateBps: Long? = null
+    @Volatile private var detectedBitrateBps: Long? = null
     private val sessionRedirectCache = ConcurrentHashMap<String, Uri>()
     private var lastTelemetryAtMs = 0L
     private var retriedWithDvFallback = false
@@ -255,7 +233,6 @@ class PlayerController(
         val p = player ?: return false
         val nextSrc = preloadSlot.consumeForTransition(p, itemId) ?: return false
         progressReporter.flushStoppedReport(completed = playbackEnded)
-
         isWaitingForDisplaySync = false
         resumeAfterDisplaySync = false
         endedNotified = false
@@ -272,22 +249,14 @@ class PlayerController(
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
         excludedVideoDecoders.clear()
-        currentSourceDvProfile = sourceDvProfile
-        dvRuntimeGeneration.incrementAndGet()
-        dvRuntimeState = DolbyVisionRuntimeState(
-            configuredMode = dvCompatModeState,
-            activePath = ActiveDvOutputPath.NATIVE,
-            sourceProfile = sourceDvProfile,
-        )
+        outputMode.resetDvForNextEpisode(sourceDvProfile)
         introDanmaku.resetForNextEpisode()
         trackManager.clearPendingPolicies()
         onPlaybackEnded = null
         onPreloadCheckTick = null
         progressReporter.resetForNextEpisode(itemId, serverId, knownDurationMs, resumeFromMs)
-        val startMs = resumeFromMs.coerceAtLeast(0L)
-
         p.pauseAtEndOfMediaItems = false
-        p.seekTo(1, startMs)
+        p.seekTo(1, resumeFromMs.coerceAtLeast(0L))
         p.removeMediaItem(0)
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
         p.playWhenReady = true
@@ -295,8 +264,8 @@ class PlayerController(
         mediaStats = PlayerMediaStats(
             streamContainer = nextSrc.container,
             directPlay = nextSrc.directPlay,
-            audioOutputSummary = formatCurrentAudioOutputSummary(),
-            dvRuntimeState = dvRuntimeState,
+            audioOutputSummary = outputMode.formatCurrentAudioOutputSummary(retriedWithFfmpegFallback),
+            dvRuntimeState = outputMode.dvRuntimeState,
         )
         tracksRevision += 1
         refreshMediaStats()
@@ -317,11 +286,8 @@ class PlayerController(
     ) {
         lastSource = source
         lastBufferConfig = bufferConfig
-        this.audioOutputModeState = audioOutputMode
-        this.dvCompatModeState = dvCompatMode
-        this.currentSourceDvProfile = sourceDvProfile
+        outputMode.resetForPrepare(audioOutputMode, dvCompatMode, sourceDvProfile)
         this.disableExoFrameRateSwitching = disableExoFrameRateSwitching
-        forcePcmAudioForSpeed = false
         retriedWithDvFallback = false
         retriedWithFfmpegFallback = false
         excludedVideoDecoders.clear()
@@ -331,82 +297,56 @@ class PlayerController(
         pendingPrefetchedHead = prefetchedHead
         trackManager.clearPendingPolicies()
         progressReporter.resetSession()
-        prepareInternal(
-            source = source,
-            resumeFromMs = resumeFromMs,
-            forceDvFallback = false,
-            forceFfmpegFallback = false,
-            targetPlaybackSpeed = initialPlaybackSpeed,
-        )
+        prepareInternal(source, resumeFromMs, forceDvFallback = false, forceFfmpegFallback = false, targetPlaybackSpeed = initialPlaybackSpeed)
     }
 
     internal fun captureRestoreSnapshot(): PlaybackRestoreSnapshot {
         val pos = player?.currentPosition?.coerceAtLeast(0L) ?: progressReporter.lastPosMs
         val (subDisabled, subTrack, audioTrack) = trackManager.captureCurrentTrackSelection()
-        return PlaybackRestoreSnapshot(
-            positionMs = pos,
-            subtitleTrackIndex = subTrack,
-            subtitlesDisabled = subDisabled,
-            audioTrackIndex = audioTrack,
-            playbackSpeed = playbackSpeedState,
-        )
+        return PlaybackRestoreSnapshot(pos, subTrack, subDisabled, audioTrack, playbackSpeedState)
     }
 
     internal fun setPendingTrackRestore(snapshot: PlaybackRestoreSnapshot) =
         trackManager.setPendingTrackRestore(snapshot)
 
     fun setAudioOutputMode(mode: AudioOutputMode) {
-        if (audioOutputModeState == mode) return
-        val prevMode = audioOutputModeState
-        audioOutputModeState = mode
-        if (mode == AudioOutputMode.PCM) {
-            forcePcmAudioForSpeed = false
-        }
+        if (outputMode.audioOutputMode == mode) return
+        val prevMode = outputMode.audioOutputMode
+        outputMode.audioOutputMode = mode
+        if (mode == AudioOutputMode.PCM) outputMode.forcePcmAudioForSpeed = false
         val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: progressReporter.lastPosMs
-        PlayerDiagnosticLogger.i(
-            PlayerDiagnosticLogger.TAG_AUDIO,
-            "setAudioOutputMode $prevMode -> $mode posMs=$curPos",
-        )
-        val curSrc = lastSource ?: return
-        val wasPlaying = player?.playWhenReady ?: true
-        val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
-        player?.release()
-        player = null
-        sessionRedirectCache.clear()
-        retriedWithFfmpegFallback = false
-        trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
-        prepareInternal(
-            source = curSrc,
-            resumeFromMs = curPos,
-            forceDvFallback = retriedWithDvFallback,
-            forceFfmpegFallback = false,
-            autoPlay = wasPlaying,
-            targetPlaybackSpeed = playbackSpeedState,
-        )
-        trackManager.applyPendingTrackRestores()
+        PlayerDiagnosticLogger.i(PlayerDiagnosticLogger.TAG_AUDIO, "setAudioOutputMode $prevMode -> $mode posMs=$curPos")
+        rebuildKeepingSelection(curPos, retriedWithDvFallback, false, resetFfmpeg = true, resetDv = false, speed = playbackSpeedState)
     }
 
     fun setDvCompatMode(mode: DolbyVisionCompatMode) {
-        if (dvCompatModeState == mode) return
-        dvCompatModeState = mode
-        val curSrc = lastSource ?: return
+        if (outputMode.dvCompatMode == mode) return
+        outputMode.dvCompatMode = mode
         val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: progressReporter.lastPosMs
+        rebuildKeepingSelection(curPos, false, retriedWithFfmpegFallback, resetFfmpeg = false, resetDv = true, speed = playbackSpeedState)
+    }
+
+    private fun rebuildKeepingSelection(
+        curPos: Long,
+        forceDv: Boolean,
+        forceFfmpeg: Boolean,
+        resetFfmpeg: Boolean,
+        resetDv: Boolean,
+        speed: Float,
+    ) {
+        val curSrc = lastSource ?: return
         val wasPlaying = player?.playWhenReady ?: true
         val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
         player?.release()
         player = null
         sessionRedirectCache.clear()
-        retriedWithDvFallback = false
-        excludedVideoDecoders.clear()
+        if (resetFfmpeg) retriedWithFfmpegFallback = false
+        if (resetDv) {
+            retriedWithDvFallback = false
+            excludedVideoDecoders.clear()
+        }
         trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
-        prepareInternal(
-            source = curSrc,
-            resumeFromMs = curPos,
-            forceDvFallback = false,
-            forceFfmpegFallback = retriedWithFfmpegFallback,
-            autoPlay = wasPlaying,
-            targetPlaybackSpeed = playbackSpeedState,
-        )
+        prepareInternal(curSrc, curPos, forceDv, forceFfmpeg, autoPlay = wasPlaying, targetPlaybackSpeed = speed)
         trackManager.applyPendingTrackRestores()
     }
 
@@ -449,49 +389,28 @@ class PlayerController(
             playbackSpeedState = targetPlaybackSpeed
             introDanmaku.resetActiveIntro()
             tracksRevision += 1
-
-            val item = buildMediaItem(source)
-            val isHls = isHlsPlaySource(source)
             sessionRedirectCache.clear()
             sessionSlowFailoverCount.set(0)
             activeCallRegistry?.cancelAll()
             activeCallRegistry = null
             detectedBitrateBps = null
             activeBufferSlot?.dispose()
+
             val effectiveBufferConfig = lastBufferConfig ?: resolvePlaybackBufferConfig(
                 settings = AppSettingsStore.Settings(),
                 streamBitrateBps = null,
                 largeMemoryClassMb = queryLargeMemoryClassMb(context),
                 totalRamMb = queryTotalRamMb(context),
-                isHls = isHls,
+                isHls = isHlsPlaySource(source),
             )
-            val usePreferFfmpeg = audioOutputModeState == AudioOutputMode.PCM || forceFfmpegFallback
-            val effectiveAudioMode = if (usePreferFfmpeg || forcePcmAudioForSpeed) {
-                AudioOutputMode.PCM
-            } else {
-                audioOutputModeState
-            }
-            val runtimeGen = audioRuntimeGeneration.incrementAndGet()
-            audioRuntimeState = AudioOutputRuntimeState(
-                configuredMode = audioOutputModeState,
-                activePath = if (effectiveAudioMode == AudioOutputMode.PCM) {
-                    ActiveAudioOutputPath.FFMPEG_PCM
-                } else {
-                    ActiveAudioOutputPath.SYSTEM_PASSTHROUGH
-                },
-            )
-            val dvGen = dvRuntimeGeneration.incrementAndGet()
-            dvRuntimeState = DolbyVisionRuntimeState(
-                configuredMode = dvCompatModeState,
-                activePath = if (forceDvFallback) ActiveDvOutputPath.FALLBACK_HDR10 else ActiveDvOutputPath.NATIVE,
-                sourceProfile = currentSourceDvProfile,
-                fallbackReason = if (forceDvFallback) "异常自动降级" else null,
-            )
+            val usePreferFfmpeg = outputMode.audioOutputMode == AudioOutputMode.PCM || forceFfmpegFallback
+            val (effectiveAudioMode, audioGen) = outputMode.stageAudioRuntimeForBuild(forceFfmpegFallback)
+            val dvGen = outputMode.stageDvRuntimeForBuild(forceDvFallback)
             mediaStats = PlayerMediaStats(
                 streamContainer = source.container,
                 directPlay = source.directPlay,
-                audioOutputSummary = formatCurrentAudioOutputSummary(forceFfmpegFallback),
-                dvRuntimeState = dvRuntimeState,
+                audioOutputSummary = outputMode.formatCurrentAudioOutputSummary(forceFfmpegFallback),
+                dvRuntimeState = outputMode.dvRuntimeState,
             )
             assHandler?.release()
             isAssActive = false
@@ -502,15 +421,15 @@ class PlayerController(
             PlayerDiagnosticLogger.init(context)
             PlayerDiagnosticLogger.i(
                 PlayerDiagnosticLogger.TAG_PLAYER,
-                "prepare container=${source.container} directPlay=${source.directPlay} configuredMode=$audioOutputModeState effectiveMode=$effectiveAudioMode resumeMs=$resumeFromMs speed=$targetPlaybackSpeed forceDv=$forceDvFallback forceFfmpeg=$forceFfmpegFallback forcePcmForSpeed=$forcePcmAudioForSpeed readAheadMb=$activeReadAheadMb",
+                "prepare container=${source.container} directPlay=${source.directPlay} configuredMode=${outputMode.audioOutputMode} effectiveMode=$effectiveAudioMode resumeMs=$resumeFromMs speed=$targetPlaybackSpeed forceDv=$forceDvFallback forceFfmpeg=$forceFfmpegFallback forcePcmForSpeed=${outputMode.forcePcmAudioForSpeed} readAheadMb=$activeReadAheadMb",
             )
             val headToReuse = pendingPrefetchedHead
             pendingPrefetchedHead = null
-            val pipeline = buildCineArkPlayerPipeline(
+            val pipeline = PlayerPipelineLifecycle.buildPipeline(
                 context = context,
                 baseHttpClient = baseHttpClient,
                 source = source,
-                item = item,
+                item = buildMediaItem(source),
                 effectiveBufferConfig = effectiveBufferConfig,
                 redirectCache = sessionRedirectCache,
                 sessionFailoverCount = sessionSlowFailoverCount,
@@ -518,33 +437,19 @@ class PlayerController(
                 prefetchedHead = headToReuse,
                 forceDvFallback = forceDvFallback,
                 excludedVideoDecoders = excludedVideoDecoders.toSet(),
-                audioOutputMode = effectiveAudioMode,
+                effectiveAudioMode = effectiveAudioMode,
                 assFontScale = currentAssFontScale,
                 disableExoFrameRateSwitching = disableExoFrameRateSwitching,
                 resumeFromMs = resumeFromMs,
                 targetPlaybackSpeed = targetPlaybackSpeed,
                 autoPlay = autoPlay,
-                onAssIntroHints = { hints -> handler.post { introDanmaku.mergeAssStyleIntroSegments(hints) } },
+                handler = handler,
+                outputMode = outputMode,
+                audioGen = audioGen,
+                dvGen = dvGen,
+                onAssIntroHints = { hints -> introDanmaku.mergeAssStyleIntroSegments(hints) },
                 onVideoFrameRateDetected = { fps -> onVideoFrameRateDetected?.invoke(fps) },
                 onFormatChanged = ::refreshMediaStats,
-                dvCompatMode = dvCompatModeState,
-                sourceDvProfileProvider = { currentSourceDvProfile },
-                onDvRuntimeStateChanged = { st ->
-                    handler.post {
-                        if (dvRuntimeGeneration.get() == dvGen) {
-                            dvRuntimeState = st
-                            refreshMediaStats()
-                        }
-                    }
-                },
-                onAudioOutputRuntimeStateChanged = { st ->
-                    handler.post {
-                        if (audioRuntimeGeneration.get() == runtimeGen) {
-                            audioRuntimeState = st
-                            refreshMediaStats()
-                        }
-                    }
-                },
                 listenerFactory = { exoPlayer, newAssHandler ->
                     createPlayerListener(exoPlayer, newAssHandler, source, resumeFromMs, forceDvFallback, forceFfmpegFallback, usePreferFfmpeg)
                 },
@@ -590,7 +495,30 @@ class PlayerController(
         assHandler = newAssHandler,
         isCurrentPlayer = { this@PlayerController.player === exoPlayer },
         onTryFallback = { error ->
-            tryHandleDecoderFallback(exoPlayer, error, source, resumeFromMs, forceDvFallback, forceFfmpegFallback, usePreferFfmpeg)
+            PlayerPipelineLifecycle.handleDecoderFallback(
+                error = error,
+                currentVideoCodecLabel = mediaStats.videoCodec,
+                usePreferFfmpeg = usePreferFfmpeg,
+                retriedWithFfmpegFallback = retriedWithFfmpegFallback,
+                alreadyAtDvBaseLayer = outputMode.isAlreadyAtDvBaseLayer(retriedWithDvFallback),
+                forceDvFallback = forceDvFallback,
+                excludedVideoDecoders = excludedVideoDecoders,
+                onMarkDvFallback = { retriedWithDvFallback = true },
+                onMarkFfmpegFallback = { retriedWithFfmpegFallback = true },
+                onRebuild = { nextForceDv, nextForceFfmpeg ->
+                    val wasPlaying = exoPlayer.playWhenReady
+                    val hadReady = progressReporter.playbackReadySeen
+                    val pos = if (hadReady) exoPlayer.currentPosition.coerceAtLeast(0L) else resumeFromMs.coerceAtLeast(0L)
+                    if (hadReady) {
+                        val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
+                        trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
+                    }
+                    player?.release()
+                    player = null
+                    prepareInternal(source, pos, nextForceDv, nextForceFfmpeg, autoPlay = wasPlaying, targetPlaybackSpeed = playbackSpeedState)
+                    if (hadReady) trackManager.applyPendingTrackRestores()
+                },
+            )
         },
         onError = { error ->
             isBuffering = false
@@ -658,75 +586,14 @@ class PlayerController(
         onStatsChanged = ::refreshMediaStats,
     )
 
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    private fun tryHandleDecoderFallback(
-        exoPlayer: ExoPlayer,
-        error: PlaybackException,
-        curSrc: PlaySource,
-        resumeFromMs: Long,
-        forceDvFallback: Boolean,
-        forceFfmpegFallback: Boolean,
-        usePreferFfmpeg: Boolean,
-    ): Boolean {
-        val alreadyAtDvBaseLayer = retriedWithDvFallback ||
-            dvRuntimeState.activePath == ActiveDvOutputPath.CONVERTED_HDR10 ||
-            dvRuntimeState.activePath == ActiveDvOutputPath.FALLBACK_HDR10
-        val decision = resolvePlayerDecoderRecovery(
-            error = error,
-            currentVideoCodecLabel = mediaStats.videoCodec,
-            usePreferFfmpeg = usePreferFfmpeg,
-            retriedWithFfmpegFallback = retriedWithFfmpegFallback,
-            retriedWithDvFallback = alreadyAtDvBaseLayer,
-            forceDvFallback = forceDvFallback,
-            excludedVideoDecoders = excludedVideoDecoders,
-        )
-        PlayerDiagnosticLogger.w(
-            PlayerDiagnosticLogger.TAG_PLAYER,
-            "decoder_recovery action=${decision.action} failedCodec=${decision.failedCodecName} error=${error.errorCodeName}",
-        )
-        fun rebuild(nextForceDv: Boolean, nextForceFfmpeg: Boolean) {
-            val wasPlaying = exoPlayer.playWhenReady
-            val hadReady = progressReporter.playbackReadySeen
-            val pos = if (hadReady) exoPlayer.currentPosition.coerceAtLeast(0L) else resumeFromMs.coerceAtLeast(0L)
-            if (hadReady) {
-                val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
-                trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
-            }
-            player?.release()
-            player = null
-            prepareInternal(curSrc, pos, nextForceDv, nextForceFfmpeg, autoPlay = wasPlaying, targetPlaybackSpeed = playbackSpeedState)
-            if (hadReady) trackManager.applyPendingTrackRestores()
-        }
-        return when (decision.action) {
-            PlayerRecoveryAction.FALLBACK_DOLBY_VISION_TO_BASE -> {
-                retriedWithDvFallback = true
-                decision.failedCodecName?.takeIf { it.isNotBlank() }?.let { excludedVideoDecoders.add(it) }
-                rebuild(nextForceDv = true, nextForceFfmpeg = forceFfmpegFallback)
-                true
-            }
-            PlayerRecoveryAction.EXCLUDE_VIDEO_DECODER -> {
-                val failedName = decision.failedCodecName ?: return false
-                excludedVideoDecoders.add(failedName)
-                rebuild(nextForceDv = forceDvFallback, nextForceFfmpeg = forceFfmpegFallback)
-                true
-            }
-            PlayerRecoveryAction.FALLBACK_AUDIO_FFMPEG -> {
-                retriedWithFfmpegFallback = true
-                rebuild(nextForceDv = forceDvFallback, nextForceFfmpeg = true)
-                true
-            }
-            PlayerRecoveryAction.NONE -> false
-        }
-    }
-
     fun retryLast(forceFfmpeg: Boolean = false) {
         val curSrc = lastSource ?: return
         val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: progressReporter.lastPosMs
         sameSourceRetryCount += 1
         pendingPrefetchedHead = null
         if (forceFfmpeg) {
-            audioOutputModeState = AudioOutputMode.PCM
-            forcePcmAudioForSpeed = false
+            outputMode.audioOutputMode = AudioOutputMode.PCM
+            outputMode.forcePcmAudioForSpeed = false
         } else {
             excludedVideoDecoders.clear()
         }
@@ -738,21 +605,14 @@ class PlayerController(
         prepareInternal(curSrc, curPos, retriedWithDvFallback, effectiveFfmpegFallback, autoPlay = true, targetPlaybackSpeed = playbackSpeedState)
     }
 
-    private fun formatCurrentAudioOutputSummary(
-        forceFfmpegFallback: Boolean = retriedWithFfmpegFallback,
-    ): String = audioRuntimeState.formatHudSummary(
-        speedForcedPcm = forcePcmAudioForSpeed,
-        recoveryForcedPcm = forceFfmpegFallback && audioOutputModeState != AudioOutputMode.PCM,
-    )
-
     private fun refreshMediaStats() {
         val p = player ?: return
         val (stats, combinedBitrate) = extractSelectedPlayerMediaStats(
             player = p,
             source = lastSource,
             dvFallbackActive = retriedWithDvFallback,
-            audioOutputSummary = formatCurrentAudioOutputSummary(),
-            dvRuntimeState = dvRuntimeState,
+            audioOutputSummary = outputMode.formatCurrentAudioOutputSummary(retriedWithFfmpegFallback),
+            dvRuntimeState = outputMode.dvRuntimeState,
         )
         if (combinedBitrate != null) detectedBitrateBps = combinedBitrate
         mediaStats = stats
@@ -766,15 +626,11 @@ class PlayerController(
     fun applyManualIntroMark(mark: IntroManualMark?, durationMs: Long) = introDanmaku.applyManualIntroMark(mark, durationMs)
     internal fun subtitleMimeType(codec: String): String = resolveSubtitleMimeType(codec)
     private fun effectiveDurationMs(): Long = progressReporter.effectiveDurationMs()
-
     fun setResumeIdentity(itemId: String, serverId: String, knownDurationMs: Long = 0L) =
         progressReporter.setResumeIdentity(itemId, serverId, knownDurationMs)
-
     fun saveProgress(overridePosMs: Long? = null, overrideDurMs: Long? = null, forceWatched: Boolean = false) =
         progressReporter.saveProgress(overridePosMs, overrideDurMs, forceWatched)
-
     fun flushPausedProgress() = progressReporter.flushPausedProgress()
-
     fun setCanvasSize(w: Int, h: Int) = introDanmaku.setCanvasSize(w, h)
     fun applyUserPrefs(skipIntro: Boolean, skipOutro: Boolean, danmakuOpacity: Float) =
         introDanmaku.applyUserPrefs(skipIntro, skipOutro, danmakuOpacity)
@@ -798,28 +654,18 @@ class PlayerController(
         val clamped = speed.coerceIn(0.25f, 4f)
         playbackSpeedState = clamped
         val isNonNormalSpeed = kotlin.math.abs(clamped - 1f) > 0.01f
-        val needEnterPcmForSpeed = isNonNormalSpeed &&
-            !forcePcmAudioForSpeed &&
-            audioOutputModeState != AudioOutputMode.PCM &&
-            audioCodecLikelyPassthrough(mediaStats.audioCodec)
-        val needExitPcmForSpeed = !isNonNormalSpeed &&
-            forcePcmAudioForSpeed &&
-            audioOutputModeState != AudioOutputMode.PCM
-        val curSrc = lastSource
-        if ((needEnterPcmForSpeed || needExitPcmForSpeed) && curSrc != null && player != null) {
-            forcePcmAudioForSpeed = needEnterPcmForSpeed
+        val needEnterPcmForSpeed = isNonNormalSpeed && !outputMode.forcePcmAudioForSpeed &&
+            outputMode.audioOutputMode != AudioOutputMode.PCM && audioCodecLikelyPassthrough(mediaStats.audioCodec)
+        val needExitPcmForSpeed = !isNonNormalSpeed && outputMode.forcePcmAudioForSpeed &&
+            outputMode.audioOutputMode != AudioOutputMode.PCM
+        if ((needEnterPcmForSpeed || needExitPcmForSpeed) && lastSource != null && player != null) {
+            outputMode.forcePcmAudioForSpeed = needEnterPcmForSpeed
             val curPos = player?.currentPosition?.coerceAtLeast(0L) ?: progressReporter.lastPosMs
             PlayerDiagnosticLogger.i(
                 PlayerDiagnosticLogger.TAG_AUDIO,
                 "speed_pcm_rebuild speed=$clamped enterPcm=$needEnterPcmForSpeed exitPcm=$needExitPcmForSpeed posMs=$curPos",
             )
-            val wasPlaying = player?.playWhenReady ?: true
-            val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
-            player?.release()
-            player = null
-            trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
-            prepareInternal(curSrc, curPos, retriedWithDvFallback, retriedWithFfmpegFallback, autoPlay = wasPlaying, targetPlaybackSpeed = clamped)
-            trackManager.applyPendingTrackRestores()
+            rebuildKeepingSelection(curPos, retriedWithDvFallback, retriedWithFfmpegFallback, resetFfmpeg = false, resetDv = false, speed = clamped)
             return
         }
         player?.setPlaybackParameters(PlaybackParameters(clamped, 1f))
@@ -839,9 +685,7 @@ class PlayerController(
                 val pos = p.currentPosition
                 val delta = (pos - progressReporter.lastPosMs).coerceAtLeast(0)
                 progressReporter.lastPosMs = pos
-                if (playing || activeDanmaku || introDanmaku.hasIntroSegments) {
-                    introDanmaku.tickFrame(pos, delta)
-                }
+                if (playing || activeDanmaku || introDanmaku.hasIntroSegments) introDanmaku.tickFrame(pos, delta)
                 trackManager.applyPendingPolicies()
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastTelemetryAtMs >= 500L) {
@@ -908,10 +752,7 @@ class PlayerController(
     fun isDanmakuEnabled(): Boolean = introDanmaku.isDanmakuEnabled()
 
     fun release() {
-        PlayerDiagnosticLogger.i(
-            PlayerDiagnosticLogger.TAG_PLAYER,
-            "release lastPosMs=${progressReporter.lastPosMs} ended=$playbackEnded",
-        )
+        PlayerDiagnosticLogger.i(PlayerDiagnosticLogger.TAG_PLAYER, "release lastPosMs=${progressReporter.lastPosMs} ended=$playbackEnded")
         lastFailureInfo = null
         sameSourceRetryCount = 0
         pendingPrefetchedHead = null
@@ -928,7 +769,7 @@ class PlayerController(
         preloadSlot.clear()
         isWaitingForDisplaySync = false
         resumeAfterDisplaySync = false
-        audioRuntimeGeneration.incrementAndGet()
+        outputMode.invalidateAudioRuntime()
         runCatching { player?.release() }
         player = null
         activeCallRegistry?.cancelAll()
