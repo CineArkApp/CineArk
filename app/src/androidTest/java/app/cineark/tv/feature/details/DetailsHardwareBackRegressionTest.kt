@@ -492,7 +492,7 @@ class DetailsHardwareBackRegressionTest {
             return
         }
 
-        val firstTrack = hasText("测试音轨-1") and hasClickAction()
+        val firstTrack = hasText("测试音轨-1 · 默认轨") and hasClickAction()
         val lastTrack = hasText("测试音轨-12") and hasClickAction()
         waitFor(firstTrack and isFocused())
 
