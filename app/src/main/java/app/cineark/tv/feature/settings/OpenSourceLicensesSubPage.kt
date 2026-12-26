@@ -76,7 +76,9 @@ internal fun OpenSourceLicensesSubPage(
                 核心第三方组件：
                 - AndroidX Media3 / ExoPlayer (Apache License 2.0)
                 - org.jellyfin.media3:media3-ffmpeg-decoder (GPL-3.0)
+                - FFmpeg libavformat/libavcodec/libavutil spdif muxer (LGPL-2.1+)
                 - libass / ass-media / ass-kt (MIT / ISC / LGPL-2.1+ / FTL)
+                - ExoPlayer HDR Utils / libdovi (MIT)
                 - Jetpack Compose / Kotlin / Room / OkHttp / Coil / ZXing (Apache License 2.0)
                 - com.android.tools:desugar_jdk_libs (GPL-2.0 with Classpath Exception)
 

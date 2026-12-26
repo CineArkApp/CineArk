@@ -90,6 +90,7 @@ data class MediaVersion(
     val videoCodec: String? = null,
     val externalSubtitles: List<ExternalSubtitle> = emptyList(),
     val videoRange: String? = null,
+    val dvProfile: String? = null,
     val audioCodecs: List<String> = emptyList(),
     val maxAudioChannels: Int? = null,
     val audioSummary: String? = null,
@@ -142,6 +143,7 @@ data class LibraryItem(
     val officialRating: String? = null,  // 分级（如 PG / TV-MA / R）
     val resolution: String? = null,      // 分辨率徽章（4K / 1080p / 720p）
     val videoRange: String? = null,      // 动态范围徽章（DV / HDR / SDR）
+    val dvProfile: String? = null,       // 杜比视界 Profile（如 7.6 / 8.1 / 5）
     val audioSummary: String? = null,    // 音频胶囊（如 TrueHD | 7.1 / DD+ | 5.1）
     val studios: List<String> = emptyList(),
     val people: List<String> = emptyList(),

@@ -29,21 +29,34 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.normalizeDvProfile
 import java.util.Locale
 
 private val DetailsBadgeShape6 = RoundedCornerShape(6.dp)
 private val DetailsBadgeShape4 = RoundedCornerShape(4.dp)
 
+internal sealed interface DetailsSpecBadgeItem {
+    val displayText: String
+
+    data class Plain(val text: String) : DetailsSpecBadgeItem {
+        override val displayText: String get() = text
+    }
+
+    data class DolbyVision(val profile: String) : DetailsSpecBadgeItem {
+        override val displayText: String get() = "DV P$profile"
+    }
+}
+
 /**
- * 构建详情页上方规格徽章列表（始终完整展示分辨率 / 动态范围 / 音频，并随当前选中版本与音轨同步更新）。
+ * 构建详情页上方规格徽章结构列表（杜比视界含 Profile 时使用方案 A 双段微标项）。
  */
-internal fun buildDetailsSpecBadges(
+internal fun buildDetailsSpecBadgeItems(
     activeVersion: MediaVersion?,
     activeAudio: MediaAudioTrack?,
     mediaOwner: LibraryItem?,
     item: LibraryItem?,
     hasMultiVersion: Boolean = false,
-): List<String> = buildList {
+): List<DetailsSpecBadgeItem> = buildList {
     val resolution = (
         if (activeVersion != null && hasMultiVersion) activeVersion.resolution
         else activeVersion?.resolution ?: mediaOwner?.resolution ?: item?.resolution
@@ -52,6 +65,10 @@ internal fun buildDetailsSpecBadges(
         if (activeVersion != null && hasMultiVersion) activeVersion.videoRange
         else activeVersion?.videoRange ?: mediaOwner?.videoRange ?: item?.videoRange
         )?.trim()?.takeIf { it.isNotEmpty() }
+    val dvProfile = normalizeDvProfile(
+        if (activeVersion != null && hasMultiVersion) activeVersion.dvProfile
+        else activeVersion?.dvProfile ?: mediaOwner?.dvProfile ?: item?.dvProfile,
+    )
     val activeAudioSpec = activeAudio?.let { track ->
         val ch = track.channelLayout?.trim()?.takeIf { it.isNotEmpty() }
             ?: track.channels?.let { c ->
@@ -76,10 +93,31 @@ internal fun buildDetailsSpecBadges(
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
-    resolution?.let(::add)
-    videoRange?.let(::add)
-    audioSummary?.let(::add)
+    resolution?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+    if (dvProfile != null) {
+        add(DetailsSpecBadgeItem.DolbyVision(dvProfile))
+    } else {
+        videoRange?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+    }
+    audioSummary?.let { add(DetailsSpecBadgeItem.Plain(it)) }
 }
+
+/**
+ * 构建详情页上方规格徽章列表（始终完整展示分辨率 / 动态范围 / 音频，并随当前选中版本与音轨同步更新）。
+ */
+internal fun buildDetailsSpecBadges(
+    activeVersion: MediaVersion?,
+    activeAudio: MediaAudioTrack?,
+    mediaOwner: LibraryItem?,
+    item: LibraryItem?,
+    hasMultiVersion: Boolean = false,
+): List<String> = buildDetailsSpecBadgeItems(
+    activeVersion = activeVersion,
+    activeAudio = activeAudio,
+    mediaOwner = mediaOwner,
+    item = item,
+    hasMultiVersion = hasMultiVersion,
+).map { it.displayText }
 
 internal data class RatingBadgeModel(
     val source: String,

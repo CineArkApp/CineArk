@@ -78,7 +78,11 @@ import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
+import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.isDolbyVisionRange
+import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlinx.coroutines.delay
 import app.cineark.tv.feature.main.PlayerSession
 
@@ -571,37 +575,115 @@ internal fun PlayerBentoOsdPanel(
             }
 
             activeTab == OsdPanel.AUDIO -> {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 310.dp)
-                        .verticalScroll(listScrollState)
-                        .padding(vertical = 3.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (audioTracks.isEmpty()) {
-                        BentoListCard(
-                            title = "无可用音轨",
-                            selected = false,
-                            focusRequester = firstContentFocus,
-                            onMoveUp = focusTab,
-                            onMoveLeft = onClosePanel,
-                            onClick = onClosePanel,
-                        )
-                    } else {
-                        audioTracks.forEachIndexed { pos, (idx, label) ->
-                            val isSel = selectedAud == idx
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(listScrollState)
+                            .padding(vertical = 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        if (audioTracks.isEmpty()) {
                             BentoListCard(
-                                title = label,
-                                subtitle = if (isSel) "当前音轨" else null,
-                                badgeRight = if (isSel) "当前" else null,
-                                selected = isSel,
-                                useSapphireActive = isSel,
-                                focusRequester = if (pos == 0) firstContentFocus else null,
-                                onMoveUp = if (pos == 0) focusTab else null,
+                                title = "无可用音轨",
+                                selected = false,
+                                focusRequester = firstContentFocus,
+                                onMoveUp = focusTab,
                                 onMoveLeft = onClosePanel,
-                                onClick = { controller.selectAudioTrack(idx) },
+                                onClick = onClosePanel,
                             )
+                        } else {
+                            audioTracks.forEachIndexed { pos, (idx, label) ->
+                                val isSel = selectedAud == idx
+                                BentoListCard(
+                                    title = label,
+                                    subtitle = if (isSel) "当前音轨" else null,
+                                    badgeRight = if (isSel) "当前" else null,
+                                    selected = isSel,
+                                    useSapphireActive = isSel,
+                                    focusRequester = if (pos == 0) firstContentFocus else null,
+                                    onMoveUp = if (pos == 0) focusTab else null,
+                                    onMoveLeft = onClosePanel,
+                                    onClick = { controller.selectAudioTrack(idx) },
+                                )
+                            }
+                        }
+                    }
+
+                    val audioModes = AudioOutputMode.entries
+                    val modeIdx = audioModes.indexOf(settings.audioOutputModeEnum).coerceAtLeast(0)
+                    BentoTileContainer(
+                        active = false,
+                        onKeyEvent = { event ->
+                            when (event.key) {
+                                Key.DirectionLeft -> {
+                                    val next = audioModes[(modeIdx - 1).coerceAtLeast(0)]
+                                    settingsStore?.setAudioOutputMode(next)
+                                    controller.setAudioOutputMode(next)
+                                    true
+                                }
+                                Key.DirectionRight -> {
+                                    val next = audioModes[(modeIdx + 1).coerceAtMost(audioModes.lastIndex)]
+                                    settingsStore?.setAudioOutputMode(next)
+                                    controller.setAudioOutputMode(next)
+                                    true
+                                }
+                                else -> false
+                            }
+                        },
+                        onClick = {
+                            val next = audioModes[(modeIdx + 1) % audioModes.size]
+                            settingsStore?.setAudioOutputMode(next)
+                            controller.setAudioOutputMode(next)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { _ ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "输出",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CineArkGoldLight,
+                                modifier = Modifier.width(34.dp),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CineArkBg.copy(alpha = 0.25f))
+                                    .padding(3.dp),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                audioModes.forEach { mode ->
+                                    val active = settings.audioOutputModeEnum == mode
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (active) ArkFocusBg else Color.Transparent)
+                                            .clickable {
+                                                settingsStore?.setAudioOutputMode(mode)
+                                                controller.setAudioOutputMode(mode)
+                                            }
+                                            .padding(vertical = 5.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = mode.shortLabel,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.72f),
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -730,6 +812,97 @@ internal fun PlayerBentoOsdPanel(
                                 Column {
                                     Text("信息 HUD", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
                                     Text(if (showInfoHud) "已开启" else "已关闭", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                }
+                            }
+                        }
+                    }
+
+                    val hasVersions = session.item.mediaVersions.isNotEmpty()
+                    val activeVer = remember(session.item.mediaVersions, session.activeVersionId) {
+                        session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+                            ?: session.item.mediaVersions.firstOrNull()
+                    }
+                    val verDvProfile = normalizeDvProfile(if (hasVersions) activeVer?.dvProfile else session.item.dvProfile)
+                    val verRange = if (hasVersions) activeVer?.videoRange else session.item.videoRange
+                    val isCurrentVideoDv = verDvProfile != null ||
+                        isDolbyVisionRange(verRange) ||
+                        normalizeDvProfile(controller.mediaStats.dvProfile) != null ||
+                        isDolbyVisionCodecLabel(controller.mediaStats.videoCodec)
+                    if (isCurrentVideoDv) {
+                        val dvModes = DolbyVisionCompatMode.entries
+                        val dvIdx = dvModes.indexOf(settings.dvCompatModeEnum).coerceAtLeast(0)
+                        BentoTileContainer(
+                            active = false,
+                            onMoveLeft = onClosePanel,
+                            onKeyEvent = { event ->
+                                when (event.key) {
+                                    Key.DirectionLeft -> {
+                                        val next = dvModes[(dvIdx - 1).coerceAtLeast(0)]
+                                        settingsStore?.setDvCompatMode(next)
+                                        controller.setDvCompatMode(next)
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        val next = dvModes[(dvIdx + 1).coerceAtMost(dvModes.lastIndex)]
+                                        settingsStore?.setDvCompatMode(next)
+                                        controller.setDvCompatMode(next)
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
+                            onClick = {
+                                val next = dvModes[(dvIdx + 1) % dvModes.size]
+                                settingsStore?.setDvCompatMode(next)
+                                controller.setDvCompatMode(next)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { _ ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = "杜比 P7",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = CineArkGoldLight,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(CineArkBg.copy(alpha = 0.25f))
+                                        .padding(3.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    dvModes.forEach { mode ->
+                                        val active = settings.dvCompatModeEnum == mode
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(if (active) ArkFocusBg else Color.Transparent)
+                                                .clickable {
+                                                    settingsStore?.setDvCompatMode(mode)
+                                                    controller.setDvCompatMode(mode)
+                                                }
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = mode.shortLabel,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.72f),
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

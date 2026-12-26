@@ -9,6 +9,10 @@ This build includes the following third-party software components:
    License: GNU General Public License v3.0 (GPL-3.0)
    Upstream: https://github.com/jellyfin/jellyfin-androidx-media
 
+   FFmpeg spdif muxer (libavformat / libavcodec / libavutil, native/ffmpeg-spdif)
+   License: GNU Lesser General Public License v2.1 or later (LGPL-2.1+)
+   Upstream: https://ffmpeg.org/
+
 2. ass-media / ass-kt (io.github.peerless2012:ass-media, ass-kt)
    License: MIT / ISC / LGPL-2.1+
    Upstream: https://github.com/peerless2012/ass-media
@@ -41,3 +45,8 @@ This build includes the following third-party software components:
 
 8. Android Core Library Desugaring (com.android.tools:desugar_jdk_libs)
    License: GNU General Public License v2.0 with Classpath Exception
+
+9. libdovi / dolby_vision 3.3 (vendored prebuilt libdovi_android.so from ExoPlayer HDR Utils v0.4.1)
+   License: MIT License
+   Upstream: https://github.com/suyash192/ExoplayerHdrUtils
+   Core RPU library: https://github.com/quietvoid/dovi_tool

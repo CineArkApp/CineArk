@@ -288,6 +288,7 @@ internal fun VersionPanelRow(
     secondary: String,
     selected: Boolean = false,
     focusRequester: FocusRequester? = null,
+    primaryContent: (@Composable (focused: Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -311,14 +312,18 @@ internal fun VersionPanelRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            Text(
-                text = primary,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = if (focused) ArkFocusText else ArkTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (primaryContent != null) {
+                primaryContent(focused)
+            } else {
+                Text(
+                    text = primary,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (focused) ArkFocusText else ArkTextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
                 text = secondary,
                 style = MaterialTheme.typography.bodySmall,

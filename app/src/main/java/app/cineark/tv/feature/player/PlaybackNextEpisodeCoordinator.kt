@@ -207,7 +207,14 @@ internal class PlaybackNextEpisodeCoordinator(
             serverLastPlayedMs = item.lastPlayedMs,
             durationMs = durationMs,
         )
-        if (!ctrl.transitionToPreloadedNextEpisode(item.id, server.id, durationMs, resumeMs)) {
+        if (!ctrl.transitionToPreloadedNextEpisode(
+                itemId = item.id,
+                serverId = server.id,
+                knownDurationMs = durationMs,
+                resumeFromMs = resumeMs,
+                sourceDvProfile = chosenVersion?.dvProfile ?: item.dvProfile,
+            )
+        ) {
             return false
         }
         mediaPrefetcher().consumeSource(server.cacheScope(), item.id, chosenVersion?.id)

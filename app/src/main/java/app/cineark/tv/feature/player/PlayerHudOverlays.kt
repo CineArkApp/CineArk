@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -50,9 +51,21 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkInfo
+import app.cineark.tv.core.ui.theme.CineArkInfoSoft
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
+import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.main.PlayerSession
+import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
+import app.cineark.tv.feature.server.DvProfileRisk
+import app.cineark.tv.feature.server.classifyDvProfileRisk
+import app.cineark.tv.feature.server.isDolbyVisionRange
+import app.cineark.tv.feature.server.normalizeDvProfile
+
+private val HudFallbackChipShape = RoundedCornerShape(4.dp)
 
 @Composable
 internal fun PlayerInfoHud(
@@ -62,10 +75,40 @@ internal fun PlayerInfoHud(
     displayRefreshRateHz: Float = 0f,
     isMobileTouch: Boolean = false,
     onDismiss: (() -> Unit)? = null,
+    session: PlayerSession? = null,
 ) {
     val stats = controller.mediaStats
     val dm = controller.danmakuState
     val assActive = controller.isAssActive
+    val hasVersions = session?.item?.mediaVersions?.isNotEmpty() == true
+    val activeVersion = remember(session?.item?.mediaVersions, session?.activeVersionId) {
+        session?.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+            ?: session?.item?.mediaVersions?.firstOrNull()
+    }
+    val effectiveVideoRange = if (hasVersions) activeVersion?.videoRange else session?.item?.videoRange
+    val serverDvProfile = if (hasVersions) activeVersion?.dvProfile else session?.item?.dvProfile
+    val effectiveDvProfile = normalizeDvProfile(serverDvProfile) ?: normalizeDvProfile(stats.dvProfile)
+    val hudVideoCodec = formatHudVideoCodec(stats, serverDvProfile)
+    val dvPath = stats.dvRuntimeState.activePath
+    val showFallbackChip = (stats.dvFallbackActive || dvPath == ActiveDvOutputPath.FALLBACK_HDR10) && (
+        effectiveDvProfile != null ||
+            isDolbyVisionRange(effectiveVideoRange) ||
+            isDolbyVisionCodecLabel(stats.videoCodec) ||
+            dvPath == ActiveDvOutputPath.FALLBACK_HDR10
+        )
+    val hudHeaderChip: Triple<String, Color, Color>? = when {
+        dvPath == ActiveDvOutputPath.CONVERTED_P81 ->
+            Triple("已转 P8.1", CineArkInfo.copy(alpha = 0.20f), CineArkInfoSoft)
+        dvPath == ActiveDvOutputPath.CONVERTED_HDR10 ->
+            Triple("已转 HDR10", CineArkWarning.copy(alpha = 0.18f), CineArkWarningSoft)
+        showFallbackChip ->
+            Triple("已降级基础层", CineArkWarning.copy(alpha = 0.18f), CineArkWarningSoft)
+        else -> null
+    }
+    val baseCodecName = stats.videoBaseCodec ?: "HEVC"
+    val dvCompatSummary = stats.dvRuntimeState.formatHudSummary(baseCodecName)
+        ?: if (showFallbackChip) "MediaCodec $baseCodecName 硬解（DV 降级）" else null
+    val dvCompatColor = if (dvPath == ActiveDvOutputPath.CONVERTED_P81) CineArkInfoSoft else CineArkWarningSoft
     val subStatus = when {
         controller.selectedSubtitleTrackIndex() == null -> "已关闭"
         assActive -> "libass (ass-media 0.5.1)"
@@ -75,7 +118,13 @@ internal fun PlayerInfoHud(
     val fpsText = if (stats.videoFps > 0f) " · %.2f fps".format(stats.videoFps) else ""
     val displayHzLabel = formatRefreshRateLabel(displayRefreshRateHz)
     val displayHzText = if (displayHzLabel.isNotEmpty()) " · 屏幕 $displayHzLabel" else ""
-    val videoLine = listOfNotNull(resText, stats.videoCodec).joinToString(" · ") + fpsText + displayHzText
+    val videoLine = listOfNotNull(resText, hudVideoCodec).joinToString(" · ") + fpsText + displayHzText
+    val videoValueColor = when {
+        dvPath == ActiveDvOutputPath.CONVERTED_P81 -> CineArkInfoSoft
+        dvPath == ActiveDvOutputPath.CONVERTED_HDR10 || showFallbackChip -> CineArkWarningSoft
+        classifyDvProfileRisk(effectiveDvProfile) == DvProfileRisk.WARN -> CineArkWarningSoft
+        else -> OsdTextPrimary
+    }
     val audioLine = listOfNotNull(
         stats.audioLanguage,
         stats.audioCodec,
@@ -86,7 +135,6 @@ internal fun PlayerInfoHud(
         append(if (stats.directPlay) "DirectPlay 直连" else "HLS 转码串流")
         if (stats.streamContainer.isNotBlank()) append(" · ${stats.streamContainer.uppercase()}")
     }
-    val decoderLine = if (stats.usingFfmpegAudio) "FFmpeg 软解" else "MediaCodec 硬解"
     val danmakuLine = when {
         !controller.isDanmakuEnabled() -> "已关闭"
         dm.loading -> "搜索中…"
@@ -96,7 +144,7 @@ internal fun PlayerInfoHud(
 
     Column(
         modifier = Modifier
-            .then(if (isMobileTouch) Modifier.widthIn(max = 316.dp) else Modifier.width(340.dp))
+            .then(if (isMobileTouch) Modifier.widthIn(max = 316.dp) else Modifier.width(370.dp))
             .clip(PlayerCardShape14)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
@@ -118,14 +166,39 @@ internal fun PlayerInfoHud(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text("播放信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OsdAccentGold)
-            if (isMobileTouch) {
-                Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (hudHeaderChip != null) {
+                    val (chipText, chipBg, chipColor) = hudHeaderChip
+                    Box(
+                        modifier = Modifier
+                            .clip(HudFallbackChipShape)
+                            .background(chipBg)
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                    ) {
+                        Text(
+                            text = chipText,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = chipColor,
+                            maxLines = 1,
+                        )
+                    }
+                }
+                if (isMobileTouch) {
+                    Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
+                }
             }
         }
         InfoHudRow("片名", title)
-        InfoHudRow("视频", videoLine)
+        InfoHudRow("视频", videoLine, valueColor = videoValueColor)
+        if (dvCompatSummary != null) {
+            InfoHudRow("杜比兼容", dvCompatSummary, valueColor = dvCompatColor)
+        }
         InfoHudRow("音频", audioLine)
-        InfoHudRow("解码", decoderLine)
+        InfoHudRow("音频输出", stats.audioOutputSummary)
         InfoHudRow("串流", streamLine)
         InfoHudRow(
             "缓冲 / 速率",
@@ -150,13 +223,13 @@ internal fun PlayerInfoHud(
 }
 
 @Composable
-internal fun InfoHudRow(label: String, value: String) {
+internal fun InfoHudRow(label: String, value: String, valueColor: Color = OsdTextPrimary) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
         Text(label, style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary, modifier = Modifier.width(72.dp))
         Text(
             value,
             style = MaterialTheme.typography.bodySmall,
-            color = OsdTextPrimary,
+            color = valueColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),

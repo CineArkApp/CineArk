@@ -298,6 +298,7 @@ internal fun BentoListCard(
     focusRequester: FocusRequester? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveLeft: (() -> Unit)? = null,
+    subtitleContent: (@Composable (focused: Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     BentoTileContainer(
@@ -307,7 +308,7 @@ internal fun BentoListCard(
         onMoveLeft = onMoveLeft,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
-    ) { _ ->
+    ) { focused ->
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -315,7 +316,10 @@ internal fun BentoListCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.bodyMedium,
@@ -325,7 +329,9 @@ internal fun BentoListCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (!subtitle.isNullOrBlank()) {
+                if (subtitleContent != null) {
+                    subtitleContent(focused)
+                } else if (!subtitle.isNullOrBlank()) {
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,

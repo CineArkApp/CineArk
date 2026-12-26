@@ -188,7 +188,8 @@ internal class PlaybackSessionCoordinator(
         if (version == null && preferredAudio == null && preloaded != null && liveCtrl != null &&
             preloaded.server.cacheScope() == server.cacheScope() &&
             preloaded.item.id == item.id &&
-            liveCtrl.preferFfmpegAudio == s.ffmpegAudioDecode &&
+            liveCtrl.audioOutputMode == s.audioOutputModeEnum &&
+            liveCtrl.dvCompatMode == s.dvCompatModeEnum &&
             liveCtrl.hasPreloadedNextEpisode(item.id)
         ) {
             playbackJob?.cancel()
@@ -347,7 +348,13 @@ internal class PlaybackSessionCoordinator(
                 totalRamMb = queryTotalRamMb(appContext),
                 isHls = source.streamUrl.contains(".m3u8", ignoreCase = true),
             )
-            ctrl.prepare(source = source, bufferConfig = bufferConfig, disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate)
+            ctrl.prepare(
+                source = source,
+                audioOutputMode = s.audioOutputModeEnum,
+                dvCompatMode = s.dvCompatModeEnum,
+                bufferConfig = bufferConfig,
+                disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate,
+            )
             val title = readState().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
             publishPlayback(ctrl, LibraryItem("ext", title, ItemType.OTHER))
             published = true
@@ -508,7 +515,9 @@ internal class PlaybackSessionCoordinator(
             ctrl.prepare(
                 source = source,
                 resumeFromMs = resumeMs,
-                preferFfmpegAudio = s.ffmpegAudioDecode,
+                audioOutputMode = s.audioOutputModeEnum,
+                dvCompatMode = s.dvCompatModeEnum,
+                sourceDvProfile = chosenVersion?.dvProfile ?: item.dvProfile,
                 bufferConfig = bufferConfig,
                 disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate,
                 initialPlaybackSpeed = restoreSnapshot?.playbackSpeed ?: 1f,
@@ -563,7 +572,7 @@ internal class PlaybackSessionCoordinator(
             pendingCtrl?.let { runCatching { it.release() } }
             currentCoroutineContext().ensureActive()
             val msg = "${t.javaClass.simpleName}: ${t.localizedMessage ?: t.message ?: "加载播放源失败"}"
-            android.util.Log.e("CineArkPlayer", "startPlayback failed: $msg", t)
+            PlayerDiagnosticLogger.e(PlayerDiagnosticLogger.TAG_PLAYER, "startPlayback failed: $msg", t)
             failPlaybackSetup(msg)
         }
     }

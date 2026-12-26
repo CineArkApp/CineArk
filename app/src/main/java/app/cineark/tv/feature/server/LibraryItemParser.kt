@@ -71,7 +71,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
     }
 
     fun mapItem(o: JsonObject, imageMaxWidth: Int? = null): LibraryItem {
-        val (res, range, audio) = parseMediaBadges(o)
+        val badges = parseMediaBadges(o)
         val studios = (o["Studios"] as? JsonArray)
             ?.asSequence()?.mapNotNull { (it as? JsonObject)?.str("Name")?.takeIf { n -> n.isNotBlank() } }
             ?.take(3)?.toList()
@@ -164,9 +164,10 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             status = status,
             endYear = endYear,
             officialRating = o.str("OfficialRating").takeIf { it.isNotBlank() },
-            resolution = res,
-            videoRange = range,
-            audioSummary = audio,
+            resolution = badges.resolution,
+            videoRange = badges.videoRange,
+            dvProfile = badges.dvProfile,
+            audioSummary = badges.audioSummary,
             studios = studios,
             people = people,
             castMembers = castMembers,
@@ -278,9 +279,11 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             val src = elem as? JsonObject ?: return@mapNotNull null
             val srcId = src.str("Id").ifBlank { itemId }
             val streams = (src["MediaStreams"] as? JsonArray).orEmpty()
+            var videoParsed = false
             var res: String? = null
             var vCodec: String? = null
             var vRange: String? = null
+            var vDvProfile: String? = null
             var vFrameRate: Float? = null
             val audioCodecs = mutableListOf<String>()
             val audioTracks = mutableListOf<MediaAudioTrack>()
@@ -292,10 +295,12 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             for (se in streams) {
                 val s = se as? JsonObject ?: continue
                 when (s.str("Type")) {
-                    "Video" -> if (res == null) {
+                    "Video" -> if (!videoParsed) {
+                        videoParsed = true
                         res = resolution(s)
                         vCodec = s.str("Codec").takeIf { it.isNotBlank() }?.uppercase()
                         vRange = parseVideoDynamicRange(s)
+                        vDvProfile = parseVideoDvProfile(s)
                         vFrameRate = (s.float("RealFrameRate") ?: s.float("AverageFrameRate"))
                             ?.takeIf { it.isFinite() && it in 10f..240f }
                     }
@@ -351,6 +356,10 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                     }
                 }
             }
+            val resolvedDvProfile = vDvProfile ?: parseDvProfileFromText(src.str("Name"))
+            val resolvedRange = vRange
+                ?: inferVideoRangeFromText(src.str("Name"))
+                ?: if (resolvedDvProfile != null) "DV" else null
             MediaVersion(
                 id = srcId,
                 name = src.str("Name").ifBlank { res ?: "默认版本" },
@@ -360,7 +369,8 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 resolution = res,
                 videoCodec = vCodec,
                 externalSubtitles = extSubs,
-                videoRange = vRange ?: inferVideoRangeFromText(src.str("Name")),
+                videoRange = resolvedRange,
+                dvProfile = resolvedDvProfile,
                 audioCodecs = audioCodecs,
                 maxAudioChannels = maxAudioCh,
                 audioSummary = bestAudioSummary,
@@ -368,6 +378,24 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 videoFrameRate = vFrameRate,
             )
         }
+    }
+
+    private data class ParsedMediaBadges(
+        val resolution: String?,
+        val videoRange: String?,
+        val dvProfile: String?,
+        val audioSummary: String?,
+    )
+
+    private fun parseVideoDvProfile(s: JsonObject): String? {
+        s.int("DvProfile")?.takeIf { it in 1..20 }?.let { profile ->
+            val compat = s.int("DvBlSignalCompatibilityId")?.takeIf { it in 1..9 }
+            return if (compat != null) "$profile.$compat" else "$profile"
+        }
+        for (field in listOf("VideoDoViTitle", "DisplayTitle", "Title", "CodecTag")) {
+            parseDvProfileFromText(s.str(field))?.let { return it }
+        }
+        return null
     }
 
     private fun parseVideoDynamicRange(s: JsonObject): String? {
@@ -447,19 +475,23 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         return ch to label
     }
 
-    private fun parseMediaBadges(o: JsonObject): Triple<String?, String?, String?> {
-        val sources = o["MediaSources"] as? JsonArray ?: return Triple(null, null, null)
-        val first = sources.firstOrNull() as? JsonObject ?: return Triple(null, null, null)
-        val streams = first["MediaStreams"] as? JsonArray ?: return Triple(null, null, null)
+    private fun parseMediaBadges(o: JsonObject): ParsedMediaBadges {
+        val sources = o["MediaSources"] as? JsonArray ?: return ParsedMediaBadges(null, null, null, null)
+        val first = sources.firstOrNull() as? JsonObject ?: return ParsedMediaBadges(null, null, null, null)
+        val streams = first["MediaStreams"] as? JsonArray ?: return ParsedMediaBadges(null, null, null, null)
+        var videoParsed = false
         var res: String? = null
         var range: String? = null
+        var dvProfile: String? = null
         var audio: String? = null
         for (elem in streams) {
             val s = elem as? JsonObject ?: continue
             when (s.str("Type")) {
-                "Video" -> if (res == null) {
+                "Video" -> if (!videoParsed) {
+                    videoParsed = true
                     res = resolution(s)
                     range = parseVideoDynamicRange(s)
+                    dvProfile = parseVideoDvProfile(s)
                 }
                 "Audio" -> if (audio == null) {
                     val rawCodec = s.str("Codec").lowercase()
@@ -487,7 +519,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 }
             }
         }
-        return Triple(res, range, audio)
+        val resolvedDvProfile = dvProfile ?: parseDvProfileFromText(first.str("Name"))
+        val resolvedRange = range ?: if (resolvedDvProfile != null) "DV" else null
+        return ParsedMediaBadges(res, resolvedRange, resolvedDvProfile, audio)
     }
 
     private fun resolution(stream: JsonObject): String? {

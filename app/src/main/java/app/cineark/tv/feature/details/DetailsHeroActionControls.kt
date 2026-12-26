@@ -74,6 +74,7 @@ internal fun DetailsSelectorCapsule(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    idleBorderColor: Color = CineArkGlassBorderStrong,
 ) {
     var focused by remember { mutableStateOf(false) }
     val scaleState = animateFloatAsState(
@@ -94,7 +95,7 @@ internal fun DetailsSelectorCapsule(
             .background(if (focused) ArkFocusBg else CineArkGlassFill)
             .border(
                 width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) Color.White else CineArkGlassBorderStrong,
+                color = if (focused) Color.White else idleBorderColor,
                 shape = DetailsPillShape,
             )
             .onFocusChanged { focused = it.isFocused || it.hasFocus }

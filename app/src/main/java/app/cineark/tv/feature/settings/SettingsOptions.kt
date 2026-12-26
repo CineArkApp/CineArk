@@ -51,7 +51,7 @@ internal fun defaultInspectorFor(category: SettingsCategory): SettingInspectorIn
     SettingsCategory.PlaybackDecode -> SettingInspectorInfo(
         section = "播放与解码",
         title = "画质、音频与字幕",
-        description = "配置视频版本、FFmpeg 音频、缓冲与字幕样式。",
+        description = "配置视频版本、音频输出模式、缓冲与字幕样式。",
         hint = "→ 进入配置",
     )
     SettingsCategory.ControlsSkip -> SettingInspectorInfo(

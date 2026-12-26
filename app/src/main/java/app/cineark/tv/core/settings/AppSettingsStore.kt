@@ -1,10 +1,13 @@
 package app.cineark.tv.core.settings
 
 import android.content.Context
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.data.home.ChartCardOrientation
 import app.cineark.tv.core.data.home.HomeChart
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartLayoutPreset
+import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -60,7 +63,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val homeRankings: Boolean = false,
         val homeChartLayouts: String = "",
         // —— 播放 ——
-        val ffmpegAudioDecode: Boolean = false,
+        val audioOutputMode: String = DEFAULT_AUDIO_OUTPUT_MODE,
+        val dvCompatMode: String = DEFAULT_DV_COMPAT_MODE,
         val autoMatchFrameRate: Boolean = false,
         val refreshRateSwitchDelayMs: Int = 2_000,
         val playbackBufferMode: String = "自动",
@@ -88,7 +92,13 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val expAsyncNetworkReadAhead: Boolean = false,
         // —— 更新 ——
         val autoCheckUpdate: Boolean = true,
-    )
+    ) {
+        val audioOutputModeEnum: AudioOutputMode
+            get() = AudioOutputMode.fromPrefValue(audioOutputMode, BuildConfig.IS_TV_FLAVOR)
+
+        val dvCompatModeEnum: DolbyVisionCompatMode
+            get() = DolbyVisionCompatMode.fromPrefValue(dvCompatMode)
+    }
 
     private val prefs = appCtx.getSharedPreferences("cineark_settings", Context.MODE_PRIVATE)
 
@@ -151,7 +161,24 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
             mediaPrefetch = value(K_MEDIA_PREFETCH, false),
             homeRankings = value(K_HOME_RANKINGS, false),
             homeChartLayouts = value(K_HOME_CHART_LAYOUTS, ""),
-            ffmpegAudioDecode = value(K_FFMPEG_AUDIO, false),
+            audioOutputMode = run {
+                val defaultMode = DEFAULT_AUDIO_OUTPUT_MODE
+                if (K_AUDIO_OUTPUT_MODE !in values) return@run defaultMode
+                val raw = values[K_AUDIO_OUTPUT_MODE]
+                val parsed = (raw as? String)?.let(AudioOutputMode::fromPrefValueOrNull)
+                if (parsed != null) return@run parsed.prefValue
+                require(!strict) { "备份设置类型或数值错误：$K_AUDIO_OUTPUT_MODE" }
+                defaultMode
+            },
+            dvCompatMode = run {
+                val defaultMode = DEFAULT_DV_COMPAT_MODE
+                if (K_DV_COMPAT_MODE !in values) return@run defaultMode
+                val raw = values[K_DV_COMPAT_MODE]
+                val parsed = (raw as? String)?.let(DolbyVisionCompatMode::fromPrefValueOrNull)
+                if (parsed != null) return@run parsed.prefValue
+                require(!strict) { "备份设置类型或数值错误：$K_DV_COMPAT_MODE" }
+                defaultMode
+            },
             autoMatchFrameRate = value(K_AUTO_MATCH_FRAME_RATE, false),
             refreshRateSwitchDelayMs = value(K_REFRESH_RATE_SWITCH_DELAY_MS, 2_000).coerceIn(0, 5_000),
             playbackBufferMode = value(K_PLAYBACK_BUFFER_MODE, "自动"),
@@ -227,7 +254,20 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val next = HomeChartLayoutPolicy.withChartOrientation(_state.value.homeChartLayouts, chart, orientation)
         setHomeChartLayouts(next)
     }
-    fun setFfmpegAudioDecode(v: Boolean) { prefs.edit().putBoolean(K_FFMPEG_AUDIO, v).apply(); _state.value = read() }
+    fun setAudioOutputMode(mode: AudioOutputMode) {
+        prefs.edit().putString(K_AUDIO_OUTPUT_MODE, mode.prefValue).apply()
+        _state.value = read()
+    }
+    fun setAudioOutputMode(prefValue: String) {
+        setAudioOutputMode(AudioOutputMode.fromPrefValue(prefValue, BuildConfig.IS_TV_FLAVOR))
+    }
+    fun setDvCompatMode(mode: DolbyVisionCompatMode) {
+        prefs.edit().putString(K_DV_COMPAT_MODE, mode.prefValue).apply()
+        _state.value = read()
+    }
+    fun setDvCompatMode(prefValue: String) {
+        setDvCompatMode(DolbyVisionCompatMode.fromPrefValue(prefValue))
+    }
     fun setAutoMatchFrameRate(v: Boolean) { prefs.edit().putBoolean(K_AUTO_MATCH_FRAME_RATE, v).apply(); _state.value = read() }
     fun setRefreshRateSwitchDelayMs(ms: Int) {
         prefs.edit().putInt(K_REFRESH_RATE_SWITCH_DELAY_MS, ms.coerceIn(0, 5_000)).apply()
@@ -407,7 +447,10 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         private const val K_MEDIA_PREFETCH = "media_prefetch"
         private const val K_HOME_RANKINGS = "home_rankings"
         private const val K_HOME_CHART_LAYOUTS = "home_chart_layouts"
-        private const val K_FFMPEG_AUDIO = "ffmpeg_audio_decode"
+        private const val K_AUDIO_OUTPUT_MODE = "audio_output_mode"
+        val DEFAULT_AUDIO_OUTPUT_MODE: String = AudioOutputMode.defaultForPlatform(BuildConfig.IS_TV_FLAVOR).prefValue
+        private const val K_DV_COMPAT_MODE = "dv_compat_mode"
+        val DEFAULT_DV_COMPAT_MODE: String = DolbyVisionCompatMode.DEFAULT.prefValue
         private const val K_AUTO_MATCH_FRAME_RATE = "auto_match_frame_rate"
         private const val K_REFRESH_RATE_SWITCH_DELAY_MS = "refresh_rate_switch_delay_ms"
         private const val K_PLAYBACK_BUFFER_MODE = "playback_buffer_mode"

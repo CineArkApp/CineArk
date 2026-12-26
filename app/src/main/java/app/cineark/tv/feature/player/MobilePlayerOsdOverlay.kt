@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -54,7 +55,12 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
+import app.cineark.tv.core.ui.theme.DvBadgeSize
 import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
+import app.cineark.tv.feature.server.isDolbyVisionRange
+import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -220,25 +226,45 @@ internal fun MobilePlayerOsdOverlay(
         }
     }
 
-    val badges = remember(stats, session.item) {
-        buildList {
-            val res = when {
-                stats.videoHeight >= 2000 -> "4K"
-                stats.videoHeight >= 1000 -> "1080p"
-                stats.videoHeight >= 700 -> "720p"
-                !session.item.resolution.isNullOrBlank() -> session.item.resolution
-                else -> null
-            }
-            res?.let(::add)
-            session.item.videoRange?.takeIf { it.isNotBlank() }?.let(::add)
+    val activeVersion = remember(session.item.mediaVersions, session.activeVersionId) {
+        session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+            ?: session.item.mediaVersions.firstOrNull()
+    }
+    val hasVersions = session.item.mediaVersions.isNotEmpty()
+    val effectiveVideoRange = if (hasVersions) activeVersion?.videoRange else session.item.videoRange
+    val effectiveDvProfile = remember(activeVersion?.dvProfile, session.item.dvProfile, hasVersions, stats.dvProfile) {
+        normalizeDvProfile(
+            if (hasVersions) activeVersion?.dvProfile else session.item.dvProfile,
+        ) ?: normalizeDvProfile(stats.dvProfile)
+    }
+    val showDvFallback = stats.dvFallbackActive && (
+        effectiveDvProfile != null ||
+            isDolbyVisionRange(effectiveVideoRange) ||
+            isDolbyVisionCodecLabel(stats.videoCodec)
+        )
+    val resBadge = remember(stats.videoHeight, activeVersion?.resolution, session.item.resolution, hasVersions) {
+        when {
+            stats.videoHeight >= 2000 -> "4K"
+            stats.videoHeight >= 1000 -> "1080p"
+            stats.videoHeight >= 700 -> "720p"
+            !activeVersion?.resolution.isNullOrBlank() -> activeVersion?.resolution
+            !hasVersions && !session.item.resolution.isNullOrBlank() -> session.item.resolution
+            else -> null
         }
     }
-    val audioBrief = remember(stats, session.item) {
+    val audioBrief = remember(stats.audioCodec, stats.audioChannels, activeVersion?.audioSummary, session.item.audioSummary, hasVersions) {
         listOfNotNull(stats.audioCodec, formatChannelLayout(stats.audioChannels))
             .joinToString(" ")
             .takeIf { it.isNotBlank() }
-            ?: session.item.audioSummary?.takeIf { it.isNotBlank() }
+            ?: activeVersion?.audioSummary?.takeIf { it.isNotBlank() }
+            ?: if (!hasVersions) session.item.audioSummary?.takeIf { it.isNotBlank() } else null
     }
+    val dvPath = stats.dvRuntimeState.activePath
+    val hasAnyTopBadge = resBadge != null ||
+        dvPath != ActiveDvOutputPath.NATIVE ||
+        showDvFallback ||
+        effectiveDvProfile != null ||
+        !effectiveVideoRange.isNullOrBlank()
     val remainBucket = if (duration > 0L && displayPos < duration) remainMs / 30_000L else -1L
     val endTimeLabel = remember(remainBucket, speed) {
         if (remainBucket < 0L) null
@@ -299,28 +325,72 @@ internal fun MobilePlayerOsdOverlay(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        if (badges.isNotEmpty() || metaLine.isNotBlank()) {
+                        if (hasAnyTopBadge || metaLine.isNotBlank()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                badges.forEach { b ->
+                                resBadge?.let { b ->
                                     Box(
                                         Modifier
+                                            .height(20.dp)
                                             .clip(MobileBadgeShape)
                                             .background(Color.White.copy(alpha = 0.18f))
-                                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            .padding(horizontal = 6.dp),
+                                        contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
                                             text = b,
                                             style = MaterialTheme.typography.labelSmall.copy(
                                                 fontSize = if (isLandscape) 10.sp else 9.5.sp,
-                                                lineHeight = 12.sp,
+                                                lineHeight = 11.sp,
                                             ),
                                             fontWeight = FontWeight.SemiBold,
                                             color = Color.White,
                                             maxLines = 1,
                                         )
+                                    }
+                                }
+                                when {
+                                    dvPath == ActiveDvOutputPath.CONVERTED_P81 -> DolbyVisionSplitBadge(
+                                        dvProfile = effectiveDvProfile,
+                                        size = DvBadgeSize.MOBILE_OSD,
+                                        convertedToP81 = true,
+                                    )
+                                    dvPath == ActiveDvOutputPath.CONVERTED_HDR10 -> DolbyVisionSplitBadge(
+                                        dvProfile = effectiveDvProfile,
+                                        size = DvBadgeSize.MOBILE_OSD,
+                                        dvFallbackActive = true,
+                                        fallbackBaseCodec = "HDR10",
+                                    )
+                                    showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10 || effectiveDvProfile != null -> DolbyVisionSplitBadge(
+                                        dvProfile = effectiveDvProfile,
+                                        size = DvBadgeSize.MOBILE_OSD,
+                                        dvFallbackActive = showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10,
+                                        fallbackBaseCodec = stats.videoBaseCodec ?: "HEVC",
+                                    )
+                                    else -> {
+                                        effectiveVideoRange?.takeIf { it.isNotBlank() }?.let { vr ->
+                                            Box(
+                                                Modifier
+                                                    .height(20.dp)
+                                                    .clip(MobileBadgeShape)
+                                                    .background(Color.White.copy(alpha = 0.18f))
+                                                    .padding(horizontal = 6.dp),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = vr,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontSize = if (isLandscape) 10.sp else 9.5.sp,
+                                                        lineHeight = 11.sp,
+                                                    ),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color.White,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 if (metaLine.isNotBlank()) {

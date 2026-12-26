@@ -1,0 +1,122 @@
+name: Build FFmpeg spdif JNI
+
+on:
+  workflow_dispatch:
+    inputs:
+      abis:
+        description: 'Space-separated ABIs to build'
+        required: false
+        default: 'arm64-v8a armeabi-v7a x86_64'
+      ffmpeg_version:
+        description: 'FFmpeg source version'
+        required: false
+        default: '7.1.1'
+      ndk_version:
+        description: 'Android NDK version'
+        required: false
+        default: '27.2.12479018'
+
+permissions:
+  contents: read
+
+jobs:
+  build-spdif:
+    name: Build libcineark_spdif.so
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends cmake ninja-build xz-utils curl make
+
+      - name: Install Android NDK
+        id: ndk
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_VER="${{ inputs.ndk_version || '27.2.12479018' }}"
+          NDK_DIR="${SDK_ROOT}/ndk/${NDK_VER}"
+          if [ ! -d "${NDK_DIR}" ]; then
+            set +o pipefail
+            yes | "${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VER}" >/dev/null
+            rc="${PIPESTATUS[1]}"
+            set -o pipefail
+            if [ "${rc}" -ne 0 ]; then
+              echo "ERROR: sdkmanager failed with exit code ${rc}" >&2
+              exit "${rc}"
+            fi
+          fi
+          if [ ! -d "${NDK_DIR}" ]; then
+            echo "ERROR: Android NDK not found at ${NDK_DIR}" >&2
+            exit 1
+          fi
+          echo "ndk_path=${NDK_DIR}" >> "${GITHUB_OUTPUT}"
+
+      - name: Build FFmpeg spdif JNI libraries
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk_path }}
+          ABIS: ${{ inputs.abis || 'arm64-v8a armeabi-v7a x86_64' }}
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version || '7.1.1' }}
+        run: |
+          set -euo pipefail
+          chmod +x native/ffmpeg-spdif/build_ffmpeg_spdif.sh
+          bash native/ffmpeg-spdif/build_ffmpeg_spdif.sh
+
+      - name: Verify and stage libcineark_spdif.so
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk_path }}
+          ABIS: ${{ inputs.abis || 'arm64-v8a armeabi-v7a x86_64' }}
+        run: |
+          set -euo pipefail
+          TOOLCHAIN_BIN="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          READELF="${TOOLCHAIN_BIN}/llvm-readelf"
+          NM="${TOOLCHAIN_BIN}/llvm-nm"
+          STAGE_DIR="${RUNNER_TEMP}/cineark-spdif-jniLibs"
+          rm -rf "${STAGE_DIR}"
+          mkdir -p "${STAGE_DIR}"
+
+          REQUIRED_SYMS=(
+            "Java_app_cineark_tv_feature_player_audio_SpdifMuxer_nativeCreate"
+            "Java_app_cineark_tv_feature_player_audio_SpdifMuxer_nativeWritePacket"
+            "Java_app_cineark_tv_feature_player_audio_SpdifMuxer_nativeReset"
+            "Java_app_cineark_tv_feature_player_audio_SpdifMuxer_nativeDestroy"
+          )
+
+          for ABI in ${ABIS}; do
+            SO="app/src/main/jniLibs/${ABI}/libcineark_spdif.so"
+            if [ ! -s "${SO}" ]; then
+              echo "ERROR: Missing or empty ${SO}" >&2
+              exit 1
+            fi
+            echo "==> [${ABI}] ELF header & LOAD alignments for ${SO}"
+            "${READELF}" -h -l "${SO}" | grep -E "Class:|Machine:|Type:|LOAD"
+            echo "==> [${ABI}] Exported dynamic symbols"
+            SYMS="$("${NM}" -D --defined-only "${SO}")"
+            echo "${SYMS}"
+            for sym in "${REQUIRED_SYMS[@]}"; do
+              if ! echo "${SYMS}" | grep -qE "[[:space:]]${sym}\$"; then
+                echo "ERROR: Missing required JNI symbol ${sym} in ${SO}" >&2
+                exit 1
+              fi
+            done
+            if echo "${SYMS}" | grep -qE ' (av_|avformat_|avcodec_|avio_)'; then
+              echo "ERROR: Leaked FFmpeg global symbol detected in ${SO}" >&2
+              exit 1
+            fi
+            mkdir -p "${STAGE_DIR}/${ABI}"
+            cp "${SO}" "${STAGE_DIR}/${ABI}/libcineark_spdif.so"
+          done
+
+      - name: Upload jniLibs artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: cineark-spdif-jniLibs
+          path: ${{ runner.temp }}/cineark-spdif-jniLibs/
+          if-no-files-found: error
+          retention-days: 30

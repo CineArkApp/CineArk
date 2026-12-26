@@ -377,6 +377,7 @@ internal fun MobileSheetOptionRow(
     subtitle: String? = null,
     badges: List<String> = emptyList(),
     selected: Boolean,
+    subtitleContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     Row(
@@ -420,7 +421,9 @@ internal fun MobileSheetOptionRow(
                     }
                 }
             }
-            if (!subtitle.isNullOrBlank()) {
+            if (subtitleContent != null) {
+                subtitleContent()
+            } else if (!subtitle.isNullOrBlank()) {
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),

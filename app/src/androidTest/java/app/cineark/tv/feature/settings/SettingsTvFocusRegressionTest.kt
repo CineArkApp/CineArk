@@ -201,7 +201,7 @@ class SettingsTvFocusRegressionTest {
             compose.waitUntil(3_000) {
                 exists(isFocused() and hasClickAction()) && !exists(playbackRail and isFocused())
             }
-            // 当前落在「默认视频版本」或「优先 FFmpeg 音频解码」等非首项步进器行，按 ← 直接回「播放与解码」
+            // 当前落在「默认视频版本」或「音频输出模式」等非首项步进器行，按 ← 直接回「播放与解码」
             key(Key.DirectionLeft)
             waitFor(playbackRail and isFocused())
             compose.onAllNodes(playbackRail).onFirst().assertIsFocused()

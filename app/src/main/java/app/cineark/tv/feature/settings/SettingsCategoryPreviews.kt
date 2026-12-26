@@ -269,15 +269,21 @@ internal fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PreviewMiniChip("解码：${if (settings.ffmpegAudioDecode) "FFmpeg" else "系统"}", Modifier.weight(1f))
+            PreviewMiniChip("音频：${settings.audioOutputModeEnum.shortLabel}", Modifier.weight(1f))
             PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings)}")
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s", Modifier.weight(1f))
-            PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}")
+            PreviewMiniChip("杜比 P7：${settings.dvCompatModeEnum.shortLabel}", Modifier.weight(1f))
+            PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s")
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}", Modifier.weight(1f))
         }
         val showRefreshRate = resolveShouldShowDisplayRefreshRate(LocalArkUiProfile.current)
         Row(

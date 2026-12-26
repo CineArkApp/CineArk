@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
+import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkFocusBg
@@ -71,8 +73,12 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
+import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.formatDynamicRangeLabel
+import app.cineark.tv.feature.server.isDolbyVisionRange
+import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlin.math.abs
 import app.cineark.tv.feature.main.PlayerSession
 
@@ -303,6 +309,17 @@ internal fun MobilePlayerSheetPanel(
                             )
                         }
                     }
+                    MobileSheetSectionLabel("音频输出")
+                    MobileSheetSegmentedRow(
+                        options = AudioOutputMode.entries.map { it.shortLabel },
+                        selected = settings.audioOutputModeEnum.shortLabel,
+                        onSelect = { label ->
+                            AudioOutputMode.entries.firstOrNull { it.shortLabel == label }?.let { next ->
+                                settingsStore?.setAudioOutputMode(next)
+                                controller.setAudioOutputMode(next)
+                            }
+                        },
+                    )
                 }
 
                 selectedTab == MobileSheetTab.SPEED -> {
@@ -349,18 +366,37 @@ internal fun MobilePlayerSheetPanel(
                 selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.VERSION -> {
                     MobileSheetSectionLabel("视频版本")
                     session.item.mediaVersions.forEach { ver ->
+                        val bitrateStr = ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) }
+                        val rangeLabel = formatDynamicRangeLabel(ver.videoRange, ver.dvProfile)
                         val meta = listOfNotNull(
                             ver.resolution,
-                            ver.videoRange,
+                            rangeLabel,
                             ver.audioSummary,
-                            ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) },
+                            bitrateStr,
                         ).joinToString(" · ")
+                        val trailingSpec = listOfNotNull(ver.audioSummary, bitrateStr)
+                            .joinToString(" · ")
+                            .takeIf { it.isNotBlank() }
                         val isCurrent = ver.id == session.activeVersionId ||
                             (session.activeVersionId == null && ver.id == session.item.mediaVersions.firstOrNull()?.id)
                         MobileSheetOptionRow(
                             title = ver.name,
                             subtitle = meta.ifBlank { null },
                             selected = isCurrent,
+                            subtitleContent = if (meta.isNotBlank()) {
+                                {
+                                    DynamicRangeSpecRow(
+                                        leadingText = ver.resolution,
+                                        videoRange = ver.videoRange,
+                                        dvProfile = ver.dvProfile,
+                                        trailingText = trailingSpec,
+                                        textStyle = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                                        textColor = ArkTextSecondary,
+                                        onLightSurface = false,
+                                        chipFontSize = 11.sp,
+                                    )
+                                }
+                            } else null,
                             onClick = { if (!isCurrent) onSwitchVersion(ver) },
                         )
                     }
@@ -744,6 +780,30 @@ internal fun MobilePlayerSheetPanel(
                             onClick = {
                                 onTabChange(OsdPanel.PLAYBACK)
                                 onSubRouteChange(PlaybackSubPanel.VERSION)
+                            },
+                        )
+                    }
+                    val hasVersions = session.item.mediaVersions.isNotEmpty()
+                    val activeVer = remember(session.item.mediaVersions, session.activeVersionId) {
+                        session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
+                            ?: session.item.mediaVersions.firstOrNull()
+                    }
+                    val verDvProfile = normalizeDvProfile(if (hasVersions) activeVer?.dvProfile else session.item.dvProfile)
+                    val verRange = if (hasVersions) activeVer?.videoRange else session.item.videoRange
+                    val isCurrentVideoDv = verDvProfile != null ||
+                        isDolbyVisionRange(verRange) ||
+                        normalizeDvProfile(controller.mediaStats.dvProfile) != null ||
+                        isDolbyVisionCodecLabel(controller.mediaStats.videoCodec)
+                    if (isCurrentVideoDv) {
+                        MobileSheetSectionLabel("杜比视界 P7 兼容")
+                        MobileSheetSegmentedRow(
+                            options = DolbyVisionCompatMode.entries.map { it.shortLabel },
+                            selected = settings.dvCompatModeEnum.shortLabel,
+                            onSelect = { label ->
+                                DolbyVisionCompatMode.entries.firstOrNull { it.shortLabel == label }?.let { next ->
+                                    settingsStore?.setDvCompatMode(next)
+                                    controller.setDvCompatMode(next)
+                                }
                             },
                         )
                     }

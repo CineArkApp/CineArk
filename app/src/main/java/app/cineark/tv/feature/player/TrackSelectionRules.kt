@@ -8,6 +8,7 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.formatDynamicRangeLabel
 
 /** 字幕候选轨道摘要（用于首选字幕版本自动匹配）。 */
 internal data class SubtitleTrackCandidate(
@@ -198,7 +199,7 @@ internal fun formatVersionCapsuleLabel(version: MediaVersion): String {
     }
     val parts = listOfNotNull(
         version.resolution?.trim()?.takeIf { it.isNotEmpty() },
-        version.videoRange?.trim()?.takeIf { it.isNotEmpty() },
+        formatDynamicRangeLabel(version.videoRange, version.dvProfile),
         bitrateText,
     )
     return if (parts.isNotEmpty()) parts.joinToString(" · ") else version.name.ifBlank { "默认版本" }

@@ -48,8 +48,10 @@ import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
+import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
 import app.cineark.tv.feature.intro.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 import app.cineark.tv.feature.main.PlayerSession
@@ -409,12 +411,17 @@ internal fun BentoPlaybackSubPanel(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         versions.forEachIndexed { pos, ver ->
+                            val bitrateStr = ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) }
+                            val rangeLabel = formatDynamicRangeLabel(ver.videoRange, ver.dvProfile)
                             val meta = listOfNotNull(
                                 ver.resolution,
-                                ver.videoRange,
+                                rangeLabel,
                                 ver.audioSummary,
-                                ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) },
+                                bitrateStr,
                             ).joinToString(" · ")
+                            val trailingSpec = listOfNotNull(ver.audioSummary, bitrateStr)
+                                .joinToString(" · ")
+                                .takeIf { it.isNotBlank() }
                             val isCurrent = ver.id == session.activeVersionId ||
                                 (session.activeVersionId == null && ver.id == versions.firstOrNull()?.id)
                             BentoListCard(
@@ -426,6 +433,20 @@ internal fun BentoPlaybackSubPanel(
                                 focusRequester = if (pos == 0) firstContentFocus else null,
                                 onMoveUp = if (pos == 0) focusTab else null,
                                 onMoveLeft = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
+                                subtitleContent = if (meta.isNotBlank()) {
+                                    {
+                                        DynamicRangeSpecRow(
+                                            leadingText = ver.resolution,
+                                            videoRange = ver.videoRange,
+                                            dvProfile = ver.dvProfile,
+                                            trailingText = trailingSpec,
+                                            textStyle = MaterialTheme.typography.labelSmall,
+                                            textColor = ArkTextSecondary,
+                                            onLightSurface = false,
+                                            chipFontSize = 10.5.sp,
+                                        )
+                                    }
+                                } else null,
                                 onClick = { if (!isCurrent) onSwitchVersion(ver) },
                             )
                         }

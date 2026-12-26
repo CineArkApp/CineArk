@@ -14,6 +14,7 @@ import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import app.cineark.tv.feature.player.audio.AudioOutputMode
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
@@ -165,7 +166,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         playbackPositionDao = { graph.playbackPositionDao },
         introManualMarkDao = { graph.introManualMarkDao },
         settingsState = { settingsStore.state.value },
-        onEnableFfmpegAudioDecode = { settingsStore.setFfmpegAudioDecode(true) },
+        onEnableFfmpegAudioDecode = { settingsStore.setAudioOutputMode(AudioOutputMode.PCM) },
         scope = viewModelScope,
         readState = { stateStore.value },
         updateState = ::updateUiState,

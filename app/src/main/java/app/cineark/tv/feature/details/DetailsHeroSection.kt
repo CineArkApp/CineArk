@@ -64,15 +64,21 @@ import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkInfo
 import app.cineark.tv.core.ui.theme.CineArkSuccess
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
+import app.cineark.tv.core.ui.theme.DvBadgeSize
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.feature.metadata.AggregatedMetadata
+import app.cineark.tv.feature.server.DvProfileRisk
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.classifyDvProfileRisk
 import coil3.compose.AsyncImage
 import app.cineark.tv.feature.player.formatAudioTrackCapsuleLabel
 import app.cineark.tv.feature.player.formatVersionCapsuleLabel
@@ -301,7 +307,7 @@ internal fun DetailsHeroSection(
 
             // 始终完整展示当前生效版本与音轨的规格胶囊（切换版本/音轨后实时同步更新）
             val staticSpecs = remember(activeVersion, activeAudio, mediaOwner, item, hasMultiVersion) {
-                buildDetailsSpecBadges(
+                buildDetailsSpecBadgeItems(
                     activeVersion = activeVersion,
                     activeAudio = activeAudio,
                     mediaOwner = mediaOwner,
@@ -317,7 +323,13 @@ internal fun DetailsHeroSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         staticSpecs.forEach { spec ->
-                            DetailsGlassBadge(text = spec)
+                            when (spec) {
+                                is DetailsSpecBadgeItem.DolbyVision -> DolbyVisionSplitBadge(
+                                    dvProfile = spec.profile,
+                                    size = DvBadgeSize.DETAILS,
+                                )
+                                is DetailsSpecBadgeItem.Plain -> DetailsGlassBadge(text = spec.text)
+                            }
                         }
                     }
                 } else {
@@ -326,7 +338,13 @@ internal fun DetailsHeroSection(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         staticSpecs.forEach { spec ->
-                            DetailsGlassBadge(text = spec)
+                            when (spec) {
+                                is DetailsSpecBadgeItem.DolbyVision -> DolbyVisionSplitBadge(
+                                    dvProfile = spec.profile,
+                                    size = DvBadgeSize.DETAILS,
+                                )
+                                is DetailsSpecBadgeItem.Plain -> DetailsGlassBadge(text = spec.text)
+                            }
                         }
                     }
                 }
@@ -371,6 +389,11 @@ internal fun DetailsHeroSection(
 
             // 方案 B 起播前预选双胶囊（仅有多片源/多音轨时自动露出，无则彻底隐藏）
             if (hasMultiVersion || hasMultiAudio) {
+                val versionCapsuleBorderColor = when (classifyDvProfileRisk(activeVersion?.dvProfile)) {
+                    DvProfileRisk.WARN -> CineArkWarning.copy(alpha = 0.48f)
+                    DvProfileRisk.INFO -> CineArkInfo.copy(alpha = 0.42f)
+                    else -> CineArkGlassBorderStrong
+                }
                 Spacer(Modifier.height(14.dp))
                 if (isCompactMobile) {
                     FlowRow(
@@ -383,6 +406,7 @@ internal fun DetailsHeroSection(
                                 text = formatVersionCapsuleLabel(activeVersion),
                                 onClick = onOpenVersionPanel,
                                 modifier = Modifier.focusRequester(versionCapsuleFocus),
+                                idleBorderColor = versionCapsuleBorderColor,
                             )
                         }
                         if (hasMultiAudio && activeAudio != null) {
@@ -405,6 +429,7 @@ internal fun DetailsHeroSection(
                                 text = formatVersionCapsuleLabel(activeVersion),
                                 onClick = onOpenVersionPanel,
                                 modifier = Modifier.focusRequester(versionCapsuleFocus),
+                                idleBorderColor = versionCapsuleBorderColor,
                             )
                         }
                         if (hasMultiAudio && activeAudio != null) {

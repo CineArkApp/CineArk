@@ -10,6 +10,8 @@ import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
+import app.cineark.tv.feature.player.audio.AudioOutputMode
+import app.cineark.tv.feature.player.dv.DolbyVisionCompatMode
 import kotlin.math.abs
 
 // —— 6 大分类内容区（全部仅展示真实已接线的设置项）——
@@ -151,14 +153,25 @@ internal fun PlaybackDecodeContent(
             modifier = Modifier.focusRequester(videoVersionFocus),
             onClick = onOpenVideoVersionPolicy,
         )
-        toggle(
-            label = "优先 FFmpeg 音频解码",
-            subtitle = "改善 DTS / TrueHD / FLAC 兼容",
-            checked = s.ffmpegAudioDecode,
-            description = "使用内置 FFmpeg 软解电视不支持的音轨。",
-            onBadge = "FFmpeg 优先",
-            offBadge = "系统默认",
-            onChange = { store?.setFfmpegAudioDecode(it) },
+        val currentAudioMode = s.audioOutputModeEnum
+        stepper(
+            label = "音频输出模式",
+            subtitle = currentAudioMode.subtitle,
+            options = AudioOutputMode.entries,
+            current = currentAudioMode,
+            valueLabel = { it.label },
+            description = currentAudioMode.description,
+            onSelect = { store?.setAudioOutputMode(it) },
+        )
+        val currentDvMode = s.dvCompatModeEnum
+        stepper(
+            label = "杜比视界 P7 兼容",
+            subtitle = currentDvMode.subtitle,
+            options = DolbyVisionCompatMode.entries,
+            current = currentDvMode,
+            valueLabel = { it.label },
+            description = currentDvMode.description,
+            onSelect = { store?.setDvCompatMode(it) },
         )
     }
 

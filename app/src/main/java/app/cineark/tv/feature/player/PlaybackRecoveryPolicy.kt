@@ -61,6 +61,14 @@ private fun isDolbyVisionToken(raw: String?): Boolean {
         "dva1" in lowered
 }
 
+internal fun isDolbyVisionCodecLabel(label: String?): Boolean {
+    val trimmed = label?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+    if ("→" in trimmed || "->" in trimmed) return false
+    val upper = trimmed.uppercase()
+    if (upper == "DV" || upper.startsWith("DV ") || upper.startsWith("DV+")) return true
+    return isDolbyVisionToken(trimmed)
+}
+
 /**
  * 决策解码失败后的自动回退路径：
  * - 显式音频错误仅走 FFmpeg 音频软解（避免播放杜比视界影片时音轨报错误触发视频 DV 降级）；
@@ -100,7 +108,7 @@ internal fun decideDecoderFallback(
             failure.failedCodecMimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) ||
             isDolbyVisionToken(failure.failedCodecName) ||
             isDolbyVisionToken(failure.rendererCodecs) ||
-            failure.currentVideoCodecLabel.equals("DV", ignoreCase = true)
+            isDolbyVisionCodecLabel(failure.currentVideoCodecLabel)
         )
     val isVideoError = isExplicitVideoError || isDolbyVision
 

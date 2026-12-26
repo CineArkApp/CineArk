@@ -70,7 +70,13 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
+import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
+import app.cineark.tv.core.ui.theme.DvBadgeSize
 import app.cineark.tv.feature.intro.IntroSegment
+import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
+import app.cineark.tv.feature.server.formatDynamicRangeLabel
+import app.cineark.tv.feature.server.isDolbyVisionRange
+import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -256,21 +262,38 @@ internal fun OsdBottomBarV2(
         }
     }
 
-    val badges = remember(stats, session.item, speed, aspectMode) {
+    val hasVersions = session.item.mediaVersions.isNotEmpty()
+    val effectiveVideoRange = if (hasVersions) activeVersion?.videoRange else session.item.videoRange
+    val effectiveDvProfile = remember(activeVersion?.dvProfile, session.item.dvProfile, hasVersions, stats.dvProfile) {
+        normalizeDvProfile(
+            if (hasVersions) activeVersion?.dvProfile else session.item.dvProfile,
+        ) ?: normalizeDvProfile(stats.dvProfile)
+    }
+    val showDvFallback = stats.dvFallbackActive && (
+        effectiveDvProfile != null ||
+            isDolbyVisionRange(effectiveVideoRange) ||
+            isDolbyVisionCodecLabel(stats.videoCodec)
+        )
+    val resBadge = remember(stats.videoHeight, activeVersion?.resolution, session.item.resolution, hasVersions) {
+        when {
+            stats.videoHeight >= 2000 -> "4K"
+            stats.videoHeight >= 1000 -> "1080p"
+            stats.videoHeight >= 700 -> "720p"
+            !activeVersion?.resolution.isNullOrBlank() -> activeVersion?.resolution
+            !hasVersions && !session.item.resolution.isNullOrBlank() -> session.item.resolution
+            else -> null
+        }
+    }
+    val audioBadge = remember(stats.audioCodec, stats.audioChannels, activeVersion?.audioSummary, session.item.audioSummary, hasVersions) {
+        listOfNotNull(
+            stats.audioCodec,
+            formatChannelLayout(stats.audioChannels),
+        ).joinToString(" ").takeIf { it.isNotBlank() }
+            ?: activeVersion?.audioSummary?.takeIf { it.isNotBlank() }
+            ?: if (!hasVersions) session.item.audioSummary?.takeIf { it.isNotBlank() } else null
+    }
+    val trailingBadges = remember(audioBadge, aspectMode) {
         buildList {
-            val res = when {
-                stats.videoHeight >= 2000 -> "4K"
-                stats.videoHeight >= 1000 -> "1080p"
-                stats.videoHeight >= 700 -> "720p"
-                !session.item.resolution.isNullOrBlank() -> session.item.resolution
-                else -> null
-            }
-            res?.let(::add)
-            session.item.videoRange?.takeIf { it.isNotBlank() }?.let(::add)
-            val audioBadge = listOfNotNull(
-                stats.audioCodec,
-                formatChannelLayout(stats.audioChannels),
-            ).joinToString(" ").takeIf { it.isNotBlank() } ?: session.item.audioSummary
             audioBadge?.let(::add)
             if (aspectMode != PlayerAspectMode.FIT) add(aspectMode.shortLabel)
         }
@@ -342,15 +365,65 @@ internal fun OsdBottomBarV2(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                badges.forEach { b ->
+                resBadge?.let { b ->
                     Box(
                         Modifier
+                            .height(22.dp)
                             .clip(PlayerBadgeShape5)
                             .background(CineArkGlassHighlight)
                             .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                            .padding(horizontal = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary)
+                        Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary, maxLines = 1)
+                    }
+                }
+                val dvPath = stats.dvRuntimeState.activePath
+                when {
+                    dvPath == ActiveDvOutputPath.CONVERTED_P81 -> DolbyVisionSplitBadge(
+                        dvProfile = effectiveDvProfile,
+                        size = DvBadgeSize.TV_OSD,
+                        convertedToP81 = true,
+                    )
+                    dvPath == ActiveDvOutputPath.CONVERTED_HDR10 -> DolbyVisionSplitBadge(
+                        dvProfile = effectiveDvProfile,
+                        size = DvBadgeSize.TV_OSD,
+                        dvFallbackActive = true,
+                        fallbackBaseCodec = "HDR10",
+                    )
+                    showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10 || effectiveDvProfile != null -> DolbyVisionSplitBadge(
+                        dvProfile = effectiveDvProfile,
+                        size = DvBadgeSize.TV_OSD,
+                        dvFallbackActive = showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10,
+                        fallbackBaseCodec = stats.videoBaseCodec ?: "HEVC",
+                    )
+                    else -> {
+                        effectiveVideoRange?.takeIf { it.isNotBlank() }?.let { vr ->
+                            Box(
+                                Modifier
+                                    .height(22.dp)
+                                    .clip(PlayerBadgeShape5)
+                                    .background(CineArkGlassHighlight)
+                                    .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
+                                    .padding(horizontal = 7.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(vr, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+                trailingBadges.forEach { b ->
+                    Box(
+                        Modifier
+                            .height(22.dp)
+                            .clip(PlayerBadgeShape5)
+                            .background(CineArkGlassHighlight)
+                            .border(0.8.dp, CineArkGlassBorder, PlayerBadgeShape5)
+                            .padding(horizontal = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(b, style = MaterialTheme.typography.labelSmall, color = ArkTextPrimary, maxLines = 1)
                     }
                 }
             }
@@ -584,7 +657,10 @@ internal fun OsdBottomBarV2(
                 }
                 if (capabilities.showVersion) {
                     item(key = "pill_version") {
-                        val verLabel = activeVersion?.resolution?.takeIf { it.isNotBlank() } ?: "版本"
+                        val verLabel = formatDynamicRangeLabel(activeVersion?.videoRange, activeVersion?.dvProfile)
+                            ?.let { "版本 · $it" }
+                            ?: activeVersion?.resolution?.takeIf { it.isNotBlank() }
+                            ?: "版本"
                         OsdActionPill(
                             icon = Icons.Filled.Layers,
                             label = verLabel,

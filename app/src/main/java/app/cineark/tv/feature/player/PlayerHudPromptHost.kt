@@ -291,6 +291,7 @@ internal fun BoxScope.PlayerHudPromptHost(
                     displayRefreshRateHz = displayRateController?.currentDisplayRefreshRateHz ?: 0f,
                     isMobileTouch = isMobileTouch,
                     onDismiss = { onSetShowInfoHud(false) },
+                    session = session,
                 )
             }
         }

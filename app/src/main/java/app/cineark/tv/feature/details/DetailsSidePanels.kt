@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
@@ -66,9 +67,12 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
+import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.formatDynamicRangeLabel
+import app.cineark.tv.feature.server.normalizeDvProfile
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.main.CrossServerVersionCandidate
 import app.cineark.tv.feature.player.formatAudioTrackCapsuleLabel
@@ -153,9 +157,10 @@ internal fun DetailsVersionListContent(
                 val gb = bytes / (1024.0 * 1024.0 * 1024.0)
                 if (gb >= 1.0) "%.1f GB".format(gb) else "${bytes / (1024 * 1024)} MB"
             }
+            val rangeLabel = formatDynamicRangeLabel(ver.videoRange, ver.dvProfile)
             val head = listOfNotNull(
                 ver.resolution ?: ver.name,
-                ver.videoRange,
+                rangeLabel,
                 ver.audioSummary,
             ).joinToString(" · ")
             val subCount = ver.externalSubtitles.size.takeIf { it > 0 }?.let { "外挂字幕 $it 条" }
@@ -171,6 +176,20 @@ internal fun DetailsVersionListContent(
                 secondary = sub.ifBlank { ver.name },
                 selected = selectedVersionId != null && ver.id == selectedVersionId,
                 focusRequester = if (idx == 0) firstFocus else null,
+                primaryContent = { focused ->
+                    DynamicRangeSpecRow(
+                        leadingText = ver.resolution ?: ver.name,
+                        videoRange = ver.videoRange,
+                        dvProfile = ver.dvProfile,
+                        trailingText = ver.audioSummary,
+                        textStyle = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        textColor = if (focused) ArkFocusText else ArkTextPrimary,
+                        onLightSurface = focused,
+                        fallbackText = ver.name,
+                        chipFontSize = 11.5.sp,
+                    )
+                },
                 onClick = { onPick(ver) },
             )
         }
@@ -392,14 +411,35 @@ internal fun CrossServerCandidateRow(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Text(
-            text = candidate.resolutionSpec,
-            style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.Medium,
-            color = if (focused) CineArkTextOnFocusMuted else CineArkTextBody,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        val ver = candidate.version
+        val dvProfile = normalizeDvProfile(ver?.dvProfile ?: candidate.item.dvProfile)
+        val videoRange = ver?.videoRange ?: candidate.item.videoRange
+        if (dvProfile != null) {
+            val bitrateStr = ver?.bitrate?.let {
+                if (it >= 1_000_000L) "%.1f Mbps".format(it / 1_000_000.0) else "${it / 1000L} kbps"
+            }
+            DynamicRangeSpecRow(
+                leadingText = ver?.resolution ?: candidate.item.resolution ?: ver?.name,
+                videoRange = videoRange,
+                dvProfile = dvProfile,
+                trailingText = bitrateStr,
+                textStyle = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                textColor = if (focused) CineArkTextOnFocusMuted else CineArkTextBody,
+                onLightSurface = focused,
+                fallbackText = candidate.resolutionSpec,
+                chipFontSize = 11.sp,
+            )
+        } else {
+            Text(
+                text = candidate.resolutionSpec,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = if (focused) CineArkTextOnFocusMuted else CineArkTextBody,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         Text(
             text = candidate.detailSpec,
             style = MaterialTheme.typography.bodySmall,

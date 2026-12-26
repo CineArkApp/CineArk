@@ -6,6 +6,7 @@ import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.formatDynamicRangeLabel
 import app.cineark.tv.feature.main.CrossServerVersionCandidate
 
 /** 合并单条完整详情时保留缺失静态字段，但始终以 fresh 权威 UserData（已看/续播进度）为准。 */
@@ -24,6 +25,7 @@ internal fun mergeLibraryItemPreservingExisting(base: LibraryItem, fresh: Librar
         officialRating = fresh.officialRating?.takeIf { it.isNotBlank() } ?: base.officialRating,
         resolution = fresh.resolution ?: base.resolution,
         videoRange = fresh.videoRange ?: base.videoRange,
+        dvProfile = fresh.dvProfile ?: base.dvProfile,
         audioSummary = fresh.audioSummary ?: base.audioSummary,
         studios = fresh.studios.ifEmpty { base.studios },
         people = fresh.people.ifEmpty { base.people },
@@ -264,7 +266,8 @@ internal fun buildCrossServerCandidates(
     val label = "$labelPrefix$serverTitle$userPart"
     if (item.mediaVersions.isEmpty()) {
         val res = item.resolution ?: "默认流"
-        val detail = listOfNotNull(item.videoRange, item.audioSummary).joinToString(" · ")
+        val rangeLabel = formatDynamicRangeLabel(item.videoRange, item.dvProfile)
+        val detail = listOfNotNull(rangeLabel, item.audioSummary).joinToString(" · ")
         return listOf(
             CrossServerVersionCandidate(
                 key = "${server.id}:${item.id}:default",
@@ -286,7 +289,8 @@ internal fun buildCrossServerCandidates(
             val gb = bytes / (1024.0 * 1024.0 * 1024.0)
             if (gb >= 1.0) "%.1f GB".format(gb) else "${bytes / (1024 * 1024)} MB"
         }
-        val resHead = listOfNotNull(ver.resolution ?: ver.name, mbps).joinToString(" · ")
+        val rangeLabel = formatDynamicRangeLabel(ver.videoRange, ver.dvProfile)
+        val resHead = listOfNotNull(ver.resolution ?: ver.name, rangeLabel, mbps).joinToString(" · ")
         val detail = listOfNotNull(ver.videoCodec, ver.container?.uppercase(), sizeStr).joinToString(" / ")
         CrossServerVersionCandidate(
             key = "${server.id}:${item.id}:${ver.id}:$idx",
