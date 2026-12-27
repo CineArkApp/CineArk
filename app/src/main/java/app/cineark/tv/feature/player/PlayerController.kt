@@ -100,7 +100,7 @@ class PlayerController(
     ) == true
 
     private val coroutineErrorHandler = CoroutineExceptionHandler { _, t ->
-        android.util.Log.e("CineArkPlayer", "Uncaught player coroutine error", t)
+        PlayerDiagnosticLogger.e(PlayerDiagnosticLogger.TAG_PLAYER, "Uncaught player coroutine error", t)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + coroutineErrorHandler)
     private val progressPersistScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineErrorHandler)

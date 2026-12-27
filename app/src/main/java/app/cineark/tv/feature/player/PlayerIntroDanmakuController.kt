@@ -331,7 +331,7 @@ internal class PlayerIntroDanmakuController(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    android.util.Log.w("CineArkPlayer", "Danmaku load failed for $q", t)
+                    PlayerDiagnosticLogger.w(PlayerDiagnosticLogger.TAG_PLAYER, "Danmaku load failed", t)
                     DanmakuEpisode("", episode, emptyList())
                 }
                 loaded to DanmakuTimeline(loaded.items)
@@ -408,7 +408,7 @@ internal class PlayerIntroDanmakuController(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    android.util.Log.w("CineArkPlayer", "Manual danmaku search failed for $q", t)
+                    PlayerDiagnosticLogger.w(PlayerDiagnosticLogger.TAG_PLAYER, "Manual danmaku search failed", t)
                     emptyList()
                 }
             }
@@ -455,7 +455,7 @@ internal class PlayerIntroDanmakuController(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (t: Throwable) {
-                    android.util.Log.w("CineArkPlayer", "Manual danmaku fetch failed", t)
+                    PlayerDiagnosticLogger.w(PlayerDiagnosticLogger.TAG_PLAYER, "Manual danmaku fetch failed", t)
                     DanmakuEpisode(candidate.animeId, episode.episodeNumber ?: 1, emptyList())
                 }
                 DanmakuTimeline(loaded.items)

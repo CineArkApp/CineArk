@@ -1,6 +1,5 @@
 package app.cineark.tv.feature.player.ass
 
-import android.util.Log
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
@@ -13,6 +12,7 @@ import androidx.media3.extractor.text.CuesWithTiming
 import androidx.media3.extractor.text.Subtitle
 import androidx.media3.extractor.text.SubtitleParser
 import androidx.media3.ui.PlayerView
+import app.cineark.tv.feature.player.PlayerDiagnosticLogger
 import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.IntroSegment
 import io.github.peerless2012.ass.media.AssHandler
@@ -102,7 +102,7 @@ class CineArkAssMatroskaExtractor(
                 val data = ByteArray(contentSize)
                 input.readFully(data, 0, contentSize)
                 runCatching { assHandler.addFont(safeName, data) }
-                    .onFailure { Log.w("CineArkAss", "Failed to add extra MKV font $safeName", it) }
+                    .onFailure { PlayerDiagnosticLogger.w("CineArkAss", "Failed to add extra MKV font", it) }
                 return
             }
         }
@@ -207,7 +207,7 @@ class CineArkAssOverlayHost(private val playerView: PlayerView) {
                 overlayView?.visibility = View.VISIBLE
             }
         }.onFailure {
-            Log.e("CineArkAss", "Failed to bind ASS overlay", it)
+            PlayerDiagnosticLogger.e("CineArkAss", "Failed to bind ASS overlay", it)
         }
     }
 
@@ -254,7 +254,7 @@ internal fun loadLocalFontsIntoAss(assHandler: AssHandler, fontsDir: File) {
             val bytes = file.readBytes()
             assHandler.addFont(file.name, bytes)
         }.onFailure {
-            Log.w("CineArkAss", "Failed to load local font ${file.name}", it)
+            PlayerDiagnosticLogger.w("CineArkAss", "Failed to load local font", it)
         }
     }
 }

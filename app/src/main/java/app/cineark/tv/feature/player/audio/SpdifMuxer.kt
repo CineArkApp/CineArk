@@ -93,19 +93,16 @@ internal class SpdifMuxer private constructor(
     companion object {
         private val EMPTY_BYTES = ByteArray(0)
 
-        @Volatile
-        private var nativeLoadError: String? = null
-
         val isNativeAvailable: Boolean by lazy {
             try {
                 System.loadLibrary("cineark_spdif")
                 PlayerDiagnosticLogger.i(PlayerDiagnosticLogger.TAG_AUDIO, "Loaded libcineark_spdif.so")
                 true
             } catch (t: Throwable) {
-                nativeLoadError = "${t.javaClass.simpleName}: ${t.message}"
                 PlayerDiagnosticLogger.w(
                     PlayerDiagnosticLogger.TAG_AUDIO,
-                    "libcineark_spdif.so unavailable: $nativeLoadError",
+                    "libcineark_spdif.so unavailable",
+                    t,
                 )
                 false
             }
@@ -123,7 +120,7 @@ internal class SpdifMuxer private constructor(
             } catch (t: Throwable) {
                 PlayerDiagnosticLogger.w(
                     PlayerDiagnosticLogger.TAG_AUDIO,
-                    "SpdifMuxer nativeCreate threw for codec=${spec.codecId}: ${t.message}",
+                    "SpdifMuxer nativeCreate threw for codec=${spec.codecId}",
                     t,
                 )
                 0L

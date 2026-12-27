@@ -6,8 +6,6 @@ import android.util.Log
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.feature.player.audio.AudioRouteDeviceInfo
 import java.io.File
-import java.io.PrintWriter
-import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -32,6 +30,19 @@ internal object PlayerDiagnosticLogger {
     private const val LOG_FILE_NAME = "player.log"
     private const val BACKUP_LOG_FILE_NAME = "player.log.1"
     private const val MAX_STACK_CHARS = 2_400
+    private const val MAX_CAUSES = 5
+    private const val FRAMES_PER_CAUSE = 4
+
+    // 整个字段丢弃，避免只遮住首个参数、Cookie 或带空格的授权值。
+    private val sensitiveText = Regex(
+        """[\r\n]|//|https?:|\?\S|%3[fa]|%2f|""" +
+            """api[-_ ]?key|token|authorization|cookie|bearer\s|basic\s|password|passwd|secret|""" +
+            """\b(?:url|uri|signature|credential|sessionid)["']?\s*[:=]""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun safeField(text: String): String =
+        if (sensitiveText.containsMatchIn(text)) "[redacted]" else text
 
     private val initialized = AtomicBoolean(false)
     private val fileLock = Any()
@@ -84,31 +95,20 @@ internal object PlayerDiagnosticLogger {
         return File(File(appCtx.getExternalFilesDir(null) ?: appCtx.filesDir, LOG_DIR_NAME), LOG_FILE_NAME).absolutePath
     }
 
-    fun i(tag: String, message: String) {
-        runCatching { Log.i(tag, message) }
-        enqueueFileLog('I', tag, message, null)
-    }
+    fun i(tag: String, message: String) = log(Log.INFO, 'I', tag, message, null)
 
-    fun w(tag: String, message: String, throwable: Throwable? = null) {
-        runCatching {
-            if (throwable != null) Log.w(tag, message, throwable) else Log.w(tag, message)
-        }
-        enqueueFileLog('W', tag, message, throwable)
-    }
+    fun w(tag: String, message: String, throwable: Throwable? = null) =
+        log(Log.WARN, 'W', tag, message, throwable)
 
-    fun e(tag: String, message: String, throwable: Throwable? = null) {
-        runCatching {
-            if (throwable != null) Log.e(tag, message, throwable) else Log.e(tag, message)
-        }
-        enqueueFileLog('E', tag, message, throwable)
-    }
+    fun e(tag: String, message: String, throwable: Throwable? = null) =
+        log(Log.ERROR, 'E', tag, message, throwable)
 
-    private fun enqueueFileLog(level: Char, tag: String, message: String, throwable: Throwable?) {
+    private fun log(priority: Int, level: Char, tag: String, message: String, throwable: Throwable?) {
+        val entry = Entry(tag, message, throwable)
+        runCatching { Log.println(priority, entry.tag, entry.body) }
         val target = logFile ?: return
         val backup = backupLogFile ?: return
-        val nowMs = System.currentTimeMillis()
-        val threadName = Thread.currentThread().name
-        val line = formatLogLine(nowMs, level, tag, threadName, message, throwable)
+        val line = entry.formatLogLine(System.currentTimeMillis(), level, Thread.currentThread().name)
         runCatching {
             writerExecutor.execute {
                 synchronized(fileLock) {
@@ -174,39 +174,38 @@ internal object PlayerDiagnosticLogger {
         return "active=[$activeText] all=[$allText]"
     }
 
-    internal fun formatLogLine(
-        timestampMs: Long,
-        level: Char,
-        tag: String,
-        threadName: String,
-        message: String,
-        throwable: Throwable? = null,
-    ): String {
-        val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(timestampMs))
-        return buildString {
-            append(ts)
-            append(' ')
-            append(level)
-            append('/')
-            append(tag)
-            append(" [")
-            append(threadName)
-            append("]: ")
-            append(message)
-            if (throwable != null) {
-                val sw = StringWriter()
-                throwable.printStackTrace(PrintWriter(sw))
-                val stackText = sw.toString().trimEnd()
-                append('\n')
-                if (stackText.length > MAX_STACK_CHARS) {
-                    append(stackText, 0, MAX_STACK_CHARS)
+    /** Logcat 与文件共用同一份脱敏结果，不保留或转发原始异常。 */
+    internal class Entry(tag: String, message: String, throwable: Throwable? = null) {
+        val tag = safeField(tag)
+        val body = buildString {
+            append(safeField(message))
+            if (throwable != null) append(runCatching { safeStack(throwable) }.getOrDefault("\n[stack unavailable]"))
+        }
+
+        fun formatLogLine(timestampMs: Long, level: Char, threadName: String): String {
+            val ts = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US).format(Date(timestampMs))
+            return "$ts $level/$tag [${safeField(threadName)}]: $body\n"
+        }
+    }
+
+    // 异常消息和 suppressed 可能包含任意请求内容。仅记录类型与定位帧，限制循环异常链。
+    private fun safeStack(error: Throwable): String = buildString {
+        var cause: Throwable? = error
+        repeat(MAX_CAUSES) { depth ->
+            val current = cause ?: return@buildString
+            append(if (depth == 0) "\n" else "\nCaused by: ")
+            append(safeField(current.javaClass.name))
+            for (frame in current.stackTrace.take(FRAMES_PER_CAUSE)) {
+                append("\n\tat ").append(safeField(frame.toString()))
+                if (length >= MAX_STACK_CHARS) {
+                    setLength(MAX_STACK_CHARS)
                     append("\n... [truncated]")
-                } else {
-                    append(stackText)
+                    return@buildString
                 }
             }
-            append('\n')
+            cause = current.cause
         }
+        if (cause != null) append("\n... [truncated]")
     }
 
     internal fun appendWithRotation(

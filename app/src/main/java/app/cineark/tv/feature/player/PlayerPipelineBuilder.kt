@@ -324,7 +324,7 @@ private fun buildPlayerDiagnosticAnalyticsListener(
     ) {
         PlayerDiagnosticLogger.e(
             PlayerDiagnosticLogger.TAG_AUDIO,
-            "audio_sink_error: ${audioSinkError.javaClass.simpleName}: ${audioSinkError.message}",
+            "audio_sink_error",
             audioSinkError,
         )
     }
@@ -335,7 +335,7 @@ private fun buildPlayerDiagnosticAnalyticsListener(
     ) {
         PlayerDiagnosticLogger.e(
             PlayerDiagnosticLogger.TAG_AUDIO,
-            "audio_codec_error: ${audioCodecError.javaClass.simpleName}: ${audioCodecError.message}",
+            "audio_codec_error",
             audioCodecError,
         )
     }
@@ -377,7 +377,7 @@ internal fun buildCineArkPlayerListener(
         if (!isCurrentPlayer()) return
         PlayerDiagnosticLogger.e(
             PlayerDiagnosticLogger.TAG_PLAYER,
-            "Playback error: ${error.errorCodeName} ${error.message}",
+            "Playback error: ${error.errorCodeName}",
             error,
         )
         if (onTryFallback(error)) return

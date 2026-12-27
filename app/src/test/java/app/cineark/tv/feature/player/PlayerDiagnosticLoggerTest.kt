@@ -9,6 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.IOException
 
 class PlayerDiagnosticLoggerTest {
 
@@ -62,25 +63,80 @@ class PlayerDiagnosticLoggerTest {
 
     @Test
     fun formatsLogLineWithAndWithoutThrowable() {
-        val plain = PlayerDiagnosticLogger.formatLogLine(
-            timestampMs = 0L,
-            level = 'I',
-            tag = PlayerDiagnosticLogger.TAG_AUDIO,
-            threadName = "main",
-            message = "hello",
-        )
+        val plain = PlayerDiagnosticLogger.Entry(PlayerDiagnosticLogger.TAG_AUDIO, "hello")
+            .formatLogLine(0L, 'I', "main")
         assertTrue(plain.contains("I/CineArkAudio [main]: hello\n"))
 
-        val withError = PlayerDiagnosticLogger.formatLogLine(
-            timestampMs = 0L,
-            level = 'E',
+        val withError = PlayerDiagnosticLogger.Entry(
             tag = PlayerDiagnosticLogger.TAG_PLAYER,
-            threadName = "ExoPlayer",
             message = "boom",
             throwable = IllegalStateException("bad state"),
-        )
+        ).formatLogLine(0L, 'E', "ExoPlayer")
         assertTrue(withError.contains("E/CineArkPlayer [ExoPlayer]: boom\n"))
-        assertTrue(withError.contains("IllegalStateException: bad state"))
+        assertTrue(withError.contains("IllegalStateException"))
+        assertFalse(withError.contains("bad state"))
+    }
+
+    @Test
+    fun logcatAndFileOmitNestedExceptionMessagesAndSuppressedErrors() {
+        val cause = IOException("https://media.invalid/movie?api_key=EXAMPLE_VALUE")
+        cause.addSuppressed(IOException("Cookie: sid=PRIVATE_COOKIE"))
+        val error = IOException("PRIVATE_MESSAGE", cause)
+        val entry = PlayerDiagnosticLogger.Entry("CineArkPlayer", "Playback error: ERROR_CODE_IO_UNSPECIFIED", error)
+        val line = entry.formatLogLine(0L, 'E', "ExoPlayer")
+        assertTrue(line.endsWith(entry.body + "\n"))
+        for (output in listOf(entry.body, line)) {
+            assertTrue(output.contains("ERROR_CODE_IO_UNSPECIFIED"))
+            assertTrue(output.contains("Caused by: java.io.IOException"))
+            assertTrue(output.contains("PlayerDiagnosticLoggerTest"))
+            for (value in listOf("media.invalid", "api_key", "EXAMPLE_VALUE", "PRIVATE_COOKIE", "PRIVATE_MESSAGE")) {
+                assertFalse(output.contains(value))
+            }
+        }
+    }
+
+    @Test
+    fun redactsPlaybackUrlsQueriesAndCredentialHeadersInOrdinaryMessages() {
+        val messages = listOf(
+            "redirect HTTPS://user:pass@media.invalid/movie.mkv",
+            "location=//media.invalid/stream",
+            "https%3A%2F%2Fmedia.invalid%2Fstream",
+            "GET /Videos/1/stream?unknownKey=private",
+            "api_key=private", "ApiKey: private", "api-key = private",
+            "X-Emby-Token: private", "X-MediaBrowser-Token: private", "access_token=private",
+            "Authorization: MediaBrowser Client=tv, Token=\"private\"",
+            "Bearer private", "Basic private", "Set-Cookie: a=private; b=other",
+            "Cookie: a=private; b=other", "password=private", "appSecret=private",
+            "untrusted\r\nforged entry",
+        )
+        for (message in messages) {
+            val entry = PlayerDiagnosticLogger.Entry("CineArkAudio", message)
+            assertEquals("[redacted]", entry.body)
+            assertTrue(entry.formatLogLine(0L, 'W', "main").endsWith(": [redacted]\n"))
+        }
+    }
+
+    @Test
+    fun redactsThreadTagAndStackMetadataWithoutLosingOrdinaryAudioDiagnostics() {
+        val event = "audio_track_init enc=AC3 sr=48000 audioSessionId=12"
+        val error = IOException().apply {
+            stackTrace = arrayOf(StackTraceElement("Player", "open", "https://private.invalid/file", 10))
+        }
+        val entry = PlayerDiagnosticLogger.Entry("token=private", event, error)
+        assertEquals("[redacted]", entry.tag)
+        assertTrue(entry.body.startsWith(event))
+        assertFalse(entry.formatLogLine(0L, 'W', "OkHttp https://private.invalid/").contains("private"))
+    }
+
+    @Test
+    fun boundsCyclicCausesAndDoesNotReadExceptionText() {
+        val error = object : IOException() {
+            override val message: String get() = error("message must not be read")
+            override val cause: Throwable get() = this
+        }
+        val body = PlayerDiagnosticLogger.Entry("CineArkPlayer", "decoder failed", error).body
+        assertTrue(body.endsWith("[truncated]"))
+        assertTrue(body.length < 2500)
     }
 
     @Test

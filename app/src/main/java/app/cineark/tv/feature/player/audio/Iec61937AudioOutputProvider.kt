@@ -226,7 +226,7 @@ internal class Iec61937AudioOutputProvider(
                     if (released || outputReleased.get() || activeOutputToken.get() != outputToken) {
                         PlayerDiagnosticLogger.i(
                             PlayerDiagnosticLogger.TAG_AUDIO,
-                            "Ignoring stale onRoutingBecameUnsafe token=$outputToken activeToken=${activeOutputToken.get()} released=$released outputReleased=${outputReleased.get()} device=${PlayerDiagnosticLogger.formatAudioDeviceTypeName(deviceType)}",
+                            "Ignoring stale onRoutingBecameUnsafe outputId=$outputToken activeOutputId=${activeOutputToken.get()} released=$released outputReleased=${outputReleased.get()} device=${PlayerDiagnosticLogger.formatAudioDeviceTypeName(deviceType)}",
                         )
                         return@Iec61937AudioOutput
                     }
@@ -258,7 +258,7 @@ internal class Iec61937AudioOutputProvider(
             failedIecEncodings.add(plan.spec.sourceEncoding)
             PlayerDiagnosticLogger.e(
                 PlayerDiagnosticLogger.TAG_AUDIO,
-                "getAudioOutput IEC failed codec=${plan.spec.codecId}: ${t.javaClass.simpleName}: ${t.message}",
+                "getAudioOutput IEC failed codec=${plan.spec.codecId}",
                 t,
             )
             fallbackToDelegateOrThrow(outputToken, key, outputConfig, plan, "IEC 初始化失败，已自动降级", t)

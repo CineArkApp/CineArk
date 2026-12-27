@@ -356,7 +356,7 @@ internal class DisplayRefreshRateController(
                 activeAppliedFps = normalizedFps
                 Log.i(TAG_REFRESH_RATE, "API31+ setFrameRate($normalizedFps) applied")
             }.onFailure {
-                Log.w(TAG_REFRESH_RATE, "API31+ setFrameRate failed for $normalizedFps", it)
+                PlayerDiagnosticLogger.w(TAG_REFRESH_RATE, "API31+ setFrameRate failed for $normalizedFps", it)
             }
         } else {
             val window = activity?.window ?: return
@@ -387,7 +387,7 @@ internal class DisplayRefreshRateController(
                     appliedViaLegacyModeId = targetModeId
                     Log.i(TAG_REFRESH_RATE, "Legacy preferredDisplayModeId=$targetModeId for $normalizedFps fps")
                 }.onFailure {
-                    Log.w(TAG_REFRESH_RATE, "Legacy mode switch failed", it)
+                    PlayerDiagnosticLogger.w(TAG_REFRESH_RATE, "Legacy mode switch failed", it)
                 }
             }
         }
