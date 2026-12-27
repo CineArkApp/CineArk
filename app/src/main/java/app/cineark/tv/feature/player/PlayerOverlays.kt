@@ -180,7 +180,7 @@ internal fun PlayerErrorOverlay(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             PlayerPillButton(label = "重试", icon = Icons.Rounded.Refresh, focusRequester = retryFocus, onClick = onRetry)
-            PlayerPillButton(label = "FFmpeg 重试", onClick = onRetryFfmpeg)
+            PlayerPillButton(label = "软解重试", onClick = onRetryFfmpeg)
             PlayerPillButton(label = "返回", onClick = onBack)
         }
     }

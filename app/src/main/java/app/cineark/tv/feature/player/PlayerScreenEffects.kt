@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
@@ -191,6 +192,8 @@ internal fun PlayerTimersAndChromeEffects(
     osdHideTick: Int,
     hasModalOverlay: Boolean,
     isTouchScrubbing: Boolean,
+    currentPlaybackIdentity: PlaybackSeekIdentity?,
+    seekPreviewIdentity: PlaybackSeekIdentity?,
     seekPreviewMs: Long?,
     seekPreviewTick: Int,
     seekDelaySec: Int,
@@ -206,20 +209,22 @@ internal fun PlayerTimersAndChromeEffects(
     showAutoNextCard: Boolean,
     skipIntroFocusRequester: FocusRequester,
     videoFocusRequester: FocusRequester,
-    onCommitSeekPreview: (Long) -> Unit,
+    onCommitSeekPreview: (PlaybackSeekIdentity, Long) -> Unit,
     onHideLockOverlay: () -> Unit,
     onClearStatusToast: () -> Unit,
     onHideExitHint: () -> Unit,
     onHideOsd: () -> Unit,
 ) {
-    LaunchedEffect(seekPreviewMs, seekPreviewTick, seekDelaySec, isTouchScrubbing) {
+    val latestOnCommitSeekPreview by rememberUpdatedState(onCommitSeekPreview)
+    LaunchedEffect(currentPlaybackIdentity, seekPreviewIdentity, seekPreviewMs, seekPreviewTick, seekDelaySec, isTouchScrubbing) {
         if (isTouchScrubbing) return@LaunchedEffect
         val pending = seekPreviewMs ?: return@LaunchedEffect
+        val capturedIdentity = seekPreviewIdentity ?: return@LaunchedEffect
+        if (currentPlaybackIdentity == null || capturedIdentity != currentPlaybackIdentity) return@LaunchedEffect
         val autoCommitMs = resolveSeekAutoCommitDelayMs(seekDelaySec)
         if (autoCommitMs > 0L) {
             delay(autoCommitMs)
-            controller?.player?.seekTo(pending)
-            onCommitSeekPreview(pending)
+            latestOnCommitSeekPreview(capturedIdentity, pending)
         }
     }
     LaunchedEffect(screenLocked, lockOverlayVisible, lockOverlayTick) {

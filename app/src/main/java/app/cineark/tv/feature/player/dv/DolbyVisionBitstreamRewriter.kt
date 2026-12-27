@@ -8,11 +8,56 @@ internal enum class BitstreamRewriteAction {
     STRIP_TO_HDR10,
 }
 
+/** 帧改写结果：严格区分无需修改、成功改写、非 P7 识别、RPU 转换失败与缓冲容量不足。 */
+internal enum class BitstreamRewriteOutcome {
+    NO_MODIFICATION_NEEDED,
+    MODIFIED,
+    DETECTED_NON_P7,
+    CONVERSION_FAILED,
+    INSUFFICIENT_CAPACITY,
+}
+
+/** P7 转 P8.1 失败有界恢复跟踪器：首帧失败立即降级，中途失败在连续或累计达上限后降级。 */
+internal class DvP7ConversionFailureTracker(
+    private val midStreamConsecutiveLimit: Int = 3,
+    private val midStreamTotalLimit: Int = 5,
+) {
+    var hasSucceededOnce: Boolean = false
+        private set
+    var consecutiveFailures: Int = 0
+        private set
+    var totalFailures: Int = 0
+        private set
+
+    fun recordSuccess() {
+        hasSucceededOnce = true
+        consecutiveFailures = 0
+    }
+
+    fun recordFailure(outcome: BitstreamRewriteOutcome): Boolean {
+        if (outcome != BitstreamRewriteOutcome.CONVERSION_FAILED &&
+            outcome != BitstreamRewriteOutcome.INSUFFICIENT_CAPACITY
+        ) {
+            return false
+        }
+        consecutiveFailures += 1
+        totalFailures += 1
+        if (!hasSucceededOnce) return true
+        return consecutiveFailures >= midStreamConsecutiveLimit || totalFailures >= midStreamTotalLimit
+    }
+
+    fun reset() {
+        hasSucceededOnce = false
+        consecutiveFailures = 0
+        totalFailures = 0
+    }
+}
+
 /**
  * 面向 MediaCodec 已 flip 的 Annex-B 视频帧缓冲区的零 GC 改写器：
  * - [BitstreamRewriteAction.STRIP_TO_HDR10]：丢弃所有 NAL 63（EL）与 NAL 62（RPU）；
  * - [BitstreamRewriteAction.CONVERT_P7_TO_P81]：丢弃所有 NAL 63（EL），仅将孤立 NAL 62（RPU）送入 `libdovi` 转为 P8.1。
- * 遇到无 RPU、尾随残缺起始码、非 P7 RPU 或缓冲区容量不足时，安全返回 false 且保持原帧字节完全不变。
+ * 遇到无 RPU、尾随残缺起始码、非 P7 RPU、RPU 转换失败或缓冲区容量不足时，保证整帧原子回滚并明确返回原因枚举。
  */
 internal class DolbyVisionBitstreamRewriter(
     private val converter: DolbyVisionRpuConverter,
@@ -31,19 +76,21 @@ internal class DolbyVisionBitstreamRewriter(
         streamConfirmedNonP7 = false
     }
 
-    /** 改写已 flip（`position = 0, limit = frameSize`）的 Annex-B [ByteBuffer]；发生修改返回 true。 */
+    /** 改写已 flip（`position = 0, limit = frameSize`）的 Annex-B [ByteBuffer]，返回结构化改写结果。 */
     fun rewriteFlippedAnnexBBuffer(
         buffer: ByteBuffer,
         action: BitstreamRewriteAction,
-    ): Boolean {
-        if (action == BitstreamRewriteAction.PASS_THROUGH) return false
-        if (buffer.isReadOnly) return false
-        if (action == BitstreamRewriteAction.CONVERT_P7_TO_P81 && streamConfirmedNonP7) return false
+    ): BitstreamRewriteOutcome {
+        if (action == BitstreamRewriteAction.PASS_THROUGH) return BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED
+        if (buffer.isReadOnly) return BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED
+        if (action == BitstreamRewriteAction.CONVERT_P7_TO_P81 && streamConfirmedNonP7) {
+            return BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED
+        }
         val frameSize = buffer.limit()
-        if (frameSize < 5) return false
+        if (frameSize < 5) return BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED
 
         val firstModifiedOffset = findFirstModifiedNaluOffset(buffer, frameSize)
-        if (firstModifiedOffset < 0) return false
+        if (firstModifiedOffset < 0) return BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED
 
         val tailLen = frameSize - firstModifiedOffset
         if (tailInputScratch.size < tailLen) {
@@ -111,7 +158,7 @@ internal class DolbyVisionBitstreamRewriter(
                                     streamConfirmedNonP7 = true
                                     buffer.position(prevPos)
                                     buffer.limit(prevLimit)
-                                    return false
+                                    return BitstreamRewriteOutcome.DETECTED_NON_P7
                                 }
                             }
                         }
@@ -119,7 +166,10 @@ internal class DolbyVisionBitstreamRewriter(
                         if (converted != null) {
                             tailOutLen = appendBytes(converted, 0, converted.size, tailOutLen)
                         } else {
-                            tailOutLen = appendBytes(tailInputScratch, startIdx, naluLen, tailOutLen)
+                            // Never mix unconverted P7 RPU back into a P8.1 stream or report partial success.
+                            buffer.position(prevPos)
+                            buffer.limit(prevLimit)
+                            return BitstreamRewriteOutcome.CONVERSION_FAILED
                         }
                     }
                     BitstreamRewriteAction.PASS_THROUGH -> Unit
@@ -135,14 +185,14 @@ internal class DolbyVisionBitstreamRewriter(
         if (newTotal > buffer.capacity()) {
             buffer.position(prevPos)
             buffer.limit(prevLimit)
-            return false
+            return BitstreamRewriteOutcome.INSUFFICIENT_CAPACITY
         }
         buffer.limit(buffer.capacity())
         buffer.position(firstModifiedOffset)
         buffer.put(tailOutputScratch, 0, tailOutLen)
         buffer.position(0)
         buffer.limit(newTotal)
-        return true
+        return BitstreamRewriteOutcome.MODIFIED
     }
 
     private fun findFirstModifiedNaluOffset(buffer: ByteBuffer, frameSize: Int): Int {

@@ -39,6 +39,17 @@ import app.cineark.tv.core.data.net.isAuthExpiredHttpError
 import app.cineark.tv.feature.server.VideoVersionRule
 import app.cineark.tv.feature.server.selectDefaultVideoVersion
 
+/** 解析当前播放版本对应的杜比视界 Profile，多版本条目严禁把 Version 0 的字段泄漏给其他版本。 */
+internal fun resolveEffectiveSourceDvProfile(
+    item: LibraryItem,
+    chosenVersion: MediaVersion?,
+): String? = when {
+    chosenVersion == null -> item.dvProfile
+    item.mediaVersions.size > 1 -> chosenVersion.dvProfile
+    chosenVersion.dvProfile != null -> chosenVersion.dvProfile
+    else -> item.dvProfile
+}
+
 internal fun canUsePreloadedNextEpisode(
     version: MediaVersion?,
     preferredAudio: MediaAudioTrack?,
@@ -50,6 +61,8 @@ internal fun canUsePreloadedNextEpisode(
     activePipelineConfig: PlayerPipelineConfig?,
     currentForcePcmAudioForSpeed: Boolean,
     hasPreloadedSlot: Boolean,
+    currentPlaybackSpeed: Float = 1f,
+    nextSourceDvProfile: String? = activePipelineConfig?.sourceDvProfile,
 ): Boolean {
     if (version != null || preferredAudio != null) return false
     if (preloaded == null || !hasPreloadedSlot) return false
@@ -60,6 +73,8 @@ internal fun canUsePreloadedNextEpisode(
         targetAudioOutputMode = targetAudioOutputMode,
         targetDvCompatMode = targetDvCompatMode,
         currentForcePcmAudioForSpeed = currentForcePcmAudioForSpeed,
+        currentPlaybackSpeed = currentPlaybackSpeed,
+        nextSourceDvProfile = nextSourceDvProfile,
     )
 }
 
@@ -233,6 +248,8 @@ internal class PlaybackSessionCoordinator(
                 activePipelineConfig = liveCtrl.activePipelineConfig,
                 currentForcePcmAudioForSpeed = liveCtrl.isSpeedForcedPcm,
                 hasPreloadedSlot = liveCtrl.hasPreloadedNextEpisode(item.id),
+                currentPlaybackSpeed = liveCtrl.playbackSpeed,
+                nextSourceDvProfile = preloaded?.let { resolveEffectiveSourceDvProfile(it.item, it.version) },
             )
         ) {
             playbackJob?.cancel()
@@ -560,12 +577,13 @@ internal class PlaybackSessionCoordinator(
             nextEpisodeCoordinator.attachPlaybackEndedListener(ctrl, server, item, durationMs, playbackEpoch)
             val isHls = source.container.equals("ts", true) || source.container.equals("m3u8", true) || source.streamUrl.contains(".m3u8", true)
             val bufferConfig = resolvePlaybackBufferConfig(s, chosenVersion?.bitrate, queryLargeMemoryClassMb(appContext), queryTotalRamMb(appContext), isHls)
+            val sourceDvProfile = resolveEffectiveSourceDvProfile(item, chosenVersion)
             ctrl.prepare(
                 source = source,
                 resumeFromMs = resumeMs,
                 audioOutputMode = s.audioOutputModeEnum,
                 dvCompatMode = s.dvCompatModeEnum,
-                sourceDvProfile = chosenVersion?.dvProfile ?: item.dvProfile,
+                sourceDvProfile = sourceDvProfile,
                 bufferConfig = bufferConfig,
                 disableExoFrameRateSwitching = BuildConfig.IS_TV_FLAVOR && s.autoMatchFrameRate,
                 initialPlaybackSpeed = restoreSnapshot?.playbackSpeed ?: 1f,

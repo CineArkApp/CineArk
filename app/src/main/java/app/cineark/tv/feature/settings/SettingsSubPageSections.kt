@@ -48,25 +48,25 @@ internal fun VideoVersionPolicySubPageContent(
             )
         }
     }
-    SettingsSectionCard("多维规则（修改后自动切换为自定义）", accent, onInspect, inspectorSection = subPage.title) {
-        stepper("分辨率偏好", VideoVersionRule.RES_OPTIONS, s.videoPrefResolution, "优先清晰度目标或上限。") {
+    SettingsSectionCard("按条件细调（修改后自动切换为自定义）", accent, onInspect, inspectorSection = subPage.title) {
+        stepper("分辨率偏好", VideoVersionRule.RES_OPTIONS, s.videoPrefResolution, "优先选择的清晰度或上限。") {
             store?.setVideoPrefResolution(it)
         }
         stepper(
             label = "动态范围（DV / HDR / SDR）", options = VideoVersionRule.RANGE_OPTIONS,
             current = s.videoPrefDynamicRange, inspectorTitle = "动态范围",
-            description = "避开 DV 可防不支持电视偏色。",
+            description = "设备不支持杜比视界时避开，防止偏色。",
         ) { store?.setVideoPrefDynamicRange(it) }
         stepper("音频编码偏好", VideoVersionRule.AUDIO_CODEC_OPTIONS, s.videoPrefAudioCodec, "优先无损、杜比、DTS 或兼容音轨。") {
             store?.setVideoPrefAudioCodec(it)
         }
-        stepper("声道偏好", VideoVersionRule.AUDIO_CHANNEL_OPTIONS, s.videoPrefAudioChannels, "优先 7.1、5.1 或 2.0 声道。") {
+        stepper("声道偏好", VideoVersionRule.AUDIO_CHANNEL_OPTIONS, s.videoPrefAudioChannels, "优先 7.1、5.1 或双声道。") {
             store?.setVideoPrefAudioChannels(it)
         }
-        stepper("码率策略", VideoVersionRule.BITRATE_OPTIONS, s.videoPrefBitrate, "上限档优先选不超限的最高码率。") {
+        stepper("码率策略", VideoVersionRule.BITRATE_OPTIONS, s.videoPrefBitrate, "选择上限时优先匹配不超限的最高码率。") {
             store?.setVideoPrefBitrate(it)
         }
-        stepper("冲突时优先维度", VideoVersionRule.PRIORITY_OPTIONS, s.videoPrefPriority, "多版本冲突时的最高权重维度。") {
+        stepper("冲突时优先维度", VideoVersionRule.PRIORITY_OPTIONS, s.videoPrefPriority, "多个条件冲突时的优先项。") {
             store?.setVideoPrefPriority(it)
         }
     }
@@ -135,12 +135,12 @@ internal fun DanmakuSourcesSubPageContent(
             icon = Icons.Rounded.Save,
             statusTag = savedMsg ?: if (s.danmakuCustomUrl.isNotBlank()) "已存" else null,
             statusHighlight = savedMsg?.startsWith("已保存") == true,
-            description = "保存自建弹幕服务地址并清空弹幕负缓存。",
+            description = "保存自建弹幕地址并刷新缓存。",
             valueBadge = if (s.danmakuCustomUrl.isNotBlank()) "已填写" else "未填写",
             hint = "保存", onClick = saveCustomUrl,
         )
     }
-    SettingsSectionCard("弹弹play 开放平台凭据（官方源必填）", accent, onInspect, inspectorSection = subPage.title) {
+    SettingsSectionCard("弹弹play 密钥（官方源必填）", accent, onInspect, inspectorSection = subPage.title) {
         var appIdInput by remember(s.dandanAppId) { mutableStateOf(s.dandanAppId) }
         var appSecretInput by remember(s.dandanAppSecret) { mutableStateOf(s.dandanAppSecret) }
         var credSavedMsg by remember { mutableStateOf<String?>(null) }
@@ -159,7 +159,7 @@ internal fun DanmakuSourcesSubPageContent(
                 onInspect(
                     SettingInspectorInfo(
                         section = subPage.title, title = "弹弹play AppId",
-                        description = "官方开放平台 v2 API 签名凭据。",
+                        description = "弹弹play 官方接口 AppId。",
                         valueBadge = if (hasCreds) "已配置" else "未配置", hint = "确定输入",
                     ),
                 )
@@ -168,13 +168,13 @@ internal fun DanmakuSourcesSubPageContent(
         )
         SettingsDeferredTextField(
             value = appSecretInput, onValueChange = { appSecretInput = it; credSavedMsg = null },
-            label = "AppSecret", placeholder = "填写弹弹play 开放平台 AppSecret",
+            label = "AppSecret", placeholder = "填写弹弹play AppSecret",
             accent = accent, onDoneCommit = saveCreds,
             onFocusInspect = {
                 onInspect(
                     SettingInspectorInfo(
                         section = subPage.title, title = "弹弹play AppSecret",
-                        description = "官方开放平台 v2 API 签名密钥。",
+                        description = "弹弹play 官方接口 AppSecret。",
                         valueBadge = if (hasCreds) "已配置" else "未配置", hint = "确定输入",
                     ),
                 )
@@ -182,10 +182,10 @@ internal fun DanmakuSourcesSubPageContent(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
         )
         action(
-            label = "保存凭据", subtitle = credSavedMsg ?: if (hasCreds) "已配置 AppId / AppSecret" else "未配置",
+            label = "保存密钥", subtitle = credSavedMsg ?: if (hasCreds) "已配置 AppId / AppSecret" else "未配置",
             icon = Icons.Rounded.Save, statusTag = credSavedMsg ?: if (hasCreds) "已配置" else "未配置",
             statusHighlight = credSavedMsg == "已保存" || hasCreds,
-            description = "保存弹弹play 开放平台凭据并清空弹幕负缓存。",
+            description = "保存密钥并刷新弹幕缓存。",
             valueBadge = if (hasCreds) "已配置" else "未配置", hint = "保存", onClick = saveCreds,
         )
     }

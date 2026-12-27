@@ -28,6 +28,11 @@ class ArkLayoutPoliciesTest {
         windowWidthDp = 800,
         windowHeightDp = 1280,
     )
+    private val tabletLandscape = resolveArkUiProfile(
+        isTvDevice = false,
+        windowWidthDp = 1280,
+        windowHeightDp = 800,
+    )
     private val desktopWide = resolveArkUiProfile(
         isTvDevice = false,
         isDesktopDevice = true,
@@ -161,7 +166,10 @@ class ArkLayoutPoliciesTest {
         // QR login
         assertTrue(resolveShouldShowQrLogin(tvProfile))
         assertTrue(resolveShouldShowQrLogin(desktopWide))
+        assertFalse(resolveShouldShowQrLogin(desktopNarrow))
         assertFalse(resolveShouldShowQrLogin(phonePortrait))
+        assertFalse(resolveShouldShowQrLogin(tabletPortrait))
+        assertFalse(resolveShouldShowQrLogin(tabletLandscape))
 
         // TV hints
         assertTrue(resolveShouldShowTvHints(tvProfile))
@@ -173,8 +181,26 @@ class ArkLayoutPoliciesTest {
         assertFalse(resolveShouldShowDisplayRefreshRate(phonePortrait))
         assertFalse(resolveShouldShowDisplayRefreshRate(phoneLandscape))
         assertFalse(resolveShouldShowDisplayRefreshRate(tabletPortrait))
+        assertFalse(resolveShouldShowDisplayRefreshRate(tabletLandscape))
         assertFalse(resolveShouldShowDisplayRefreshRate(desktopWide))
         assertFalse(resolveShouldShowDisplayRefreshRate(desktopNarrow))
+
+        // TV focus, D-Pad seek & IEC passthrough settings (TV only)
+        listOf(
+            phonePortrait,
+            phoneLandscape,
+            tabletPortrait,
+            tabletLandscape,
+            desktopWide,
+            desktopNarrow,
+        ).forEach { nonTv ->
+            assertFalse(resolveShouldShowTvFocusSettings(nonTv))
+            assertFalse(resolveShouldShowDpadSeekSettings(nonTv))
+            assertFalse(resolveShouldShowIecPassthrough(nonTv))
+        }
+        assertTrue(resolveShouldShowTvFocusSettings(tvProfile))
+        assertTrue(resolveShouldShowDpadSeekSettings(tvProfile))
+        assertTrue(resolveShouldShowIecPassthrough(tvProfile))
     }
 
     @Test

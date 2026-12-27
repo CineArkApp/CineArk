@@ -284,7 +284,7 @@ internal fun SettingsSinglePaneLayout(
                                     fontWeight = FontWeight.SemiBold, color = SettingsDeckPalette.TextPrimary, maxLines = 1,
                                 )
                                 Text(
-                                    text = category.subtitle, style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                    text = category.subtitleFor(profile), style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
                                     color = SettingsDeckPalette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -373,6 +373,7 @@ internal fun SettingsMultiPaneLayout(
                         category = category,
                         selected = category == selected,
                         enabled = railFocusEnabled,
+                        subtitle = category.subtitleFor(profile),
                         modifier = Modifier.focusRequester(railFocusRequesters.getValue(category)),
                         onFocus = { onRailFocus(category) },
                         onClick = {

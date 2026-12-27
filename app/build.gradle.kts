@@ -167,6 +167,12 @@ android {
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
+androidComponents {
+    onVariants(selector().withFlavor("device" to "mobile")) { variant ->
+        variant.packaging.jniLibs.excludes.add("**/libcineark_spdif.so")
+    }
+}
+
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
 
 dependencies {

@@ -92,7 +92,10 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         val autoCheckUpdate: Boolean = true,
     ) {
         val audioOutputModeEnum: AudioOutputMode
-            get() = AudioOutputMode.fromPrefValue(audioOutputMode, BuildConfig.IS_TV_FLAVOR)
+            get() = AudioOutputMode.effectiveForPlatform(
+                AudioOutputMode.fromPrefValue(audioOutputMode, BuildConfig.IS_TV_FLAVOR),
+                isTv = BuildConfig.IS_TV_FLAVOR,
+            )
 
         val dvCompatModeEnum: DolbyVisionCompatMode
             get() = DolbyVisionCompatMode.fromPrefValue(dvCompatMode)
@@ -253,7 +256,8 @@ class AppSettingsStore private constructor(private val appCtx: Context) {
         setHomeChartLayouts(next)
     }
     fun setAudioOutputMode(mode: AudioOutputMode) {
-        prefs.edit().putString(K_AUDIO_OUTPUT_MODE, mode.prefValue).apply()
+        val effective = AudioOutputMode.effectiveForPlatform(mode, BuildConfig.IS_TV_FLAVOR)
+        prefs.edit().putString(K_AUDIO_OUTPUT_MODE, effective.prefValue).apply()
         _state.value = read()
     }
     fun setAudioOutputMode(prefValue: String) {

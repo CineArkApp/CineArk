@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
+import androidx.media3.common.C
 import app.cineark.tv.feature.player.PlayerDiagnosticLogger
 
 /** 纯 Kotlin 音频路由设备描述，便于 JVM 单元测试。 */
@@ -18,6 +19,16 @@ internal data class AudioRouteDeviceInfo(
     val channelCounts: Set<Int> = emptySet(),
     val sampleRates: Set<Int> = emptySet(),
     val productName: String = "",
+    val id: Int = 0,
+)
+
+internal fun AudioDeviceInfo.toAudioRouteDeviceInfo(): AudioRouteDeviceInfo = AudioRouteDeviceInfo(
+    type = type,
+    encodings = encodings.toSet(),
+    channelCounts = channelCounts.toSet(),
+    sampleRates = sampleRates.toSet(),
+    productName = productName?.toString().orEmpty(),
+    id = id,
 )
 
 internal data class Iec61937RouteDecision(
@@ -25,6 +36,7 @@ internal data class Iec61937RouteDecision(
     val allowHbr8Ch: Boolean,
     val advertisedEncodings: Set<Int>,
     val reason: String,
+    val digitalDevices: List<AudioRouteDeviceInfo> = emptyList(),
 )
 
 internal interface Iec61937RoutingGuard {
@@ -80,6 +92,94 @@ internal object Iec61937RoutePolicy {
     fun isUnsafeForActiveIecTrack(deviceType: Int): Boolean =
         deviceType > 0 && deviceType !in DIGITAL_PASSTHROUGH_TYPES
 
+    /** 对单个目标数字输出设备同时校验设备类型、编码、承载采样率与声道/HBR 能力，严禁跨设备拼接。 */
+    fun isSpecAllowedOnDevice(
+        spec: Iec61937StreamSpec,
+        device: AudioRouteDeviceInfo,
+    ): Boolean {
+        if (device.type !in DIGITAL_PASSTHROUGH_TYPES) return false
+        if (device.encodings.isNotEmpty() &&
+            Iec61937FormatResolver.ENCODING_IEC61937 !in device.encodings &&
+            spec.sourceEncoding !in device.encodings
+        ) {
+            return false
+        }
+        if (device.sampleRates.isNotEmpty() && spec.carrierSampleRate !in device.sampleRates) {
+            return false
+        }
+        return if (spec.isHighBitrate) {
+            when (device.type) {
+                TYPE_HDMI, TYPE_HDMI_EARC ->
+                    device.channelCounts.isEmpty() || device.channelCounts.any { it >= spec.carrierChannelCount }
+                TYPE_HDMI_ARC -> {
+                    val explicitlySupportsHbrCh = device.channelCounts.any { it >= spec.carrierChannelCount }
+                    val supportsHbrRate = device.sampleRates.isEmpty() || Iec61937FormatResolver.HBR_SAMPLE_RATE_HZ in device.sampleRates
+                    explicitlySupportsHbrCh && supportsHbrRate
+                }
+                else -> false // TOSLINK / optical / coax SPDIF (TYPE_LINE_DIGITAL) cannot carry 8ch HBR.
+            }
+        } else {
+            device.channelCounts.isEmpty() || device.channelCounts.any { it >= spec.carrierChannelCount }
+        }
+    }
+
+    /** 使用路由回调提供的真实设备标识与能力校验活跃 IEC 轨道是否可继续写入。 */
+    fun isSpecAllowedOnRoutedDevice(
+        spec: Iec61937StreamSpec,
+        routedDevice: AudioRouteDeviceInfo,
+        routeDecision: Iec61937RouteDecision? = null,
+    ): Boolean {
+        if (routedDevice.type > 0 && routedDevice.type !in DIGITAL_PASSTHROUGH_TYPES) return false
+        if (routeDecision != null && !routeDecision.allowed) return false
+        val hasExplicitCaps = routedDevice.encodings.isNotEmpty() ||
+            routedDevice.channelCounts.isNotEmpty() ||
+            routedDevice.sampleRates.isNotEmpty()
+        if (hasExplicitCaps) {
+            return isSpecAllowedOnDevice(spec, routedDevice)
+        }
+        if (routedDevice.id != 0 && routeDecision != null) {
+            val matchedById = routeDecision.digitalDevices.firstOrNull { it.id == routedDevice.id }
+            if (matchedById != null) {
+                return isSpecAllowedOnDevice(spec, matchedById)
+            }
+        }
+        return isSpecAllowedOnRoutedDevice(spec, routedDevice.type, routeDecision)
+    }
+
+    /** 按当前码流规格与新路由设备类型/同类型设备能力综合判断活跃 IEC 轨道是否仍可安全写入。 */
+    fun isSpecAllowedOnRoutedDevice(
+        spec: Iec61937StreamSpec,
+        routedDeviceType: Int,
+        routeDecision: Iec61937RouteDecision? = null,
+    ): Boolean {
+        if (routedDeviceType > 0) {
+            if (routedDeviceType !in DIGITAL_PASSTHROUGH_TYPES) return false
+            if (spec.isHighBitrate && routedDeviceType == TYPE_LINE_DIGITAL) return false
+            if (routeDecision != null) {
+                if (!routeDecision.allowed) return false
+                if (routeDecision.digitalDevices.isNotEmpty()) {
+                    val sameTypeDevices = routeDecision.digitalDevices.filter { it.type == routedDeviceType }
+                    return if (sameTypeDevices.isNotEmpty()) {
+                        sameTypeDevices.any { isSpecAllowedOnDevice(spec, it) }
+                    } else {
+                        // 目标设备不在已枚举数字设备集合中（能力未知）：阻止高风险 HBR 盲发，放行普通低码率数字流。
+                        !spec.isHighBitrate && isSpecAllowedOnDevice(spec, AudioRouteDeviceInfo(type = routedDeviceType))
+                    }
+                }
+                if (spec.isHighBitrate && routedDeviceType == TYPE_HDMI_ARC) {
+                    return isSpecAllowedOnRoute(spec, routeDecision)
+                }
+                return isSpecAllowedOnRoute(spec, routeDecision)
+            }
+            if (spec.isHighBitrate && routedDeviceType == TYPE_HDMI_ARC) return false
+            return true
+        }
+        if (routeDecision != null && !isSpecAllowedOnRoute(spec, routeDecision)) {
+            return false
+        }
+        return true
+    }
+
     fun evaluateIec61937Route(
         activeDevices: List<AudioRouteDeviceInfo>,
         allOutputDevices: List<AudioRouteDeviceInfo>,
@@ -102,6 +202,14 @@ internal object Iec61937RoutePolicy {
                 reason = "蓝牙或耳机输出中",
             )
         }
+        if (activeDevices.isNotEmpty() && activeDevices.any { isUnsafeForActiveIecTrack(it.type) }) {
+            return Iec61937RouteDecision(
+                allowed = false,
+                allowHbr8Ch = false,
+                advertisedEncodings = emptySet(),
+                reason = "当前包含非 HDMI/SPDIF 输出设备",
+            )
+        }
         val digitalDevices = candidates.filter { it.type in DIGITAL_PASSTHROUGH_TYPES }
         if (digitalDevices.isEmpty()) {
             return Iec61937RouteDecision(
@@ -115,15 +223,19 @@ internal object Iec61937RoutePolicy {
         val advertisedEncodings = digitalDevices.flatMapTo(linkedSetOf()) { it.encodings }
         val allowHbr8Ch = digitalDevices.any { dev ->
             val supports192k = dev.sampleRates.isEmpty() || Iec61937FormatResolver.HBR_SAMPLE_RATE_HZ in dev.sampleRates
+            val supportsHbrEncoding = dev.encodings.isEmpty() ||
+                Iec61937FormatResolver.ENCODING_IEC61937 in dev.encodings ||
+                C.ENCODING_DTS_HD in dev.encodings ||
+                C.ENCODING_DOLBY_TRUEHD in dev.encodings
             when (dev.type) {
                 TYPE_HDMI, TYPE_HDMI_EARC -> {
                     val supports8ch = dev.channelCounts.isEmpty() || dev.channelCounts.any { it >= 8 }
-                    supports8ch && supports192k
+                    supports8ch && supports192k && supportsHbrEncoding
                 }
                 TYPE_HDMI_ARC -> {
                     // Standard HDMI ARC cannot carry 8ch HBR unless vendor explicitly exposes 8ch @ 192kHz.
                     val explicitlySupports8ch = dev.channelCounts.any { it >= 8 }
-                    explicitlySupports8ch && supports192k
+                    explicitlySupports8ch && supports192k && supportsHbrEncoding
                 }
                 else -> false // TOSLINK / optical / coax SPDIF (TYPE_LINE_DIGITAL) cannot carry 8ch HBR.
             }
@@ -134,6 +246,7 @@ internal object Iec61937RoutePolicy {
             allowHbr8Ch = allowHbr8Ch,
             advertisedEncodings = advertisedEncodings,
             reason = "HDMI/SPDIF 就绪",
+            digitalDevices = digitalDevices,
         )
     }
 
@@ -142,6 +255,9 @@ internal object Iec61937RoutePolicy {
         decision: Iec61937RouteDecision,
     ): Boolean {
         if (!decision.allowed) return false
+        if (decision.digitalDevices.isNotEmpty()) {
+            return decision.digitalDevices.any { isSpecAllowedOnDevice(spec, it) }
+        }
         if (spec.isHighBitrate && !decision.allowHbr8Ch) return false
         if (decision.advertisedEncodings.isNotEmpty()) {
             return Iec61937FormatResolver.ENCODING_IEC61937 in decision.advertisedEncodings ||
@@ -159,6 +275,12 @@ internal object Iec61937RoutePolicy {
         decision.advertisedEncodings.isNotEmpty() &&
             Iec61937FormatResolver.ENCODING_IEC61937 !in decision.advertisedEncodings &&
             spec.sourceEncoding !in decision.advertisedEncodings -> "输出设备仅支持 PCM/其他编码"
+        decision.digitalDevices.isNotEmpty() &&
+            decision.digitalDevices.none { dev -> dev.sampleRates.isEmpty() || spec.carrierSampleRate in dev.sampleRates } ->
+            "IEC 避让：输出不支持 ${spec.carrierSampleRate / 1000}kHz 承载"
+        decision.digitalDevices.isNotEmpty() &&
+            decision.digitalDevices.none { dev -> dev.channelCounts.isEmpty() || dev.channelCounts.any { it >= spec.carrierChannelCount } } ->
+            "IEC 避让：输出不支持 ${spec.carrierChannelCount}ch 承载"
         else -> "IEC 直通不可用"
     }
 }
@@ -239,11 +361,6 @@ internal class AndroidIec61937RoutingGuard(
         return runCatching { am.getAudioDevicesForAttributes(attrs) }.getOrDefault(emptyList())
     }
 
-    private fun toRouteDeviceInfo(info: AudioDeviceInfo): AudioRouteDeviceInfo = AudioRouteDeviceInfo(
-        type = info.type,
-        encodings = info.encodings.toSet(),
-        channelCounts = info.channelCounts.toSet(),
-        sampleRates = info.sampleRates.toSet(),
-        productName = info.productName?.toString().orEmpty(),
-    )
+    private fun toRouteDeviceInfo(info: AudioDeviceInfo): AudioRouteDeviceInfo =
+        info.toAudioRouteDeviceInfo()
 }

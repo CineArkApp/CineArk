@@ -845,4 +845,86 @@ class TmdbProviderTest {
             assertSafeFailureMessage(ex2, listOf(bearerToken, secretBody))
         }
     }
+
+    @Test
+    fun searchMoviesNonEmptyResultsWithoutObjectsFailAndPreserveValidEdgeCases() = runBlocking {
+        // 1. 双路非空数组仅含非对象元素：全部判定为 INVALID_RESPONSE 且脱敏
+        val invalidArrayPayloads = listOf(
+            """{"results":[null,42,"bad"]}""",
+            """{"results":[null]}""",
+            """{"results":[true,false]}""",
+            """{"results":[[]]}""",
+        )
+        for (payload in invalidArrayPayloads) {
+            val calls = AtomicInteger()
+            val http = mockHttp {
+                calls.incrementAndGet()
+                200 to payload
+            }
+            val result = runCatching { TmdbProvider(http, "demo-key").searchMovies("Inception") }
+            assertEquals("payload=$payload 应同时请求 movie 与 tv", 2, calls.get())
+            val ex = result.exceptionOrNull() as? TmdbSearchException
+            assertTrue("payload=$payload 应抛出 TmdbSearchException", ex != null)
+            assertEquals(TmdbSearchFailureReason.INVALID_RESPONSE, ex!!.reason)
+            assertNull(ex.statusCode)
+            assertTrue("响应异常文案应清晰: ${ex.message}", "响应数据异常" in ex.message)
+            assertSafeFailureMessage(ex, secretValues = listOf("demo-key", payload))
+        }
+
+        // 2. 单路非对象数组 + 另一路可用命中：保留可用分支
+        val callsWithHit = AtomicInteger()
+        val httpWithHit = mockHttp { req ->
+            callsWithHit.incrementAndGet()
+            if (req.url.encodedPath.endsWith("/movie")) 200 to """{"results":[null,42,"bad"]}"""
+            else 200 to """{"results":[{"id":7,"name":"TV Hit"}]}"""
+        }
+        val hitFromOtherBranch = TmdbProvider(httpWithHit, "demo-key").searchMovies("Inception")
+        assertEquals(2, callsWithHit.get())
+        assertEquals(listOf("TV Hit"), hitFromOtherBranch.map { it.title })
+
+        // 3. 单路非对象数组 + 另一路合法空数组：保留合法空分支结果
+        val callsWithEmpty = AtomicInteger()
+        val httpWithEmpty = mockHttp { req ->
+            callsWithEmpty.incrementAndGet()
+            if (req.url.encodedPath.endsWith("/movie")) 200 to """{"results":[]}"""
+            else 200 to """{"results":[null,42,"bad"]}"""
+        }
+        assertTrue(TmdbProvider(httpWithEmpty, "demo-key").searchMovies("Inception").isEmpty())
+        assertEquals(2, callsWithEmpty.get())
+
+        // 4. 单路非对象数组 + 另一路 401：保持更可操作的认证失败优先级
+        val httpWith401 = mockHttp { req ->
+            if (req.url.encodedPath.endsWith("/movie")) 200 to """{"results":[null,42,"bad"]}"""
+            else 401 to """{"status_message":"secret-401-body"}"""
+        }
+        val ex401 = runCatching {
+            TmdbProvider(httpWith401, "demo-key").searchMovies("Inception")
+        }.exceptionOrNull() as? TmdbSearchException
+        assertTrue(ex401 != null)
+        assertEquals(TmdbSearchFailureReason.UNAUTHORIZED, ex401!!.reason)
+        assertEquals(401, ex401.statusCode)
+        assertSafeFailureMessage(ex401, secretValues = listOf("demo-key", "secret-401-body"))
+
+        // 5. 双路有效空数组：返回空列表不报错
+        val httpValidEmpty = mockHttp { 200 to """{"results":[]}""" }
+        assertTrue(TmdbProvider(httpValidEmpty, "demo-key").searchMovies("Inception").isEmpty())
+
+        // 6. 混合数据（合法对象混有非法值）：跳过非法值并保留合法命中
+        val httpMixed = mockHttp {
+            200 to """{"results":[null,42,{"id":101,"title":"Inception"},"bad",true]}"""
+        }
+        val mixedHits = TmdbProvider(httpMixed, "demo-key").searchMovies("Inception")
+        assertEquals(listOf("movie" to "Inception", "tv" to "Inception"), mixedHits.map { it.mediaType to it.title })
+
+        // 7. 含对象的字段缺失/空标题响应：保留跳过空标题约定，不误判为 INVALID_RESPONSE
+        val blankTitleObjectPayloads = listOf(
+            """{"results":[{"id":1}]}""",
+            """{"results":[{"id":1,"title":"","name":"","original_title":""}]}""",
+            """{"results":[null,{"id":1}]}""",
+        )
+        for (payload in blankTitleObjectPayloads) {
+            val httpBlank = mockHttp { 200 to payload }
+            assertTrue("payload=$payload 应返回空列表而非异常", TmdbProvider(httpBlank, "demo-key").searchMovies("Inception").isEmpty())
+        }
+    }
 }

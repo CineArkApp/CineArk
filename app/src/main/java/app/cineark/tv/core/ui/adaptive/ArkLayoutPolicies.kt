@@ -116,9 +116,9 @@ fun resolveShouldShowHeroThumbStrip(profile: ArkUiProfile): Boolean =
 fun resolveShouldShowPageBackButton(profile: ArkUiProfile): Boolean =
     profile.formFactor == ArkFormFactor.DESKTOP
 
-/** 添加账号页是否启动扫码登录服务与二维码展示。 */
+/** 添加账号页是否启动扫码登录服务与二维码展示（紧凑桌面窗口走移动端布局，不启动隐藏的扫码服务）。 */
 fun resolveShouldShowQrLogin(profile: ArkUiProfile): Boolean =
-    profile.isTv || profile.formFactor == ArkFormFactor.DESKTOP
+    profile.isTv || (profile.formFactor == ArkFormFactor.DESKTOP && !profile.isCompact)
 
 /** 是否显示面向电视遥控器的键位提示胶囊。 */
 fun resolveShouldShowTvHints(profile: ArkUiProfile): Boolean =
@@ -126,4 +126,16 @@ fun resolveShouldShowTvHints(profile: ArkUiProfile): Boolean =
 
 /** 是否展示并启用「显示与刷新率」设置及刷新率匹配能力（仅 TV 端生效，手机/平板端不显示也不启用）。 */
 fun resolveShouldShowDisplayRefreshRate(profile: ArkUiProfile): Boolean =
+    profile.isTv
+
+/** 是否展示 TV 遥控器焦点光效与自由移动设置（触屏端不生效）。 */
+fun resolveShouldShowTvFocusSettings(profile: ArkUiProfile): Boolean =
+    profile.isTv
+
+/** 是否展示方向键快进/快退步长与跳转确认延迟设置（触屏端双击固定 10s、拖动松手即跳）。 */
+fun resolveShouldShowDpadSeekSettings(profile: ArkUiProfile): Boolean =
+    profile.isTv
+
+/** 是否展示并允许选择 IEC61937 源码直通（仅 HDMI/光纤接功放的 TV 端使用）。 */
+fun resolveShouldShowIecPassthrough(profile: ArkUiProfile): Boolean =
     profile.isTv

@@ -118,7 +118,7 @@ internal fun BoxScope.PlayerPanelHost(
         } else {
             OsdBottomBarV2(
                 session = session, title = displayTitle, controller = controller, aspectMode = aspectMode,
-                seekStepMs = if (settings.seekStepMs == 30_000L) 15_000L else settings.seekStepMs,
+                seekStepMs = resolveEffectiveSeekStepMs(settings.seekStepMs),
                 markIntroOnBar = settings.markIntroOnBar, hasEpisodes = episodes.size > 1,
                 danmakuSourceSetting = settings.danmakuSource, initialFocusTarget = osdRestoreFocusTarget,
                 activeIntroPrompt = activeIntroPrompt,

@@ -14,6 +14,7 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowQrLogin
 import app.cineark.tv.feature.account.AddAccountScreen
 import app.cineark.tv.feature.account.LoginScreen
 import app.cineark.tv.feature.account.ServerPickerScreen
@@ -271,20 +272,22 @@ internal fun AddAccountRouteHost(
     hasServers: Boolean,
     vm: MainViewModel,
     nav: AppNavigationController,
-    qrLogin: QrLoginSessionController,
+    qrLoginLazy: Lazy<QrLoginSessionController>,
 ) {
-    DisposableEffect(Unit) {
+    val uiProfile = LocalArkUiProfile.current
+    val showQr = resolveShouldShowQrLogin(uiProfile)
+    val activeQrLogin = if (showQr) qrLoginLazy.value else null
+    DisposableEffect(activeQrLogin) {
         vm.clearLoginState()
-        onDispose { qrLogin.stop(); vm.clearLoginState() }
+        onDispose { activeQrLogin?.stop(); vm.clearLoginState() }
     }
     val localBackupExists = remember(activeRoute) { BackupManager.defaultBackupFile(context).exists() }
-    val uiProfile = LocalArkUiProfile.current
     AddAccountScreen(
         loginLoading = accountState.loginLoading,
         loginError = accountState.loginError,
         qrOnly = !hasServers && uiProfile.isTv,
-        qrUrl = qrLogin.qrUrl,
-        onQrStart = { qrLogin.startAsync() },
+        qrUrl = activeQrLogin?.qrUrl,
+        onQrStart = { activeQrLogin?.startAsync() },
         onAdd = { name, base, type -> vm.addServer(name, base, type) { nav.resetTo(Route.ServerPicker) } },
         onLogin = { name, base, type, user, pass ->
             val cleanBase = base.trim().trimEnd('/')

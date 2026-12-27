@@ -33,7 +33,7 @@ enum class LibraryStatusFilter(val label: String, val apiFilter: String?) {
     ALL("全部", null),
     PLAYED("已播放", "IsPlayed"),
     UNPLAYED("未播放", "IsUnplayed"),
-    RESUMABLE("可恢复播放", "IsResumable"),
+    RESUMABLE("未看完", "IsResumable"),
     FAVORITE("我的最爱", "IsFavorite"),
 }
 

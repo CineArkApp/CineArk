@@ -182,7 +182,7 @@ internal fun OsdBottomBarProgressRow(
                         Key.DirectionLeft, Key.DirectionRight -> {
                             val p = controller.player ?: return@onPreviewKeyEvent true
                             if (p.duration > 0L) {
-                                val step = seekStepMs.coerceAtLeast(10_000L)
+                                val step = resolveEffectiveSeekStepMs(seekStepMs)
                                 val dir = if (event.key == Key.DirectionRight) 1 else -1
                                 val target = (p.currentPosition.coerceAtLeast(0L) + dir * step).coerceIn(0L, p.duration)
                                 p.seekTo(target)

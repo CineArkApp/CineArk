@@ -128,4 +128,65 @@ class Iec61937RoutingGuardTest {
         assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(Iec61937RoutePolicy.TYPE_LINE_DIGITAL))
         assertFalse(Iec61937RoutePolicy.isUnsafeForActiveIecTrack(0))
     }
+
+    @Test
+    fun isSpecAllowedOnRoutedDeviceChecksDeviceTypeAndHbrCapability() {
+        val hdmiHbr = Iec61937RouteDecision(
+            allowed = true,
+            allowHbr8Ch = true,
+            advertisedEncodings = setOf(Iec61937FormatResolver.ENCODING_IEC61937),
+            reason = "HDMI ready",
+        )
+        val opticalDecision = Iec61937RouteDecision(
+            allowed = true,
+            allowHbr8Ch = false,
+            advertisedEncodings = setOf(Iec61937FormatResolver.ENCODING_IEC61937),
+            reason = "Optical ready",
+        )
+        val pcmOnlyMonitor = Iec61937RouteDecision(
+            allowed = true,
+            allowHbr8Ch = false,
+            advertisedEncodings = setOf(2),
+            reason = "PCM only",
+        )
+
+        // Speaker / BT / analog block both AC-3 and DTS-HD
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(ac3Spec, Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER, hdmiHbr))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_BLUETOOTH_A2DP, hdmiHbr))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(ac3Spec, Iec61937RoutePolicy.TYPE_LINE_ANALOG, null))
+
+        // Optical allows ordinary AC-3 but hard-blocks 8ch HBR even if routeDecision is null or stale HDMI
+        assertTrue(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(ac3Spec, Iec61937RoutePolicy.TYPE_LINE_DIGITAL, opticalDecision))
+        assertTrue(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(ac3Spec, Iec61937RoutePolicy.TYPE_LINE_DIGITAL, null))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_LINE_DIGITAL, null))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_LINE_DIGITAL, hdmiHbr))
+
+        // ARC blocks HBR unless routeDecision explicitly exposes 8ch @ 192kHz
+        assertTrue(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(ac3Spec, Iec61937RoutePolicy.TYPE_HDMI_ARC, null))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_HDMI_ARC, null))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_HDMI_ARC, opticalDecision))
+        assertTrue(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_HDMI_ARC, hdmiHbr))
+
+        // HDMI/eARC allow DTS-HD when decision allows, block on PCM-only monitor
+        assertTrue(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(dtsHdSpec, Iec61937RoutePolicy.TYPE_HDMI_EARC, hdmiHbr))
+        assertFalse(Iec61937RoutePolicy.isSpecAllowedOnRoutedDevice(ac3Spec, Iec61937RoutePolicy.TYPE_HDMI, pcmOnlyMonitor))
+    }
+
+    @Test
+    fun dualActiveOutputWithSpeakerOrUsbDeviceIsBlockedOnApi33Plus() {
+        val hdmi = AudioRouteDeviceInfo(
+            type = Iec61937RoutePolicy.TYPE_HDMI,
+            encodings = setOf(Iec61937FormatResolver.ENCODING_IEC61937),
+            channelCounts = setOf(2, 6, 8),
+            sampleRates = setOf(48_000, 192_000),
+        )
+        val speaker = AudioRouteDeviceInfo(type = Iec61937RoutePolicy.TYPE_BUILTIN_SPEAKER)
+        val usbDac = AudioRouteDeviceInfo(type = Iec61937RoutePolicy.TYPE_USB_DEVICE)
+
+        // API 33+ activeDevices containing speaker or USB DAC alongside HDMI must reject IEC61937
+        assertFalse(Iec61937RoutePolicy.evaluateIec61937Route(listOf(hdmi, speaker), listOf(hdmi, speaker)).allowed)
+        assertFalse(Iec61937RoutePolicy.evaluateIec61937Route(listOf(hdmi, usbDac), listOf(hdmi, usbDac)).allowed)
+        // API < 33 fallback (activeDevices empty) still evaluates HDMI when built-in speaker is merely present in allOutputs
+        assertTrue(Iec61937RoutePolicy.evaluateIec61937Route(emptyList(), listOf(hdmi, speaker)).allowed)
+    }
 }

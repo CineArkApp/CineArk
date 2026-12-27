@@ -38,7 +38,7 @@ internal fun PlayerVideoSurfaceHost(
     isPaused: Boolean,
     seekPreviewMs: Long?,
     videoFocusRequester: FocusRequester,
-    onCommitSeekPreview: (Long) -> Unit,
+    onTryCommitSeekPreview: () -> Boolean,
     onShowOsdFromVideo: () -> Unit,
     onToggleInfoHud: () -> Unit,
     onTriggerSeekStep: (Int) -> Unit,
@@ -104,12 +104,11 @@ internal fun PlayerVideoSurfaceHost(
                             displayRateController?.cancelSyncHoldAndPlay()
                             return@onPreviewKeyEvent true
                         }
+                        if (onTryCommitSeekPreview()) {
+                            return@onPreviewKeyEvent true
+                        }
                         val p = player
-                        val preview = seekPreviewMs
-                        if (p != null && preview != null) {
-                            p.seekTo(preview)
-                            onCommitSeekPreview(preview)
-                        } else if (p != null) {
+                        if (p != null) {
                             if (p.playWhenReady) p.pause() else p.play()
                         }
                         true

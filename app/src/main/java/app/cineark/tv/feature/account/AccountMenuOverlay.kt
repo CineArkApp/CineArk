@@ -95,8 +95,8 @@ enum class AccountMenuAction { EDIT_PROFILE, EDIT_CONNECTION, MOVE, SERVER_ROUTE
 
 /** 长按菜单条目（label + 动作）。 */
 val AccountMenuActions: List<Pair<String, AccountMenuAction>> = listOf(
-    "编辑显示资料" to AccountMenuAction.EDIT_PROFILE,
-    "编辑连接资料" to AccountMenuAction.EDIT_CONNECTION,
+    "编辑资料" to AccountMenuAction.EDIT_PROFILE,
+    "编辑服务器连接" to AccountMenuAction.EDIT_CONNECTION,
     "移动" to AccountMenuAction.MOVE,
     "服务器线路" to AccountMenuAction.SERVER_ROUTE,
     "移除账号" to AccountMenuAction.REMOVE,

@@ -363,7 +363,7 @@ class DetailsInteractionsTest {
         val series = LibraryItem(id = "s1", name = "示例剧集", type = ItemType.SERIES)
         val unstarted = LibraryItem(id = "m1", name = "新电影", type = ItemType.MOVIE, userDataPlayed = false)
 
-        assertEquals("仅元数据", resolveDetailsPlayButtonLabel(null, null, null))
+        assertEquals("暂无片源", resolveDetailsPlayButtonLabel(null, null, null))
         assertEquals("继续播放", resolveDetailsPlayButtonLabel(epInProgress, epInProgress, null))
         assertEquals("继续播放", resolveDetailsPlayButtonLabel(series, epInProgress, null))
         assertEquals("立即观看", resolveDetailsPlayButtonLabel(unstarted, null, null))

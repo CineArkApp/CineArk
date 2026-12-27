@@ -128,12 +128,16 @@ internal class WindowFocusPlaybackTracker {
 
 
 
+/** 解析遥控器方向键、媒体键与进度条统一使用的有效单次快进退步长（严格尊重所有显式档位，下限 5 秒）。 */
+internal fun resolveEffectiveSeekStepMs(configuredSeekStepMs: Long): Long =
+    configuredSeekStepMs.coerceAtLeast(5_000L)
+
 /** 长按/连按快进退加速步进（1x → 2x → 4x，上限 120s）。 */
 internal fun computeAcceleratedSeekStepMs(
     baseStepMs: Long,
     consecutiveCount: Int,
 ): Long {
-    val base = baseStepMs.coerceAtLeast(5_000L)
+    val base = resolveEffectiveSeekStepMs(baseStepMs)
     val multiplier = when {
         consecutiveCount >= 7 -> 4L
         consecutiveCount >= 3 -> 2L

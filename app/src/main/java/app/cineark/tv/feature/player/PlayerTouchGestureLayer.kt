@@ -92,10 +92,11 @@ internal fun PlayerTouchGestureLayer(
     onQuickSeekDelta: (Long) -> Unit,
     onStartSpeedBoost: () -> Float,
     onEndSpeedBoost: () -> Unit,
-    onTouchSeekPreview: (originMs: Long, targetMs: Long) -> Unit,
-    onTouchSeekCommit: (targetMs: Long) -> Unit,
-    onTouchSeekCancel: () -> Unit,
+    onTouchSeekPreview: (identity: PlaybackSeekIdentity?, originMs: Long, targetMs: Long) -> Unit,
+    onTouchSeekCommit: (identity: PlaybackSeekIdentity?, targetMs: Long) -> Unit,
+    onTouchSeekCancel: (identity: PlaybackSeekIdentity?) -> Unit,
     modifier: Modifier = Modifier,
+    playbackIdentity: PlaybackSeekIdentity? = null,
 ) {
     val density = LocalDensity.current
     val edgeGuardPx = with(density) { 28.dp.toPx() }
@@ -103,9 +104,11 @@ internal fun PlayerTouchGestureLayer(
     var transientHudTick by remember { mutableIntStateOf(0) }
     var speedBoostActive by remember { mutableStateOf(false) }
     var seekDragActive by remember { mutableStateOf(false) }
+    var activeSeekIdentity by remember { mutableStateOf<PlaybackSeekIdentity?>(null) }
 
     val curLocked by rememberUpdatedState(screenLocked)
     val curPlaying by rememberUpdatedState(isPlaying)
+    val curPlaybackIdentity by rememberUpdatedState(playbackIdentity)
     val curPosProvider by rememberUpdatedState(positionMsProvider)
     val curDurProvider by rememberUpdatedState(durationMsProvider)
     val curToggleOsd by rememberUpdatedState(onToggleOsd)
@@ -118,6 +121,18 @@ internal fun PlayerTouchGestureLayer(
     val curSeekCommit by rememberUpdatedState(onTouchSeekCommit)
     val curSeekCancel by rememberUpdatedState(onTouchSeekCancel)
 
+    LaunchedEffect(playbackIdentity) {
+        val staleIdentity = activeSeekIdentity
+        if (seekDragActive && staleIdentity != playbackIdentity) {
+            seekDragActive = false
+            activeSeekIdentity = null
+            curSeekCancel(staleIdentity)
+        }
+        if (activeHud is TouchGestureHud.Level) {
+            activeHud = null
+        }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             if (speedBoostActive) {
@@ -125,8 +140,13 @@ internal fun PlayerTouchGestureLayer(
                 curEndBoost()
             }
             if (seekDragActive) {
+                val staleIdentity = activeSeekIdentity
                 seekDragActive = false
-                curSeekCancel()
+                activeSeekIdentity = null
+                curSeekCancel(staleIdentity)
+            }
+            if (activeHud is TouchGestureHud.Level) {
+                activeHud = null
             }
         }
     }
@@ -195,7 +215,7 @@ internal fun PlayerTouchGestureLayer(
                     },
                 )
             }
-            .pointerInput(edgeGuardPx, windowChrome) {
+            .pointerInput(edgeGuardPx, windowChrome, playbackIdentity) {
                 var startX = 0f
                 var startY = 0f
                 var totalDx = 0f
@@ -205,14 +225,17 @@ internal fun PlayerTouchGestureLayer(
                 var durationMs = 0L
                 var latestSeekMs = 0L
                 var startLevel = 0.5f
+                var dragSeekIdentity: PlaybackSeekIdentity? = null
 
-                detectDragGestures(
+                try {
+                    detectDragGestures(
                     onDragStart = { offset ->
                         startX = offset.x
                         startY = offset.y
                         totalDx = 0f
                         totalDy = 0f
                         axis = TouchDragAxis.NONE
+                        dragSeekIdentity = null
                     },
                     onDrag = { change, dragAmount ->
                         if (curLocked || speedBoostActive) return@detectDragGestures
@@ -231,10 +254,18 @@ internal fun PlayerTouchGestureLayer(
                             )
                             when (axis) {
                                 TouchDragAxis.SEEK -> {
-                                    originMs = curPosProvider().coerceAtLeast(0L)
-                                    durationMs = curDurProvider().coerceAtLeast(0L)
-                                    latestSeekMs = originMs
-                                    seekDragActive = true
+                                    val candidateDurationMs = curDurProvider().coerceAtLeast(0L)
+                                    val candidateIdentity = curPlaybackIdentity
+                                    if (candidateDurationMs <= 0L || candidateIdentity == null) {
+                                        axis = TouchDragAxis.NONE
+                                    } else {
+                                        originMs = curPosProvider().coerceAtLeast(0L)
+                                        durationMs = candidateDurationMs
+                                        latestSeekMs = originMs
+                                        dragSeekIdentity = candidateIdentity
+                                        activeSeekIdentity = candidateIdentity
+                                        seekDragActive = true
+                                    }
                                 }
                                 TouchDragAxis.BRIGHTNESS -> {
                                     startLevel = windowChrome.getBrightness()
@@ -254,7 +285,7 @@ internal fun PlayerTouchGestureLayer(
                                     deltaX = totalDx,
                                     widthPx = size.width.toFloat(),
                                 )
-                                curSeekPreview(originMs, latestSeekMs)
+                                curSeekPreview(dragSeekIdentity, originMs, latestSeekMs)
                             }
                             TouchDragAxis.BRIGHTNESS -> {
                                 change.consume()
@@ -277,7 +308,10 @@ internal fun PlayerTouchGestureLayer(
                         when (axis) {
                             TouchDragAxis.SEEK -> {
                                 seekDragActive = false
-                                curSeekCommit(latestSeekMs)
+                                val committedIdentity = dragSeekIdentity
+                                activeSeekIdentity = null
+                                dragSeekIdentity = null
+                                curSeekCommit(committedIdentity, latestSeekMs)
                             }
                             TouchDragAxis.BRIGHTNESS, TouchDragAxis.VOLUME -> {
                                 if (activeHud is TouchGestureHud.Level) activeHud = null
@@ -290,7 +324,10 @@ internal fun PlayerTouchGestureLayer(
                         when (axis) {
                             TouchDragAxis.SEEK -> {
                                 seekDragActive = false
-                                curSeekCancel()
+                                val cancelledIdentity = dragSeekIdentity
+                                activeSeekIdentity = null
+                                dragSeekIdentity = null
+                                curSeekCancel(cancelledIdentity)
                             }
                             TouchDragAxis.BRIGHTNESS, TouchDragAxis.VOLUME -> {
                                 if (activeHud is TouchGestureHud.Level) activeHud = null
@@ -299,7 +336,12 @@ internal fun PlayerTouchGestureLayer(
                         }
                         axis = TouchDragAxis.NONE
                     },
-                )
+                    )
+                } finally {
+                    if (activeHud is TouchGestureHud.Level) {
+                        activeHud = null
+                    }
+                }
             },
     ) {
         val hud = activeHud

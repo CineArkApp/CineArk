@@ -227,11 +227,15 @@ internal fun canReusePlayerForPreloadedNextEpisode(
     targetAudioOutputMode: AudioOutputMode? = null,
     targetDvCompatMode: DolbyVisionCompatMode? = null,
     currentForcePcmAudioForSpeed: Boolean? = null,
+    currentPlaybackSpeed: Float = 1f,
+    nextSourceDvProfile: String? = pipelineConfig?.sourceDvProfile,
 ): Boolean {
     if (pipelineConfig != null && !pipelineConfig.isCompatibleForPreloadedNextEpisode(
             targetAudioOutputMode = targetAudioOutputMode ?: pipelineConfig.configuredAudioOutputMode,
             targetDvCompatMode = targetDvCompatMode ?: pipelineConfig.dvCompatMode,
             currentForcePcmAudioForSpeed = currentForcePcmAudioForSpeed ?: pipelineConfig.forcePcmAudioForSpeed,
+            currentPlaybackSpeed = currentPlaybackSpeed,
+            nextSourceDvProfile = nextSourceDvProfile,
         )
     ) {
         return false

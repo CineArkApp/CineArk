@@ -18,6 +18,7 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.player.ass.createCineArkAssHandler
 import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
@@ -32,15 +33,18 @@ import java.util.concurrent.atomic.AtomicInteger
 
 internal data class PlayerPipelineConfig(
     val dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
+    val forceDvP81Fallback: Boolean = false,
     val forceDvFallback: Boolean = false,
     val excludedVideoDecoders: Set<String> = emptySet(),
     val configuredAudioOutputMode: AudioOutputMode = AudioOutputMode.defaultForPlatform(BuildConfig.IS_TV_FLAVOR),
     val effectiveAudioOutputMode: AudioOutputMode = configuredAudioOutputMode,
     val forceFfmpegFallback: Boolean = false,
     val forcePcmAudioForSpeed: Boolean = false,
+    val sourceDvProfile: String? = null,
 ) {
     val hasFaultDegradation: Boolean
-        get() = forceDvFallback ||
+        get() = forceDvP81Fallback ||
+            forceDvFallback ||
             excludedVideoDecoders.isNotEmpty() ||
             (forceFfmpegFallback && configuredAudioOutputMode != AudioOutputMode.PCM)
 
@@ -48,10 +52,19 @@ internal data class PlayerPipelineConfig(
         targetAudioOutputMode: AudioOutputMode,
         targetDvCompatMode: DolbyVisionCompatMode,
         currentForcePcmAudioForSpeed: Boolean = forcePcmAudioForSpeed,
+        currentPlaybackSpeed: Float = 1f,
+        nextSourceDvProfile: String? = sourceDvProfile,
     ): Boolean {
         if (hasFaultDegradation) return false
         if (dvCompatMode != targetDvCompatMode) return false
         if (configuredAudioOutputMode != targetAudioOutputMode) return false
+        if (normalizeDvProfile(sourceDvProfile) != normalizeDvProfile(nextSourceDvProfile)) return false
+        if (kotlin.math.abs(currentPlaybackSpeed - 1f) > 0.01f &&
+            targetAudioOutputMode != AudioOutputMode.PCM &&
+            !currentForcePcmAudioForSpeed
+        ) {
+            return false
+        }
         val expectedEffectiveAudio = if (
             targetAudioOutputMode == AudioOutputMode.PCM || currentForcePcmAudioForSpeed
         ) {
@@ -83,6 +96,7 @@ internal fun buildCineArkPlayerPipeline(
     sessionFailoverCount: AtomicInteger,
     expectedBitrateBpsProvider: () -> Long?,
     prefetchedHead: PrefetchedHeadChunk?,
+    forceDvP81Fallback: Boolean = false,
     forceDvFallback: Boolean,
     excludedVideoDecoders: Set<String>,
     audioOutputMode: AudioOutputMode,
@@ -98,9 +112,15 @@ internal fun buildCineArkPlayerPipeline(
     configuredAudioOutputMode: AudioOutputMode = audioOutputMode,
     forceFfmpegFallback: Boolean = false,
     forcePcmAudioForSpeed: Boolean = false,
-    sourceDvProfileProvider: () -> String? = { null },
+    sourceDvProfile: String? = null,
+    sourceDvProfileProvider: () -> String? = { sourceDvProfile },
     onDvRuntimeStateChanged: (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = { _, _ -> },
     onAudioOutputRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit = {},
+    onAudioOutputRuntimeEvent: ((outputToken: Long, sourceEncoding: Int, state: AudioOutputRuntimeState) -> Unit)? = null,
+    dvFallbackReason: String? = null,
+    activeAudioDecoderNameProvider: () -> String? = { null },
+    onAudioDecoderSelected: (mediaItemGen: Long?, decoderName: String) -> Unit = { _, _ -> },
+    onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int) -> Unit = { _, _ -> },
     listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
 ): BuiltPlayerPipeline {
     PlayerDiagnosticLogger.init(context)
@@ -130,12 +150,14 @@ internal fun buildCineArkPlayerPipeline(
     val loadControl = buildAdaptiveLoadControl(effectiveBufferConfig)
     val pipelineConfig = PlayerPipelineConfig(
         dvCompatMode = dvCompatMode,
+        forceDvP81Fallback = forceDvP81Fallback,
         forceDvFallback = forceDvFallback,
         excludedVideoDecoders = excludedVideoDecoders.toSet(),
         configuredAudioOutputMode = configuredAudioOutputMode,
         effectiveAudioOutputMode = audioOutputMode,
         forceFfmpegFallback = forceFfmpegFallback,
         forcePcmAudioForSpeed = forcePcmAudioForSpeed,
+        sourceDvProfile = sourceDvProfile,
     )
     val codecSelector = buildCineArkCodecSelector(pipelineConfig.forceDvFallback, pipelineConfig.excludedVideoDecoders)
     val newAssHandler = createCineArkAssHandler().also { h ->
@@ -147,10 +169,14 @@ internal fun buildCineArkPlayerPipeline(
         codecSelector = codecSelector,
         assHandler = newAssHandler,
         dvCompatMode = pipelineConfig.dvCompatMode,
+        forceDvP81Fallback = pipelineConfig.forceDvP81Fallback,
         forceDvFallback = pipelineConfig.forceDvFallback,
         sourceDvProfileProvider = sourceDvProfileProvider,
         onDvRuntimeStateChanged = onDvRuntimeStateChanged,
         onAudioOutputRuntimeStateChanged = onAudioOutputRuntimeStateChanged,
+        onAudioOutputRuntimeEvent = onAudioOutputRuntimeEvent,
+        dvFallbackReason = dvFallbackReason,
+        activeAudioDecoderNameProvider = activeAudioDecoderNameProvider,
     )
     val (assParserFactory, extractorsFactory) = buildCineArkExtractorsFactory(newAssHandler, onAssIntroHints)
     val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
@@ -180,7 +206,14 @@ internal fun buildCineArkPlayerPipeline(
             setPreloadConfiguration(ExoPlayer.PreloadConfiguration(NEXT_EPISODE_PRELOAD_TARGET_US))
             pauseAtEndOfMediaItems = false
             newAssHandler.init(this)
-            addAnalyticsListener(buildPlayerDiagnosticAnalyticsListener(onVideoFrameRateDetected, onFormatChanged))
+            addAnalyticsListener(
+                buildPlayerDiagnosticAnalyticsListener(
+                    onVideoFrameRateDetected = onVideoFrameRateDetected,
+                    onFormatChanged = onFormatChanged,
+                    onAudioDecoderSelected = onAudioDecoderSelected,
+                    onAudioTrackStarted = onAudioTrackStarted,
+                ),
+            )
             addListener(listenerFactory(this, newAssHandler))
             if (resumeFromMs > 0L) setMediaItem(item, resumeFromMs) else setMediaItem(item)
             if (kotlin.math.abs(targetPlaybackSpeed - 1f) > 0.01f) {
@@ -196,6 +229,8 @@ internal fun buildCineArkPlayerPipeline(
 private fun buildPlayerDiagnosticAnalyticsListener(
     onVideoFrameRateDetected: (Float) -> Unit,
     onFormatChanged: () -> Unit,
+    onAudioDecoderSelected: (mediaItemGen: Long?, decoderName: String) -> Unit = { _, _ -> },
+    onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int) -> Unit = { _, _ -> },
 ): AnalyticsListener = object : AnalyticsListener {
     private var lastVideoFormatKey: String? = null
     private var lastAudioFormatKey: String? = null
@@ -257,6 +292,8 @@ private fun buildPlayerDiagnosticAnalyticsListener(
             PlayerDiagnosticLogger.TAG_AUDIO,
             "audio_decoder_init name=$decoderName initMs=$initializationDurationMs",
         )
+        val mediaItemGen = resolveDvMediaItemTag(eventTime.timeline, eventTime.mediaPeriodId)?.mediaItemGen
+        onAudioDecoderSelected(mediaItemGen, decoderName)
     }
 
     override fun onAudioTrackInitialized(
@@ -267,6 +304,8 @@ private fun buildPlayerDiagnosticAnalyticsListener(
             PlayerDiagnosticLogger.TAG_AUDIO,
             "audio_track_init enc=${PlayerDiagnosticLogger.formatAudioEncodingName(audioTrackConfig.encoding)} sr=${audioTrackConfig.sampleRate} chMask=0x${audioTrackConfig.channelConfig.toString(16)} buf=${audioTrackConfig.bufferSize} offload=${audioTrackConfig.offload} tunnel=${audioTrackConfig.tunneling}",
         )
+        val mediaItemGen = resolveDvMediaItemTag(eventTime.timeline, eventTime.mediaPeriodId)?.mediaItemGen
+        onAudioTrackStarted(mediaItemGen, audioTrackConfig.encoding)
     }
 
     override fun onAudioTrackReleased(

@@ -68,7 +68,7 @@ fun SettingsScreenV2(
     var compactDetailOpen by remember { mutableStateOf(false) }
     var activeBackupQrMode by remember { mutableStateOf<BackupQrMode?>(null) }
     val mobileBackup = rememberMobileBackupActions(onConfirmRestoreData, onProvideExportSnapshot)
-    var inspector by remember { mutableStateOf(defaultInspectorFor(SettingsCategory.DisplayVisual)) }
+    var inspector by remember { mutableStateOf(defaultInspectorFor(SettingsCategory.DisplayVisual, profile)) }
 
     val railFocusRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
     val subParentFocusRequesters = remember { SettingsSubPage.entries.associateWith { FocusRequester() } }
@@ -81,8 +81,8 @@ fun SettingsScreenV2(
         if (profile.isTv) runCatching { railFocusRequesters[selected]?.requestFocus() }
     }
     LaunchedEffect(selected, activeSubPage) { middleScrollState.scrollTo(0) }
-    LaunchedEffect(selected) {
-        if (activeSubPage == null) inspector = defaultInspectorFor(selected)
+    LaunchedEffect(selected, profile.isTv) {
+        if (activeSubPage == null) inspector = defaultInspectorFor(selected, profile)
     }
     // 从多选子页返回时精准还原父行焦点（仅 TV 端抢焦）
     LaunchedEffect(activeSubPage, profile.isTv) {
@@ -174,7 +174,7 @@ fun SettingsScreenV2(
                     activeAccountLabel = activeAccountLabel, activeServerLabel = activeServerLabel,
                     middleScrollState = middleScrollState,
                     onSelectCategory = { category ->
-                        selected = category; inspector = defaultInspectorFor(category); compactDetailOpen = true
+                        selected = category; inspector = defaultInspectorFor(category, profile); compactDetailOpen = true
                     },
                     onCloseSubPage = { activeSubPage = null },
                     onBackToCategoryList = { compactDetailOpen = false },
@@ -191,12 +191,12 @@ fun SettingsScreenV2(
                     onRailFocus = { category ->
                         if (activeSubPage == null && lastSubPage == null) {
                             if (selected != category) selected = category
-                            inspector = defaultInspectorFor(category)
+                            inspector = defaultInspectorFor(category, profile)
                         }
                     },
                     onRailClick = { category ->
                         if (activeSubPage == null && lastSubPage == null) {
-                            selected = category; inspector = defaultInspectorFor(category)
+                            selected = category; inspector = defaultInspectorFor(category, profile)
                         }
                     },
                     onMiddlePaneFocusChanged = { middlePaneFocused = it },

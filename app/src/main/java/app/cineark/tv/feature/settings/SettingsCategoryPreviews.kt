@@ -40,8 +40,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowDpadSeekSettings
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvFocusSettings
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
@@ -57,9 +61,10 @@ internal fun PosterCardPreview(
     settings: AppSettingsStore.Settings,
     accent: Color,
 ) {
+    val showTvFocus = resolveShouldShowTvFocusSettings(LocalArkUiProfile.current)
     val cardWidth = if (settings.landscapePoster) 158.dp else 86.dp
     val cardHeight = if (settings.landscapePoster) 89.dp else 120.dp
-    val breathAlphaState: State<Float>? = if (settings.cardBorderBreathingEnabled) {
+    val breathAlphaState: State<Float>? = if (showTvFocus && settings.cardBorderBreathingEnabled) {
         rememberInfiniteTransition(label = "previewBorderBreath").animateFloat(
             initialValue = 1.0f,
             targetValue = 0.58f,
@@ -91,7 +96,7 @@ internal fun PosterCardPreview(
                 .background(CineArkBg),
             contentAlignment = Alignment.Center,
         ) {
-            if (settings.cardGlowEnabled) {
+            if (showTvFocus && settings.cardGlowEnabled) {
                 Box(
                     modifier = Modifier
                         .size(width = cardWidth + 52.dp, height = cardHeight + 48.dp)
@@ -100,21 +105,30 @@ internal fun PosterCardPreview(
             }
             Box(
                 modifier = Modifier
-                    .size(width = cardWidth + 5.dp, height = cardHeight + 5.dp)
-                    .drawBehind {
-                        val strokePx = 2.dp.toPx()
-                        val halfStroke = strokePx / 2f
-                        val radiusPx = 11.dp.toPx()
-                        drawRoundRect(
-                            brush = PreviewBorderBrush,
-                            topLeft = Offset(halfStroke, halfStroke),
-                            size = Size(size.width - strokePx, size.height - strokePx),
-                            cornerRadius = CornerRadius(radiusPx, radiusPx),
-                            style = Stroke(width = strokePx),
-                            alpha = breathAlphaState?.value ?: 1.0f,
-                        )
-                    }
-                    .padding(3.dp)
+                    .then(
+                        if (showTvFocus) {
+                            Modifier
+                                .size(width = cardWidth + 5.dp, height = cardHeight + 5.dp)
+                                .drawBehind {
+                                    val strokePx = 2.dp.toPx()
+                                    val halfStroke = strokePx / 2f
+                                    val radiusPx = 11.dp.toPx()
+                                    drawRoundRect(
+                                        brush = PreviewBorderBrush,
+                                        topLeft = Offset(halfStroke, halfStroke),
+                                        size = Size(size.width - strokePx, size.height - strokePx),
+                                        cornerRadius = CornerRadius(radiusPx, radiusPx),
+                                        style = Stroke(width = strokePx),
+                                        alpha = breathAlphaState?.value ?: 1.0f,
+                                    )
+                                }
+                                .padding(3.dp)
+                        } else {
+                            Modifier
+                                .size(width = cardWidth, height = cardHeight)
+                                .border(1.dp, CineArkGlassBorder, PreviewInnerShape8)
+                        },
+                    )
                     .clip(PreviewInnerShape8)
                     .background(PreviewPosterBrush),
             ) {
@@ -265,12 +279,15 @@ internal fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                 }
             }
         }
+        val profile = LocalArkUiProfile.current
+        val showIec = resolveShouldShowIecPassthrough(profile)
+        val effectiveAudio = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = showIec)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PreviewMiniChip("音频：${settings.audioOutputModeEnum.shortLabel}", Modifier.weight(1f))
-            PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings)}")
+            PreviewMiniChip("音频：${effectiveAudio.shortLabelFor(isTv = showIec)}", Modifier.weight(1f))
+            PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings, isTv = profile.isTv)}")
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -309,7 +326,10 @@ internal fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
 
 @Composable
 internal fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
+    val showDpadSeek = resolveShouldShowDpadSeekSettings(LocalArkUiProfile.current)
     val stepSec = settings.seekStepMs / 1000L
+    val seekPillLabel = if (showDpadSeek) "« ${stepSec}s  |  ${stepSec}s »" else "« 10s  |  10s »"
+    val seekHintLabel = if (showDpadSeek) "跳转延迟：${formatSeekDelayLabel(settings.seekDelaySec)}" else "双击快退/快进 · 拖动即跳"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             modifier = Modifier
@@ -333,14 +353,14 @@ internal fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                 ) {
                     Text(
-                        text = "« ${stepSec}s  |  ${stepSec}s »",
+                        text = seekPillLabel,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = Color.White,
                     )
                 }
                 Text(
-                    text = "跳转延迟：${formatSeekDelayLabel(settings.seekDelaySec)}",
+                    text = seekHintLabel,
                     fontSize = 9.sp,
                     color = SettingsDeckPalette.TextSecondary,
                 )

@@ -329,8 +329,10 @@ class TmdbProvider(
                     ?: return@execute SearchBranchResult.Failure(invalidResponseSearchFailure())
                 val arr = root["results"] as? JsonArray
                     ?: return@execute SearchBranchResult.Failure(invalidResponseSearchFailure())
+                var hasObjectElement = false
                 val hits = arr.mapNotNull { elem ->
                     val o = elem as? JsonObject ?: return@mapNotNull null
+                    hasObjectElement = true
                     val title = o.str("title").ifBlank { o.str("name") }.ifBlank { o.str("original_title") }
                     if (title.isBlank()) return@mapNotNull null
                     val year = o.str("release_date").take(4).toIntOrNull()
@@ -344,6 +346,9 @@ class TmdbProvider(
                         overview = o.str("overview").takeIf { it.isNotBlank() },
                         mediaType = if (type == "tv") "tv" else "movie",
                     )
+                }
+                if (arr.isNotEmpty() && !hasObjectElement) {
+                    return@execute SearchBranchResult.Failure(invalidResponseSearchFailure())
                 }
                 SearchBranchResult.Success(hits)
             }

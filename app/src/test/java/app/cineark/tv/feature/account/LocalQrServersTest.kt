@@ -206,6 +206,9 @@ class LocalQrServersTest {
         } finally {
             server.shutdown()
         }
+        // Starting after shutdown must return empty and leave no bound port leaked
+        assertEquals("", server.start(initialUrl = "https://late.example.com") {})
+        assertEquals(-1, server.port)
     }
 
     @Test

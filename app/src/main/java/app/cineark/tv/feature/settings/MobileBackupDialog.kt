@@ -186,7 +186,7 @@ internal fun MobileBackupDialog(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Text(
-                                text = "含明文登录凭证，请仅发往本人设备或可信网盘。",
+                                text = "包含账号登录信息，请只发给自己的设备或可信网盘。",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = CineArkWarning,
                             )
@@ -215,7 +215,7 @@ internal fun MobileBackupDialog(
                             BackupMetaRow("设置", "${data.settings.size} 项")
                         }
                         Text(
-                            text = "将更新同服账号与设置，保留其他账号。",
+                            text = "会更新同服务器的账号和设置，其他账号不受影响。",
                             style = MaterialTheme.typography.bodySmall,
                             color = SettingsDeckPalette.TextSecondary,
                         )

@@ -287,6 +287,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { connectivity?.registerDefaultNetworkCallback(progressNetwork) }
         startupLoader.start()
         homeAndAccountCoordinator.startSettingsObserver(settingsStore.state)
+        appMaintenanceCoordinator.observeTmdbSettings(settingsStore.state)
     }
 
     private fun reportError(action: String, e: Throwable): String {

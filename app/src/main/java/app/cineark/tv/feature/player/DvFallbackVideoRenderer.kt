@@ -3,27 +3,38 @@ package app.cineark.tv.feature.player
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Timeline
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.RendererCapabilities
+import androidx.media3.exoplayer.mediacodec.MediaCodecAdapter
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.player.dv.BitstreamRewriteAction
+import app.cineark.tv.feature.player.dv.BitstreamRewriteOutcome
 import app.cineark.tv.feature.player.dv.DetectedDvElType
 import app.cineark.tv.feature.player.dv.DolbyVisionBitstreamRewriter
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRpuConverter
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
+import app.cineark.tv.feature.player.dv.DvP7ConversionFailureTracker
 import app.cineark.tv.feature.player.dv.LibDoviRpuConverter
 import app.cineark.tv.feature.player.dv.isDolbyVisionFormat
+import app.cineark.tv.feature.player.dv.isDolbyVisionProfile5
 import app.cineark.tv.feature.player.dv.resolveDvBaseLayerMimeType
 import app.cineark.tv.feature.player.dv.rewriteFormatForDvCompat
 import app.cineark.tv.feature.player.dv.stripFormatToDvBaseLayer
 import app.cineark.tv.core.model.extractDvProfileFromCodecs
+
+/** 当 P7 转 P8.1 在首帧或中途达到失败上限时触发，通知上层重建真正的 HDR10 基础层解码路径。 */
+internal class DvP7ConversionFallbackException(
+    val fallbackReason: String,
+) : IllegalStateException(fallbackReason)
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun resolveDvMediaItemTag(
@@ -116,7 +127,7 @@ internal class DvStreamStateTracker {
     }
 }
 
-/** 仅对 HEVC 基础层杜比视界执行 Annex-B NAL 62/63 改写；AV1/AVC 等非 HEVC 杜比视界保持原帧透传。 */
+/** 仅对 HEVC 基础层杜比视界执行 Annex-B NAL 62/63 改写；AV1/AVC 等非 HEVC 杜比视界保持原帧透传；兼容厂商 DV MIME 别名。 */
 internal fun resolveDvInputBufferRewriteAction(
     streamIsOriginalDv: Boolean,
     streamIsHevcDv: Boolean,
@@ -125,7 +136,7 @@ internal fun resolveDvInputBufferRewriteAction(
 ): BitstreamRewriteAction {
     if (!streamIsOriginalDv || !streamIsHevcDv) return BitstreamRewriteAction.PASS_THROUGH
     return when {
-        codecMime != null && !codecMime.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) ->
+        codecMime != null && !isDolbyVisionMimeType(codecMime) ->
             BitstreamRewriteAction.STRIP_TO_HDR10
         activePath == ActiveDvOutputPath.CONVERTED_P81 ->
             BitstreamRewriteAction.CONVERT_P7_TO_P81
@@ -133,20 +144,72 @@ internal fun resolveDvInputBufferRewriteAction(
     }
 }
 
+/** P7 转 P8.1 帧改写与阈值决策结果：仅返回待抛出的降级原因，绝不在重建前伪造已完成基础层状态。 */
+internal data class P7RewriteStepResult(
+    val outcome: BitstreamRewriteOutcome,
+    val fallbackReasonToThrow: String? = null,
+)
+
+internal fun processP7ConversionRewriteBuffer(
+    buffer: java.nio.ByteBuffer,
+    bitstreamRewriter: DolbyVisionBitstreamRewriter,
+    failureTracker: DvP7ConversionFailureTracker,
+): P7RewriteStepResult {
+    val outcome = bitstreamRewriter.rewriteFlippedAnnexBBuffer(buffer, BitstreamRewriteAction.CONVERT_P7_TO_P81)
+    return when (outcome) {
+        BitstreamRewriteOutcome.MODIFIED -> {
+            failureTracker.recordSuccess()
+            P7RewriteStepResult(outcome)
+        }
+        BitstreamRewriteOutcome.CONVERSION_FAILED,
+        BitstreamRewriteOutcome.INSUFFICIENT_CAPACITY,
+        -> {
+            // Ensure this frame never sends unconverted P7 RPU or EL under a P8.1 decoder config.
+            bitstreamRewriter.rewriteFlippedAnnexBBuffer(buffer, BitstreamRewriteAction.STRIP_TO_HDR10)
+            val reason = if (failureTracker.recordFailure(outcome)) {
+                if (outcome == BitstreamRewriteOutcome.INSUFFICIENT_CAPACITY) {
+                    "P7 转 P8.1 缓冲不足"
+                } else {
+                    "P7 转 P8.1 转换失败"
+                }
+            } else {
+                null
+            }
+            P7RewriteStepResult(outcome, reason)
+        }
+        BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED,
+        BitstreamRewriteOutcome.DETECTED_NON_P7,
+        -> P7RewriteStepResult(outcome)
+    }
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class DvFallbackMediaCodecVideoRenderer(
     builder: MediaCodecVideoRenderer.Builder,
     private val dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
+    private val forceDvP81Fallback: Boolean = false,
     private val forceDvFallback: Boolean = false,
     private val sourceDvProfileProvider: () -> String? = { null },
     private val rpuConverter: DolbyVisionRpuConverter = LibDoviRpuConverter(),
     private val onDvRuntimeStateChanged: (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = { _, _ -> },
+    private val dvFallbackReason: String? = null,
 ) : MediaCodecVideoRenderer(builder) {
+
+    private val effectiveDvCompatMode: DolbyVisionCompatMode
+        get() = if (forceDvP81Fallback && dvCompatMode == DolbyVisionCompatMode.NATIVE) {
+            DolbyVisionCompatMode.CONVERT_P81
+        } else {
+            dvCompatMode
+        }
 
     private var streamIsOriginalDv = false
     private var streamIsHevcDv = false
     private var streamActivePath = ActiveDvOutputPath.NATIVE
     private var streamSourceProfile: String? = null
+    private var streamIsProfile5 = false
+    private var streamRawFormat: Format? = null
+    private var configuringLogicalCodecMimeType: String? = null
+    private val p7FailureTracker = DvP7ConversionFailureTracker()
     private val streamStateTracker = DvStreamStateTracker()
     private val timelinePeriod = Timeline.Period()
     private val timelineWindow = Timeline.Window()
@@ -158,6 +221,8 @@ internal class DvFallbackMediaCodecVideoRenderer(
             streamActivePath
         }
         streamActivePath = nextPath
+        val baseLayerActive = nextPath == ActiveDvOutputPath.CONVERTED_HDR10 ||
+            (nextPath == ActiveDvOutputPath.FALLBACK_HDR10 && streamStateTracker.latestKnownState?.isBaseLayerActive == true)
         emitState(
             DolbyVisionRuntimeState(
                 configuredMode = dvCompatMode,
@@ -169,8 +234,21 @@ internal class DvFallbackMediaCodecVideoRenderer(
                 } else {
                     null
                 },
+                isBaseLayerActive = baseLayerActive,
             ),
         )
+    }
+
+    private fun queryDolbyVisionOnlyDecoders(
+        mediaCodecSelector: MediaCodecSelector,
+        format: Format,
+        requiresSecureDecoder: Boolean,
+    ): List<MediaCodecInfo> {
+        val mime = format.sampleMimeType?.takeIf { isDolbyVisionMimeType(it) } ?: MimeTypes.VIDEO_DOLBY_VISION
+        return runCatching {
+            mediaCodecSelector.getDecoderInfos(mime, requiresSecureDecoder, false)
+                .filter { isDolbyVisionMimeType(it.mimeType) || isDolbyVisionMimeType(it.codecMimeType) }
+        }.getOrDefault(emptyList())
     }
 
     private fun emitState(state: DolbyVisionRuntimeState) {
@@ -184,10 +262,14 @@ internal class DvFallbackMediaCodecVideoRenderer(
 
     private fun resetStreamState(clearMediaItemTag: Boolean) {
         bitstreamRewriter.resetStreamState()
+        p7FailureTracker.reset()
         streamIsOriginalDv = false
         streamIsHevcDv = false
         streamActivePath = ActiveDvOutputPath.NATIVE
         streamSourceProfile = null
+        streamIsProfile5 = false
+        streamRawFormat = null
+        configuringLogicalCodecMimeType = null
         if (clearMediaItemTag) {
             streamStateTracker.clear()
         }
@@ -232,13 +314,27 @@ internal class DvFallbackMediaCodecVideoRenderer(
         mediaCodecSelector: MediaCodecSelector,
         format: Format,
     ): Int {
+        val hint = streamStateTracker.streamMediaItemTag?.sourceDvProfile ?: sourceDvProfileProvider()
+        val isP5 = isDolbyVisionProfile5(format.codecs, hint)
         val (effectiveFormat, _) = rewriteFormatForDvCompat(
             format = format,
-            compatMode = dvCompatMode,
+            compatMode = effectiveDvCompatMode,
             forceDvFallback = forceDvFallback,
             libDoviAvailable = rpuConverter.isAvailable,
-            sourceDvProfileHint = sourceDvProfileProvider(),
+            sourceDvProfileHint = hint,
         )
+        if (isDolbyVisionFormat(effectiveFormat)) {
+            if (isP5) {
+                if (queryDolbyVisionOnlyDecoders(mediaCodecSelector, effectiveFormat, false).isEmpty()) {
+                    return RendererCapabilities.create(C.FORMAT_UNSUPPORTED_SUBTYPE)
+                }
+            } else {
+                val primaryDecoders = super.getDecoderInfos(mediaCodecSelector, effectiveFormat, false)
+                if (primaryDecoders.isEmpty()) {
+                    return super.supportsFormat(mediaCodecSelector, stripFormatToDvBaseLayer(effectiveFormat))
+                }
+            }
+        }
         return super.supportsFormat(mediaCodecSelector, effectiveFormat)
     }
 
@@ -247,31 +343,44 @@ internal class DvFallbackMediaCodecVideoRenderer(
         format: Format,
         requiresSecureDecoder: Boolean,
     ): List<MediaCodecInfo> {
+        val hint = streamStateTracker.streamMediaItemTag?.sourceDvProfile ?: sourceDvProfileProvider()
+        val isP5 = isDolbyVisionProfile5(format.codecs, hint)
         val (effectiveFormat, _) = rewriteFormatForDvCompat(
             format = format,
-            compatMode = dvCompatMode,
+            compatMode = effectiveDvCompatMode,
             forceDvFallback = forceDvFallback,
             libDoviAvailable = rpuConverter.isAvailable,
-            sourceDvProfileHint = sourceDvProfileProvider(),
+            sourceDvProfileHint = hint,
         )
+        if (isDolbyVisionFormat(effectiveFormat)) {
+            if (isP5) {
+                return queryDolbyVisionOnlyDecoders(mediaCodecSelector, effectiveFormat, requiresSecureDecoder)
+            }
+            val primary = super.getDecoderInfos(mediaCodecSelector, effectiveFormat, requiresSecureDecoder)
+            if (primary.isNotEmpty()) return primary
+            return super.getDecoderInfos(mediaCodecSelector, stripFormatToDvBaseLayer(effectiveFormat), requiresSecureDecoder)
+        }
         return super.getDecoderInfos(mediaCodecSelector, effectiveFormat, requiresSecureDecoder)
     }
 
     override fun onInputFormatChanged(formatHolder: FormatHolder): DecoderReuseEvaluation? {
         val raw = formatHolder.format
         bitstreamRewriter.resetStreamState()
+        p7FailureTracker.reset()
         streamStateTracker.onInputFormatReset {
             resolveDvMediaItemTag(getTimeline(), getMediaPeriodId(), timelinePeriod, timelineWindow)
         }
         if (raw != null) {
             val hint = streamStateTracker.streamMediaItemTag?.sourceDvProfile ?: sourceDvProfileProvider()
+            streamRawFormat = raw
             streamIsOriginalDv = isDolbyVisionFormat(raw)
             streamIsHevcDv = streamIsOriginalDv &&
                 resolveDvBaseLayerMimeType(raw.codecs) == MimeTypes.VIDEO_H265
             streamSourceProfile = extractDvProfileFromCodecs(raw.codecs) ?: hint
+            streamIsProfile5 = isDolbyVisionProfile5(raw.codecs, hint)
             val (effectiveFormat, path) = rewriteFormatForDvCompat(
                 format = raw,
-                compatMode = dvCompatMode,
+                compatMode = effectiveDvCompatMode,
                 forceDvFallback = forceDvFallback,
                 libDoviAvailable = rpuConverter.isAvailable,
                 sourceDvProfileHint = hint,
@@ -279,10 +388,11 @@ internal class DvFallbackMediaCodecVideoRenderer(
             streamActivePath = path
             formatHolder.format = effectiveFormat
             val reason = when {
-                path == ActiveDvOutputPath.FALLBACK_HDR10 && forceDvFallback -> "异常自动降级"
+                path == ActiveDvOutputPath.FALLBACK_HDR10 && forceDvFallback -> dvFallbackReason ?: "异常自动降级"
                 path == ActiveDvOutputPath.FALLBACK_HDR10 &&
-                    dvCompatMode == DolbyVisionCompatMode.CONVERT_P81 &&
+                    effectiveDvCompatMode == DolbyVisionCompatMode.CONVERT_P81 &&
                     !rpuConverter.isAvailable -> "libdovi 不可用"
+                path == ActiveDvOutputPath.CONVERTED_P81 && forceDvP81Fallback -> "P7 原生解码失败，已自动转 P8.1"
                 else -> null
             }
             emitState(
@@ -292,15 +402,32 @@ internal class DvFallbackMediaCodecVideoRenderer(
                     sourceProfile = streamSourceProfile,
                     elType = DetectedDvElType.UNKNOWN,
                     fallbackReason = reason,
+                    isBaseLayerActive = path == ActiveDvOutputPath.CONVERTED_HDR10 || path == ActiveDvOutputPath.FALLBACK_HDR10,
                 ),
             )
         } else {
+            streamRawFormat = null
             streamIsOriginalDv = false
             streamIsHevcDv = false
             streamActivePath = ActiveDvOutputPath.NATIVE
             streamSourceProfile = null
+            streamIsProfile5 = false
         }
         return super.onInputFormatChanged(formatHolder)
+    }
+
+    override fun getMediaCodecConfiguration(
+        codecInfo: MediaCodecInfo,
+        format: Format,
+        crypto: android.media.MediaCrypto?,
+        codecOperatingRate: Float,
+    ): MediaCodecAdapter.Configuration {
+        configuringLogicalCodecMimeType = codecInfo.mimeType
+        return try {
+            super.getMediaCodecConfiguration(codecInfo, format, crypto, codecOperatingRate)
+        } finally {
+            configuringLogicalCodecMimeType = null
+        }
     }
 
     override fun getMediaFormat(
@@ -311,7 +438,13 @@ internal class DvFallbackMediaCodecVideoRenderer(
         deviceNeedsNoPostProcessWorkaround: Boolean,
         tunnelingAudioSessionId: Int,
     ): android.media.MediaFormat {
-        val effectiveFormat = if (shouldStripDolbyVisionMimeForCodec(format.sampleMimeType, codecMimeType)) {
+        val effectiveFormat = if (
+            shouldStripDolbyVisionMimeForCodec(
+                sampleMimeType = format.sampleMimeType,
+                codecMimeType = codecMimeType,
+                logicalCodecMimeType = configuringLogicalCodecMimeType,
+            )
+        ) {
             stripFormatToDvBaseLayer(format, codecMimeType)
         } else {
             format
@@ -326,31 +459,72 @@ internal class DvFallbackMediaCodecVideoRenderer(
         )
     }
 
+    private fun maybeEmitBaseLayerFallbackForActiveCodec(): String? {
+        val logicalCodecMime = codecInfo?.mimeType ?: codecInfo?.codecMimeType
+        if (logicalCodecMime != null && !isDolbyVisionMimeType(logicalCodecMime) &&
+            streamIsOriginalDv &&
+            !streamIsProfile5 &&
+            (streamActivePath == ActiveDvOutputPath.CONVERTED_P81 || streamActivePath == ActiveDvOutputPath.NATIVE)
+        ) {
+            streamActivePath = ActiveDvOutputPath.FALLBACK_HDR10
+            emitState(
+                DolbyVisionRuntimeState(
+                    configuredMode = dvCompatMode,
+                    activePath = ActiveDvOutputPath.FALLBACK_HDR10,
+                    sourceProfile = streamSourceProfile,
+                    elType = bitstreamRewriter.detectedInfo?.elType ?: DetectedDvElType.UNKNOWN,
+                    fallbackReason = if (forceDvFallback) (dvFallbackReason ?: "异常自动降级") else "屏幕/解码器不支持 DV",
+                    isBaseLayerActive = true,
+                ),
+            )
+        }
+        return logicalCodecMime
+    }
+
+    override fun onCodecInitialized(
+        name: String,
+        configuration: MediaCodecAdapter.Configuration,
+        initializedTimestampMs: Long,
+        initializationDurationMs: Long,
+    ) {
+        super.onCodecInitialized(name, configuration, initializedTimestampMs, initializationDurationMs)
+        if (streamIsOriginalDv) {
+            maybeEmitBaseLayerFallbackForActiveCodec()
+        }
+    }
+
     override fun onQueueInputBuffer(buffer: DecoderInputBuffer) {
         if (streamIsOriginalDv && !buffer.isEndOfStream) {
-            val codecMime = codecInfo?.mimeType
-            if (codecMime != null && !codecMime.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) &&
-                (streamActivePath == ActiveDvOutputPath.CONVERTED_P81 || streamActivePath == ActiveDvOutputPath.NATIVE)
-            ) {
-                streamActivePath = ActiveDvOutputPath.FALLBACK_HDR10
-                emitState(
-                    DolbyVisionRuntimeState(
-                        configuredMode = dvCompatMode,
-                        activePath = ActiveDvOutputPath.FALLBACK_HDR10,
-                        sourceProfile = streamSourceProfile,
-                        elType = bitstreamRewriter.detectedInfo?.elType ?: DetectedDvElType.UNKNOWN,
-                        fallbackReason = if (forceDvFallback) "异常自动降级" else "屏幕/解码器不支持 DV",
-                    ),
-                )
-            }
-            val action = resolveDvInputBufferRewriteAction(
+            val logicalCodecMime = maybeEmitBaseLayerFallbackForActiveCodec()
+            val rawAction = resolveDvInputBufferRewriteAction(
                 streamIsOriginalDv = streamIsOriginalDv,
                 streamIsHevcDv = streamIsHevcDv,
-                codecMime = codecMime,
+                codecMime = logicalCodecMime,
                 activePath = streamActivePath,
             )
+            val action = if (streamIsProfile5 && rawAction == BitstreamRewriteAction.STRIP_TO_HDR10) {
+                BitstreamRewriteAction.PASS_THROUGH
+            } else {
+                rawAction
+            }
             if (action != BitstreamRewriteAction.PASS_THROUGH) {
-                buffer.data?.let { bitstreamRewriter.rewriteFlippedAnnexBBuffer(it, action) }
+                buffer.data?.let { data ->
+                    if (action == BitstreamRewriteAction.CONVERT_P7_TO_P81) {
+                        val step = processP7ConversionRewriteBuffer(data, bitstreamRewriter, p7FailureTracker)
+                        val reason = step.fallbackReasonToThrow
+                        if (reason != null) {
+                            // 仅通过异常触发上层 HDR10 重建；待新管线真正启用基础层后才发布 FALLBACK_HDR10 完成态。
+                            throw createRendererException(
+                                DvP7ConversionFallbackException(reason),
+                                streamRawFormat,
+                                false,
+                                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                            )
+                        }
+                    } else {
+                        bitstreamRewriter.rewriteFlippedAnnexBBuffer(data, action)
+                    }
+                }
             }
         }
         super.onQueueInputBuffer(buffer)

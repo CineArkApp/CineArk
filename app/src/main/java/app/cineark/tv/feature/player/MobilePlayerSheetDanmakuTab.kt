@@ -173,7 +173,7 @@ internal fun MobileSheetDanmakuPickerSubTab(
         )
         when {
             isLocalOnly -> Text(
-                text = "当前仅启用「仅本地」源，请在设置中勾选自定义或弹弹play 后搜片",
+                text = "当前仅开启本地弹幕，请在设置中启用在线弹幕源",
                 style = MaterialTheme.typography.labelMedium,
                 color = CineArkWarning,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -185,7 +185,7 @@ internal fun MobileSheetDanmakuPickerSubTab(
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
             )
             controller.danmakuCandidates.isEmpty() -> Text(
-                text = controller.danmakuSearchError ?: "输入片名关键词后点击搜索",
+                text = controller.danmakuSearchError ?: "输入片名后点击搜索",
                 style = MaterialTheme.typography.labelMedium,
                 color = ArkTextSecondary,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),

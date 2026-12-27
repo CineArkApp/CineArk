@@ -26,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -36,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -120,8 +122,10 @@ internal class MobileScrubGestureController(
     private val onScrubStateChange: (Boolean) -> Unit,
     private val onSetScrubbingPosMs: (Long?) -> Unit,
     private val onSetScrubLastPosMs: (Long) -> Unit,
+    private val playbackIdentityProvider: () -> PlaybackSeekIdentity? = { null },
 ) {
     private var activeDragPosMs: Long? = null
+    private var activeDragIdentity: PlaybackSeekIdentity? = null
 
     private fun resolveTarget(x: Float, fallbackWidthPx: Float): Long? {
         val dur = durationProvider()
@@ -138,6 +142,7 @@ internal class MobileScrubGestureController(
 
     fun onDragStart(x: Float, fallbackWidthPx: Float = 0f) {
         val target = resolveTarget(x, fallbackWidthPx) ?: return
+        activeDragIdentity = playbackIdentityProvider()
         onScrubStateChange(true)
         activeDragPosMs = target
         onSetScrubLastPosMs(target)
@@ -146,6 +151,10 @@ internal class MobileScrubGestureController(
     }
 
     fun onDrag(x: Float, fallbackWidthPx: Float = 0f): Boolean {
+        if (activeDragPosMs != null && activeDragIdentity != playbackIdentityProvider()) {
+            onDragCancel()
+            return false
+        }
         val target = resolveTarget(x, fallbackWidthPx) ?: return false
         activeDragPosMs = target
         onSetScrubLastPosMs(target)
@@ -155,8 +164,15 @@ internal class MobileScrubGestureController(
     }
 
     fun onDragEnd() {
+        val startedIdentity = activeDragIdentity
+        activeDragIdentity = null
         val finalPos = activeDragPosMs ?: return
         activeDragPosMs = null
+        if (startedIdentity != playbackIdentityProvider()) {
+            onSetScrubbingPosMs(null)
+            onScrubStateChange(false)
+            return
+        }
         seekTo(finalPos)
         onSetScrubbingPosMs(null)
         onScrubStateChange(false)
@@ -164,6 +180,7 @@ internal class MobileScrubGestureController(
     }
 
     fun onDragCancel() {
+        activeDragIdentity = null
         activeDragPosMs = null
         onSetScrubbingPosMs(null)
         onScrubStateChange(false)
@@ -189,6 +206,8 @@ internal fun MobileOsdScrubBarRow(
     onSetScrubbingPosMs: (Long?) -> Unit,
     onSetScrubLastPosMs: (Long) -> Unit,
     onSetTrackWidthPx: (Float) -> Unit,
+    playbackIdentity: PlaybackSeekIdentity? = null,
+    playbackIdentityProvider: () -> PlaybackSeekIdentity? = { playbackIdentity },
 ) {
     val latestDuration by rememberUpdatedState(curDuration)
     val latestTrackWidthPx by rememberUpdatedState(trackWidthPx)
@@ -197,16 +216,26 @@ internal fun MobileOsdScrubBarRow(
     val latestOnScrubStateChange by rememberUpdatedState(curOnScrubStateChange)
     val latestOnSetScrubbingPosMs by rememberUpdatedState(onSetScrubbingPosMs)
     val latestOnSetScrubLastPosMs by rememberUpdatedState(onSetScrubLastPosMs)
+    val latestIdentityProvider by rememberUpdatedState(playbackIdentityProvider)
     val scrubGesture = remember {
         MobileScrubGestureController(
-            durationProvider = { latestDuration },
+            durationProvider = { latestPlayer?.duration?.takeIf { it > 0L } ?: latestDuration },
             trackWidthPxProvider = { latestTrackWidthPx },
-            seekTo = { target -> latestPlayer?.seekTo(target) },
+            seekTo = { target ->
+                latestPlayer?.let { p ->
+                    val liveDur = p.duration
+                    p.seekTo(if (liveDur > 0L) target.coerceIn(0L, liveDur) else target)
+                }
+            },
             onUserInteraction = { latestOnUserInteraction() },
             onScrubStateChange = { active -> latestOnScrubStateChange(active) },
             onSetScrubbingPosMs = { pos -> latestOnSetScrubbingPosMs(pos) },
             onSetScrubLastPosMs = { pos -> latestOnSetScrubLastPosMs(pos) },
+            playbackIdentityProvider = { latestIdentityProvider() },
         )
+    }
+    LaunchedEffect(playbackIdentity) {
+        scrubGesture.onDragCancel()
     }
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -226,13 +255,14 @@ internal fun MobileOsdScrubBarRow(
             modifier = Modifier
                 .weight(1f)
                 .height(24.dp)
+                .testTag("mobile_osd_scrub_bar")
                 .onSizeChanged { onSetTrackWidthPx(it.width.toFloat()) }
-                .pointerInput(Unit) {
+                .pointerInput(playbackIdentity) {
                     detectTapGestures { offset ->
                         scrubGesture.onTap(offset.x, size.width.toFloat())
                     }
                 }
-                .pointerInput(Unit) {
+                .pointerInput(playbackIdentity) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             scrubGesture.onDragStart(offset.x, size.width.toFloat())

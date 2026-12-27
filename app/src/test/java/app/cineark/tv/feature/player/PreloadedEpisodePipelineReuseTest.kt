@@ -137,9 +137,12 @@ class PreloadedEpisodePipelineReuseTest {
             alreadyAtDvBaseLayer = output.isAlreadyAtDvBaseLayer(resources.retriedWithDvFallback),
             forceDvFallback = false,
             excludedVideoDecoders = resources.excludedVideoDecoders,
-            onMarkDvFallback = { resources.retriedWithDvFallback = true },
+            onMarkDvFallback = { reason ->
+                resources.retriedWithDvFallback = true
+                resources.dvFallbackReason = reason
+            },
             onMarkFfmpegFallback = { resources.retriedWithFfmpegFallback = true },
-            onRebuild = { nextForceDv, nextForceFfmpeg ->
+            onRebuild = { _, nextForceDv, nextForceFfmpeg, _ ->
                 rebuiltForceDv = nextForceDv
                 rebuiltForceFfmpeg = nextForceFfmpeg
             },
@@ -148,7 +151,7 @@ class PreloadedEpisodePipelineReuseTest {
         assertEquals(true, rebuiltForceDv)
         assertEquals(false, rebuiltForceFfmpeg)
         assertTrue(resources.retriedWithDvFallback)
-        assertEquals(setOf("c2.vendor.dv.decoder"), resources.excludedVideoDecoders)
+        assertTrue(resources.excludedVideoDecoders.isEmpty())
 
         val degradedConfig = PlayerPipelineConfig(
             dvCompatMode = output.dvCompatMode,
@@ -224,12 +227,21 @@ class PreloadedEpisodePipelineReuseTest {
             baseSelector = baseSelector,
         )
         assertEquals(
-            listOf("c2.vendor.hevc.decoder"),
+            listOf("c2.vendor.dv.decoder"),
             degradedSelector.getDecoderInfos(MimeTypes.VIDEO_DOLBY_VISION, false, false).map { it.name },
         )
         assertEquals(
-            ActiveDvOutputPath.FALLBACK_HDR10,
+            listOf("c2.vendor.hevc.decoder"),
+            degradedSelector.getDecoderInfos(MimeTypes.VIDEO_H265, false, false).map { it.name },
+        )
+        // P5 has no HDR10-compatible base layer so forced DV fallback must not downgrade it to HDR10/HEVC.
+        assertEquals(
+            ActiveDvOutputPath.NATIVE,
             rewriteFormatForDvCompat(p5Format, DolbyVisionCompatMode.NATIVE, degradedConfig.forceDvFallback, true).second,
+        )
+        assertEquals(
+            ActiveDvOutputPath.FALLBACK_HDR10,
+            rewriteFormatForDvCompat(p7Format, DolbyVisionCompatMode.NATIVE, degradedConfig.forceDvFallback, true).second,
         )
 
         // Fresh standard prepare for B restores native P5 decoding, selector, and runtime state.
@@ -612,5 +624,90 @@ class PreloadedEpisodePipelineReuseTest {
         } finally {
             persistScope.cancel()
         }
+    }
+
+    @Test
+    fun nonDefaultSpeedOnPassthroughWithoutSpeedPcmRejectsPreloadReuse() {
+        val passthroughConfig = PlayerPipelineConfig(
+            dvCompatMode = DolbyVisionCompatMode.NATIVE,
+            configuredAudioOutputMode = AudioOutputMode.IEC61937,
+            effectiveAudioOutputMode = AudioOutputMode.IEC61937,
+            forcePcmAudioForSpeed = false,
+        )
+        assertTrue(
+            passthroughConfig.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.IEC61937,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                currentForcePcmAudioForSpeed = false,
+                currentPlaybackSpeed = 1.0f,
+            ),
+        )
+        assertFalse(
+            passthroughConfig.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.IEC61937,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                currentForcePcmAudioForSpeed = false,
+                currentPlaybackSpeed = 1.5f,
+            ),
+        )
+        val speedPcmConfig = passthroughConfig.copy(
+            effectiveAudioOutputMode = AudioOutputMode.PCM,
+            forcePcmAudioForSpeed = true,
+        )
+        assertTrue(
+            speedPcmConfig.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.IEC61937,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                currentForcePcmAudioForSpeed = true,
+                currentPlaybackSpeed = 1.5f,
+            ),
+        )
+    }
+
+    @Test
+    fun dvP81AutoFallbackAndCrossEpisodeDvProfileChangeRejectPreloadReuse() {
+        val p81Degraded = PlayerPipelineConfig(
+            dvCompatMode = DolbyVisionCompatMode.NATIVE,
+            forceDvP81Fallback = true,
+            configuredAudioOutputMode = AudioOutputMode.SYSTEM,
+            effectiveAudioOutputMode = AudioOutputMode.SYSTEM,
+            sourceDvProfile = "7.6",
+        )
+        assertTrue(p81Degraded.hasFaultDegradation)
+        assertFalse(
+            p81Degraded.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.SYSTEM,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                nextSourceDvProfile = "7.6",
+            ),
+        )
+
+        val cleanP7 = PlayerPipelineConfig(
+            dvCompatMode = DolbyVisionCompatMode.NATIVE,
+            configuredAudioOutputMode = AudioOutputMode.SYSTEM,
+            effectiveAudioOutputMode = AudioOutputMode.SYSTEM,
+            sourceDvProfile = "7.6",
+        )
+        assertTrue(
+            cleanP7.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.SYSTEM,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                nextSourceDvProfile = "7.6",
+            ),
+        )
+        assertFalse(
+            cleanP7.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.SYSTEM,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                nextSourceDvProfile = "5",
+            ),
+        )
+        assertFalse(
+            cleanP7.isCompatibleForPreloadedNextEpisode(
+                targetAudioOutputMode = AudioOutputMode.SYSTEM,
+                targetDvCompatMode = DolbyVisionCompatMode.NATIVE,
+                nextSourceDvProfile = null,
+            ),
+        )
     }
 }

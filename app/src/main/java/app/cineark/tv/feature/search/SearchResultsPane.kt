@@ -129,7 +129,7 @@ internal fun SearchResultsContentBody(
                 Icon(Icons.Filled.Search, contentDescription = null, tint = CineArkBorderSubtle, modifier = Modifier.size(72.dp))
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    if (searchState.failedSearchServers.isEmpty()) "无匹配结果" else "已响应的服务器中无匹配结果",
+                    if (searchState.failedSearchServers.isEmpty()) "无匹配结果" else "可用服务器中无匹配结果",
                     style = MaterialTheme.typography.bodyLarge,
                     color = ArkHintGrey,
                 )

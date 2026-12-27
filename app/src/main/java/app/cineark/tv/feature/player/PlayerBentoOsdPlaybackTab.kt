@@ -148,7 +148,7 @@ internal fun BentoPlaybackRootTab(
                 ) {
                     Icon(Icons.Rounded.Info, null, tint = if (showInfoHud) Color.White else CineArkGoldLight, modifier = Modifier.size(18.dp))
                     Column {
-                        Text("信息 HUD", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
+                        Text("播放信息", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
                         Text(if (showInfoHud) "已开启" else "已关闭", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
                     }
                 }

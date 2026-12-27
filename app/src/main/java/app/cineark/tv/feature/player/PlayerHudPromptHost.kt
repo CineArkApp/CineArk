@@ -59,6 +59,7 @@ internal fun BoxScope.PlayerHudPromptHost(
     screenLocked: Boolean,
     lockOverlayVisible: Boolean,
     preBoostSpeed: Float?,
+    playbackIdentity: PlaybackSeekIdentity?,
     isTouchScrubbing: Boolean,
     seekOriginMs: Long?,
     seekPreviewMs: Long?,
@@ -77,9 +78,10 @@ internal fun BoxScope.PlayerHudPromptHost(
     onSetLockOverlayVisible: (Boolean) -> Unit,
     onBumpLockOverlay: () -> Unit,
     onSetPreBoostSpeed: (Float?) -> Unit,
-    onSetTouchScrubbing: (Boolean) -> Unit,
-    onSetSeekOriginMs: (Long?) -> Unit,
-    onSetSeekPreviewMs: (Long?) -> Unit,
+    onTouchSeekPreview: (PlaybackSeekIdentity?, Long, Long) -> Unit,
+    onTouchSeekCommit: (PlaybackSeekIdentity?, Long) -> Unit,
+    onTouchSeekCancel: (PlaybackSeekIdentity?) -> Unit,
+    onClearSeekPreview: () -> Unit,
     onSetScreenLocked: (Boolean) -> Unit,
     onSetShowInfoHud: (Boolean) -> Unit,
     onShowToast: (String) -> Unit,
@@ -94,6 +96,7 @@ internal fun BoxScope.PlayerHudPromptHost(
         if (isMobileTouch && !hasModalOverlay && !hasError && controller != null) {
             PlayerTouchGestureLayer(
                 screenLocked = screenLocked,
+                playbackIdentity = playbackIdentity,
                 isPlaying = controller.playWhenReady && controller.playerError == null,
                 positionMsProvider = { controller.player?.currentPosition?.coerceAtLeast(0L) ?: 0L },
                 durationMsProvider = { controller.player?.duration?.coerceAtLeast(0L) ?: 0L },
@@ -135,23 +138,9 @@ internal fun BoxScope.PlayerHudPromptHost(
                         controller.setPlaybackSpeed(prev)
                     }
                 },
-                onTouchSeekPreview = { originMs, targetMs ->
-                    onSetTouchScrubbing(true)
-                    onSetOsdVisible(false)
-                    onSetSeekOriginMs(originMs)
-                    onSetSeekPreviewMs(targetMs)
-                },
-                onTouchSeekCommit = { targetMs ->
-                    onSetTouchScrubbing(false)
-                    controller.player?.seekTo(targetMs)
-                    onSetSeekPreviewMs(null)
-                    onSetSeekOriginMs(null)
-                },
-                onTouchSeekCancel = {
-                    onSetTouchScrubbing(false)
-                    onSetSeekPreviewMs(null)
-                    onSetSeekOriginMs(null)
-                },
+                onTouchSeekPreview = onTouchSeekPreview,
+                onTouchSeekCommit = onTouchSeekCommit,
+                onTouchSeekCancel = onTouchSeekCancel,
             )
         }
 
@@ -310,7 +299,7 @@ internal fun BoxScope.PlayerHudPromptHost(
                 delayLabel = when {
                     isTouchScrubbing -> "松手立即跳转"
                     settings.seekDelaySec <= 0 -> "已跳转"
-                    profile.isTv -> "确定立即跳 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
+                    profile.isTv -> "确定跳转 · ${settings.seekDelaySec}s 自动跳 · 返回取消"
                     else -> ""
                 },
                 introSegments = if (settings.markIntroOnBar) controller?.introSegments.orEmpty() else emptyList(),
@@ -337,8 +326,7 @@ internal fun BoxScope.PlayerHudPromptHost(
                     runCatching { videoFocusRequester.requestFocus() }
                 },
                 onOpenOsd = {
-                    onSetSeekPreviewMs(null)
-                    onSetSeekOriginMs(null)
+                    onClearSeekPreview()
                     onSetOsdVisible(true)
                     onBumpOsdHide()
                 },

@@ -88,6 +88,7 @@ internal fun CategoryRailItem(
     onFocus: () -> Unit,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    subtitle: String = category.subtitle,
 ) {
     var focused by remember { mutableStateOf(false) }
     val showFocused = focused && enabled && selected
@@ -189,7 +190,7 @@ internal fun CategoryRailItem(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = category.subtitle,
+                    text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (showFocused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextMuted,
                     maxLines = 1,

@@ -26,19 +26,22 @@ internal fun SettingsMultiSelectSubPage(
     onBackToParent: () -> Unit,
 ) {
     val accent = category.accent
+    val profile = LocalArkUiProfile.current
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(subPage) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(subPage, profile.isTv) {
+        if (profile.isTv) runCatching { firstFocus.requestFocus() }
+    }
 
     when (subPage) {
         SettingsSubPage.RATING_SOURCES -> SettingsSectionCard("评分来源", accent, onInspect, inspectorSection = subPage.title) {
             val all = remember(s.tmdbApiKey) {
                 listOf(
-                    "豆瓣" to "可选 · 公开免登录，覆盖华语影视",
-                    "IMDb" to "可选 · 公开免登录，覆盖全球影视",
-                    "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认 · 已配置 API Key" else "默认 · 需配置 TMDB Key",
-                    "烂番茄" to "可选 · 公开免登录，影评新鲜度",
-                    "Bangumi" to "默认 · 公开免登录，匹配番剧动画",
-                    "媒体库" to "默认 · 服务器自带社区评分",
+                    "豆瓣" to "可选 · 免登录，华语影视",
+                    "IMDb" to "可选 · 免登录，海外影视",
+                    "TMDB" to if (s.tmdbApiKey.isNotBlank()) "默认 · 已配置 Key" else "默认 · 需填写 TMDB Key",
+                    "烂番茄" to "可选 · 免登录，影评口碑",
+                    "Bangumi" to "默认 · 免登录，番剧动画",
+                    "媒体库" to "默认 · 服务器自带评分",
                 )
             }
             val selected = AppSettingsStore.parseRatingSources(s.ratingSources)
@@ -63,7 +66,7 @@ internal fun SettingsMultiSelectSubPage(
             val (useLib, useTmdb) = AppSettingsStore.parseSearchTargets(s.searchSource)
             val normalizedRaw = buildList { if (useLib) add("媒体库"); if (useTmdb) add("TMDB") }.joinToString(",")
             tokenMultiSelect(
-                items = listOf("媒体库" to "搜索服务器内可播放影片", "TMDB" to "搜索 TMDb / 维基外部资料"),
+                items = listOf("媒体库" to "搜索服务器内影片", "TMDB" to "搜索 TMDB / 维基资料"),
                 rawValue = normalizedRaw, orderedPool = SEARCH_SOURCE_POOL, requireAtLeastOne = true,
                 selectedCheck = { if (it == "媒体库") useLib else useTmdb },
                 firstItemFocusRequester = firstFocus, onCommit = { store?.setSearchSource(it) },
@@ -74,8 +77,8 @@ internal fun SettingsMultiSelectSubPage(
             val isAuto = curTokens.isEmpty() || (curTokens.size == 1 && curTokens[0] == "自动")
             val isOff = curTokens.size == 1 && curTokens[0] == "关闭"
             check(
-                label = "自动", subtitle = "优先简中与外挂字幕", checked = isAuto,
-                description = "自动匹配简中或外挂字幕轨。", hint = "确定切换",
+                label = "自动", subtitle = "优先简体中文与外挂字幕", checked = isAuto,
+                description = "自动匹配简体中文或外挂字幕。", hint = "确定切换",
                 modifier = Modifier.focusRequester(firstFocus),
                 onToggle = { store?.setPreferredSubtitleVersion("自动") },
             )
@@ -86,8 +89,8 @@ internal fun SettingsMultiSelectSubPage(
                 onCommit = { store?.setPreferredSubtitleVersion(it.ifBlank { "自动" }) },
             )
             check(
-                label = "关闭", subtitle = "不自动选中字幕", checked = isOff,
-                description = "起播时不自动挂载字幕。", hint = "确定切换",
+                label = "关闭", subtitle = "开播不自动显示字幕", checked = isOff,
+                description = "播放时不自动开启字幕。", hint = "确定切换",
                 onToggle = { store?.setPreferredSubtitleVersion(if (isOff) "自动" else "关闭") },
             )
         }
@@ -95,8 +98,7 @@ internal fun SettingsMultiSelectSubPage(
         SettingsSubPage.OPEN_SOURCE_LICENSES -> Unit
     }
 
-    val navProfile = LocalArkUiProfile.current
-    if (navProfile.isTv || resolveShouldShowPageBackButton(navProfile)) {
+    if (profile.isTv || resolveShouldShowPageBackButton(profile)) {
         SettingsSectionCard("导航", accent, onInspect, inspectorSection = subPage.title) {
             action(
                 label = "返回上级分类", subtitle = "回到「${category.label}」",

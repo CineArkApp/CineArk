@@ -151,6 +151,9 @@ class SettingsTvFocusRegressionTest {
                 waitFor(displayCat)
                 compose.onAllNodes(displayCat).onFirst().performTouchInput { click() }
                 waitFor(hasText("启动页面"))
+                assertFalse("手机端不应展示卡片光晕", exists(hasText("卡片光晕")))
+                assertFalse("手机端不应展示焦点边框呼吸", exists(hasText("焦点边框呼吸")))
+                assertFalse("手机端不应展示焦点自由移动", exists(hasText("焦点自由移动")))
                 back()
                 waitFor(displayCat)
 
@@ -158,9 +161,20 @@ class SettingsTvFocusRegressionTest {
                 waitFor(playbackCat)
                 compose.onAllNodes(playbackCat).onFirst().performTouchInput { click() }
                 waitFor(hasText("默认视频版本"))
+                assertFalse("手机端不应展示 IEC 源码直通", exists(hasText("IEC 源码直通")))
+                assertFalse("手机端不应展示 IEC 直通", exists(hasText("IEC 直通")))
                 assertFalse("手机端不应展示显示与刷新率分组", exists(hasText("显示与刷新率")))
                 assertFalse("手机端不应展示自动匹配视频帧率", exists(hasText("自动匹配视频帧率")))
                 assertFalse("手机端不应展示切换黑屏延迟起播", exists(hasText("切换黑屏延迟起播")))
+                back()
+                waitFor(displayCat)
+
+                val controlsCat = hasText("播控与跳过") and hasClickAction()
+                waitFor(controlsCat)
+                compose.onAllNodes(controlsCat).onFirst().performTouchInput { click() }
+                waitFor(hasText("返回键二次确认退出"))
+                assertFalse("手机端不应展示快进 / 快退步长", exists(hasText("快进 / 快退步长")))
+                assertFalse("手机端不应展示跳转确认延迟", exists(hasText("跳转确认延迟")))
                 back()
                 waitFor(displayCat)
                 return

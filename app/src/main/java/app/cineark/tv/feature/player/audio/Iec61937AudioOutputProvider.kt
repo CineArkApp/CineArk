@@ -8,6 +8,7 @@ import android.media.AudioTrack
 import androidx.media3.common.C
 import androidx.media3.common.util.Clock
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioOutput
 import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
@@ -15,6 +16,8 @@ import app.cineark.tv.feature.player.PlayerDiagnosticLogger
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Media3 1.9.3 [AudioOutputProvider] 封装：
@@ -37,12 +40,19 @@ internal class Iec61937AudioOutputProvider(
     private val trackSinkFactory: (Iec61937StreamSpec, AudioOutputProvider.OutputConfig, Int) -> Iec61937TrackSink =
         { spec, outputConfig, bufferSizeBytes -> createAndroidIecTrackSink(spec, outputConfig, bufferSizeBytes) },
     private val onRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit = {},
+    private val onRuntimeStateEvent: ((outputToken: Long, sourceEncoding: Int, state: AudioOutputRuntimeState) -> Unit)? = null,
+    private val positionTrackerFactory: (Iec61937StreamSpec) -> Iec61937PositionTracker = { spec ->
+        Iec61937PositionTracker(
+            carrierSampleRate = spec.carrierSampleRate,
+            carrierFrameSize = spec.carrierChannelCount * 2,
+        )
+    },
+    private val activeAudioDecoderNameProvider: () -> String? = { null },
 ) : AudioOutputProvider {
     private data class PlanKey(
         val encoding: Int,
         val sampleRate: Int,
         val channelMask: Int,
-        val audioSessionId: Int,
         val isTunneling: Boolean,
     )
 
@@ -52,12 +62,25 @@ internal class Iec61937AudioOutputProvider(
         val carrierBufferSizeBytes: Int,
     )
 
+    private sealed interface PlanEntry {
+        data class Active(val plan: PendingIecPlan) : PlanEntry
+        data class Rejected(val reason: String, val cause: Throwable?) : PlanEntry
+    }
+
     private val failedIecEncodings: MutableSet<Int> = Collections.newSetFromMap(ConcurrentHashMap())
     private val routeBlockedEncodings: MutableSet<Int> = Collections.newSetFromMap(ConcurrentHashMap())
-    private val pendingIecPlans = ConcurrentHashMap<PlanKey, PendingIecPlan>()
+    private val pendingIecPlans = ConcurrentHashMap<PlanKey, PlanEntry>()
+    private val activeIecOutputs = ConcurrentHashMap<Long, Iec61937AudioOutput>()
+    private val lastSkipReasonsByEncoding = ConcurrentHashMap<Int, String>()
+    private val nextOutputToken = AtomicLong(0L)
+    private val activeOutputToken = AtomicLong(0L)
     private val listeners = CopyOnWriteArraySet<AudioOutputProvider.Listener>()
     private var unregisterRouteListener: (() -> Unit)? = null
+    @Volatile
     private var released = false
+
+    @Volatile
+    private var pendingRouteFallbackReason: String? = null
 
     @Volatile
     private var lastLoggedSupportKey: String? = null
@@ -68,6 +91,7 @@ internal class Iec61937AudioOutputProvider(
         if (spec != null) {
             val check = evaluateIecEligibility(spec)
             if (check.bufferSizeBytes != null) {
+                lastSkipReasonsByEncoding.remove(spec.sourceEncoding)
                 logFormatSupportOnce(
                     key = "iec:${spec.sourceMimeType}:${spec.sourceSampleRate}:${fmt.channelCount}:${check.bufferSizeBytes}",
                     message = "getFormatSupport IEC READY mime=${spec.sourceMimeType} src=${spec.sourceSampleRate}Hz/${fmt.channelCount}ch carrier=${spec.carrierSampleRate}Hz/${spec.carrierChannelCount}ch minBuf=${check.minBufferBytes} carrierBuf=${check.bufferSizeBytes}",
@@ -80,13 +104,13 @@ internal class Iec61937AudioOutputProvider(
             val fallbackPath = if (delegated.supportLevel == AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY) {
                 ActiveAudioOutputPath.SYSTEM_PASSTHROUGH
             } else {
-                ActiveAudioOutputPath.FFMPEG_PCM
+                ActiveAudioOutputPath.SYSTEM_PCM
             }
+            check.fallbackReason?.let { lastSkipReasonsByEncoding[spec.sourceEncoding] = it }
             logFormatSupportOnce(
                 key = "skip:${spec.sourceMimeType}:${spec.sourceSampleRate}:${fmt.channelCount}:${check.fallbackReason}:${delegated.supportLevel}",
                 message = "getFormatSupport IEC SKIP mime=${spec.sourceMimeType} src=${spec.sourceSampleRate}Hz/${fmt.channelCount}ch reason=${check.fallbackReason} delegateLevel=${delegated.supportLevel} next=$fallbackPath",
             )
-            reportState(fallbackPath, null, check.fallbackReason)
             return delegated
         }
         return delegate.getFormatSupport(formatConfig)
@@ -113,7 +137,7 @@ internal class Iec61937AudioOutputProvider(
                     .setUsePlaybackParameters(false)
                     .setUseOffloadGapless(false)
                     .build()
-                pendingIecPlans[planKey(config)] = PendingIecPlan(spec, formatConfig, carrierBuf)
+                pendingIecPlans[planKey(config)] = PlanEntry.Active(PendingIecPlan(spec, formatConfig, carrierBuf))
                 PlayerDiagnosticLogger.i(
                     PlayerDiagnosticLogger.TAG_AUDIO,
                     "getOutputConfig IEC plan codec=${spec.codecId} srcEnc=${PlayerDiagnosticLogger.formatAudioEncodingName(spec.sourceEncoding)} srcRate=${spec.sourceSampleRate} carrierRate=${spec.carrierSampleRate} carrierCh=${spec.carrierChannelCount} buf=$carrierBuf dtshdRate=${spec.dtshdRate}",
@@ -121,17 +145,57 @@ internal class Iec61937AudioOutputProvider(
                 return config
             }
         }
-        return delegate.getOutputConfig(formatConfig)
+        val delegated = delegate.getOutputConfig(formatConfig)
+        pendingIecPlans.remove(planKey(delegated))
+        return delegated
     }
 
     override fun getAudioOutput(outputConfig: AudioOutputProvider.OutputConfig): AudioOutput {
-        val plan = pendingIecPlans[planKey(outputConfig)] ?: return delegate.getAudioOutput(outputConfig)
+        val outputToken = nextOutputToken.incrementAndGet()
+        val key = planKey(outputConfig)
+        val entry = pendingIecPlans[key]
+        if (entry is PlanEntry.Rejected) {
+            PlayerDiagnosticLogger.w(
+                PlayerDiagnosticLogger.TAG_AUDIO,
+                "getAudioOutput IEC retry short-circuited enc=${PlayerDiagnosticLogger.formatAudioEncodingName(outputConfig.encoding)} reason=${entry.reason}",
+            )
+            throw if (entry.cause != null) {
+                AudioOutputProvider.InitializationException(entry.cause)
+            } else {
+                AudioOutputProvider.InitializationException()
+            }
+        }
+        val plan = (entry as? PlanEntry.Active)?.plan
+        if (plan == null) {
+            val delegatedOutput = delegate.getAudioOutput(outputConfig)
+            activeOutputToken.set(outputToken)
+            attachReleaseTracker(delegatedOutput, outputToken)
+            val isPcm = Util.isEncodingLinearPcm(outputConfig.encoding)
+            val path = if (isPcm) {
+                resolvePcmPathForDecoder(activeAudioDecoderNameProvider())
+            } else {
+                ActiveAudioOutputPath.SYSTEM_PASSTHROUGH
+            }
+            val reason = pendingRouteFallbackReason?.also { pendingRouteFallbackReason = null }
+                ?: if (!isPcm) lastSkipReasonsByEncoding[outputConfig.encoding] else null
+            reportStateIfActive(outputToken, outputConfig.encoding, path, null, reason)
+            return delegatedOutput
+        }
         val effectiveBufSize = outputConfig.bufferSize.takeIf { it > 0 } ?: plan.carrierBufferSizeBytes
         val frameSize = plan.spec.carrierChannelCount * 2
         val alignedBufSize = if (effectiveBufSize % frameSize == 0) {
             effectiveBufSize
         } else {
             effectiveBufSize + (frameSize - (effectiveBufSize % frameSize))
+        }
+
+        if (plan.spec.sourceEncoding in failedIecEncodings || plan.spec.sourceEncoding in routeBlockedEncodings) {
+            val reason = if (plan.spec.sourceEncoding in failedIecEncodings) {
+                "本场次 IEC 异常已降级"
+            } else {
+                "IEC 路由变更，已自动避让"
+            }
+            return fallbackToDelegateOrThrow(outputToken, key, outputConfig, plan, reason, null)
         }
 
         // Re-check routing immediately before creating AudioTrack to prevent race on hot-plug.
@@ -142,74 +206,109 @@ internal class Iec61937AudioOutputProvider(
                 PlayerDiagnosticLogger.TAG_AUDIO,
                 "getAudioOutput IEC blocked by hot-plug route check: codec=${plan.spec.codecId} reason=$reason",
             )
-            pendingIecPlans.remove(planKey(outputConfig))
-            return fallbackToDelegateOrThrow(plan, reason, null)
+            return fallbackToDelegateOrThrow(outputToken, key, outputConfig, plan, reason, null)
         }
 
         var packetizer: Iec61937Packetizer? = null
+        val outputReleased = AtomicBoolean(false)
         return try {
             packetizer = packetizerFactory(plan.spec)
                 ?: throw IllegalStateException("FFmpeg spdif muxer 创建失败")
             val trackSink = trackSinkFactory(plan.spec, outputConfig, alignedBufSize)
-            PlayerDiagnosticLogger.i(
-                PlayerDiagnosticLogger.TAG_AUDIO,
-                "getAudioOutput IEC61937_ACTIVE codec=${plan.spec.codecId} carrier=${plan.spec.carrierLabel} buf=$alignedBufSize sessionId=${outputConfig.audioSessionId}",
-            )
-            reportState(ActiveAudioOutputPath.IEC61937_ACTIVE, plan.spec.carrierLabel, null)
-            Iec61937AudioOutput(
+            activeOutputToken.set(outputToken)
+            val iecOutput = Iec61937AudioOutput(
                 sink = trackSink,
                 spec = plan.spec,
                 carrierBufferSizeBytes = alignedBufSize,
                 packetizer = packetizer,
+                positionTracker = positionTrackerFactory(plan.spec),
                 onRoutingBecameUnsafe = { deviceType ->
+                    if (released || outputReleased.get() || activeOutputToken.get() != outputToken) {
+                        PlayerDiagnosticLogger.i(
+                            PlayerDiagnosticLogger.TAG_AUDIO,
+                            "Ignoring stale onRoutingBecameUnsafe token=$outputToken activeToken=${activeOutputToken.get()} released=$released outputReleased=${outputReleased.get()} device=${PlayerDiagnosticLogger.formatAudioDeviceTypeName(deviceType)}",
+                        )
+                        return@Iec61937AudioOutput
+                    }
                     PlayerDiagnosticLogger.w(
                         PlayerDiagnosticLogger.TAG_AUDIO,
                         "onRoutingBecameUnsafe device=${PlayerDiagnosticLogger.formatAudioDeviceTypeName(deviceType)} encoding=${PlayerDiagnosticLogger.formatAudioEncodingName(plan.spec.sourceEncoding)}",
                     )
                     routeBlockedEncodings.add(plan.spec.sourceEncoding)
-                    pendingIecPlans.remove(planKey(outputConfig))
-                    reportState(ActiveAudioOutputPath.SYSTEM_PASSTHROUGH, null, "IEC 路由变更，已自动避让")
+                    pendingIecPlans[key] = PlanEntry.Rejected("IEC 路由变更，已自动避让", null)
+                    if (pendingRouteFallbackReason == null) {
+                        pendingRouteFallbackReason = "IEC 路由变更，已自动避让"
+                    }
                     notifyFormatSupportChanged()
                 },
+                routeEvaluator = routingGuard::evaluateRoute,
             )
+            activeIecOutputs[outputToken] = iecOutput
+            pendingRouteFallbackReason = null
+            attachReleaseTracker(iecOutput, outputToken) { outputReleased.set(true) }
+            PlayerDiagnosticLogger.i(
+                PlayerDiagnosticLogger.TAG_AUDIO,
+                "getAudioOutput IEC61937_ACTIVE codec=${plan.spec.codecId} carrier=${plan.spec.carrierLabel} buf=$alignedBufSize sessionId=${outputConfig.audioSessionId}",
+            )
+            reportStateIfActive(outputToken, plan.spec.sourceEncoding, ActiveAudioOutputPath.IEC61937_ACTIVE, plan.spec.carrierLabel, null)
+            iecOutput
         } catch (t: Throwable) {
+            outputReleased.set(true)
             runCatching { packetizer?.close() }
-            pendingIecPlans.remove(planKey(outputConfig))
             failedIecEncodings.add(plan.spec.sourceEncoding)
             PlayerDiagnosticLogger.e(
                 PlayerDiagnosticLogger.TAG_AUDIO,
                 "getAudioOutput IEC failed codec=${plan.spec.codecId}: ${t.javaClass.simpleName}: ${t.message}",
                 t,
             )
-            fallbackToDelegateOrThrow(plan, "IEC 初始化失败，已自动降级", t)
+            fallbackToDelegateOrThrow(outputToken, key, outputConfig, plan, "IEC 初始化失败，已自动降级", t)
         }
     }
 
     private fun fallbackToDelegateOrThrow(
+        outputToken: Long,
+        key: PlanKey,
+        outputConfig: AudioOutputProvider.OutputConfig,
         plan: PendingIecPlan,
         reason: String,
         cause: Throwable?,
     ): AudioOutput {
         val delegateSupport = runCatching { delegate.getFormatSupport(plan.formatConfig) }.getOrNull()
         if (delegateSupport?.supportLevel == AudioOutputProvider.FORMAT_SUPPORTED_DIRECTLY) {
-            val fallbackConfig = runCatching { delegate.getOutputConfig(plan.formatConfig) }.getOrNull()
+            val rawFallbackConfig = runCatching { delegate.getOutputConfig(plan.formatConfig) }.getOrNull()
+            val fallbackConfig = if (
+                rawFallbackConfig != null &&
+                outputConfig.audioSessionId != C.AUDIO_SESSION_ID_UNSET &&
+                rawFallbackConfig.audioSessionId != outputConfig.audioSessionId
+            ) {
+                rawFallbackConfig.buildUpon().setAudioSessionId(outputConfig.audioSessionId).build()
+            } else {
+                rawFallbackConfig
+            }
             if (fallbackConfig != null) {
                 val fallbackOutput = runCatching { delegate.getAudioOutput(fallbackConfig) }.getOrNull()
                 if (fallbackOutput != null) {
+                    pendingIecPlans.remove(key)
+                    activeOutputToken.set(outputToken)
+                    attachReleaseTracker(fallbackOutput, outputToken)
+                    pendingRouteFallbackReason = null
                     PlayerDiagnosticLogger.i(
                         PlayerDiagnosticLogger.TAG_AUDIO,
                         "fallbackToDelegate -> SYSTEM_PASSTHROUGH codec=${plan.spec.codecId} enc=${PlayerDiagnosticLogger.formatAudioEncodingName(fallbackConfig.encoding)} reason=$reason",
                     )
-                    reportState(ActiveAudioOutputPath.SYSTEM_PASSTHROUGH, null, reason)
+                    reportStateIfActive(outputToken, fallbackConfig.encoding, ActiveAudioOutputPath.SYSTEM_PASSTHROUGH, null, reason)
                     return fallbackOutput
                 }
             }
         }
+        pendingIecPlans[key] = PlanEntry.Rejected(reason, cause)
+        activeOutputToken.set(outputToken)
+        pendingRouteFallbackReason = reason
         PlayerDiagnosticLogger.w(
             PlayerDiagnosticLogger.TAG_AUDIO,
             "fallbackToDelegate -> FFMPEG_PCM codec=${plan.spec.codecId} reason=$reason",
         )
-        reportState(ActiveAudioOutputPath.FFMPEG_PCM, null, reason)
+        reportStateIfActive(outputToken, C.ENCODING_PCM_16BIT, ActiveAudioOutputPath.FFMPEG_PCM, null, reason)
         notifyFormatSupportChanged()
         throw if (cause != null) {
             AudioOutputProvider.InitializationException(cause)
@@ -223,7 +322,17 @@ internal class Iec61937AudioOutputProvider(
         delegate.addListener(listener)
         if (unregisterRouteListener == null && !released) {
             unregisterRouteListener = routingGuard.registerListener {
+                if (released) return@registerListener
                 routeBlockedEncodings.clear()
+                val route = routingGuard.evaluateRoute()
+                activeIecOutputs.forEach { (token, active) ->
+                    if (!Iec61937RoutePolicy.isSpecAllowedOnRoute(active.streamSpec, route)) {
+                        if (active.invalidateForRouteChange() && activeOutputToken.get() == token) {
+                            routeBlockedEncodings.add(active.streamSpec.sourceEncoding)
+                            pendingRouteFallbackReason = Iec61937RoutePolicy.fallbackReasonForSpec(active.streamSpec, route)
+                        }
+                    }
+                }
                 notifyFormatSupportChanged()
             }
         }
@@ -243,7 +352,10 @@ internal class Iec61937AudioOutputProvider(
         released = true
         unregisterRouteListener?.invoke()
         unregisterRouteListener = null
+        activeIecOutputs.clear()
         pendingIecPlans.clear()
+        lastSkipReasonsByEncoding.clear()
+        activeOutputToken.set(0L)
         listeners.clear()
         delegate.release()
     }
@@ -295,26 +407,53 @@ internal class Iec61937AudioOutputProvider(
         }
     }
 
-    private fun reportState(
+    private fun attachReleaseTracker(
+        output: AudioOutput,
+        outputToken: Long,
+        onReleasedCallback: (() -> Unit)? = null,
+    ) {
+        output.addListener(object : AudioOutput.Listener {
+            override fun onPositionAdvancing(playoutStartSystemTimeMs: Long) = Unit
+            override fun onOffloadDataRequest() = Unit
+            override fun onOffloadPresentationEnded() = Unit
+            override fun onUnderrun() = Unit
+            override fun onReleased() {
+                onReleasedCallback?.invoke()
+                activeIecOutputs.remove(outputToken)
+                activeOutputToken.compareAndSet(outputToken, 0L)
+            }
+        })
+    }
+
+    private fun resolvePcmPathForDecoder(decoderName: String?): ActiveAudioOutputPath =
+        if (decoderName?.contains("ffmpeg", ignoreCase = true) == true) {
+            ActiveAudioOutputPath.FFMPEG_PCM
+        } else {
+            ActiveAudioOutputPath.SYSTEM_PCM
+        }
+
+    private fun reportStateIfActive(
+        outputToken: Long,
+        sourceEncoding: Int,
         path: ActiveAudioOutputPath,
         carrierLabel: String?,
         fallbackReason: String?,
     ) {
-        onRuntimeStateChanged(
-            AudioOutputRuntimeState(
-                configuredMode = AudioOutputMode.IEC61937,
-                activePath = path,
-                carrierLabel = carrierLabel,
-                fallbackReason = fallbackReason,
-            ),
+        if (released || activeOutputToken.get() != outputToken) return
+        val state = AudioOutputRuntimeState(
+            configuredMode = AudioOutputMode.IEC61937,
+            activePath = path,
+            carrierLabel = carrierLabel,
+            fallbackReason = fallbackReason,
         )
+        onRuntimeStateChanged(state)
+        onRuntimeStateEvent?.invoke(outputToken, sourceEncoding, state)
     }
 
     private fun planKey(config: AudioOutputProvider.OutputConfig): PlanKey = PlanKey(
         encoding = config.encoding,
         sampleRate = config.sampleRate,
         channelMask = config.channelMask,
-        audioSessionId = config.audioSessionId,
         isTunneling = config.isTunneling,
     )
 

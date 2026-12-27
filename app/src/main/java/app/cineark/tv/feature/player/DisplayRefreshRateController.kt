@@ -434,9 +434,9 @@ internal class DisplayRefreshRateController(
         if (!ctrl.beginDisplaySyncHold()) return
         val hzLabel = formatRefreshRateLabel(newHz)
         syncNoticeText = if (hzLabel.isNotEmpty()) {
-            "刷新率已切换至 $hzLabel · 同步中…"
+            "已切换至 $hzLabel，同步画面中…"
         } else {
-            "刷新率切换同步中…"
+            "切换刷新率，同步画面中…"
         }
         handler.removeCallbacks(syncReleaseRunnable)
         handler.postDelayed(syncReleaseRunnable, delayMs)

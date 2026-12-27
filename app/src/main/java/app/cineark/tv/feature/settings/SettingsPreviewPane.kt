@@ -32,6 +32,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvHints
 import app.cineark.tv.core.ui.theme.CardFocusRing
 import app.cineark.tv.core.ui.theme.CineArkAccent
 import app.cineark.tv.core.ui.theme.CineArkBg
@@ -233,25 +235,27 @@ internal fun SettingsRightStage(
                         }
                     }
                 }
-                Text(
-                    text = inspector.hint,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SettingsDeckPalette.TextMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (resolveShouldShowTvHints(LocalArkUiProfile.current)) {
+                    Text(
+                        text = inspector.hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SettingsDeckPalette.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
 }
 
 internal fun previewStageTitle(category: SettingsCategory): String = when (category) {
-    SettingsCategory.DisplayVisual -> "实时视觉预览"
-    SettingsCategory.PlaybackDecode -> "字幕实景预览"
-    SettingsCategory.ControlsSkip -> "播控进度预览"
-    SettingsCategory.Danmaku -> "弹幕画布预览"
-    SettingsCategory.LibraryServices -> "服务连接概览"
-    SettingsCategory.DataAbout -> "系统与数据状态"
+    SettingsCategory.DisplayVisual -> "海报预览"
+    SettingsCategory.PlaybackDecode -> "字幕预览"
+    SettingsCategory.ControlsSkip -> "进度条预览"
+    SettingsCategory.Danmaku -> "弹幕预览"
+    SettingsCategory.LibraryServices -> "服务状态"
+    SettingsCategory.DataAbout -> "本机状态"
 }
 
 

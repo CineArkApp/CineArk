@@ -203,7 +203,7 @@ internal fun BentoDanmakuPickerSubPanel(
                         // 候选作品列表
                         when {
                             isLocalOnly -> Text(
-                                text = "当前仅启用「仅本地」源，请在设置中勾选自定义或弹弹play 后搜片",
+                                text = "当前仅开启本地弹幕，请在设置中启用在线弹幕源",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = CineArkWarning,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -215,7 +215,7 @@ internal fun BentoDanmakuPickerSubPanel(
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                             controller.danmakuCandidates.isEmpty() -> Text(
-                                text = controller.danmakuSearchError ?: "输入片名关键词后按确定搜索",
+                                text = controller.danmakuSearchError ?: "输入片名后按确定搜索",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ArkTextSecondary,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),

@@ -1,33 +1,63 @@
 package app.cineark.tv.feature.player.dv
 
 import androidx.annotation.OptIn
-import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import app.cineark.tv.core.model.extractDvProfileFromCodecs
 import app.cineark.tv.core.model.normalizeDvProfile
+import app.cineark.tv.core.model.parseDvProfileFromText
+import app.cineark.tv.core.settings.DolbyVisionCompatMode
+import app.cineark.tv.feature.player.isDolbyVisionMimeType
 
 private val DV_P7_CODEC_REGEX = Regex("""(?i)\b(dvhe|dvh1)\.0?7(?:\.(\d{1,2}))?\b""")
 
-/** 判断 Media3 [Format] 是否为杜比视界视频轨。 */
+/** 判断 Media3 [Format] 是否为杜比视界视频轨（兼容厂商 DV MIME 别名）。 */
 @OptIn(UnstableApi::class)
 internal fun isDolbyVisionFormat(format: Format): Boolean =
-    MimeTypes.VIDEO_DOLBY_VISION.equals(format.sampleMimeType, ignoreCase = true) ||
+    isDolbyVisionMimeType(format.sampleMimeType) ||
         extractDvProfileFromCodecs(format.codecs) != null
 
-/** 判断杜比视界视频轨是否为 Profile 7（优先解析 codecs，否则回退服务端 Profile 提示）。 */
+/** 统一解析杜比视界主 Profile（优先 codecs，其次服务端提示，再其次视频标签）。 */
+internal fun resolveDvMajorProfile(
+    codecs: String?,
+    sourceDvProfileHint: String? = null,
+    videoCodecLabel: String? = null,
+): Int? {
+    val codecMajor = extractDvProfileFromCodecs(codecs)?.substringBefore('.')?.toIntOrNull()
+    if (codecMajor != null) return codecMajor
+    val hintMajor = normalizeDvProfile(sourceDvProfileHint)?.substringBefore('.')?.toIntOrNull()
+    if (hintMajor != null) return hintMajor
+    return parseDvProfileFromText(videoCodecLabel)?.substringBefore('.')?.toIntOrNull()
+}
+
+/** 判断是否为杜比视界 Profile 5（单层 IPT-PQ-C2，无 HDR10 兼容基础层，禁止强降裸 HEVC 以免偏绿紫）。 */
+internal fun isDolbyVisionProfile5(
+    codecs: String?,
+    sourceDvProfileHint: String? = null,
+    videoCodecLabel: String? = null,
+): Boolean = resolveDvMajorProfile(codecs, sourceDvProfileHint, videoCodecLabel) == 5
+
+/** 判断是否为杜比视界 Profile 7（蓝光双层 EL+RPU，支持自动降级 P8.1 或 HDR10）。 */
+internal fun isDolbyVisionProfile7(
+    codecs: String?,
+    sourceDvProfileHint: String? = null,
+    videoCodecLabel: String? = null,
+): Boolean = resolveDvMajorProfile(codecs, sourceDvProfileHint, videoCodecLabel) == 7
+
+/** 判断杜比视界视频轨是否为 Profile 7。 */
 @OptIn(UnstableApi::class)
 internal fun isDolbyVisionProfile7(
     format: Format,
     sourceDvProfileHint: String? = null,
-): Boolean {
-    if (!isDolbyVisionFormat(format)) return false
-    val codecProfile = extractDvProfileFromCodecs(format.codecs)
-    if (codecProfile != null) return codecProfile == "7"
-    val hintMajor = normalizeDvProfile(sourceDvProfileHint)?.substringBefore('.')
-    return hintMajor == "7"
-}
+): Boolean = isDolbyVisionFormat(format) && isDolbyVisionProfile7(format.codecs, sourceDvProfileHint)
+
+/** 除无基础层的 Profile 5 外，其余杜比视界（P7 / P8.1 等）均允许在解码异常时降级至 HDR10 基础层。 */
+internal fun canFallbackDolbyVisionToHdr10(
+    codecs: String?,
+    sourceDvProfileHint: String? = null,
+    videoCodecLabel: String? = null,
+): Boolean = !isDolbyVisionProfile5(codecs, sourceDvProfileHint, videoCodecLabel)
 
 /** 解析杜比视界基础层 MIME（dvav/dva1 -> AVC，dav1 -> AV1，其余 -> HEVC）。 */
 internal fun resolveDvBaseLayerMimeType(codecs: String?): String {
@@ -70,6 +100,10 @@ internal fun rewriteFormatForDvCompat(
     sourceDvProfileHint: String? = null,
 ): Pair<Format, ActiveDvOutputPath> {
     if (!isDolbyVisionFormat(format)) return format to ActiveDvOutputPath.NATIVE
+    // Profile 5 无兼容基础层，禁止剥离为普通 HEVC（避免偏绿紫）
+    if (isDolbyVisionProfile5(format.codecs, sourceDvProfileHint)) {
+        return format to ActiveDvOutputPath.NATIVE
+    }
     if (forceDvFallback) {
         return stripFormatToDvBaseLayer(format) to ActiveDvOutputPath.FALLBACK_HDR10
     }

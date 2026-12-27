@@ -106,7 +106,7 @@ internal fun SettingsSectionScope.MobileBackupRows(
             modifier = Modifier.size(14.dp),
         )
         Text(
-            text = "含登录凭证，请妥善保管。",
+            text = "包含账号登录信息，请妥善保管。",
             style = MaterialTheme.typography.bodySmall,
             color = SettingsDeckPalette.TextMuted,
         )

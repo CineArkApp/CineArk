@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,25 +94,27 @@ fun AccountAddRouteOverlay(
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var qrUrl by remember { mutableStateOf<String?>(null) }
 
-    val qrServer = remember { QrAddRouteServer() }
-    LaunchedEffect(showQr, initialUrl, initialName, isEdit) {
-        if (!showQr) return@LaunchedEffect
+    val latestOnSubmit by rememberUpdatedState(onSubmit)
+    val qrServer = remember(showQr) { if (showQr) QrAddRouteServer() else null }
+    LaunchedEffect(qrServer, initialUrl, initialName, isEdit) {
+        qrUrl = null
+        val server = qrServer ?: return@LaunchedEffect
         val startedUrl = withContext(Dispatchers.IO) {
-            qrServer.start(
+            server.start(
                 initialUrl = initialUrl,
                 initialName = initialName,
                 isEdit = isEdit,
             ) { result ->
-                onSubmit(result.name, result.url)
+                latestOnSubmit(result.name, result.url)
             }
         }
         qrUrl = startedUrl.takeIf { it.isNotBlank() }
     }
-    DisposableEffect(showQr, initialUrl, initialName, isEdit) {
-        onDispose { if (showQr) qrServer.stop() }
+    DisposableEffect(qrServer, initialUrl, initialName, isEdit) {
+        onDispose { qrServer?.stop() }
     }
-    DisposableEffect(Unit) {
-        onDispose { qrServer.shutdown() }
+    DisposableEffect(qrServer) {
+        onDispose { qrServer?.shutdown() }
     }
 
     val urlFocus = remember { FocusRequester() }
@@ -118,67 +122,74 @@ fun AccountAddRouteOverlay(
         if (profile.isTv) runCatching { urlFocus.requestFocus() }
     }
 
-    if (profile.isMobileLayout) {
+    if (profile.isMobileLayout || !showQr) {
         val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-        Column(
-            modifier
+        Box(
+            modifier = modifier
                 .fillMaxSize()
-                .background(ArkBgDeep)
-                .horizontalDisplayCutoutPadding()
-                .imePadding()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 24.dp)
-                .testTag("add_route_root"),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .background(ArkBgDeep),
         ) {
-            Text(
-                text = if (isEdit) "编辑线路" else "添加线路",
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = ArkTextPrimary,
-            )
-            RouteFormField(
-                value = urlInput,
-                onValueChange = { urlInput = it; errorMsg = null },
-                placeholder = "线路地址（如 https://example.com:8096）",
-                icon = Icons.Filled.Dns,
-                focusRequester = urlFocus,
-                tag = "add_route_url_field",
-            )
-            RouteFormField(
-                value = nameInput,
-                onValueChange = { nameInput = it; errorMsg = null },
-                placeholder = "名称",
-                icon = Icons.AutoMirrored.Filled.Label,
-                tag = "add_route_name_field",
-            )
-            errorMsg?.let { err ->
-                Text(text = err, style = MaterialTheme.typography.bodySmall, color = CineArkError)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                val submitEnabled = urlInput.isNotBlank() && nameInput.isNotBlank()
-                RouteSubmitPill(
-                    text = if (isEdit) "保存修改" else "添加线路",
-                    enabled = submitEnabled,
-                    primary = true,
-                    onClick = {
-                        val u = urlInput.trim()
-                        val n = nameInput.trim()
-                        when {
-                            u.isEmpty() -> errorMsg = "请填写线路地址"
-                            n.isEmpty() -> errorMsg = "请填写名称"
-                            else -> onSubmit(n, u)
-                        }
-                    },
-                    modifier = Modifier.testTag("add_route_submit_button"),
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .then(if (!profile.isMobileLayout) Modifier.widthIn(max = 560.dp) else Modifier)
+                    .fillMaxSize()
+                    .horizontalDisplayCutoutPadding()
+                    .imePadding()
+                    .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
+                    .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 24.dp)
+                    .testTag("add_route_root"),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(
+                    text = if (isEdit) "编辑线路" else "添加线路",
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
                 )
-                RouteSubmitPill(
-                    text = "取消",
-                    enabled = true,
-                    primary = false,
-                    onClick = onCancel,
+                RouteFormField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it; errorMsg = null },
+                    placeholder = "线路地址（如 https://example.com:8096）",
+                    icon = Icons.Filled.Dns,
+                    focusRequester = urlFocus,
+                    tag = "add_route_url_field",
                 )
+                RouteFormField(
+                    value = nameInput,
+                    onValueChange = { nameInput = it; errorMsg = null },
+                    placeholder = "线路名称（如 家里 / 公网）",
+                    icon = Icons.AutoMirrored.Filled.Label,
+                    tag = "add_route_name_field",
+                )
+                errorMsg?.let { err ->
+                    Text(text = err, style = MaterialTheme.typography.bodySmall, color = CineArkError)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    val submitEnabled = urlInput.isNotBlank() && nameInput.isNotBlank()
+                    RouteSubmitPill(
+                        text = if (isEdit) "保存修改" else "添加线路",
+                        enabled = submitEnabled,
+                        primary = true,
+                        onClick = {
+                            val u = urlInput.trim()
+                            val n = nameInput.trim()
+                            when {
+                                u.isEmpty() -> errorMsg = "请填写线路地址"
+                                n.isEmpty() -> errorMsg = "请填写名称"
+                                else -> onSubmit(n, u)
+                            }
+                        },
+                        modifier = Modifier.testTag("add_route_submit_button"),
+                    )
+                    RouteSubmitPill(
+                        text = "取消",
+                        enabled = true,
+                        primary = false,
+                        onClick = onCancel,
+                    )
+                }
             }
         }
         return
@@ -255,7 +266,7 @@ fun AccountAddRouteOverlay(
                     RouteFormField(
                         value = nameInput,
                         onValueChange = { nameInput = it; errorMsg = null },
-                        placeholder = "名称",
+                        placeholder = "线路名称（如 家里 / 公网）",
                         icon = Icons.AutoMirrored.Filled.Label,
                         tag = "add_route_name_field",
                     )

@@ -31,7 +31,9 @@ internal class PlayerSessionResources {
     @Volatile var detectedBitrateBps: Long? = null
     val sessionRedirectCache = ConcurrentHashMap<String, Uri>()
     var lastTelemetryAtMs = 0L
+    var retriedWithDvP81Fallback = false
     var retriedWithDvFallback = false
+    var dvFallbackReason: String? = null
     var retriedWithFfmpegFallback = false
     val excludedVideoDecoders = linkedSetOf<String>()
     var currentAssFontScale: Float = 0.96f
@@ -48,7 +50,9 @@ internal class PlayerSessionResources {
     fun resetForPrepareStart(source: PlaySource, bufferConfig: PlaybackBufferConfig?, prefetchedHead: PrefetchedHeadChunk?) {
         lastSource = source
         lastBufferConfig = bufferConfig
+        retriedWithDvP81Fallback = false
         retriedWithDvFallback = false
+        dvFallbackReason = null
         retriedWithFfmpegFallback = false
         excludedVideoDecoders.clear()
         pendingPrefetchedHead = prefetchedHead
@@ -75,7 +79,9 @@ internal class PlayerSessionResources {
         detectedBitrateBps = null
         lastBufferConfig = lastBufferConfig?.copy(streamBitrateBps = null)
         sessionSlowFailoverCount.set(0)
+        retriedWithDvP81Fallback = false
         retriedWithDvFallback = false
+        dvFallbackReason = null
         retriedWithFfmpegFallback = false
         excludedVideoDecoders.clear()
     }
@@ -183,19 +189,24 @@ internal fun resolveDecoderRecoveryRebuildTarget(
 internal fun createControllerPlayerListener(
     exoPlayer: ExoPlayer,
     newAssHandler: AssHandler,
+    forceDvP81Fallback: Boolean = false,
     forceDvFallback: Boolean,
     usePreferFfmpeg: Boolean,
     isCurrentPlayer: () -> Boolean,
     currentSource: () -> PlaySource?,
     currentVideoCodecLabel: () -> String?,
+    sourceDvProfileHint: () -> String? = { null },
+    canTryDvP81Fallback: () -> Boolean = { false },
     retriedWithFfmpegFallback: () -> Boolean,
     alreadyAtDvBaseLayer: () -> Boolean,
     excludedVideoDecoders: MutableSet<String>,
-    onMarkDvFallback: () -> Unit,
+    onMarkDvP81Fallback: () -> Unit = {},
+    onMarkDvFallback: (reason: String?) -> Unit,
     onMarkFfmpegFallback: () -> Unit,
     progressReporter: PlayerProgressReporter,
     trackManager: PlayerTrackManager,
-    onReleaseAndRebuild: (targetSource: PlaySource, nextForceDv: Boolean, nextForceFfmpeg: Boolean, resumePosMs: Long, autoPlay: Boolean) -> Unit,
+    onReleaseAndRebuild: (targetSource: PlaySource, nextForceDvP81: Boolean, nextForceDv: Boolean, nextForceFfmpeg: Boolean, nextDvFallbackReason: String?, resumePosMs: Long, autoPlay: Boolean) -> Unit,
+    onUnsupportedDvP5: (message: String) -> Unit = {},
     onError: (PlaybackFailureInfo, String) -> Unit,
     onRenderedFirstFrame: () -> Unit,
     onIsPlayingChanged: (Boolean) -> Unit,
@@ -218,11 +229,15 @@ internal fun createControllerPlayerListener(
             usePreferFfmpeg = usePreferFfmpeg,
             retriedWithFfmpegFallback = retriedWithFfmpegFallback(),
             alreadyAtDvBaseLayer = alreadyAtDvBaseLayer(),
+            forceDvP81Fallback = forceDvP81Fallback,
             forceDvFallback = forceDvFallback,
             excludedVideoDecoders = excludedVideoDecoders,
+            sourceDvProfileHint = sourceDvProfileHint(),
+            canTryDvP81Fallback = canTryDvP81Fallback(),
+            onMarkDvP81Fallback = onMarkDvP81Fallback,
             onMarkDvFallback = onMarkDvFallback,
             onMarkFfmpegFallback = onMarkFfmpegFallback,
-            onRebuild = { nextForceDv, nextForceFfmpeg ->
+            onRebuild = { nextForceDvP81, nextForceDv, nextForceFfmpeg, nextDvFallbackReason ->
                 val wasPlaying = exoPlayer.playWhenReady
                 val hadReady = progressReporter.playbackReadySeen
                 val target = resolveDecoderRecoveryRebuildTarget(
@@ -231,18 +246,15 @@ internal fun createControllerPlayerListener(
                     currentPositionMs = exoPlayer.currentPosition,
                     currentInitialResumeMs = progressReporter.initialResumeMs,
                 ) ?: return@handleDecoderFallback
-                if (hadReady) {
-                    val (prevSubDisabled, prevSubTrack, prevAudioTrack) = trackManager.captureCurrentTrackSelection()
-                    trackManager.stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
-                }
-                onReleaseAndRebuild(target.source, nextForceDv, nextForceFfmpeg, target.resumePosMs, wasPlaying)
-                if (hadReady) trackManager.applyPendingTrackRestores()
+                trackManager.captureSelectionForDecoderRebuild(hadReady)
+                onReleaseAndRebuild(target.source, nextForceDvP81, nextForceDv, nextForceFfmpeg, nextDvFallbackReason, target.resumePosMs, wasPlaying)
+                trackManager.applyPendingTrackRestores()
             },
         )
     },
     onError = { error ->
         onBufferingChanged(false)
-        val resolved = formatPlaybackError(error)
+        val resolved = formatPlaybackError(error, sourceDvProfileHint(), currentVideoCodecLabel())
         onError(resolved.failureInfo, resolved.displayMessage)
     },
     onRenderedFirstFrame = onRenderedFirstFrame,
@@ -266,6 +278,9 @@ internal fun createControllerPlayerListener(
         trackManager.applyPendingPolicies()
         onTracksUpdated(hasAss || trackManager.hasSelectedAssTrack())
         onStatsChanged()
+        if (!hasPlayerError() && detectUnsupportedDvP5VideoTrack(exoPlayer.currentTracks, sourceDvProfileHint())) {
+            onUnsupportedDvP5(UNSUPPORTED_DV_P5_MESSAGE)
+        }
     },
     onPlaybackStateChanged = { playbackState ->
         onPlaybackEndedChanged(playbackState == Player.STATE_ENDED)

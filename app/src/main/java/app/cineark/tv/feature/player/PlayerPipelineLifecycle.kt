@@ -48,6 +48,7 @@ internal object PlayerPipelineLifecycle {
         sessionFailoverCount: AtomicInteger,
         expectedBitrateBpsProvider: () -> Long?,
         prefetchedHead: PrefetchedHeadChunk?,
+        forceDvP81Fallback: Boolean = false,
         forceDvFallback: Boolean,
         excludedVideoDecoders: Set<String>,
         effectiveAudioMode: AudioOutputMode,
@@ -61,6 +62,7 @@ internal object PlayerPipelineLifecycle {
         outputMode: PlayerOutputModeController,
         audioGen: Int,
         dvGen: Int,
+        dvFallbackReason: String? = null,
         onAssIntroHints: (List<IntroSegment>) -> Unit,
         onVideoFrameRateDetected: (Float) -> Unit,
         onFormatChanged: () -> Unit,
@@ -75,6 +77,7 @@ internal object PlayerPipelineLifecycle {
         sessionFailoverCount = sessionFailoverCount,
         expectedBitrateBpsProvider = expectedBitrateBpsProvider,
         prefetchedHead = prefetchedHead,
+        forceDvP81Fallback = forceDvP81Fallback,
         forceDvFallback = forceDvFallback,
         excludedVideoDecoders = excludedVideoDecoders,
         audioOutputMode = effectiveAudioMode,
@@ -90,6 +93,7 @@ internal object PlayerPipelineLifecycle {
         configuredAudioOutputMode = outputMode.audioOutputMode,
         forceFfmpegFallback = forceFfmpegFallback,
         forcePcmAudioForSpeed = outputMode.forcePcmAudioForSpeed,
+        sourceDvProfile = outputMode.currentSourceDvProfile,
         sourceDvProfileProvider = { outputMode.currentSourceDvProfile },
         onDvRuntimeStateChanged = createDvRuntimeStateDispatcher(
             outputMode = outputMode,
@@ -97,9 +101,24 @@ internal object PlayerPipelineLifecycle {
             post = { block -> handler.post(block) },
             onFormatChanged = onFormatChanged,
         ),
-        onAudioOutputRuntimeStateChanged = { st: AudioOutputRuntimeState ->
+        onAudioOutputRuntimeStateChanged = {},
+        onAudioOutputRuntimeEvent = { outputToken, sourceEncoding, st ->
             handler.post {
-                if (outputMode.applyAudioRuntimeIfCurrent(audioGen, st)) onFormatChanged()
+                if (outputMode.applyAudioRuntimeIfCurrent(audioGen, st, outputToken = outputToken, sourceEncoding = sourceEncoding)) {
+                    onFormatChanged()
+                }
+            }
+        },
+        dvFallbackReason = dvFallbackReason,
+        activeAudioDecoderNameProvider = { outputMode.activeAudioDecoderName },
+        onAudioDecoderSelected = { mediaItemGen, decoderName ->
+            handler.post {
+                if (outputMode.onAudioDecoderInitialized(audioGen, mediaItemGen, decoderName)) onFormatChanged()
+            }
+        },
+        onAudioTrackStarted = { mediaItemGen, encoding ->
+            handler.post {
+                if (outputMode.onAudioTrackInitialized(audioGen, mediaItemGen, encoding)) onFormatChanged()
             }
         },
         listenerFactory = listenerFactory,
@@ -111,11 +130,15 @@ internal object PlayerPipelineLifecycle {
         usePreferFfmpeg: Boolean,
         retriedWithFfmpegFallback: Boolean,
         alreadyAtDvBaseLayer: Boolean,
+        forceDvP81Fallback: Boolean = false,
         forceDvFallback: Boolean,
         excludedVideoDecoders: MutableSet<String>,
-        onMarkDvFallback: () -> Unit,
+        sourceDvProfileHint: String? = null,
+        canTryDvP81Fallback: Boolean = false,
+        onMarkDvP81Fallback: () -> Unit = {},
+        onMarkDvFallback: (reason: String?) -> Unit,
         onMarkFfmpegFallback: () -> Unit,
-        onRebuild: (nextForceDv: Boolean, nextForceFfmpeg: Boolean) -> Unit,
+        onRebuild: (nextForceDvP81: Boolean, nextForceDv: Boolean, nextForceFfmpeg: Boolean, nextDvFallbackReason: String?) -> Unit,
     ): Boolean {
         val decision = resolvePlayerDecoderRecovery(
             error = error,
@@ -125,27 +148,33 @@ internal object PlayerPipelineLifecycle {
             retriedWithDvFallback = alreadyAtDvBaseLayer,
             forceDvFallback = forceDvFallback,
             excludedVideoDecoders = excludedVideoDecoders,
+            sourceDvProfileHint = sourceDvProfileHint,
+            canTryDvP81Fallback = canTryDvP81Fallback,
         )
         PlayerDiagnosticLogger.w(
             PlayerDiagnosticLogger.TAG_PLAYER,
             "decoder_recovery action=${decision.action} failedCodec=${decision.failedCodecName} error=${error.errorCodeName}",
         )
         return when (decision.action) {
+            PlayerRecoveryAction.FALLBACK_DOLBY_VISION_TO_P81 -> {
+                onMarkDvP81Fallback()
+                onRebuild(true, false, forceFfmpegFallback(retriedWithFfmpegFallback, usePreferFfmpeg, false), null)
+                true
+            }
             PlayerRecoveryAction.FALLBACK_DOLBY_VISION_TO_BASE -> {
-                onMarkDvFallback()
-                decision.failedCodecName?.takeIf { it.isNotBlank() }?.let { excludedVideoDecoders.add(it) }
-                onRebuild(true, forceFfmpegFallback(retriedWithFfmpegFallback, usePreferFfmpeg, false))
+                onMarkDvFallback(decision.dvFallbackReason)
+                onRebuild(false, true, forceFfmpegFallback(retriedWithFfmpegFallback, usePreferFfmpeg, false), decision.dvFallbackReason)
                 true
             }
             PlayerRecoveryAction.EXCLUDE_VIDEO_DECODER -> {
                 val failedName = decision.failedCodecName ?: return false
                 excludedVideoDecoders.add(failedName)
-                onRebuild(forceDvFallback, forceFfmpegFallback(retriedWithFfmpegFallback, usePreferFfmpeg, false))
+                onRebuild(forceDvP81Fallback, forceDvFallback, forceFfmpegFallback(retriedWithFfmpegFallback, usePreferFfmpeg, false), null)
                 true
             }
             PlayerRecoveryAction.FALLBACK_AUDIO_FFMPEG -> {
                 onMarkFfmpegFallback()
-                onRebuild(forceDvFallback, true)
+                onRebuild(forceDvP81Fallback, forceDvFallback, true, null)
                 true
             }
             PlayerRecoveryAction.NONE -> false

@@ -147,7 +147,13 @@ internal fun OsdBottomBarV2(
     val danmakuActive = controller.isDanmakuEnabled() && dmState.count > 0
     val isNonDefaultSpeed = kotlin.math.abs(speed - 1f) > 0.02f
 
-    val timeSnapshot by produceState(initialValue = Triple(0L, 0L, 0L), player) {
+    val timeSnapshot by produceState(
+        initialValue = Triple(0L, 0L, 0L),
+        player,
+        session.item.id,
+        session.activeVersionId,
+        controller.playbackMediaToken,
+    ) {
         if (player == null) return@produceState
         while (true) {
             value = Triple(

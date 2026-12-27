@@ -258,8 +258,8 @@ internal fun LibraryPanelContent(
                 onClick = { onSwitchPanel(LibrarySidePanel.FILTER) },
             )
             LibraryPanelToggleRow(
-                label = "归组合集",
-                subtitle = "折叠同合集影片",
+                label = "合并合集",
+                subtitle = "将同合集影片合并显示",
                 checked = collapseCollections,
                 onToggle = onToggleCollapseCollections,
             )

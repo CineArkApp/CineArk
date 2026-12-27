@@ -27,8 +27,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkErrorSoft
@@ -111,11 +114,14 @@ internal fun MobileSheetAudioTab(
         }
     }
     MobileSheetSectionLabel("音频输出")
+    val showIec = resolveShouldShowIecPassthrough(LocalArkUiProfile.current) && BuildConfig.IS_TV_FLAVOR
+    val audioModes = AudioOutputMode.entriesForPlatform(isTv = showIec)
+    val currentAudioMode = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = showIec)
     MobileSheetSegmentedRow(
-        options = AudioOutputMode.entries.map { it.shortLabel },
-        selected = settings.audioOutputModeEnum.shortLabel,
+        options = audioModes.map { it.shortLabelFor(isTv = showIec) },
+        selected = currentAudioMode.shortLabelFor(isTv = showIec),
         onSelect = { label ->
-            AudioOutputMode.entries.firstOrNull { it.shortLabel == label }?.let { next ->
+            audioModes.firstOrNull { it.shortLabelFor(isTv = showIec) == label }?.let { next ->
                 settingsStore?.setAudioOutputMode(next)
                 controller.setAudioOutputMode(next)
             }

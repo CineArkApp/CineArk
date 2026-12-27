@@ -42,7 +42,7 @@ class MainActivity : ComponentActivity() {
     private val isTvDevice by lazy { detectIsAndroidTv(this) }
     private var lastInputMode by mutableStateOf<ArkInputMode?>(null)
     private val nav by lazy { AppNavigationController(vm) }
-    private val qrLogin by lazy {
+    private val qrLoginLazy = lazy {
         QrLoginSessionController(
             context = this,
             vm = vm,
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
                     context = this@MainActivity,
                     vm = vm,
                     nav = nav,
-                    qrLogin = qrLogin,
+                    qrLoginLazy = qrLoginLazy,
                     onStartExternalIntent = ::startActivity,
                 )
             }
@@ -205,7 +205,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        qrLogin.shutdown()
+        if (qrLoginLazy.isInitialized()) qrLoginLazy.value.shutdown()
     }
 
     companion object {

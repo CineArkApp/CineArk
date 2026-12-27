@@ -104,9 +104,9 @@ internal fun rememberMobileBackupActions(
             try {
                 BackupPrompt.Restore(withContext(Dispatchers.IO) { load() })
             } catch (_: IllegalArgumentException) {
-                BackupPrompt.Notice("备份无效", "请选择 ≤ 4 MiB 的 JSON / GZ 备份文件。")
+                BackupPrompt.Notice("备份无效", "请选择 4MB 以内的备份文件（JSON 或 GZ）。")
             } catch (_: ZipException) {
-                BackupPrompt.Notice("备份无效", "压缩文件损坏或格式无效。")
+                BackupPrompt.Notice("备份无效", "备份文件损坏或格式不对。")
             }
         }
     }

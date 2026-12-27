@@ -88,6 +88,8 @@ internal class PlayerPreloadSlot {
         targetAudioOutputMode: AudioOutputMode,
         targetDvCompatMode: DolbyVisionCompatMode,
         currentForcePcmAudioForSpeed: Boolean = false,
+        currentPlaybackSpeed: Float = 1f,
+        nextSourceDvProfile: String? = pipelineConfig?.sourceDvProfile,
         allocateMediaItemGen: () -> Long,
         buildMediaItem: (PlaySource, Long) -> MediaItem,
     ): Boolean = preloadNextEpisode(
@@ -101,6 +103,8 @@ internal class PlayerPreloadSlot {
         targetAudioOutputMode = targetAudioOutputMode,
         targetDvCompatMode = targetDvCompatMode,
         currentForcePcmAudioForSpeed = currentForcePcmAudioForSpeed,
+        currentPlaybackSpeed = currentPlaybackSpeed,
+        nextSourceDvProfile = nextSourceDvProfile,
         allocateMediaItemGen = allocateMediaItemGen,
         buildMediaItem = buildMediaItem,
     )
@@ -117,6 +121,8 @@ internal class PlayerPreloadSlot {
         targetAudioOutputMode: AudioOutputMode,
         targetDvCompatMode: DolbyVisionCompatMode,
         currentForcePcmAudioForSpeed: Boolean = false,
+        currentPlaybackSpeed: Float = 1f,
+        nextSourceDvProfile: String? = pipelineConfig?.sourceDvProfile,
         allocateMediaItemGen: () -> Long,
         buildMediaItem: (PlaySource, Long) -> MediaItem,
     ): Boolean {
@@ -135,6 +141,8 @@ internal class PlayerPreloadSlot {
             targetAudioOutputMode = targetAudioOutputMode,
             targetDvCompatMode = targetDvCompatMode,
             currentForcePcmAudioForSpeed = currentForcePcmAudioForSpeed,
+            currentPlaybackSpeed = currentPlaybackSpeed,
+            nextSourceDvProfile = nextSourceDvProfile,
         )
         if (!compatible) {
             cancelNextEpisodePreload(p)

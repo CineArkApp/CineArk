@@ -105,8 +105,8 @@ internal fun BoxScope.AddAccountMobileLayout(
     Column(
         modifier = Modifier
             .align(Alignment.TopCenter)
-            .fillMaxSize()
             .then(if (!profile.isMobileLayout) Modifier.widthIn(max = 560.dp) else Modifier)
+            .fillMaxSize()
             .horizontalDisplayCutoutPadding()
             .verticalScroll(rememberScrollState())
             .imePadding()

@@ -389,12 +389,14 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
     )
 
     private fun parseVideoDvProfile(s: JsonObject): String? {
+        val compat = s.int("DvBlSignalCompatibilityId")?.takeIf { it in 1..9 }
         s.int("DvProfile")?.takeIf { it in 1..20 }?.let { profile ->
-            val compat = s.int("DvBlSignalCompatibilityId")?.takeIf { it in 1..9 }
             return if (compat != null) "$profile.$compat" else "$profile"
         }
-        for (field in listOf("VideoDoViTitle", "DisplayTitle", "Title", "CodecTag")) {
-            parseDvProfileFromText(s.str(field))?.let { return it }
+        parseDvProfileFromText(s.str("VideoDoViTitle"), assumeDolbyVisionContext = true)?.let { return it }
+        val streamIsDv = hasDolbyVisionToken("${s.str("VideoRange")} ${s.str("VideoRangeType")}".uppercase())
+        for (field in listOf("DisplayTitle", "Title", "CodecTag")) {
+            parseDvProfileFromText(s.str(field), assumeDolbyVisionContext = streamIsDv)?.let { return it }
         }
         return null
     }

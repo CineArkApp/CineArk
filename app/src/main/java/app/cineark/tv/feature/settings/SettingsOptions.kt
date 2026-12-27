@@ -9,6 +9,9 @@ import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowDpadSeekSettings
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvFocusSettings
 import app.cineark.tv.core.ui.theme.CineArkPalette
 
 /**
@@ -41,41 +44,71 @@ internal enum class SettingsSubPage(val title: String, val subtitle: String) {
     OPEN_SOURCE_LICENSES("开源许可与声明", "GPL-3.0 与第三方开源致谢"),
 }
 
-internal fun defaultInspectorFor(category: SettingsCategory): SettingInspectorInfo = when (category) {
-    SettingsCategory.DisplayVisual -> SettingInspectorInfo(
-        section = "界面与视觉",
-        title = "视觉与焦点",
-        description = "调整启动页、推荐过滤、海报比例与光效。",
-        hint = "→ 进入配置",
-    )
+internal fun SettingsCategory.subtitleFor(profile: ArkUiProfile): String = when (this) {
+    SettingsCategory.DisplayVisual -> if (resolveShouldShowTvFocusSettings(profile)) "首页、海报与焦点" else "首页、海报与语言"
+    SettingsCategory.PlaybackDecode -> "画质、音频与字幕"
+    SettingsCategory.ControlsSkip -> if (resolveShouldShowDpadSeekSettings(profile)) "快进与片头尾跳过" else "退出确认与片头尾"
+    SettingsCategory.Danmaku -> "弹幕源与样式"
+    SettingsCategory.LibraryServices -> "排序、搜索与 TMDB"
+    SettingsCategory.DataAbout -> "备份、缓存与更新"
+}
+
+internal fun defaultInspectorFor(
+    category: SettingsCategory,
+    profile: ArkUiProfile? = null,
+): SettingInspectorInfo = when (category) {
+    SettingsCategory.DisplayVisual -> if (profile != null && !resolveShouldShowTvFocusSettings(profile)) {
+        SettingInspectorInfo(
+            section = "界面与视觉",
+            title = "首页与海报",
+            description = "启动页、推荐过滤、海报样式与元数据语言。",
+            hint = "→ 进入配置",
+        )
+    } else {
+        SettingInspectorInfo(
+            section = "界面与视觉",
+            title = "首页与焦点",
+            description = "启动页、推荐过滤、海报样式与焦点效果。",
+            hint = "→ 进入配置",
+        )
+    }
     SettingsCategory.PlaybackDecode -> SettingInspectorInfo(
         section = "播放与解码",
         title = "画质、音频与字幕",
-        description = "配置视频版本、音频输出模式、缓冲与字幕样式。",
+        description = "视频版本、音频输出、缓冲与字幕样式。",
         hint = "→ 进入配置",
     )
-    SettingsCategory.ControlsSkip -> SettingInspectorInfo(
-        section = "播控与跳过",
-        title = "快进与片头尾跳过",
-        description = "调整快进步长、跳转延迟与自动跳过规则。",
-        hint = "→ 进入配置",
-    )
+    SettingsCategory.ControlsSkip -> if (profile != null && !resolveShouldShowDpadSeekSettings(profile)) {
+        SettingInspectorInfo(
+            section = "播控与跳过",
+            title = "进度与跳过",
+            description = "片头片尾标记、退出确认与自动跳过。",
+            hint = "→ 进入配置",
+        )
+    } else {
+        SettingInspectorInfo(
+            section = "播控与跳过",
+            title = "快进与跳过",
+            description = "快进步长、跳转延迟与片头片尾跳过。",
+            hint = "→ 进入配置",
+        )
+    }
     SettingsCategory.Danmaku -> SettingInspectorInfo(
         section = "弹幕体验",
         title = "弹幕源与样式",
-        description = "配置弹幕源与透明度、字号、速度、区域。",
+        description = "弹幕源、透明度、字号、速度与显示区域。",
         hint = "→ 进入配置",
     )
     SettingsCategory.LibraryServices -> SettingInspectorInfo(
         section = "媒体库与服务",
         title = "媒体库与服务",
-        description = "设置排序、跨服搜索、榜单与 TMDb 密钥。",
+        description = "排序、跨服搜索、榜单与 TMDB 密钥。",
         hint = "→ 进入配置",
     )
     SettingsCategory.DataAbout -> SettingInspectorInfo(
         section = "数据与关于",
         title = "备份、缓存与更新",
-        description = "备份账号与设置、清理缓存并检查更新。",
+        description = "账号与设置备份、缓存清理与版本更新。",
         hint = "→ 进入配置",
     )
 }
@@ -106,29 +139,29 @@ internal val DANMAKU_AREA_OPTIONS = listOf("1/4 屏", "半屏", "3/4 屏", "全�
 internal val LIBRARY_SORT_OPTIONS = listOf("添加日期", "名称", "年份", "时长")
 internal val SEARCH_SOURCE_POOL = listOf("媒体库", "TMDB")
 internal val VIDEO_VERSION_PRESETS = listOf(
-    "影院发烧" to "4K · DV · 无损 7.1 · 最高码率",
-    "均衡高画质" to "4K · 杜比 5.1 · ≤30 Mbps",
-    "电视兼容优先" to "避开 DV · 兼容 5.1 · ≤30 Mbps",
-    "流畅省流" to "≤1080p · SDR · 兼容音轨 · ≤8 Mbps",
+    "影院发烧" to "4K · 杜比视界 · 无损 7.1 · 最高码率",
+    "均衡高画质" to "4K · 杜比 5.1 · 码率 ≤30M",
+    "电视兼容优先" to "避开杜比视界 · 兼容 5.1 · 码率 ≤30M",
+    "流畅省流" to "最高 1080p · SDR · 码率 ≤8M",
 )
 internal val INTRO_SOURCE_OPTIONS = listOf(
-    "本地手动" to "默认 · 手动标记，按季沿用（最高优先）",
+    "本地手动" to "默认 · 手动标记（最优先）",
     "服务器标记" to "默认 · Emby / Jellyfin 服务端标记",
-    "内嵌章节" to "默认 · 媒体章节名与 ASS OP/ED 识别",
-    "TheIntroDB" to "默认 · 公开众包库（剧集 / 电影）",
-    "AniSkip" to "默认 · 公开番剧跳过库",
-    "TheOtherDB" to "可选 · 第三方时间轴补充源",
-    "Seekr" to "可选 · 按文件指纹匹配跳过点",
+    "内嵌章节" to "默认 · 视频章节与字幕标记",
+    "TheIntroDB" to "默认 · 公开剧集 / 电影片头库",
+    "AniSkip" to "默认 · 公开番剧片头库",
+    "TheOtherDB" to "可选 · 第三方补充库",
+    "Seekr" to "可选 · 按文件特征匹配",
 )
 internal val DANMAKU_SOURCE_OPTIONS = listOf(
-    "弹弹play" to "弹弹play 开放平台 v2（需 AppId/Secret）",
-    "自定义" to "自建弹弹play 兼容服务（优先于弹弹play）",
-    "仅本地" to "本地或服务端外挂 XML 弹幕（最高优先级）",
+    "弹弹play" to "官方接口（需填写 AppId / Secret）",
+    "自定义" to "自建弹幕服务（优先于弹弹play）",
+    "仅本地" to "本地或服务端外挂 XML（最优先）",
 )
 internal val SUBTITLE_LANG_OPTIONS = listOf(
-    "简体中文" to "优先简中 / CHS 字幕",
-    "双语" to "优先简英 / 繁英双语字幕",
-    "繁体中文" to "优先繁中 / CHT 字幕",
-    "英文" to "优先 English 字幕",
+    "简体中文" to "优先简体中文",
+    "双语" to "优先中英双语",
+    "繁体中文" to "优先繁体中文",
+    "英文" to "优先英文",
 )
 internal val HOME_REC_COMMON_EXCLUDES = listOf("恐怖", "惊悚", "动画", "纪录片", "儿童", "R", "TV-MA", "PG-13")

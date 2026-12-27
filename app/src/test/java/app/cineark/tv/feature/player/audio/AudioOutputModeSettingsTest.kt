@@ -4,6 +4,7 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.settings.AudioOutputMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -77,5 +78,49 @@ class AudioOutputModeSettingsTest {
             activePath = ActiveAudioOutputPath.FFMPEG_PCM,
         )
         assertEquals("FFmpeg 软解 PCM", pcmPlain.formatHudSummary())
+
+        val sysPcmPlain = AudioOutputRuntimeState(
+            configuredMode = AudioOutputMode.IEC61937,
+            activePath = ActiveAudioOutputPath.SYSTEM_PCM,
+        )
+        assertEquals("系统解码 PCM", sysPcmPlain.formatHudSummary())
+
+        val sysPcmFallback = AudioOutputRuntimeState(
+            configuredMode = AudioOutputMode.IEC61937,
+            activePath = ActiveAudioOutputPath.SYSTEM_PCM,
+            fallbackReason = "IEC 路由变更，已自动避让",
+        )
+        assertEquals("系统解码 PCM（IEC 路由变更，已自动避让）", sysPcmFallback.formatHudSummary())
+    }
+
+    @Test
+    fun platformEntriesEffectiveFallbackAndMobileLabelsStayClean() {
+        assertEquals(AudioOutputMode.entries, AudioOutputMode.entriesForPlatform(isTv = true))
+        assertEquals(listOf(AudioOutputMode.SYSTEM, AudioOutputMode.PCM), AudioOutputMode.entriesForPlatform(isTv = false))
+
+        assertEquals(AudioOutputMode.IEC61937, AudioOutputMode.effectiveForPlatform(AudioOutputMode.IEC61937, isTv = true))
+        assertEquals(AudioOutputMode.SYSTEM, AudioOutputMode.effectiveForPlatform(AudioOutputMode.IEC61937, isTv = false))
+        assertEquals(AudioOutputMode.PCM, AudioOutputMode.effectiveForPlatform(AudioOutputMode.PCM, isTv = true))
+        assertEquals(AudioOutputMode.PCM, AudioOutputMode.effectiveForPlatform(AudioOutputMode.PCM, isTv = false))
+
+        val fromTvBackup = AppSettingsStore.decodeSettings(mapOf("audio_output_mode" to "iec61937"), strict = true)
+        assertEquals("iec61937", fromTvBackup.audioOutputMode)
+        val expectedEffective = if (BuildConfig.IS_TV_FLAVOR) AudioOutputMode.IEC61937 else AudioOutputMode.SYSTEM
+        assertEquals(expectedEffective, fromTvBackup.audioOutputModeEnum)
+
+        val forbidden = listOf("极光", "电视", "盒子", "IEC")
+        listOf(AudioOutputMode.SYSTEM, AudioOutputMode.PCM).forEach { mode ->
+            val texts = listOf(
+                mode.labelFor(isTv = false),
+                mode.shortLabelFor(isTv = false),
+                mode.subtitleFor(isTv = false),
+                mode.descriptionFor(isTv = false),
+            )
+            texts.forEach { text ->
+                forbidden.forEach { word ->
+                    assertFalse("移动端文案不应包含 '$word': $text", text.contains(word))
+                }
+            }
+        }
     }
 }

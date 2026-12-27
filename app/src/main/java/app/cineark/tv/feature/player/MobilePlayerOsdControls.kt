@@ -60,6 +60,8 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
     onSetTrackWidthPx: (Float) -> Unit,
     outerHPad: Dp,
     visibleFeatures: List<MobileOsdFeature>,
+    playbackIdentity: PlaybackSeekIdentity? = null,
+    playbackIdentityProvider: () -> PlaybackSeekIdentity? = { playbackIdentity },
 ) {
     // 底部柔和暗场渐晕 + 单层紧凑磨砂控制台
     Box(
@@ -118,6 +120,8 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
                     curPlayer = curPlayer,
                     curOnUserInteraction = curOnUserInteraction,
                     curOnScrubStateChange = curOnScrubStateChange,
+                    playbackIdentity = playbackIdentity,
+                    playbackIdentityProvider = playbackIdentityProvider,
                     markIntroOnBar = markIntroOnBar,
                     onSetScrubbingPosMs = onSetScrubbingPosMs,
                     onSetScrubLastPosMs = onSetScrubLastPosMs,

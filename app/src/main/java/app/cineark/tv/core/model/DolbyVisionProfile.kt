@@ -76,10 +76,15 @@ fun extractDvProfileFromCodecs(codecs: String?): String? {
 }
 
 /** 从 VideoDoViTitle / DisplayTitle / Title / CodecTag / 文件名中兜底解析杜比视界 Profile。 */
-fun parseDvProfileFromText(rawText: String?): String? {
+fun parseDvProfileFromText(
+    rawText: String?,
+    assumeDolbyVisionContext: Boolean = false,
+): String? {
     val text = rawText?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    DV_TEXT_PROFILE_KEYWORD_REGEX.find(text)?.let { match ->
-        normalizeDvProfile(match.groupValues[1])?.let { return it }
+    if (assumeDolbyVisionContext || isDolbyVisionRange(text)) {
+        DV_TEXT_PROFILE_KEYWORD_REGEX.find(text)?.let { match ->
+            normalizeDvProfile(match.groupValues[1])?.let { return it }
+        }
     }
     DV_TEXT_SHORT_PROFILE_REGEX.find(text)?.let { match ->
         val major = match.groupValues[1]

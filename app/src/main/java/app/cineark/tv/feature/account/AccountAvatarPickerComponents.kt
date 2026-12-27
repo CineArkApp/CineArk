@@ -101,13 +101,13 @@ internal fun ThirdPartyIconPackEmptyCard(
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "暂未配置第三方图标包",
+                text = "暂无第三方图标包",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = ArkTextPrimary,
             )
             Text(
-                text = "后续支持导入第三方图标包，当前请先使用服务器默认头像。",
+                text = "当前请使用服务器默认头像。",
                 style = MaterialTheme.typography.bodySmall,
                 color = ArkTextSecondary,
             )

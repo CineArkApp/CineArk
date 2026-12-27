@@ -188,9 +188,11 @@ internal class PlaybackNextEpisodeCoordinator(
                     return@launch
                 }
                 val latestSettings = settingsState()
+                val nextDvProfile = resolveEffectiveSourceDvProfile(detailedNext, chosenVersion)
                 if (!ctrl.canReusePipelineForPreloadedNextEpisode(
-                        latestSettings.audioOutputModeEnum,
-                        latestSettings.dvCompatModeEnum,
+                        targetAudioOutputMode = latestSettings.audioOutputModeEnum,
+                        targetDvCompatMode = latestSettings.dvCompatModeEnum,
+                        nextSourceDvProfile = nextDvProfile,
                     )
                 ) {
                     return@launch
@@ -198,7 +200,7 @@ internal class PlaybackNextEpisodeCoordinator(
                 if (ctrl.preloadNextEpisode(
                         detailedNext.id,
                         nextSource,
-                        sourceDvProfile = chosenVersion?.dvProfile ?: detailedNext.dvProfile,
+                        sourceDvProfile = nextDvProfile,
                         expectedAudioOutputMode = latestSettings.audioOutputModeEnum,
                         expectedDvCompatMode = latestSettings.dvCompatModeEnum,
                     )
@@ -231,25 +233,44 @@ internal class PlaybackNextEpisodeCoordinator(
             serverLastPlayedMs = item.lastPlayedMs,
             durationMs = durationMs,
         )
+        val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
+            item = item,
+            currentItem = readDetails().currentItem,
+            seasons = readDetails().seasons,
+        )
+        val sourceDvProfile = resolveEffectiveSourceDvProfile(item, chosenVersion)
+        val playbackEpoch = currentEpoch()
+        var episodeGen = 0L
         if (!ctrl.transitionToPreloadedNextEpisode(
                 itemId = item.id,
                 serverId = server.id,
                 knownDurationMs = durationMs,
                 resumeFromMs = resumeMs,
-                sourceDvProfile = chosenVersion?.dvProfile ?: item.dvProfile,
+                sourceDvProfile = sourceDvProfile,
                 expectedAudioOutputMode = latestSettings.audioOutputModeEnum,
                 expectedDvCompatMode = latestSettings.dvCompatModeEnum,
+                onBeforePlaylistSwitch = {
+                    episodeGen = advanceEpisodeGeneration()
+                    onSetSession(
+                        PlayerSession(
+                            item = item,
+                            activeVersionId = chosenVersion?.id,
+                            playSource = source,
+                            server = server,
+                            danmakuOriginalTitle = initialDanmakuOrigTitle,
+                            danmakuSeasonName = initialDanmakuSeasonName,
+                        ),
+                    )
+                },
             )
         ) {
             return false
         }
         mediaPrefetcher().consumeSource(server.cacheScope(), item.id, chosenVersion?.id)
-        val episodeGen = advanceEpisodeGeneration()
         if (item.type == ItemType.EPISODE) {
             syncEpisodeSelectionState(item)
             scope.launch { onEnsureEpisodesLoaded(server, item) }
         }
-        val playbackEpoch = currentEpoch()
         onBindProgress(ctrl, server, item, source, chosenVersion, resumeMs, playbackEpoch)
         attachPlaybackEndedListener(ctrl, server, item, durationMs, playbackEpoch)
         ctrl.setAssFontScaleForLabel(latestSettings.subtitleSize)
@@ -258,23 +279,8 @@ internal class PlaybackNextEpisodeCoordinator(
         ctrl.applyUserPrefs(latestSettings.skipIntro && autoSkip, latestSettings.skipOutro && autoSkip, latestSettings.danmakuOpacity)
         ctrl.applyDanmakuStyle(latestSettings.danmakuOpacity, latestSettings.danmakuFontSize, latestSettings.danmakuSpeed, latestSettings.danmakuArea)
         ctrl.setSubtitlePolicy(latestSettings.subtitleEnabled, latestSettings.preferredSubtitleVersion)
-        val (initialDanmakuOrigTitle, initialDanmakuSeasonName) = resolveDanmakuMeta(
-            item = item,
-            currentItem = readDetails().currentItem,
-            seasons = readDetails().seasons,
-        )
         attachNextEpisodePreloadTrigger(ctrl, server, item, playbackEpoch)
         onResetWindowFocus()
-        onSetSession(
-            PlayerSession(
-                item = item,
-                activeVersionId = chosenVersion?.id,
-                playSource = source,
-                server = server,
-                danmakuOriginalTitle = initialDanmakuOrigTitle,
-                danmakuSeasonName = initialDanmakuSeasonName,
-            ),
-        )
         updateDetails { it.copy(loading = false) }
         ctrl.configureInitialDanmaku(latestSettings.danmakuEnabled && latestSettings.danmakuAutoEnable) {
             introMarkStore.loadDanmakuForController(

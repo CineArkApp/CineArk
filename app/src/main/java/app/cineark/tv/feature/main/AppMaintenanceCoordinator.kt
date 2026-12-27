@@ -17,13 +17,19 @@ import app.cineark.tv.feature.metadata.providers.TmdbSearchException
 import app.cineark.tv.feature.server.ServerRepository
 import app.cineark.tv.feature.update.GithubReleaseUpdater
 import app.cineark.tv.feature.update.UpdateCoordinator
+import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -47,8 +53,14 @@ internal class AppMaintenanceCoordinator(
     private val scope: CoroutineScope,
     private val readMaintenance: () -> MaintenanceUiState,
     private val updateMaintenance: ((MaintenanceUiState) -> MaintenanceUiState) -> Unit,
+    private val buildTmdbApiKey: () -> String = { BuildConfig.TMDB_API_KEY },
 ) {
     private var updateJob: Job? = null
+    private val tmdbTestLock = Any()
+    private val tmdbTestGeneration = AtomicLong(0L)
+    private var tmdbTestJob: Job? = null
+    private var tmdbSettingsObserverJob: Job? = null
+    private var lastTmdbTestConfigFingerprint: String? = null
     private val cacheMetaPrefs by lazy {
         appContext.getSharedPreferences("cineark_cache_meta", Context.MODE_PRIVATE)
     }
@@ -224,35 +236,170 @@ internal class AppMaintenanceCoordinator(
         }
     }
 
-    /** 测试 TMDB 连接（发一次轻量查询）。 */
-    fun testTmdbConnection() {
-        scope.launch {
-            updateMaintenance { it.copy(tmdbTestStatus = "测试中…") }
-            val key = resolveTmdbKey(
-                settingsState().tmdbApiKey,
-                BuildConfig.TMDB_API_KEY,
-            )
-            if (key.isBlank()) {
-                updateMaintenance { it.copy(tmdbTestStatus = "未配置 Key（使用维基）") }
-                return@launch
+    /** 监听 TMDB 密钥配置变更：仅保存或清空密钥未重测时取消旧在途测试并清除陈旧测试状态。 */
+    fun observeTmdbSettings(settingsFlow: StateFlow<AppSettingsStore.Settings>): Job {
+        val previousObserver: Job?
+        val nextObserver = scope.launch(start = CoroutineStart.LAZY) {
+            settingsFlow.collect {
+                onTmdbConfigChanged()
             }
-            try {
-                val hits = metadataRepository().search("Inception")
-                updateMaintenance {
-                    it.copy(
-                        tmdbTestStatus = if (hits.isNotEmpty()) {
-                            "连接成功（${hits.size} 条）"
-                        } else {
-                            "已连接（无匹配结果）"
-                        },
-                    )
+        }
+        synchronized(tmdbTestLock) {
+            previousObserver = tmdbSettingsObserverJob
+            tmdbSettingsObserverJob = nextObserver
+        }
+        previousObserver?.cancel()
+        nextObserver.start()
+        return nextObserver
+    }
+
+    internal fun onTmdbConfigChanged(userKey: String? = null) {
+        val previousJob: Job?
+        val invalidationGen: Long
+        synchronized(tmdbTestLock) {
+            val effectiveUserKey = userKey ?: settingsState().tmdbApiKey
+            val newFingerprint = tmdbConfigFingerprint(resolveEffectiveTmdbKey(effectiveUserKey))
+            val tracked = lastTmdbTestConfigFingerprint
+            if (tracked == null || tracked == newFingerprint) return
+            invalidationGen = tmdbTestGeneration.incrementAndGet()
+            previousJob = tmdbTestJob
+            tmdbTestJob = null
+            lastTmdbTestConfigFingerprint = null
+        }
+        previousJob?.cancel()
+        updateMaintenance { current ->
+            if (tmdbTestGeneration.get() != invalidationGen || current.tmdbTestStatus == null) {
+                current
+            } else {
+                current.copy(tmdbTestStatus = null)
+            }
+        }
+    }
+
+    /** 测试 TMDB 连接（发一次轻量查询，仅允许最后一次调用写入状态）。 */
+    fun testTmdbConnection() {
+        val previousJob: Job?
+        val nextJob: Job
+        synchronized(tmdbTestLock) {
+            val effectiveKey = resolveEffectiveTmdbKey()
+            val configFingerprint = tmdbConfigFingerprint(effectiveKey)
+            val hasConfiguredKey = effectiveKey.isNotBlank()
+            val generation = tmdbTestGeneration.incrementAndGet()
+            previousJob = tmdbTestJob
+            lastTmdbTestConfigFingerprint = configFingerprint
+            nextJob = scope.launch(start = CoroutineStart.LAZY) {
+                runTmdbConnectionTest(
+                    generation = generation,
+                    expectedFingerprint = configFingerprint,
+                    hasConfiguredKey = hasConfiguredKey,
+                )
+            }
+            tmdbTestJob = nextJob
+        }
+        previousJob?.cancel()
+        nextJob.start()
+    }
+
+    private suspend fun runTmdbConnectionTest(
+        generation: Long,
+        expectedFingerprint: String,
+        hasConfiguredKey: Boolean,
+    ) {
+        val currentJob = currentCoroutineContext()[Job]
+        try {
+            currentCoroutineContext().ensureActive()
+            if (!hasConfiguredKey) {
+                writeTmdbTestStatusIfCurrent(
+                    generation = generation,
+                    expectedFingerprint = expectedFingerprint,
+                    job = currentJob,
+                    status = "未配置 Key（使用维基）",
+                )
+                return
+            }
+            writeTmdbTestStatusIfCurrent(
+                generation = generation,
+                expectedFingerprint = expectedFingerprint,
+                job = currentJob,
+                status = "测试中…",
+            )
+            if (!isCurrentTmdbTest(generation, expectedFingerprint, currentJob)) return
+            val hits = metadataRepository().search("Inception")
+            currentCoroutineContext().ensureActive()
+            writeTmdbTestStatusIfCurrent(
+                generation = generation,
+                expectedFingerprint = expectedFingerprint,
+                job = currentJob,
+                status = if (hits.isNotEmpty()) {
+                    "连接成功（${hits.size} 条）"
+                } else {
+                    "已连接（无匹配结果）"
+                },
+            )
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: TmdbSearchException) {
+            currentCoroutineContext().ensureActive()
+            writeTmdbTestStatusIfCurrent(
+                generation = generation,
+                expectedFingerprint = expectedFingerprint,
+                job = currentJob,
+                status = "连接失败：${e.message}",
+            )
+        } catch (_: Exception) {
+            currentCoroutineContext().ensureActive()
+            writeTmdbTestStatusIfCurrent(
+                generation = generation,
+                expectedFingerprint = expectedFingerprint,
+                job = currentJob,
+                status = "连接失败：TMDB 请求异常，请稍后重试",
+            )
+        } finally {
+            synchronized(tmdbTestLock) {
+                if (tmdbTestGeneration.get() == generation) {
+                    tmdbTestJob = null
                 }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: TmdbSearchException) {
-                updateMaintenance { it.copy(tmdbTestStatus = "连接失败：${e.message}") }
-            } catch (_: Exception) {
-                updateMaintenance { it.copy(tmdbTestStatus = "连接失败：TMDB 请求异常，请稍后重试") }
+            }
+        }
+    }
+
+    private fun resolveEffectiveTmdbKey(userKey: String = settingsState().tmdbApiKey): String =
+        resolveTmdbKey(userKey, buildTmdbApiKey())
+
+    private fun tmdbConfigFingerprint(effectiveKey: String): String {
+        if (effectiveKey.isEmpty()) return ""
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(effectiveKey.toByteArray(Charsets.UTF_8))
+        val chars = CharArray(digest.size * 2)
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            chars[i * 2] = HEX_CHARS[v ushr 4]
+            chars[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+        }
+        return String(chars)
+    }
+
+    private fun isCurrentTmdbTest(
+        generation: Long,
+        expectedFingerprint: String,
+        job: Job?,
+    ): Boolean =
+        job?.isActive != false &&
+            tmdbTestGeneration.get() == generation &&
+            tmdbConfigFingerprint(resolveEffectiveTmdbKey()) == expectedFingerprint
+
+    private fun writeTmdbTestStatusIfCurrent(
+        generation: Long,
+        expectedFingerprint: String,
+        job: Job?,
+        status: String?,
+    ) {
+        if (!isCurrentTmdbTest(generation, expectedFingerprint, job)) return
+        updateMaintenance { current ->
+            if (!isCurrentTmdbTest(generation, expectedFingerprint, job)) {
+                current
+            } else {
+                current.copy(tmdbTestStatus = status)
             }
         }
     }
@@ -323,5 +470,6 @@ internal class AppMaintenanceCoordinator(
 
     companion object {
         private const val KEY_LAST_AUTO_UPDATE_CHECK_MS = "last_auto_update_check_at"
+        private const val HEX_CHARS = "0123456789abcdef"
     }
 }

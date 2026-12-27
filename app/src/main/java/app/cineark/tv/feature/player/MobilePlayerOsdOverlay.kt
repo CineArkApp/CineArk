@@ -18,6 +18,7 @@ import androidx.compose.material.icons.rounded.SubtitlesOff
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -96,7 +97,10 @@ internal fun MobilePlayerOsdOverlay(
         }
     }
 
-    val timeSnapshot by produceState(initialValue = Triple(0L, 0L, 0L), player) {
+    val latestSession by rememberUpdatedState(session)
+    val latestController by rememberUpdatedState(controller)
+    val playbackIdentity = resolvePlaybackSeekIdentity(session, controller)
+    val timeSnapshot by produceState(initialValue = Triple(0L, 0L, 0L), player, playbackIdentity) {
         if (player == null) return@produceState
         while (true) {
             value = Triple(player.currentPosition.coerceAtLeast(0L), player.duration.coerceAtLeast(0L), player.bufferedPosition.coerceAtLeast(0L))
@@ -115,6 +119,13 @@ internal fun MobilePlayerOsdOverlay(
     val curPlayer by rememberUpdatedState(player)
     val curOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val curOnScrubStateChange by rememberUpdatedState(onScrubStateChange)
+
+    LaunchedEffect(playbackIdentity) {
+        if (scrubbingPosMs != null) {
+            scrubbingPosMs = null
+            curOnScrubStateChange(false)
+        }
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -200,6 +211,8 @@ internal fun MobilePlayerOsdOverlay(
             onOpenPanelTab = onOpenPanelTab, onToggleOrientation = onToggleOrientation,
             onSetScrubbingPosMs = { scrubbingPosMs = it }, onSetScrubLastPosMs = { scrubLastPosMs = it },
             onSetTrackWidthPx = { trackWidthPx = it }, outerHPad = outerHPad, visibleFeatures = visibleFeatures,
+            playbackIdentity = playbackIdentity,
+            playbackIdentityProvider = { resolvePlaybackSeekIdentity(latestSession, latestController) },
         )
     }
 }

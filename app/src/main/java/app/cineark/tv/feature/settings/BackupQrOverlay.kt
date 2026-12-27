@@ -131,7 +131,7 @@ fun BackupQrOverlay(
                             is BackupTransferServer.Event.DownloadStarted -> {
                                 val cur = uiState
                                 if (cur is BackupQrUiState.ShowingQr) {
-                                    uiState = cur.copy(hint = "已开始下载（${(ev.sizeBytes / 1024).coerceAtLeast(1)} KiB）")
+                                    uiState = cur.copy(hint = "已开始下载（${(ev.sizeBytes / 1024).coerceAtLeast(1)} KB）")
                                 }
                             }
                             is BackupTransferServer.Event.Expired -> {
@@ -171,7 +171,7 @@ fun BackupQrOverlay(
             }
         }
         if (url.isBlank()) {
-            uiState = BackupQrUiState.Error("传输启动失败，请重试。")
+            uiState = BackupQrUiState.Error("二维码生成失败，请重试。")
         } else if (uiState is BackupQrUiState.Starting) {
             val defaultHint = if (mode == BackupQrMode.EXPORT) {
                 "手机扫码后点击下载。"
@@ -313,7 +313,7 @@ fun BackupQrOverlay(
                 }
                 is BackupQrUiState.ConfirmRestore -> {
                     Text(
-                        text = "备份已验证",
+                        text = "已收到备份",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = ArkAccentGold,

@@ -226,7 +226,7 @@ internal fun resolveDetailsPlayButtonLabel(
     currentWatchingEpisode: LibraryItem?,
     detailsPreviewEpisode: LibraryItem?,
 ): String {
-    if (item == null) return "仅元数据"
+    if (item == null) return "暂无片源"
     val resumeTarget = if (item.type == ItemType.SERIES) {
         currentWatchingEpisode ?: detailsPreviewEpisode
     } else {

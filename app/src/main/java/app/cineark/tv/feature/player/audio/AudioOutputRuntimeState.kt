@@ -7,6 +7,7 @@ import app.cineark.tv.core.settings.AudioOutputMode
 enum class ActiveAudioOutputPath {
     IEC61937_ACTIVE,
     SYSTEM_PASSTHROUGH,
+    SYSTEM_PCM,
     FFMPEG_PCM,
 }
 
@@ -35,6 +36,14 @@ data class AudioOutputRuntimeState(
                     "系统直通（$reason）"
                 } else {
                     "系统直通"
+                }
+            }
+            ActiveAudioOutputPath.SYSTEM_PCM -> {
+                val reason = fallbackReason?.takeIf { it.isNotBlank() }
+                if (configuredMode != AudioOutputMode.PCM && reason != null) {
+                    "系统解码 PCM（$reason）"
+                } else {
+                    "系统解码 PCM"
                 }
             }
             ActiveAudioOutputPath.FFMPEG_PCM -> {

@@ -142,5 +142,9 @@ internal class LibDoviRpuConverter : DolbyVisionRpuConverter {
         private const val INITIAL_DIRECT_CAPACITY = 65_536
         private const val INITIAL_OUT_SCRATCH_SIZE = 16_384
         private const val HEADROOM_BYTES = 16_384
+
+        val isNativeAvailable: Boolean by lazy {
+            runCatching { LibDovi() }.isSuccess
+        }
     }
 }

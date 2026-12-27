@@ -3,6 +3,7 @@ package app.cineark.tv.feature.settings
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
 import app.cineark.tv.feature.server.ExternalSubtitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -107,6 +108,21 @@ class SettingsControlsTest {
     fun settingsCategoriesAreConsolidatedToSix() {
         assertEquals(6, SettingsCategory.entries.size)
         assertTrue(SettingsCategory.entries.all { it.label.isNotBlank() && it.subtitle.isNotBlank() })
+    }
+
+    @Test
+    fun mobileCopyHidesTvOnlyTermsWhileKeepingTvSemantics() {
+        val compatSettings = AppSettingsStore.Settings(defaultVideoVersion = "电视兼容优先")
+        assertEquals("电视兼容优先", formatVideoVersionRuleSummary(compatSettings, isTv = true))
+        assertEquals("兼容优先", formatVideoVersionRuleSummary(compatSettings, isTv = false))
+
+        val phoneProfile = resolveArkUiProfile(isTvDevice = false, windowWidthDp = 390, windowHeightDp = 844)
+        val tvProfile = resolveArkUiProfile(isTvDevice = true, windowWidthDp = 960, windowHeightDp = 540)
+
+        assertFalse(SettingsCategory.DisplayVisual.subtitleFor(phoneProfile).contains("焦点"))
+        assertFalse(SettingsCategory.ControlsSkip.subtitleFor(phoneProfile).contains("快进"))
+        assertTrue(SettingsCategory.DisplayVisual.subtitleFor(tvProfile).contains("焦点"))
+        assertTrue(SettingsCategory.ControlsSkip.subtitleFor(tvProfile).contains("快进"))
     }
 
     @Test

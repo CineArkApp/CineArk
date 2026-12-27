@@ -18,6 +18,7 @@ import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.extractor.text.SubtitleParser
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
 import app.cineark.tv.feature.player.ass.CineArkAssSubtitleParserFactory
 import app.cineark.tv.core.settings.AudioOutputMode
@@ -37,17 +38,7 @@ internal fun buildCineArkCodecSelector(
     excludedVideoDecoders: Set<String>,
     baseSelector: MediaCodecSelector = MediaCodecSelector.DEFAULT,
 ): MediaCodecSelector = MediaCodecSelector { mimeType, requiresSecureDecoder, requiresTunnelingDecoder ->
-    val rawCandidates = if (forceDvFallback && mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
-        val hevc = baseSelector.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
-        if (hevc.isNotEmpty()) hevc else baseSelector.getDecoderInfos(MimeTypes.VIDEO_H264, requiresSecureDecoder, requiresTunnelingDecoder)
-    } else {
-        val primary = baseSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
-        if (primary.isNotEmpty() || !mimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true)) {
-            primary
-        } else {
-            baseSelector.getDecoderInfos(MimeTypes.VIDEO_H265, requiresSecureDecoder, requiresTunnelingDecoder)
-        }
-    }
+    val rawCandidates = baseSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder)
     if (excludedVideoDecoders.isNotEmpty() && MimeTypes.isVideo(mimeType)) {
         rawCandidates.filterNot { it.name in excludedVideoDecoders }.ifEmpty { rawCandidates }
     } else {
@@ -67,13 +58,18 @@ internal fun buildCineArkRenderersFactory(
     codecSelector: MediaCodecSelector,
     assHandler: AssHandler,
     dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
+    forceDvP81Fallback: Boolean = false,
     forceDvFallback: Boolean = false,
     sourceDvProfileProvider: () -> String? = { null },
     onDvRuntimeStateChanged: (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = { _, _ -> },
     onAudioOutputRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit = {},
+    onAudioOutputRuntimeEvent: ((outputToken: Long, sourceEncoding: Int, state: AudioOutputRuntimeState) -> Unit)? = null,
+    dvFallbackReason: String? = null,
+    activeAudioDecoderNameProvider: () -> String? = { null },
 ): AssRenderersFactory {
+    val effectiveAudioOutputMode = AudioOutputMode.effectiveForPlatform(audioOutputMode, BuildConfig.IS_TV_FLAVOR)
     val rpuConverter = LibDoviRpuConverter()
-    val extMode = if (audioOutputMode == AudioOutputMode.PCM) {
+    val extMode = if (effectiveAudioOutputMode == AudioOutputMode.PCM) {
         DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
     } else {
         DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
@@ -110,10 +106,12 @@ internal fun buildCineArkRenderersFactory(
                     .setEventListener(eventListener)
                     .setMaxDroppedFramesToNotify(DefaultRenderersFactory.MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),
                 dvCompatMode = dvCompatMode,
+                forceDvP81Fallback = forceDvP81Fallback,
                 forceDvFallback = forceDvFallback,
                 sourceDvProfileProvider = sourceDvProfileProvider,
                 rpuConverter = rpuConverter,
                 onDvRuntimeStateChanged = onDvRuntimeStateChanged,
+                dvFallbackReason = dvFallbackReason,
             )
             val replaceIndex = (startSize until out.size).firstOrNull { idx ->
                 out[idx]::class.java == MediaCodecVideoRenderer::class.java
@@ -132,9 +130,9 @@ internal fun buildCineArkRenderersFactory(
         ): AudioSink? {
             PlayerDiagnosticLogger.i(
                 PlayerDiagnosticLogger.TAG_AUDIO,
-                "buildAudioSink mode=$audioOutputMode extMode=$extMode floatOutput=$enableFloatOutput playbackParams=$enableAudioTrackPlaybackParams",
+                "buildAudioSink mode=$effectiveAudioOutputMode extMode=$extMode floatOutput=$enableFloatOutput playbackParams=$enableAudioTrackPlaybackParams",
             )
-            return when (audioOutputMode) {
+            return when (effectiveAudioOutputMode) {
                 AudioOutputMode.PCM -> DefaultAudioSink.Builder(context)
                     .setAudioCapabilities(AudioCapabilities.DEFAULT_AUDIO_CAPABILITIES)
                     .setEnableFloatOutput(enableFloatOutput)
@@ -145,6 +143,8 @@ internal fun buildCineArkRenderersFactory(
                     val provider = Iec61937AudioOutputProvider(
                         context = context,
                         onRuntimeStateChanged = onAudioOutputRuntimeStateChanged,
+                        onRuntimeStateEvent = onAudioOutputRuntimeEvent,
+                        activeAudioDecoderNameProvider = activeAudioDecoderNameProvider,
                     )
                     DefaultAudioSink.Builder(context)
                         .setAudioOutputProvider(provider)

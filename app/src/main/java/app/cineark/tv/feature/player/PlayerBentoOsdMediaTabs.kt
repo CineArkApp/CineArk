@@ -35,7 +35,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
@@ -326,11 +329,13 @@ internal fun BentoAudioTab(
             }
         }
 
-        val audioModes = AudioOutputMode.entries
-        val modeIdx = audioModes.indexOf(settings.audioOutputModeEnum).coerceAtLeast(0)
+        val showIec = resolveShouldShowIecPassthrough(LocalArkUiProfile.current) && BuildConfig.IS_TV_FLAVOR
+        val audioModes = AudioOutputMode.entriesForPlatform(isTv = showIec)
+        val effectiveMode = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = showIec)
+        val modeIdx = audioModes.indexOf(effectiveMode).coerceAtLeast(0)
         BentoSegmentedOptionTile(
             label = "输出",
-            options = audioModes.map { it.shortLabel },
+            options = audioModes.map { it.shortLabelFor(isTv = showIec) },
             selectedIndex = modeIdx,
             optionFontSize = 11,
             fixedLabelWidth = true,

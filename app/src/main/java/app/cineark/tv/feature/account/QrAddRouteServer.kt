@@ -26,7 +26,10 @@ class QrAddRouteServer(
 ) {
     data class QrRouteResult(val url: String, val name: String)
 
+    private val stateLock = Any()
+    @Volatile
     private var serverSocket: ServerSocket? = null
+    private var isShutdown = false
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "qr-route").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -45,38 +48,76 @@ class QrAddRouteServer(
         isEdit: Boolean = false,
         onResult: (QrRouteResult) -> Unit,
     ): String {
+        var newSocket: ServerSocket? = null
         return try {
-            stop()
-            this.initialUrl = initialUrl
-            this.initialName = initialName
-            this.isEditMode = isEdit
+            synchronized(stateLock) {
+                if (isShutdown) return ""
+            }
+            val ip = QrLoginServer.localIpAddress()
             val socket = ServerSocket(0)
-            serverSocket = socket
-            val url = "http://${QrLoginServer.localIpAddress()}:${socket.localPort}/"
-            pool.execute {
-                try {
-                    socket.use { ss ->
-                        while (!ss.isClosed) {
-                            val client = ss.accept() ?: continue
-                            pool.execute { runCatching { handleClient(client, onResult) } }
-                        }
-                    }
-                } catch (_: Exception) {
+            newSocket = socket
+            val prevSocket: ServerSocket?
+            synchronized(stateLock) {
+                if (isShutdown) {
+                    runCatching { socket.close() }
+                    return ""
                 }
+                this.initialUrl = initialUrl
+                this.initialName = initialName
+                this.isEditMode = isEdit
+                prevSocket = serverSocket
+                serverSocket = socket
+            }
+            runCatching { prevSocket?.close() }
+            val url = "http://$ip:${socket.localPort}/"
+            try {
+                pool.execute {
+                    try {
+                        socket.use { ss ->
+                            while (!ss.isClosed) {
+                                val client = ss.accept() ?: continue
+                                pool.execute { runCatching { handleClient(client, onResult) } }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+                synchronized(stateLock) {
+                    if (serverSocket === socket) serverSocket = null
+                }
+                runCatching { socket.close() }
+                return ""
             }
             url
         } catch (_: Exception) {
+            newSocket?.let { s ->
+                synchronized(stateLock) {
+                    if (serverSocket === s) serverSocket = null
+                }
+                runCatching { s.close() }
+            }
             ""
         }
     }
 
     fun stop() {
-        runCatching { serverSocket?.close() }
-        serverSocket = null
+        val toClose = synchronized(stateLock) {
+            val prev = serverSocket
+            serverSocket = null
+            prev
+        }
+        runCatching { toClose?.close() }
     }
 
     fun shutdown() {
-        stop()
+        val toClose = synchronized(stateLock) {
+            isShutdown = true
+            val prev = serverSocket
+            serverSocket = null
+            prev
+        }
+        runCatching { toClose?.close() }
         pool.shutdownNow()
         scope.cancel()
     }

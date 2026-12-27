@@ -19,10 +19,18 @@ import app.cineark.tv.feature.state.MainUiState
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
@@ -93,6 +101,29 @@ class TmdbFailurePropagationTest {
         }
     }
 
+    private fun newMaintenanceCoordinator(
+        store: MainStateStore,
+        metaRepo: MetadataRepository,
+        scope: CoroutineScope,
+        settingsState: () -> AppSettingsStore.Settings,
+        buildTmdbApiKey: () -> String = { "" },
+    ): AppMaintenanceCoordinator = AppMaintenanceCoordinator(
+        appContext = Application(),
+        httpClient = { error("unused") },
+        serverRepository = { error("unused") },
+        serverAccountDao = { error("unused") },
+        metadataCacheDao = { error("unused") },
+        homeChartsRepository = { error("unused") },
+        metadataRepository = { metaRepo },
+        danmakuDiskCache = { error("unused") },
+        bifDiskCache = { error("unused") },
+        settingsState = settingsState,
+        scope = scope,
+        readMaintenance = { store.maintenanceState.value },
+        updateMaintenance = store::updateMaintenance,
+        buildTmdbApiKey = buildTmdbApiKey,
+    )
+
     @Test
     fun metadataRepositorySearchPropagatesTmdbFailureAndPreservesWikiFallback() = runBlocking {
         val requests = ConcurrentLinkedQueue<Request>()
@@ -139,20 +170,11 @@ class TmdbFailurePropagationTest {
             try {
                 val store = MainStateStore(MainUiState())
                 val metaRepo = MetadataRepository(FakeMetadataCacheDao(), mockHttp(handler), tmdbKeyProvider = { apiKey })
-                val coordinator = AppMaintenanceCoordinator(
-                    appContext = Application(),
-                    httpClient = { error("unused") },
-                    serverRepository = { error("unused") },
-                    serverAccountDao = { error("unused") },
-                    metadataCacheDao = { error("unused") },
-                    homeChartsRepository = { error("unused") },
-                    metadataRepository = { metaRepo },
-                    danmakuDiskCache = { error("unused") },
-                    bifDiskCache = { error("unused") },
-                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = apiKey) },
+                val coordinator = newMaintenanceCoordinator(
+                    store = store,
+                    metaRepo = metaRepo,
                     scope = scope,
-                    readMaintenance = { store.maintenanceState.value },
-                    updateMaintenance = store::updateMaintenance,
+                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = apiKey) },
                 )
                 coordinator.testTmdbConnection()
                 withTimeout(3_000L) {
@@ -328,5 +350,407 @@ class TmdbFailurePropagationTest {
         assertEquals(listOf("wiki"), wikiState.searchResults.map { it.mediaType })
         assertTrue(wikiRequests.none { "themoviedb.org" in it.url.host })
         assertEquals(listOf("zh.wikipedia.org"), wikiRequests.map { it.url.host })
+    }
+
+    @Test
+    fun nonObjectResultsArrayPropagatesAsInvalidResponseAcrossLayers() = runBlocking {
+        val payload = """{"results":[null,42,"bad"]}"""
+        val http = mockHttp { req -> jsonResponse(req, 200, payload) }
+        val repo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { "demo-key" })
+
+        val repoEx = runCatching { repo.search("Inception") }.exceptionOrNull() as? TmdbSearchException
+        assertNotNull("非对象 results 数组不得视为成功空列表", repoEx)
+        assertEquals(TmdbSearchFailureReason.INVALID_RESPONSE, repoEx!!.reason)
+        assertNoSensitiveLeak(repoEx.message, listOf("demo-key", payload))
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = MainStateStore(MainUiState())
+            val maintenance = newMaintenanceCoordinator(
+                store = store,
+                metaRepo = repo,
+                scope = scope,
+                settingsState = { AppSettingsStore.Settings(tmdbApiKey = "demo-key") },
+            )
+            maintenance.testTmdbConnection()
+            withTimeout(4_000L) { scope.coroutineContext.job.children.toList().joinAll() }
+            assertEquals("连接失败：TMDB 响应数据异常，请稍后重试", store.maintenanceState.value.tmdbTestStatus)
+
+            val server = MediaServer("srv-1", "JF", "https://jf.test", ServerType.JELLYFIN, "tok-1", "u1")
+            val searchHttp = mockHttp { req -> jsonResponse(req, 200, payload) }
+            val searchRepo = MetadataRepository(FakeMetadataCacheDao(), searchHttp, tmdbKeyProvider = { "demo-key" })
+            val searchCoordinator = CrossServerAndSearchCoordinator(
+                serverRepository = { ServerRepository(EmptyServerAccountDao(), searchHttp) },
+                metadataRepository = { searchRepo },
+                settingsState = { AppSettingsStore.Settings(searchSource = "TMDB", crossServerSearch = false) },
+                scope = scope,
+                readAccount = { store.accountState.value },
+                readSearch = { store.searchState.value },
+                readDetails = { store.detailsState.value },
+                updateSearch = store::updateSearch,
+                updateDetails = store::updateDetails,
+                currentEpoch = { 1L },
+            )
+            store.updateAccount { it.copy(activeServer = server, servers = listOf(server)) }
+            searchCoordinator.search("Inception")
+            withTimeout(4_000L) { scope.coroutineContext.job.children.toList().joinAll() }
+            val searchError = store.searchState.value.searchError
+            assertNotNull("搜索协调器必须暴露非对象数组导致的响应异常", searchError)
+            assertTrue(searchError!!, "响应数据异常" in searchError)
+            assertNoSensitiveLeak(searchError, listOf("demo-key", payload))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun testTmdbConnectionEnforcesLatestCallAcrossRacesAndCancellation() = runBlocking {
+        val syntheticBearer = "test.only." + "r".repeat(45)
+
+        // 1. 旧失败晚于新成功：不得覆盖新成功
+        run {
+            val key = AtomicReference("old-demo")
+            val oldStarted = CountDownLatch(2)
+            val oldExited = CountDownLatch(2)
+            val releaseOld = CountDownLatch(1)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val store = MainStateStore(MainUiState())
+                val http = mockHttp { req ->
+                    if (req.url.queryParameter("api_key") == "old-demo") {
+                        oldStarted.countDown()
+                        try {
+                            releaseOld.await(10, TimeUnit.SECONDS)
+                            jsonResponse(req, 401, """{"status_message":"secret-old-401"}""")
+                        } finally {
+                            oldExited.countDown()
+                        }
+                    } else {
+                        jsonResponse(req, 200, """{"results":[{"id":8,"title":"Demo"}]}""")
+                    }
+                }
+                val metaRepo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { key.get() })
+                val coordinator = newMaintenanceCoordinator(
+                    store = store,
+                    metaRepo = metaRepo,
+                    scope = scope,
+                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = key.get()) },
+                )
+                coordinator.testTmdbConnection()
+                assertTrue(oldStarted.await(4, TimeUnit.SECONDS))
+                val oldJobs = scope.coroutineContext.job.children.toList()
+                key.set("new-demo")
+                coordinator.testTmdbConnection()
+                withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !in oldJobs }.toList().joinAll() }
+                assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+                releaseOld.countDown()
+                assertTrue(oldExited.await(4, TimeUnit.SECONDS))
+                withTimeout(4_000L) { oldJobs.joinAll() }
+                assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+                assertTrue(oldJobs.all { it.isCancelled })
+            } finally {
+                releaseOld.countDown()
+                scope.cancel()
+            }
+        }
+
+        // 2. 旧成功晚于新失败：不得覆盖新失败，且新失败文案脱敏
+        run {
+            val key = AtomicReference("old-demo")
+            val oldStarted = CountDownLatch(2)
+            val oldExited = CountDownLatch(2)
+            val releaseOld = CountDownLatch(1)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val store = MainStateStore(MainUiState())
+                val http = mockHttp { req ->
+                    if (req.url.queryParameter("api_key") == "old-demo") {
+                        oldStarted.countDown()
+                        try {
+                            releaseOld.await(10, TimeUnit.SECONDS)
+                            jsonResponse(req, 200, """{"results":[{"id":8,"title":"Demo"}]}""")
+                        } finally {
+                            oldExited.countDown()
+                        }
+                    } else {
+                        jsonResponse(req, 401, """{"status_message":"secret-new-401"}""")
+                    }
+                }
+                val metaRepo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { key.get() })
+                val coordinator = newMaintenanceCoordinator(
+                    store = store,
+                    metaRepo = metaRepo,
+                    scope = scope,
+                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = key.get()) },
+                )
+                coordinator.testTmdbConnection()
+                assertTrue(oldStarted.await(4, TimeUnit.SECONDS))
+                val oldJobs = scope.coroutineContext.job.children.toList()
+                key.set(syntheticBearer)
+                coordinator.testTmdbConnection()
+                withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !in oldJobs }.toList().joinAll() }
+                val newFailure = store.maintenanceState.value.tmdbTestStatus!!
+                assertTrue(newFailure, "认证失败" in newFailure && "401" in newFailure)
+                assertNoSensitiveLeak(newFailure, listOf(syntheticBearer, "secret-new-401"))
+                releaseOld.countDown()
+                assertTrue(oldExited.await(4, TimeUnit.SECONDS))
+                withTimeout(4_000L) { oldJobs.joinAll() }
+                assertEquals(newFailure, store.maintenanceState.value.tmdbTestStatus)
+            } finally {
+                releaseOld.countDown()
+                scope.cancel()
+            }
+        }
+
+        // 3. 同一密钥连续重测：覆盖延迟失败+快速成功、延迟成功+快速失败
+        for (firstFails in listOf(true, false)) {
+            val movieFirstClaimed = AtomicBoolean(false)
+            val tvFirstClaimed = AtomicBoolean(false)
+            val firstStarted = CountDownLatch(2)
+            val firstExited = CountDownLatch(2)
+            val releaseFirst = CountDownLatch(1)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val store = MainStateStore(MainUiState())
+                val http = mockHttp { req ->
+                    val isFirst = if (req.url.encodedPath.endsWith("/movie")) {
+                        movieFirstClaimed.compareAndSet(false, true)
+                    } else {
+                        tvFirstClaimed.compareAndSet(false, true)
+                    }
+                    if (isFirst) {
+                        firstStarted.countDown()
+                        try {
+                            releaseFirst.await(10, TimeUnit.SECONDS)
+                            if (firstFails) jsonResponse(req, 401, """{"status_message":"secret-first-401"}""")
+                            else jsonResponse(req, 200, """{"results":[{"id":1,"title":"Old"}]}""")
+                        } finally {
+                            firstExited.countDown()
+                        }
+                    } else {
+                        if (firstFails) jsonResponse(req, 200, """{"results":[{"id":2,"title":"Fresh"}]}""")
+                        else jsonResponse(req, 503, """{"status_message":"secret-second-503"}""")
+                    }
+                }
+                val metaRepo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { "same-demo" })
+                val coordinator = newMaintenanceCoordinator(
+                    store = store,
+                    metaRepo = metaRepo,
+                    scope = scope,
+                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = "same-demo") },
+                )
+                coordinator.testTmdbConnection()
+                assertTrue(firstStarted.await(4, TimeUnit.SECONDS))
+                val oldJobs = scope.coroutineContext.job.children.toList()
+                coordinator.testTmdbConnection()
+                withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !in oldJobs }.toList().joinAll() }
+                val expected = store.maintenanceState.value.tmdbTestStatus!!
+                if (firstFails) {
+                    assertEquals("连接成功（2 条）", expected)
+                } else {
+                    assertTrue(expected, "暂时不可用" in expected && "503" in expected)
+                    assertNoSensitiveLeak(expected, listOf("same-demo", "secret-second-503"))
+                }
+                releaseFirst.countDown()
+                assertTrue(firstExited.await(4, TimeUnit.SECONDS))
+                withTimeout(4_000L) { oldJobs.joinAll() }
+                assertEquals(expected, store.maintenanceState.value.tmdbTestStatus)
+            } finally {
+                releaseFirst.countDown()
+                scope.cancel()
+            }
+        }
+
+        // 4. 切换到空密钥：立即显示未配置且无新增请求，旧在途成功/失败均不得回写
+        for (oldCode in listOf(401, 200)) {
+            val key = AtomicReference("old-demo")
+            val oldStarted = CountDownLatch(2)
+            val oldExited = CountDownLatch(2)
+            val releaseOld = CountDownLatch(1)
+            val totalHttpCalls = AtomicInteger(0)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val store = MainStateStore(MainUiState())
+                val http = mockHttp { req ->
+                    totalHttpCalls.incrementAndGet()
+                    oldStarted.countDown()
+                    try {
+                        releaseOld.await(10, TimeUnit.SECONDS)
+                        if (oldCode == 200) jsonResponse(req, 200, """{"results":[{"id":8,"title":"Old"}]}""")
+                        else jsonResponse(req, 401, """{"status_message":"secret-old-401"}""")
+                    } finally {
+                        oldExited.countDown()
+                    }
+                }
+                val metaRepo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { key.get() })
+                val coordinator = newMaintenanceCoordinator(
+                    store = store,
+                    metaRepo = metaRepo,
+                    scope = scope,
+                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = key.get()) },
+                )
+                coordinator.testTmdbConnection()
+                assertTrue(oldStarted.await(4, TimeUnit.SECONDS))
+                val oldJobs = scope.coroutineContext.job.children.toList()
+                val callsBeforeBlank = totalHttpCalls.get()
+                key.set("")
+                coordinator.testTmdbConnection()
+                withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !in oldJobs }.toList().joinAll() }
+                assertEquals("未配置 Key（使用维基）", store.maintenanceState.value.tmdbTestStatus)
+                assertEquals(callsBeforeBlank, totalHttpCalls.get())
+                releaseOld.countDown()
+                assertTrue(oldExited.await(4, TimeUnit.SECONDS))
+                withTimeout(4_000L) { oldJobs.joinAll() }
+                assertEquals("未配置 Key（使用维基）", store.maintenanceState.value.tmdbTestStatus)
+                assertEquals(callsBeforeBlank, totalHttpCalls.get())
+            } finally {
+                releaseOld.countDown()
+                scope.cancel()
+            }
+        }
+
+        // 5. 取消测试任务：CancellationException 向上传播且不得回写成功或失败
+        for (delayedCode in listOf(200, 401)) {
+            val started = CountDownLatch(2)
+            val exited = CountDownLatch(2)
+            val release = CountDownLatch(1)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val store = MainStateStore(MainUiState())
+                val http = mockHttp { req ->
+                    started.countDown()
+                    try {
+                        release.await(10, TimeUnit.SECONDS)
+                        if (delayedCode == 200) jsonResponse(req, 200, """{"results":[{"id":9,"title":"Late"}]}""")
+                        else jsonResponse(req, 401, """{"status_message":"secret-late-401"}""")
+                    } finally {
+                        exited.countDown()
+                    }
+                }
+                val metaRepo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { "old-demo" })
+                val coordinator = newMaintenanceCoordinator(
+                    store = store,
+                    metaRepo = metaRepo,
+                    scope = scope,
+                    settingsState = { AppSettingsStore.Settings(tmdbApiKey = "old-demo") },
+                )
+                coordinator.testTmdbConnection()
+                assertTrue(started.await(4, TimeUnit.SECONDS))
+                withTimeout(4_000L) { store.maintenanceState.first { it.tmdbTestStatus == "测试中…" } }
+                val activeJob = scope.coroutineContext.job.children.single()
+                val completionCause = AtomicReference<Throwable?>()
+                activeJob.invokeOnCompletion { cause -> completionCause.set(cause) }
+                activeJob.cancel()
+                release.countDown()
+                withTimeout(4_000L) { activeJob.join() }
+                assertTrue(exited.await(4, TimeUnit.SECONDS))
+                assertTrue("取消必须向上传播 CancellationException", completionCause.get() is CancellationException)
+                assertEquals("测试中…", store.maintenanceState.value.tmdbTestStatus)
+            } finally {
+                release.countDown()
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun observeTmdbSettingsClearsStaleStatusAndPreservesImmediateRetest() = runBlocking {
+        val syntheticBearer = "test.only." + "o".repeat(45)
+        val settingsFlow = MutableStateFlow(AppSettingsStore.Settings(tmdbApiKey = "key-a"))
+        val buildKeyReads = MutableStateFlow(0)
+        val cStarted = CountDownLatch(2)
+        val cExited = CountDownLatch(2)
+        val releaseC = CountDownLatch(1)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val store = MainStateStore(MainUiState())
+            val http = mockHttp { req ->
+                val isKeyC = req.url.queryParameter("api_key") == "key-c"
+                if (isKeyC) {
+                    cStarted.countDown()
+                    try {
+                        releaseC.await(10, TimeUnit.SECONDS)
+                        jsonResponse(req, 401, """{"status_message":"secret-c-401"}""")
+                    } finally {
+                        cExited.countDown()
+                    }
+                } else {
+                    jsonResponse(req, 200, """{"results":[{"id":1,"title":"Hit"}]}""")
+                }
+            }
+            val metaRepo = MetadataRepository(FakeMetadataCacheDao(), http, tmdbKeyProvider = { settingsFlow.value.tmdbApiKey })
+            val coordinator = newMaintenanceCoordinator(
+                store = store,
+                metaRepo = metaRepo,
+                scope = scope,
+                settingsState = { settingsFlow.value },
+                buildTmdbApiKey = {
+                    buildKeyReads.value += 1
+                    ""
+                },
+            )
+            val observerJob = coordinator.observeTmdbSettings(settingsFlow)
+
+            // 1. 测试 key-a 成功 -> 仅保存 key-b 不重测 -> 清除旧状态
+            coordinator.testTmdbConnection()
+            withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !== observerJob }.toList().joinAll() }
+            assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = "key-b")
+            withTimeout(4_000L) { store.maintenanceState.first { it.tmdbTestStatus == null } }
+
+            // 2. 测试 key-b 成功 -> 仅清空不重测 -> 清除旧状态
+            coordinator.testTmdbConnection()
+            withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !== observerJob }.toList().joinAll() }
+            assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = "")
+            withTimeout(4_000L) { store.maintenanceState.first { it.tmdbTestStatus == null } }
+
+            // 3. 测试空 Key -> 仅保存 key-c 不重测 -> 清除“未配置 Key”状态
+            coordinator.testTmdbConnection()
+            withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !== observerJob }.toList().joinAll() }
+            assertEquals("未配置 Key（使用维基）", store.maintenanceState.value.tmdbTestStatus)
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = "key-c")
+            withTimeout(4_000L) { store.maintenanceState.first { it.tmdbTestStatus == null } }
+
+            // 4. key-c 在途测试中仅保存 key-d -> 取消旧在途测试、清除状态，且旧延迟失败不得回写
+            coordinator.testTmdbConnection()
+            assertTrue(cStarted.await(4, TimeUnit.SECONDS))
+            withTimeout(4_000L) { store.maintenanceState.first { it.tmdbTestStatus == "测试中…" } }
+            val inFlightC = scope.coroutineContext.job.children.filter { it !== observerJob }.toList()
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = "key-d")
+            withTimeout(4_000L) { store.maintenanceState.first { it.tmdbTestStatus == null } }
+            assertTrue(inFlightC.all { it.isCancelled })
+            releaseC.countDown()
+            assertTrue(cExited.await(4, TimeUnit.SECONDS))
+            withTimeout(4_000L) { inFlightC.joinAll() }
+            assertNull(store.maintenanceState.value.tmdbTestStatus)
+
+            // 5. 测试 key-d 成功 -> 仅修改首尾空白或无关设置 -> 状态保留不误清
+            coordinator.testTmdbConnection()
+            withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !== observerJob }.toList().joinAll() }
+            assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+            val readsBeforeTrim = buildKeyReads.value
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = "  key-d  ")
+            withTimeout(4_000L) { buildKeyReads.first { it > readsBeforeTrim } }
+            assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+            val readsBeforeUnrelated = buildKeyReads.value
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = "  key-d  ", skipIntro = false)
+            withTimeout(4_000L) { buildKeyReads.first { it > readsBeforeUnrelated } }
+            assertEquals("连接成功（2 条）", store.maintenanceState.value.tmdbTestStatus)
+
+            // 6. 模拟 SettingsServiceSections“测试连接”顺序：先更新设置再立即测试，观察者不得误取消或清掉新结果
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = syntheticBearer)
+            coordinator.testTmdbConnection()
+            withTimeout(4_000L) { scope.coroutineContext.job.children.filter { it !== observerJob }.toList().joinAll() }
+            val readsAfterImmediate = buildKeyReads.value
+            settingsFlow.value = AppSettingsStore.Settings(tmdbApiKey = syntheticBearer, skipIntro = false)
+            withTimeout(4_000L) { buildKeyReads.first { it > readsAfterImmediate } }
+            val immediateStatus = store.maintenanceState.value.tmdbTestStatus
+            assertEquals("连接成功（2 条）", immediateStatus)
+            assertNoSensitiveLeak(immediateStatus!!, listOf(syntheticBearer))
+        } finally {
+            releaseC.countDown()
+            scope.cancel()
+        }
     }
 }

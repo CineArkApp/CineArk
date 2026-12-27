@@ -4,11 +4,25 @@ import androidx.media3.common.ColorInfo
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
+import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
+import app.cineark.tv.feature.player.DecoderFallbackAction
+import app.cineark.tv.feature.player.DecoderFailureContext
+import app.cineark.tv.feature.player.DvP7ConversionFallbackException
 import app.cineark.tv.feature.player.PlayerMediaStats
+import app.cineark.tv.feature.player.PlayerRecoveryAction
+import app.cineark.tv.feature.player.UNSUPPORTED_DV_P5_MESSAGE
+import app.cineark.tv.feature.player.decideDecoderFallback
 import app.cineark.tv.feature.player.formatHudVideoCodec
+import app.cineark.tv.feature.player.formatPlaybackError
+import app.cineark.tv.feature.player.isDolbyVisionMimeType
 import app.cineark.tv.feature.player.resolveDvInputBufferRewriteAction
+import app.cineark.tv.feature.player.resolvePlayerDecoderRecovery
+import app.cineark.tv.feature.player.shouldStripDolbyVisionMimeForCodec
+import app.cineark.tv.core.model.parseDvProfileFromText
+import androidx.media3.common.PlaybackException
+import androidx.media3.exoplayer.ExoPlaybackException
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -148,9 +162,10 @@ class DolbyVisionCompatTest {
         assertNull(fbP8.codecs)
 
         val p5Input = p7Format.buildUpon().setCodecs("dvhe.05.06").build()
-        val (fbP5, _) = rewriteFormatForDvCompat(p5Input, DolbyVisionCompatMode.NATIVE, forceDvFallback = true, libDoviAvailable = true)
-        assertEquals(MimeTypes.VIDEO_H265, fbP5.sampleMimeType)
-        assertNull(fbP5.codecs)
+        val (fbP5, fbP5Path) = rewriteFormatForDvCompat(p5Input, DolbyVisionCompatMode.NATIVE, forceDvFallback = true, libDoviAvailable = true)
+        assertEquals(ActiveDvOutputPath.NATIVE, fbP5Path)
+        assertEquals(MimeTypes.VIDEO_DOLBY_VISION, fbP5.sampleMimeType)
+        assertEquals("dvhe.05.06", fbP5.codecs)
 
         val dvavInput = p7Format.buildUpon().setCodecs("dvav.09.01").build()
         val (fbAvc, _) = rewriteFormatForDvCompat(dvavInput, DolbyVisionCompatMode.NATIVE, forceDvFallback = true, libDoviAvailable = true)
@@ -182,12 +197,18 @@ class DolbyVisionCompatTest {
 
         // PASS_THROUGH leaves frame untouched
         val passBuf = flipToDirectBuffer(frame)
-        assertFalse(rewriter.rewriteFlippedAnnexBBuffer(passBuf, BitstreamRewriteAction.PASS_THROUGH))
+        assertEquals(
+            BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED,
+            rewriter.rewriteFlippedAnnexBBuffer(passBuf, BitstreamRewriteAction.PASS_THROUGH),
+        )
         assertArrayEquals(frame, readFlipped(passBuf))
 
         // STRIP_TO_HDR10 removes all NAL 63 and NAL 62 while preserving BL NALUs verbatim
         val stripBuf = flipToDirectBuffer(frame)
-        assertTrue(rewriter.rewriteFlippedAnnexBBuffer(stripBuf, BitstreamRewriteAction.STRIP_TO_HDR10))
+        assertEquals(
+            BitstreamRewriteOutcome.MODIFIED,
+            rewriter.rewriteFlippedAnnexBBuffer(stripBuf, BitstreamRewriteAction.STRIP_TO_HDR10),
+        )
         assertArrayEquals(concat(blVps, blSlice, trailing), readFlipped(stripBuf))
     }
 
@@ -211,7 +232,10 @@ class DolbyVisionCompatTest {
             )
             val rewriter = DolbyVisionBitstreamRewriter(conv) { inspected = it }
             val buf = flipToDirectBuffer(frame, extraHeadroom = 64)
-            assertTrue(rewriter.rewriteFlippedAnnexBBuffer(buf, BitstreamRewriteAction.CONVERT_P7_TO_P81))
+            assertEquals(
+                BitstreamRewriteOutcome.MODIFIED,
+                rewriter.rewriteFlippedAnnexBBuffer(buf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+            )
             assertEquals(DetectedDvElType.MEL, inspected?.elType)
             assertArrayEquals(concat(bl, replacement, tail), readFlipped(buf))
         }
@@ -223,30 +247,63 @@ class DolbyVisionCompatTest {
         val el = nalu(63, byteArrayOf(0x03, 0x04))
         val rpu = nalu(62, byteArrayOf(0x05, 0x06))
 
-        // First RPU reports Profile 8 -> abort untouched and skip future frames
+        // First RPU reports Profile 8 -> abort untouched with DETECTED_NON_P7 and skip future frames
         val p8Frame = concat(bl, el, rpu)
         val nonP7Conv = FakeRpuConverter(inspectResult = ParsedRpuFrameInfo(8, DetectedDvElType.NONE, false))
         val nonP7Rewriter = DolbyVisionBitstreamRewriter(nonP7Conv)
         val p8Buf = flipToDirectBuffer(p8Frame)
-        assertFalse(nonP7Rewriter.rewriteFlippedAnnexBBuffer(p8Buf, BitstreamRewriteAction.CONVERT_P7_TO_P81))
+        assertEquals(
+            BitstreamRewriteOutcome.DETECTED_NON_P7,
+            nonP7Rewriter.rewriteFlippedAnnexBBuffer(p8Buf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+        )
         assertArrayEquals(p8Frame, readFlipped(p8Buf))
-        assertFalse(nonP7Rewriter.rewriteFlippedAnnexBBuffer(p8Buf, BitstreamRewriteAction.CONVERT_P7_TO_P81))
+        assertEquals(
+            BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED,
+            nonP7Rewriter.rewriteFlippedAnnexBBuffer(p8Buf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+        )
         assertEquals(1, nonP7Conv.inspectCalls)
 
-        // Frame without RPU/EL -> false, no exception
-        val plainBuf = flipToDirectBuffer(bl)
-        assertFalse(nonP7Rewriter.rewriteFlippedAnnexBBuffer(plainBuf, BitstreamRewriteAction.STRIP_TO_HDR10))
+        // Reset stream state (next episode) allows inspecting a new P7 stream again
+        nonP7Rewriter.resetStreamState()
+        assertEquals(
+            BitstreamRewriteOutcome.DETECTED_NON_P7,
+            nonP7Rewriter.rewriteFlippedAnnexBBuffer(p8Buf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+        )
+        assertEquals(2, nonP7Conv.inspectCalls)
 
-        // Malformed trailing start code 00 00 01 -> safe, no exception
+        // Frame without RPU/EL -> NO_MODIFICATION_NEEDED, no exception
+        val plainBuf = flipToDirectBuffer(bl)
+        assertEquals(
+            BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED,
+            nonP7Rewriter.rewriteFlippedAnnexBBuffer(plainBuf, BitstreamRewriteAction.STRIP_TO_HDR10),
+        )
+
+        // Malformed trailing start code 00 00 01 -> safe, NO_MODIFICATION_NEEDED
         val malformed = concat(bl, byteArrayOf(0x00, 0x00, 0x01))
         val malformedBuf = flipToDirectBuffer(malformed)
-        assertFalse(DolbyVisionBitstreamRewriter(FakeRpuConverter()).rewriteFlippedAnnexBBuffer(malformedBuf, BitstreamRewriteAction.CONVERT_P7_TO_P81))
+        assertEquals(
+            BitstreamRewriteOutcome.NO_MODIFICATION_NEEDED,
+            DolbyVisionBitstreamRewriter(FakeRpuConverter()).rewriteFlippedAnnexBBuffer(malformedBuf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+        )
 
-        // Tight capacity when replacement grows -> aborts safely leaving original frame intact
+        // Tight capacity when replacement grows -> INSUFFICIENT_CAPACITY leaving original frame intact
         val growConv = FakeRpuConverter(convertFn = { nalu(62, ByteArray(128) { 0x42 }) })
         val tightBuf = flipToDirectBuffer(concat(bl, rpu), extraHeadroom = 0)
-        assertFalse(DolbyVisionBitstreamRewriter(growConv).rewriteFlippedAnnexBBuffer(tightBuf, BitstreamRewriteAction.CONVERT_P7_TO_P81))
+        assertEquals(
+            BitstreamRewriteOutcome.INSUFFICIENT_CAPACITY,
+            DolbyVisionBitstreamRewriter(growConv).rewriteFlippedAnnexBBuffer(tightBuf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+        )
         assertArrayEquals(concat(bl, rpu), readFlipped(tightBuf))
+
+        // Failed RPU conversion -> CONVERSION_FAILED with whole frame untouched (never strips EL while keeping P7 RPU)
+        val failConv = FakeRpuConverter(convertFn = { null })
+        val failFrame = concat(bl, el, rpu)
+        val failBuf = flipToDirectBuffer(failFrame)
+        assertEquals(
+            BitstreamRewriteOutcome.CONVERSION_FAILED,
+            DolbyVisionBitstreamRewriter(failConv).rewriteFlippedAnnexBBuffer(failBuf, BitstreamRewriteAction.CONVERT_P7_TO_P81),
+        )
+        assertArrayEquals(failFrame, readFlipped(failBuf))
     }
 
     @Test
@@ -354,5 +411,200 @@ class DolbyVisionCompatTest {
                 activePath = ActiveDvOutputPath.FALLBACK_HDR10,
             ),
         )
+    }
+
+    @Test
+    fun p7FailureTrackerTriggersImmediatelyOnFirstFailureAndBoundsMidStreamFailures() {
+        val tracker = DvP7ConversionFailureTracker(midStreamConsecutiveLimit = 3, midStreamTotalLimit = 5)
+        // First-frame conversion failure or tight capacity triggers immediate HDR10 fallback
+        assertTrue(tracker.recordFailure(BitstreamRewriteOutcome.CONVERSION_FAILED))
+        tracker.reset()
+        assertTrue(tracker.recordFailure(BitstreamRewriteOutcome.INSUFFICIENT_CAPACITY))
+
+        // Mid-stream failures tolerate isolated blips, trigger on 3 consecutive or 5 total
+        tracker.reset()
+        tracker.recordSuccess()
+        assertFalse(tracker.recordFailure(BitstreamRewriteOutcome.CONVERSION_FAILED))
+        assertFalse(tracker.recordFailure(BitstreamRewriteOutcome.CONVERSION_FAILED))
+        tracker.recordSuccess() // resets consecutive counter to 0, total remains 2
+        assertFalse(tracker.recordFailure(BitstreamRewriteOutcome.CONVERSION_FAILED))
+        assertFalse(tracker.recordFailure(BitstreamRewriteOutcome.CONVERSION_FAILED))
+        assertTrue(tracker.recordFailure(BitstreamRewriteOutcome.CONVERSION_FAILED)) // 5th total triggers
+
+        // Reset for next episode clears everything
+        tracker.reset()
+        assertFalse(tracker.hasSucceededOnce)
+        assertEquals(0, tracker.consecutiveFailures)
+        assertEquals(0, tracker.totalFailures)
+    }
+
+    @Test
+    fun p7TwoStageAutoFallbackPrefersP81ThenHdr10AndProtectsP5AndPlainText() {
+        val p5Failure = DecoderFailureContext(
+            errorCode = PlaybackException.ERROR_CODE_DECODING_FAILED,
+            errorCodeName = "ERROR_CODE_DECODING_FAILED",
+            rendererMimeType = MimeTypes.VIDEO_DOLBY_VISION,
+            rendererCodecs = "dvhe.05.06",
+            failedCodecName = "OMX.vendor.dv.broken",
+            failedCodecMimeType = MimeTypes.VIDEO_DOLBY_VISION,
+            isVideoDecoderException = true,
+            currentVideoCodecLabel = "DV P5",
+        )
+        assertEquals(
+            DecoderFallbackAction.EXCLUDE_VIDEO_DECODER,
+            decideDecoderFallback(
+                p5Failure,
+                usePreferFfmpeg = false,
+                retriedWithFfmpegFallback = false,
+                retriedWithDvFallback = false,
+                canTryDvP81Fallback = true,
+            ),
+        )
+
+        val p7Failure = p5Failure.copy(rendererCodecs = "dvhe.07.06", currentVideoCodecLabel = "DV P7.6", sourceDvProfileHint = "7.6")
+        // Stage 1: NATIVE P7.6 failure with libdovi available -> auto-downgrade to P8.1 first
+        assertEquals(
+            DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_P81,
+            decideDecoderFallback(
+                p7Failure,
+                usePreferFfmpeg = false,
+                retriedWithFfmpegFallback = false,
+                retriedWithDvFallback = false,
+                canTryDvP81Fallback = true,
+            ),
+        )
+        // Stage 2: After P8.1 already tried (or libdovi unavailable) -> downgrade to HDR10 base layer
+        assertEquals(
+            DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE,
+            decideDecoderFallback(
+                p7Failure,
+                usePreferFfmpeg = false,
+                retriedWithFfmpegFallback = false,
+                retriedWithDvFallback = false,
+                canTryDvP81Fallback = false,
+            ),
+        )
+        // Non-P7 (e.g. P8.1) skips P8.1 conversion step and goes straight to HDR10 base layer
+        val p81Failure = p5Failure.copy(rendererCodecs = "dvhe.08.06", currentVideoCodecLabel = "DV P8.1", sourceDvProfileHint = "8.1")
+        assertEquals(
+            DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE,
+            decideDecoderFallback(
+                p81Failure,
+                usePreferFfmpeg = false,
+                retriedWithFfmpegFallback = false,
+                retriedWithDvFallback = false,
+                canTryDvP81Fallback = true,
+            ),
+        )
+        // Subtitle renderer decoding error during a DV movie must NOT trigger DV video fallback
+        val subtitleFailure = DecoderFailureContext(
+            errorCode = PlaybackException.ERROR_CODE_DECODING_FAILED,
+            errorCodeName = "ERROR_CODE_DECODING_FAILED",
+            rendererName = "TextRenderer",
+            rendererMimeType = MimeTypes.TEXT_SSA,
+            currentVideoCodecLabel = "DV P7.6",
+            sourceDvProfileHint = "7.6",
+        )
+        assertEquals(
+            DecoderFallbackAction.NONE,
+            decideDecoderFallback(
+                subtitleFailure,
+                usePreferFfmpeg = true,
+                retriedWithFfmpegFallback = true,
+                retriedWithDvFallback = false,
+                canTryDvP81Fallback = true,
+            ),
+        )
+
+        // Plain non-DV strings containing bare "Profile N" must NOT be misclassified as DV
+        assertNull(parseDvProfileFromText("HEVC Main Profile 10"))
+        assertNull(parseDvProfileFromText("AV1 Profile 10"))
+        assertNull(parseDvProfileFromText("H.264 High Profile 5.1"))
+        assertNull(parseDvProfileFromText("VP9 Profile 2 HDR"))
+        assertEquals("7.6", parseDvProfileFromText("Dolby Vision Profile 7.6"))
+        assertEquals("8.1", parseDvProfileFromText("Profile 8.1", assumeDolbyVisionContext = true))
+
+        // Explicit P5 error message and P7 conversion failure reason propagation
+        val p5ExoEx = ExoPlaybackException.createForRenderer(
+            RuntimeException("no dv decoder"),
+            "VideoRenderer",
+            0,
+            Format.Builder().setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs("dvhe.05.06").build(),
+            C.FORMAT_UNSUPPORTED_SUBTYPE,
+            false,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        )
+        assertEquals(UNSUPPORTED_DV_P5_MESSAGE, formatPlaybackError(p5ExoEx, sourceDvProfileHint = "5").displayMessage)
+
+        val p7ConvEx = ExoPlaybackException.createForRenderer(
+            DvP7ConversionFallbackException("P7 转 P8.1 转换失败"),
+            "VideoRenderer",
+            0,
+            Format.Builder().setSampleMimeType(MimeTypes.VIDEO_DOLBY_VISION).setCodecs("dvhe.07.06").build(),
+            C.FORMAT_HANDLED,
+            false,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+        )
+        val decision = resolvePlayerDecoderRecovery(
+            error = p7ConvEx,
+            currentVideoCodecLabel = "DV P7.6",
+            usePreferFfmpeg = false,
+            retriedWithFfmpegFallback = false,
+            retriedWithDvFallback = false,
+            forceDvFallback = false,
+            excludedVideoDecoders = emptySet(),
+            sourceDvProfileHint = "7.6",
+            canTryDvP81Fallback = false,
+        )
+        assertEquals(PlayerRecoveryAction.FALLBACK_DOLBY_VISION_TO_BASE, decision.action)
+        assertEquals("P7 转 P8.1 转换失败", decision.dvFallbackReason)
+
+        // Auto-downgraded P8.1 HUD summary under NATIVE mode
+        assertEquals(
+            "自动降级 P8.1（已剥离 FEL 增强层）",
+            DolbyVisionRuntimeState(
+                configuredMode = DolbyVisionCompatMode.NATIVE,
+                activePath = ActiveDvOutputPath.CONVERTED_P81,
+                elType = DetectedDvElType.FEL,
+            ).formatHudSummary(),
+        )
+    }
+
+    @Test
+    fun vendorDolbyMimeAliasesStayConsistentBetweenConfigureAndQueueDecisions() {
+        val dvCodecs = listOf(
+            "OMX.MS.HEVCDV.Decoder" to "video/hevcdv",
+            "OMX.RTK.video.decoder" to "video/dv_hevc",
+            "OMX.realtek.video.decoder.tunneled" to "video/dv_hevc",
+            "c2.android.dolby-vision.decoder" to MimeTypes.VIDEO_DOLBY_VISION,
+        )
+        dvCodecs.forEach { (name, codecMime) ->
+            val info = MediaCodecInfo.newInstance(
+                name, MimeTypes.VIDEO_DOLBY_VISION, codecMime, null, true, false, true, false, false,
+            )
+            assertTrue("$name should be recognized as DV mime", isDolbyVisionMimeType(info.codecMimeType))
+            assertFalse(
+                "$name should keep DV sampleMimeType during configure",
+                shouldStripDolbyVisionMimeForCodec(MimeTypes.VIDEO_DOLBY_VISION, info.codecMimeType, info.mimeType),
+            )
+            assertEquals(
+                BitstreamRewriteAction.CONVERT_P7_TO_P81,
+                resolveDvInputBufferRewriteAction(true, true, info.codecMimeType, ActiveDvOutputPath.CONVERTED_P81),
+            )
+            assertEquals(
+                BitstreamRewriteAction.CONVERT_P7_TO_P81,
+                resolveDvInputBufferRewriteAction(true, true, info.mimeType, ActiveDvOutputPath.CONVERTED_P81),
+            )
+        }
+
+        // Plain HEVC / AVC fallback still strips DV profile and rewrites to HDR10
+        listOf(MimeTypes.VIDEO_H265, MimeTypes.VIDEO_H264).forEach { plainMime ->
+            assertFalse(isDolbyVisionMimeType(plainMime))
+            assertTrue(shouldStripDolbyVisionMimeForCodec(MimeTypes.VIDEO_DOLBY_VISION, plainMime, plainMime))
+            assertEquals(
+                BitstreamRewriteAction.STRIP_TO_HDR10,
+                resolveDvInputBufferRewriteAction(true, true, plainMime, ActiveDvOutputPath.CONVERTED_P81),
+            )
+        }
     }
 }

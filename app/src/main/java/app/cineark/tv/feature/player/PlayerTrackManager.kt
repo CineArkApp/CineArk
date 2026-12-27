@@ -37,6 +37,9 @@ internal class PlayerTrackManager(
     private var pendingRestoreSubtitleTrackIndex: Int? = null
     private var pendingRestoreSubtitlesDisabled: Boolean = false
     private var pendingRestoreAudioTrackIndex: Int? = null
+    private var lastRequestedSubtitleTrackIndex: Int? = null
+    private var lastRequestedSubtitlesDisabled: Boolean = false
+    private var lastRequestedAudioTrackIndex: Int? = null
 
     fun hasPendingPolicies(): Boolean =
         pendingSubtitlePolicy != null ||
@@ -49,14 +52,18 @@ internal class PlayerTrackManager(
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
         pendingRestoreAudioTrackIndex = null
+        lastRequestedSubtitleTrackIndex = null
+        lastRequestedSubtitlesDisabled = false
+        lastRequestedAudioTrackIndex = null
         pendingSubtitlePolicy = null
         pendingPreferredAudio = null
     }
 
     fun captureCurrentTrackSelection(): Triple<Boolean, Int?, Int?> {
-        val subDisabled = playerProvider()?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
-        val subTrack = if (subDisabled) null else selectedSubtitleTrackIndex()
-        val audioTrack = selectedAudioTrackIndex()
+        val subDisabled = playerProvider()?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true ||
+            lastRequestedSubtitlesDisabled
+        val subTrack = if (subDisabled) null else (selectedSubtitleTrackIndex() ?: lastRequestedSubtitleTrackIndex)
+        val audioTrack = selectedAudioTrackIndex() ?: lastRequestedAudioTrackIndex
         return Triple(subDisabled, subTrack, audioTrack)
     }
 
@@ -64,6 +71,31 @@ internal class PlayerTrackManager(
         pendingRestoreSubtitlesDisabled = subDisabled
         pendingRestoreSubtitleTrackIndex = if (subDisabled) null else subTrackIndex
         pendingRestoreAudioTrackIndex = audioTrackIndex
+    }
+
+    /**
+     * 解码器异常重建前捕获音轨/字幕选择：
+     * - 首帧已就绪：按实时选中轨道覆盖待恢复状态；
+     * - 首帧未就绪：保留尚未消费的预选策略；若预选策略已被消费，则补抓当前已选轨道防止重建后丢失。
+     */
+    fun captureSelectionForDecoderRebuild(playbackReadySeen: Boolean) {
+        if (playbackReadySeen) {
+            val (prevSubDisabled, prevSubTrack, prevAudioTrack) = captureCurrentTrackSelection()
+            stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
+            return
+        }
+        if (pendingPreferredAudio == null && pendingRestoreAudioTrackIndex == null) {
+            (lastRequestedAudioTrackIndex ?: selectedAudioTrackIndex())?.let { pendingRestoreAudioTrackIndex = it }
+        }
+        if (pendingSubtitlePolicy == null && !pendingRestoreSubtitlesDisabled && pendingRestoreSubtitleTrackIndex == null) {
+            val subDisabled = lastRequestedSubtitlesDisabled ||
+                playerProvider()?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+            if (subDisabled) {
+                pendingRestoreSubtitlesDisabled = true
+            } else {
+                (lastRequestedSubtitleTrackIndex ?: selectedSubtitleTrackIndex())?.let { pendingRestoreSubtitleTrackIndex = it }
+            }
+        }
     }
 
     fun setPendingTrackRestore(snapshot: PlaybackRestoreSnapshot) {
@@ -190,6 +222,8 @@ internal class PlayerTrackManager(
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = null
+        lastRequestedSubtitleTrackIndex = index
+        lastRequestedSubtitlesDisabled = false
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setOverrideForType(TrackSelectionOverride(target.group.mediaTrackGroup, target.trackIndex))
@@ -203,6 +237,8 @@ internal class PlayerTrackManager(
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = null
+        lastRequestedSubtitleTrackIndex = null
+        lastRequestedSubtitlesDisabled = true
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
             .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -238,6 +274,7 @@ internal class PlayerTrackManager(
         val target = flattenedAudioTracks().getOrNull(index) ?: return
         pendingRestoreAudioTrackIndex = null
         pendingPreferredAudio = null
+        lastRequestedAudioTrackIndex = index
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
             .setOverrideForType(TrackSelectionOverride(target.group.mediaTrackGroup, target.trackIndex))

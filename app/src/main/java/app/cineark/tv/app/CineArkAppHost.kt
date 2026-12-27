@@ -34,7 +34,7 @@ internal fun CineArkAppHost(
     context: Context,
     vm: MainViewModel,
     nav: AppNavigationController,
-    qrLogin: QrLoginSessionController,
+    qrLoginLazy: Lazy<QrLoginSessionController>,
     onStartExternalIntent: (Intent) -> Unit,
 ) {
     val accountState by vm.accountState.collectAsStateWithLifecycle()
@@ -137,7 +137,7 @@ internal fun CineArkAppHost(
                 Route.ServerPicker -> ServerPickerRouteHost(accountState, hasServers, vm, nav)
                 Route.Login -> LoginRouteHost(accountState, hasServers, vm, nav)
                 Route.WhoIsWatching -> WhoIsWatchingRouteHost(accountState, hasServers, vm, nav)
-                Route.AddAccount -> AddAccountRouteHost(context, activeRoute, accountState, hasServers, vm, nav, qrLogin)
+                Route.AddAccount -> AddAccountRouteHost(context, activeRoute, accountState, hasServers, vm, nav, qrLoginLazy)
             }
         }
         CineArkDrawerOverlaySubscriptionHost(activeRoute, hasServers, accountState, appSettings, vm, nav)

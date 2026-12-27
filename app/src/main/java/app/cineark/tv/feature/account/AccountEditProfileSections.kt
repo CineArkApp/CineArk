@@ -225,7 +225,7 @@ internal fun AccountEditProfileMobileContent(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = "编辑显示资料",
+                text = "编辑资料",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = ArkTextPrimary,
@@ -388,7 +388,7 @@ internal fun AccountEditProfileDesktopContent(
         Column(Modifier.fillMaxSize()) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "编辑显示资料",
+                    text = "编辑资料",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = ArkTextPrimary,

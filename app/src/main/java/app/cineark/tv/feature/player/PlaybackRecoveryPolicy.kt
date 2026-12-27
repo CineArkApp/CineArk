@@ -1,15 +1,19 @@
 package app.cineark.tv.feature.player
 
 import androidx.annotation.OptIn
+import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import app.cineark.tv.core.data.net.RequestBackoffException
+import app.cineark.tv.feature.player.dv.canFallbackDolbyVisionToHdr10
+import app.cineark.tv.feature.player.dv.isDolbyVisionProfile7
 
 /** 解码器失败后的自动回退动作。 */
 internal enum class DecoderFallbackAction {
     NONE,
+    FALLBACK_DOLBY_VISION_TO_P81,
     FALLBACK_DOLBY_VISION_TO_BASE,
     EXCLUDE_VIDEO_DECODER,
     FALLBACK_AUDIO_FFMPEG,
@@ -26,6 +30,8 @@ internal data class DecoderFailureContext(
     val failedCodecMimeType: String? = null,
     val isVideoDecoderException: Boolean = false,
     val currentVideoCodecLabel: String? = null,
+    val sourceDvProfileHint: String? = null,
+    val dvFallbackReasonOverride: String? = null,
 )
 
 private val AUDIO_TRACK_ERROR_CODES = setOf(
@@ -50,6 +56,16 @@ private val VIDEO_PROCESSING_ERROR_CODES = setOf(
     PlaybackException.ERROR_CODE_VIDEO_FRAME_PROCESSING_FAILED,
 )
 
+private val DOLBY_VISION_CODEC_MIME_TYPES = setOf(
+    MimeTypes.VIDEO_DOLBY_VISION,
+    "video/hevcdv",
+    "video/dv_hevc",
+)
+
+/** 判断逻辑或厂商别名 MIME 是否属于杜比视界解码器类型（兼容 MS/Realtek 别名）。 */
+internal fun isDolbyVisionMimeType(mimeType: String?): Boolean =
+    mimeType?.trim()?.lowercase() in DOLBY_VISION_CODEC_MIME_TYPES
+
 private fun isDolbyVisionToken(raw: String?): Boolean {
     val lowered = raw?.lowercase().orEmpty()
     if (lowered.isEmpty()) return false
@@ -58,7 +74,8 @@ private fun isDolbyVisionToken(raw: String?): Boolean {
         "dvhe" in lowered ||
         "dvh1" in lowered ||
         "dvav" in lowered ||
-        "dva1" in lowered
+        "dva1" in lowered ||
+        "dav1" in lowered
 }
 
 internal fun isDolbyVisionCodecLabel(label: String?): Boolean {
@@ -68,6 +85,25 @@ internal fun isDolbyVisionCodecLabel(label: String?): Boolean {
     if (upper == "DV" || upper.startsWith("DV ") || upper.startsWith("DV+")) return true
     return isDolbyVisionToken(trimmed)
 }
+
+@OptIn(UnstableApi::class)
+internal fun isExplicitAudioFailure(failure: DecoderFailureContext): Boolean =
+    failure.errorCode in AUDIO_TRACK_ERROR_CODES ||
+        failure.errorCodeName.contains("AUDIO", ignoreCase = true) ||
+        failure.rendererMimeType?.startsWith("audio/", ignoreCase = true) == true ||
+        failure.failedCodecMimeType?.startsWith("audio/", ignoreCase = true) == true ||
+        failure.rendererName?.contains("Audio", ignoreCase = true) == true
+
+@OptIn(UnstableApi::class)
+internal fun isExplicitVideoFailure(failure: DecoderFailureContext): Boolean =
+    failure.isVideoDecoderException ||
+        failure.rendererMimeType?.startsWith("video/", ignoreCase = true) == true ||
+        failure.failedCodecMimeType?.startsWith("video/", ignoreCase = true) == true ||
+        isDolbyVisionMimeType(failure.rendererMimeType) ||
+        isDolbyVisionMimeType(failure.failedCodecMimeType) ||
+        failure.rendererName?.contains("Video", ignoreCase = true) == true ||
+        failure.errorCode in VIDEO_PROCESSING_ERROR_CODES ||
+        failure.errorCodeName.contains("VIDEO", ignoreCase = true)
 
 /**
  * 决策解码失败后的自动回退路径：
@@ -83,12 +119,9 @@ internal fun decideDecoderFallback(
     retriedWithDvFallback: Boolean,
     excludedVideoDecoders: Set<String> = emptySet(),
     maxExcludedVideoDecoders: Int = 2,
+    canTryDvP81Fallback: Boolean = false,
 ): DecoderFallbackAction {
-    val isExplicitAudioError = failure.errorCode in AUDIO_TRACK_ERROR_CODES ||
-        failure.errorCodeName.contains("AUDIO", ignoreCase = true) ||
-        failure.rendererMimeType?.startsWith("audio/", ignoreCase = true) == true ||
-        failure.failedCodecMimeType?.startsWith("audio/", ignoreCase = true) == true ||
-        failure.rendererName?.contains("Audio", ignoreCase = true) == true
+    val isExplicitAudioError = isExplicitAudioFailure(failure)
     val isDecoderError = failure.errorCode in DECODER_ERROR_CODES ||
         failure.errorCode in VIDEO_PROCESSING_ERROR_CODES ||
         failure.errorCodeName.contains("DECODER", ignoreCase = true) ||
@@ -97,19 +130,29 @@ internal fun decideDecoderFallback(
     if (!isExplicitAudioError && !isDecoderError) {
         return DecoderFallbackAction.NONE
     }
-    val isExplicitVideoError = failure.isVideoDecoderException ||
-        failure.rendererMimeType?.startsWith("video/", ignoreCase = true) == true ||
-        failure.failedCodecMimeType?.startsWith("video/", ignoreCase = true) == true ||
-        failure.rendererName?.contains("Video", ignoreCase = true) == true ||
-        failure.errorCode in VIDEO_PROCESSING_ERROR_CODES ||
-        failure.errorCodeName.contains("VIDEO", ignoreCase = true)
-    val isDolbyVision = !isExplicitAudioError && (
-        failure.rendererMimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) ||
-            failure.failedCodecMimeType.equals(MimeTypes.VIDEO_DOLBY_VISION, ignoreCase = true) ||
+    val isNonVideoRenderer = failure.rendererMimeType?.let {
+        !it.startsWith("video/", ignoreCase = true) && !isDolbyVisionMimeType(it)
+    } == true || failure.rendererName?.let {
+        it.contains("Text", ignoreCase = true) || it.contains("Metadata", ignoreCase = true)
+    } == true
+    val isExplicitVideoError = isExplicitVideoFailure(failure)
+    val isDolbyVision = !isExplicitAudioError && !isNonVideoRenderer && (
+        isDolbyVisionMimeType(failure.rendererMimeType) ||
+            isDolbyVisionMimeType(failure.failedCodecMimeType) ||
             isDolbyVisionToken(failure.failedCodecName) ||
             isDolbyVisionToken(failure.rendererCodecs) ||
             isDolbyVisionCodecLabel(failure.currentVideoCodecLabel)
         )
+    val isDvP7 = isDolbyVision && isDolbyVisionProfile7(
+        codecs = failure.rendererCodecs,
+        sourceDvProfileHint = failure.sourceDvProfileHint,
+        videoCodecLabel = failure.currentVideoCodecLabel,
+    )
+    val canFallbackDvToHdr10 = isDolbyVision && canFallbackDolbyVisionToHdr10(
+        codecs = failure.rendererCodecs,
+        sourceDvProfileHint = failure.sourceDvProfileHint,
+        videoCodecLabel = failure.currentVideoCodecLabel,
+    )
     val isVideoError = isExplicitVideoError || isDolbyVision
 
     if (isExplicitAudioError && !isVideoError) {
@@ -120,7 +163,10 @@ internal fun decideDecoderFallback(
         }
     }
     if (isVideoError) {
-        if (isDolbyVision && !retriedWithDvFallback) {
+        if (isDvP7 && canTryDvP81Fallback && !retriedWithDvFallback) {
+            return DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_P81
+        }
+        if (canFallbackDvToHdr10 && !retriedWithDvFallback) {
             return DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE
         }
         val failedName = failure.failedCodecName
@@ -136,18 +182,23 @@ internal fun decideDecoderFallback(
     if (!usePreferFfmpeg && !retriedWithFfmpegFallback) {
         return DecoderFallbackAction.FALLBACK_AUDIO_FFMPEG
     }
-    if (!retriedWithDvFallback && isDolbyVision) {
-        return DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE
+    if (!retriedWithDvFallback) {
+        if (isDvP7 && canTryDvP81Fallback) return DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_P81
+        if (canFallbackDvToHdr10) return DecoderFallbackAction.FALLBACK_DOLBY_VISION_TO_BASE
     }
     return DecoderFallbackAction.NONE
 }
 
-/** 降级到 HEVC/AVC 解码器时剥离 Dolby Vision 源 MIME，避免 Media3 向基础层写入 DV KEY_PROFILE。 */
+/** 降级到 HEVC/AVC 解码器时剥离 Dolby Vision 源 MIME，保留厂商 DV 别名（video/hevcdv、video/dv_hevc）配置所需的 Profile。 */
 internal fun shouldStripDolbyVisionMimeForCodec(
     sampleMimeType: String?,
     codecMimeType: String,
-): Boolean = MimeTypes.VIDEO_DOLBY_VISION.equals(sampleMimeType, ignoreCase = true) &&
-    !MimeTypes.VIDEO_DOLBY_VISION.equals(codecMimeType, ignoreCase = true)
+    logicalCodecMimeType: String? = null,
+): Boolean {
+    if (!isDolbyVisionMimeType(sampleMimeType)) return false
+    val effectiveMime = logicalCodecMimeType?.takeIf { it.isNotBlank() } ?: codecMimeType
+    return !isDolbyVisionMimeType(effectiveMime)
+}
 
 /** 判断异常简单类名是否疑似 R8 混淆后的短名/纯小写名（如 "h"、"a0"）。 */
 internal fun isLikelyObfuscatedClassName(simpleName: String?): Boolean {
