@@ -227,7 +227,11 @@ object BackupManager {
 
     private fun validateSettings(values: Map<String, Any?>) {
         AppSettingsStore.decodeSettings(values, strict = true)
+        val deviceSchema = clientPlatform.deviceSettingsSchema
         for ((key, value) in values) {
+            if (key in deviceSchema.keys) {
+                deviceSchema.validate(key, value)
+            }
             require(value is Boolean || value is Int || value is Long || value is String ||
                 (value is Float && value.isFinite())) { "不支持的备份设置值：$key" }
         }

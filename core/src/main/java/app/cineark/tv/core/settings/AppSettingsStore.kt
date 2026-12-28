@@ -31,7 +31,6 @@ class AppSettingsStore internal constructor(
         val preferredMetadataLang: String = "zh",
         val tmdbApiKey: String = "",
         // —— 播放交互 ——
-        val seekStepMs: Long = 30_000L,
         val markIntroOnBar: Boolean = true,
         val introSkipBehavior: String = "自动跳过",
         val introDataSource: String = DEFAULT_INTRO_SOURCES,
@@ -51,15 +50,12 @@ class AppSettingsStore internal constructor(
         val homeRecFilter: String = "未设置",
         val libraryDefaultSort: String = "添加日期",
         val searchSource: String = "全部",
-        val seekDelaySec: Int = 1,
         val hideHomeRecommendations: Boolean = false,
         val trailerAudioEnabled: Boolean = false,
         val landscapePoster: Boolean = false,
         val showCardWatchIndicators: Boolean = true,
         val showCardRatings: Boolean = true,
         val ratingSources: String = DEFAULT_RATING_SOURCES,
-        val cardGlowEnabled: Boolean = clientPlatform.isTv,
-        val cardBorderBreathingEnabled: Boolean = clientPlatform.isTv,
         val crossServerSearch: Boolean = false,
         val isolatedAccountMode: Boolean = false,
         val strDirectPlay: Boolean = false,
@@ -69,8 +65,6 @@ class AppSettingsStore internal constructor(
         // —— 播放 ——
         val audioOutputMode: String = DEFAULT_AUDIO_OUTPUT_MODE,
         val dvCompatMode: String = DEFAULT_DV_COMPAT_MODE,
-        val autoMatchFrameRate: Boolean = false,
-        val refreshRateSwitchDelayMs: Int = 2_000,
         val playbackBufferMode: String = "自动",
         val customBufferDurationSec: Int = 50,
         val customBufferMemoryMb: Int = 96,
@@ -90,7 +84,6 @@ class AppSettingsStore internal constructor(
         val subtitleColor: String = "白色",
         // —— 实验性 ——
         val expTmdbThumbFallback: Boolean = false,
-        val expUnpinLeftFocus: Boolean = false,
         val expTextPrefetch: Boolean = false,
         val expComposeLinkSlot: Boolean = false,
         val expAsyncNetworkReadAhead: Boolean = false,
@@ -110,17 +103,26 @@ class AppSettingsStore internal constructor(
     private val _state = MutableStateFlow(settings ?: read())
     val state: StateFlow<Settings> = _state.asStateFlow()
 
+    private val _revision = MutableStateFlow(0L)
+    val revision: StateFlow<Long> = _revision.asStateFlow()
+
     private fun read() = decodeSettings(prefs.all)
+
+    /** Snapshot of the underlying SharedPreferences for client-owned settings readers. */
+    fun rawPrefsSnapshot(): Map<String, Any?> = prefs.all
 
     /** Device-specific setters live in the target app. Apply the same schema on restore and writes. */
     fun updateDeviceSetting(key: String, value: Any) {
-        require(key in tvOnlyKeys && clientPlatform.isTv) { "Unsupported device setting" }
-        decodeSettings(mapOf(key to value), strict = true)
+        val schema = clientPlatform.deviceSettingsSchema
+        require(key in schema.keys) { "Unsupported device setting: $key" }
+        schema.validate(key, value)
         prefs.edit {
             when (value) {
                 is Long -> putLong(key, value)
                 is Int -> putInt(key, value)
                 is Boolean -> putBoolean(key, value)
+                is Float -> putFloat(key, value)
+                is String -> putString(key, value)
                 else -> error("Unsupported preference type")
             }
         }
@@ -145,7 +147,6 @@ class AppSettingsStore internal constructor(
             subtitleEnabled = value(K_SUBTITLE, true),
             preferredMetadataLang = value(K_LANG, "zh"),
             tmdbApiKey = value(K_TMDB_API_KEY, ""),
-            seekStepMs = value(K_SEEK_STEP, 30_000L),
             markIntroOnBar = value(K_MARK_INTRO_BAR, true),
             introSkipBehavior = value(K_INTRO_BEHAVIOR, "自动跳过"),
             introDataSource = run {
@@ -167,15 +168,12 @@ class AppSettingsStore internal constructor(
             homeRecFilter = value(K_HOME_REC_FILTER, "未设置"),
             libraryDefaultSort = value(K_LIB_DEFAULT_SORT, "添加日期"),
             searchSource = value(K_SEARCH_SOURCE, "全部"),
-            seekDelaySec = value(K_SEEK_DELAY_SEC, 1),
             hideHomeRecommendations = value(K_HIDE_HOME_REC, false),
             trailerAudioEnabled = value(K_TRAILER_AUDIO_ENABLED, false),
             landscapePoster = value(K_LANDSCAPE_POSTER, false),
             showCardWatchIndicators = value(K_CARD_WATCH_INDICATORS, true),
             showCardRatings = value(K_CARD_RATINGS, true),
             ratingSources = value(K_RATING_SOURCES, DEFAULT_RATING_SOURCES),
-            cardGlowEnabled = value(K_CARD_GLOW, clientPlatform.isTv),
-            cardBorderBreathingEnabled = value(K_CARD_BORDER_BREATHING, clientPlatform.isTv),
             crossServerSearch = value(K_CROSS_SEARCH, false),
             isolatedAccountMode = value(K_ISOLATED_ACCOUNT_MODE, false),
             strDirectPlay = value(K_STR_DIRECT, false),
@@ -200,8 +198,6 @@ class AppSettingsStore internal constructor(
                 require(!strict) { "备份设置类型或数值错误：$K_DV_COMPAT_MODE" }
                 defaultMode
             },
-            autoMatchFrameRate = value(K_AUTO_MATCH_FRAME_RATE, false),
-            refreshRateSwitchDelayMs = value(K_REFRESH_RATE_SWITCH_DELAY_MS, 2_000).coerceIn(0, 5_000),
             playbackBufferMode = value(K_PLAYBACK_BUFFER_MODE, "自动"),
             customBufferDurationSec = value(K_CUSTOM_BUFFER_DURATION_SEC, 50).coerceIn(15, 180),
             customBufferMemoryMb = value(K_CUSTOM_BUFFER_MEMORY_MB, 96).coerceIn(32, 256),
@@ -220,7 +216,6 @@ class AppSettingsStore internal constructor(
             subtitlePosition = value(K_SUB_POS, "标准"),
             subtitleColor = value(K_SUB_COLOR, "白色"),
             expTmdbThumbFallback = value(K_EXP_TMDB_THUMB, false),
-            expUnpinLeftFocus = value(K_EXP_UNPIN_FOCUS, false),
             expTextPrefetch = value(K_EXP_TEXT_PREFETCH, false),
             expComposeLinkSlot = value(K_EXP_LINKSLOT, false),
             expAsyncNetworkReadAhead = value(K_EXP_ASYNC_READAHEAD, false),
@@ -409,20 +404,21 @@ class AppSettingsStore internal constructor(
     /** 恢复备份后从 SharedPreferences 重新同步内存态。 */
     fun reload() {
         _state.value = read()
+        _revision.value += 1L
     }
 
     companion object {
         fun decodeSettings(values: Map<String, *>, strict: Boolean = false): Settings =
             SettingsReader(if (strict) values else deviceSettings(values), strict).read()
 
-        // 旧版本或跨设备备份可能含有当前端不支持的选项。读取、导入和导出共用过滤规则。
+        // 旧版本或跨设备备份可能含有当前端不支持的选项。读取、导入和导出共用同一白名单规则。
 
-        internal fun supportsSetting(key: String): Boolean = clientPlatform.isTv || key !in tvOnlyKeys
+        internal fun supportsSetting(key: String): Boolean =
+            key in commonKeys || key in clientPlatform.deviceSettingsSchema.keys
 
         internal fun deviceSettings(values: Map<String, *>): Map<String, Any?> {
-            if (clientPlatform.isTv) return values
             return values.filterNot { (key, value) ->
-                !supportsSetting(key) || (key == K_AUDIO_OUTPUT_MODE &&
+                !supportsSetting(key) || (!clientPlatform.isTv && key == K_AUDIO_OUTPUT_MODE &&
                     AudioOutputMode.fromPrefValueOrNull(value as? String) == AudioOutputMode.IEC61937)
             }
         }
@@ -434,7 +430,6 @@ class AppSettingsStore internal constructor(
         private const val K_SUBTITLE = "subtitle_enabled"
         private const val K_LANG = "metadata_lang"
         private const val K_TMDB_API_KEY = "tmdb_api_key"
-        private const val K_SEEK_STEP = "seek_step_ms"
         private const val K_MARK_INTRO_BAR = "mark_intro_bar"
         private const val K_INTRO_BEHAVIOR = "intro_skip_behavior"
         private const val K_INTRO_SOURCE = "intro_data_source"
@@ -452,15 +447,12 @@ class AppSettingsStore internal constructor(
         private const val K_HOME_REC_FILTER = "home_rec_filter"
         private const val K_LIB_DEFAULT_SORT = "lib_default_sort"
         private const val K_SEARCH_SOURCE = "search_source"
-        private const val K_SEEK_DELAY_SEC = "seek_delay_sec"
         private const val K_HIDE_HOME_REC = "hide_home_rec"
         private const val K_TRAILER_AUDIO_ENABLED = "trailer_audio_enabled"
         private const val K_LANDSCAPE_POSTER = "landscape_poster"
         private const val K_CARD_WATCH_INDICATORS = "card_watch_indicators"
         private const val K_CARD_RATINGS = "card_ratings"
         private const val K_RATING_SOURCES = "rating_sources"
-        private const val K_CARD_GLOW = "card_glow_enabled"
-        private const val K_CARD_BORDER_BREATHING = "card_border_breathing"
         private const val K_CROSS_SEARCH = "cross_server_search"
         private const val K_ISOLATED_ACCOUNT_MODE = "isolated_account_mode"
         private const val K_STR_DIRECT = "str_direct_play"
@@ -471,8 +463,6 @@ class AppSettingsStore internal constructor(
         val DEFAULT_AUDIO_OUTPUT_MODE: String = AudioOutputMode.defaultForPlatform(clientPlatform.isTv).prefValue
         private const val K_DV_COMPAT_MODE = "dv_compat_mode"
         val DEFAULT_DV_COMPAT_MODE: String = DolbyVisionCompatMode.DEFAULT.prefValue
-        private const val K_AUTO_MATCH_FRAME_RATE = "auto_match_frame_rate"
-        private const val K_REFRESH_RATE_SWITCH_DELAY_MS = "refresh_rate_switch_delay_ms"
         private const val K_PLAYBACK_BUFFER_MODE = "playback_buffer_mode"
         private const val K_CUSTOM_BUFFER_DURATION_SEC = "custom_buffer_duration_sec"
         private const val K_CUSTOM_BUFFER_MEMORY_MB = "custom_buffer_memory_mb"
@@ -491,16 +481,27 @@ class AppSettingsStore internal constructor(
         private const val K_SUB_POS = "subtitle_position"
         private const val K_SUB_COLOR = "subtitle_color"
         private const val K_EXP_TMDB_THUMB = "exp_tmdb_thumb"
-        private const val K_EXP_UNPIN_FOCUS = "exp_unpin_focus"
-        private val tvOnlyKeys = setOf(
-            K_SEEK_STEP, K_SEEK_DELAY_SEC, K_CARD_GLOW, K_CARD_BORDER_BREATHING,
-            K_EXP_UNPIN_FOCUS, K_AUTO_MATCH_FRAME_RATE, K_REFRESH_RATE_SWITCH_DELAY_MS,
-        )
-
         private const val K_EXP_TEXT_PREFETCH = "exp_text_prefetch"
         private const val K_EXP_LINKSLOT = "exp_linkslot"
         private const val K_EXP_ASYNC_READAHEAD = "exp_async_readahead"
         private const val K_AUTO_CHECK_UPDATE = "auto_check_update"
+
+        internal val commonKeys: Set<String> = setOf(
+            K_DANMAKU, K_DANMAKU_OPACITY, K_SKIP_INTRO, K_SKIP_OUTRO, K_SUBTITLE, K_LANG, K_TMDB_API_KEY,
+            K_MARK_INTRO_BAR, K_INTRO_BEHAVIOR, K_INTRO_SOURCE, K_DOUBLE_BACK_EXIT_PLAYER,
+            K_DANMAKU_SOURCE, K_DANMAKU_CUSTOM_URL, K_DANDAN_APP_ID, K_DANDAN_APP_SECRET,
+            K_DANMAKU_AUTO, K_DANMAKU_REMEMBER, K_DANMAKU_FONTSIZE, K_DANMAKU_SPEED, K_DANMAKU_AREA,
+            K_STARTUP_PAGE, K_HOME_REC_FILTER, K_LIB_DEFAULT_SORT, K_SEARCH_SOURCE, K_HIDE_HOME_REC,
+            K_TRAILER_AUDIO_ENABLED, K_LANDSCAPE_POSTER, K_CARD_WATCH_INDICATORS, K_CARD_RATINGS,
+            K_RATING_SOURCES, K_CROSS_SEARCH, K_ISOLATED_ACCOUNT_MODE, K_STR_DIRECT, K_MEDIA_PREFETCH,
+            K_HOME_RANKINGS, K_HOME_CHART_LAYOUTS, K_AUDIO_OUTPUT_MODE, K_DV_COMPAT_MODE,
+            K_PLAYBACK_BUFFER_MODE, K_CUSTOM_BUFFER_DURATION_SEC, K_CUSTOM_BUFFER_MEMORY_MB,
+            K_READ_AHEAD_ENABLED, K_NEXT_EPISODE_PRELOAD, K_NEXT_EPISODE_PRELOAD_TRIGGER_PERCENT,
+            K_DEFAULT_VIDEO_VER, K_VIDEO_PREF_RES, K_VIDEO_PREF_RANGE, K_VIDEO_PREF_AUDIO_CODEC,
+            K_VIDEO_PREF_AUDIO_CH, K_VIDEO_PREF_BITRATE, K_VIDEO_PREF_PRIORITY, K_PREF_SUB_VER,
+            K_SUB_SIZE, K_SUB_POS, K_SUB_COLOR, K_EXP_TMDB_THUMB, K_EXP_TEXT_PREFETCH,
+            K_EXP_LINKSLOT, K_EXP_ASYNC_READAHEAD, K_AUTO_CHECK_UPDATE,
+        )
 
         val ALL_RATING_SOURCES: List<String> = listOf("豆瓣", "IMDb", "TMDB", "烂番茄", "Bangumi", "媒体库")
         const val DEFAULT_RATING_SOURCES: String = "TMDB,Bangumi,媒体库"

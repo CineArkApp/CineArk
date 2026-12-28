@@ -12,9 +12,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.longOrNull
-import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -35,8 +32,6 @@ object GithubReleaseUpdater {
 
     /** 自有崩溃上报地址占位符（留空表示未配置上报通道）。 */
     const val CRASH_REPORT_URL_PLACEHOLDER: String = ""
-
-    private const val MAX_WEB_REDIRECTS = 3
 
     private val defaultHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
@@ -199,13 +194,6 @@ object GithubReleaseUpdater {
             .header("User-Agent", "CineArk/${clientPlatform.versionName}")
             .build()
 
-    private fun webRequest(url: HttpUrl, accept: String): Request =
-        Request.Builder()
-            .url(url)
-            .header("Accept", accept)
-            .header("User-Agent", "CineArk/${clientPlatform.versionName}")
-            .build()
-
     private fun isRateLimitedResponse(
         code: Int,
         rateLimitRemaining: String?,
@@ -217,43 +205,6 @@ object GithubReleaseUpdater {
         if (rateLimitRemaining?.trim() == "0") return true
         if (!retryAfter.isNullOrBlank()) return true
         return body?.contains("rate limit", ignoreCase = true) == true
-    }
-
-    private fun isRedirectStatus(code: Int): Boolean =
-        code == 301 || code == 302 || code == 303 || code == 307 || code == 308
-
-    private fun extractReleaseLocation(url: HttpUrl): Pair<HttpUrl, String>? {
-        val segments = url.pathSegments.filter { it.isNotEmpty() }
-        for (i in 2 until segments.size - 2) {
-            if (segments[i] == "releases" && segments[i + 1] == "tag") {
-                val repoBaseBuilder = url.newBuilder()
-                    .query(null)
-                    .fragment(null)
-                    .encodedPath("/")
-                for (j in 0 until i) {
-                    repoBaseBuilder.addPathSegment(segments[j])
-                }
-                val tag = segments.subList(i + 2, segments.size).joinToString("/")
-                if (tag.isNotBlank()) return repoBaseBuilder.build() to tag
-            }
-        }
-        return null
-    }
-
-    private fun isReleasesIndexUrl(url: HttpUrl): Boolean {
-        val segments = url.pathSegments.filter { it.isNotEmpty() }
-        return segments.size >= 3 && segments.last() == "releases"
-    }
-
-    private fun buildDownloadUrl(repoBase: HttpUrl, tag: String, fileName: String): String {
-        val builder = repoBase.newBuilder()
-            .query(null)
-            .fragment(null)
-            .addPathSegment("releases")
-            .addPathSegment("download")
-        tag.split('/').filter { it.isNotEmpty() }.forEach { builder.addPathSegment(it) }
-        builder.addPathSegment(fileName)
-        return builder.build().toString()
     }
 
     private fun mapIoFailure(e: IOException): CheckResult.Failure =
@@ -317,203 +268,20 @@ object GithubReleaseUpdater {
         return CheckResult.Success(parsed.release.copy(sha256 = sha256))
     }
 
-    private suspend fun fetchFromWeb(
-        http: OkHttpClient,
-        supportedAbis: List<String>,
-        webLatestUrl: String,
-        flavorTag: String,
-    ): CheckResult {
-        val initialUrl = webLatestUrl.toHttpUrlOrNull()
-            ?: return CheckResult.Failure(FailureReason.INVALID_RESPONSE, webLatestUrl)
-        var currentUrl = initialUrl
-        val noRedirectHttp = http.newBuilder()
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
-        var target: Pair<HttpUrl, String>? = null
-        for (hop in 0..MAX_WEB_REDIRECTS) {
-            val step = try {
-                noRedirectHttp.execute(
-                    webRequest(currentUrl, "text/html,application/xhtml+xml;q=0.9,*/*;q=0.8"),
-                ) { resp ->
-                    val code = resp.code
-                    when {
-                        isRedirectStatus(code) -> {
-                            val location = resp.header("Location")?.trim()
-                            if (location.isNullOrEmpty()) {
-                                WebRedirectStep.Failed(CheckResult.Failure(FailureReason.INVALID_RESPONSE, "HTTP $code"))
-                            } else {
-                                val resolved = resp.request.url.resolve(location)
-                                val allowedRedirect = resolved != null &&
-                                    resolved.host.equals(initialUrl.host, ignoreCase = true) &&
-                                    resolved.port == initialUrl.port &&
-                                    (!initialUrl.isHttps || resolved.isHttps)
-                                if (resolved == null || !allowedRedirect) {
-                                    WebRedirectStep.Failed(CheckResult.Failure(FailureReason.INVALID_RESPONSE, location))
-                                } else {
-                                    extractReleaseLocation(resolved)?.let { (repoBase, tag) ->
-                                        WebRedirectStep.Resolved(repoBase, tag)
-                                    } ?: if (isReleasesIndexUrl(resolved)) {
-                                        WebRedirectStep.Failed(
-                                            CheckResult.Failure(FailureReason.INVALID_RESPONSE, "未找到正式发布版本"),
-                                        )
-                                    } else if (hop == MAX_WEB_REDIRECTS) {
-                                        WebRedirectStep.Failed(
-                                            CheckResult.Failure(FailureReason.INVALID_RESPONSE, "跳转次数过多"),
-                                        )
-                                    } else {
-                                        WebRedirectStep.Follow(resolved)
-                                    }
-                                }
-                            }
-                        }
-                        resp.isSuccessful -> {
-                            extractReleaseLocation(resp.request.url)?.let { (repoBase, tag) ->
-                                WebRedirectStep.Resolved(repoBase, tag)
-                            } ?: WebRedirectStep.Failed(
-                                CheckResult.Failure(FailureReason.INVALID_RESPONSE, "HTTP $code"),
-                            )
-                        }
-                        else -> {
-                            val remaining = resp.header("X-RateLimit-Remaining")
-                            val retryAfter = resp.header("Retry-After")
-                            val headerRateLimited = isRateLimitedResponse(code, remaining, retryAfter)
-                            val errBody = if (code == 403 && !headerRateLimited) resp.body?.string() else null
-                            val failure = if (headerRateLimited || isRateLimitedResponse(code, remaining, retryAfter, errBody)) {
-                                CheckResult.Failure(FailureReason.RATE_LIMITED, "HTTP $code")
-                            } else {
-                                CheckResult.Failure(FailureReason.HTTP_ERROR, "HTTP $code")
-                            }
-                            WebRedirectStep.Failed(failure)
-                        }
-                    }
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (e: IOException) {
-                return mapIoFailure(e)
-            }
-            when (step) {
-                is WebRedirectStep.Resolved -> {
-                    target = step.repoBase to step.tag
-                    break
-                }
-                is WebRedirectStep.Follow -> currentUrl = step.nextUrl
-                is WebRedirectStep.Failed -> return step.failure
-            }
-        }
-        val (repoBase, tag) = target
-            ?: return CheckResult.Failure(FailureReason.INVALID_RESPONSE, "未找到正式发布版本")
-        if (!matchesChannel(tag, flavorTag)) return CheckResult.Failure(FailureReason.NO_COMPATIBLE_ASSET, tag)
-        val sumsUrl = buildDownloadUrl(repoBase, tag, "SHA256SUMS.txt").toHttpUrlOrNull()
-            ?: return CheckResult.Failure(FailureReason.INVALID_RESPONSE, tag)
-        val followHttp = http.newBuilder()
-            .followRedirects(true)
-            .followSslRedirects(!sumsUrl.isHttps)
-            .build()
-        val sumsOutcome = try {
-            followHttp.execute(webRequest(sumsUrl, "text/plain, */*")) { resp ->
-                val code = resp.code
-                when {
-                    resp.isSuccessful -> CheckResult.Failure(FailureReason.MISSING_CHECKSUM, tag) to resp.body?.string().orEmpty()
-                    code == 404 -> CheckResult.Failure(FailureReason.MISSING_CHECKSUM, tag) to null
-                    else -> {
-                        val remaining = resp.header("X-RateLimit-Remaining")
-                        val retryAfter = resp.header("Retry-After")
-                        val headerRateLimited = isRateLimitedResponse(code, remaining, retryAfter)
-                        val errBody = if (code == 403 && !headerRateLimited) resp.body?.string() else null
-                        val failure = if (headerRateLimited || isRateLimitedResponse(code, remaining, retryAfter, errBody)) {
-                            CheckResult.Failure(FailureReason.RATE_LIMITED, "HTTP $code")
-                        } else {
-                            CheckResult.Failure(FailureReason.HTTP_ERROR, "HTTP $code")
-                        }
-                        failure to null
-                    }
-                }
-            }
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (e: IOException) {
-            return mapIoFailure(e)
-        }
-        val (sumsFailure, sumsText) = sumsOutcome
-        if (sumsText == null) return sumsFailure
-        val entries = parseSha256Entries(sumsText)
-        if (entries.isEmpty()) return CheckResult.Failure(FailureReason.MISSING_CHECKSUM, tag)
-        val assets = entries.keys.map { fileName ->
-            ReleaseAsset(
-                name = fileName,
-                downloadUrl = buildDownloadUrl(repoBase, tag, fileName),
-                size = 0L,
-            )
-        }
-        val picked = selectApkAsset(assets, supportedAbis, flavorTag)
-            ?: return CheckResult.Failure(FailureReason.NO_COMPATIBLE_ASSET, tag)
-        return CheckResult.Success(
-            Release(
-                tag = tag,
-                apkUrl = picked.downloadUrl,
-                notes = "",
-                size = 0L,
-                assetName = picked.name,
-                sha256 = entries[picked.name],
-            ),
-        )
-    }
-
-    private sealed interface WebRedirectStep {
-        data class Resolved(val repoBase: HttpUrl, val tag: String) : WebRedirectStep
-        data class Follow(val nextUrl: HttpUrl) : WebRedirectStep
-        data class Failed(val failure: CheckResult.Failure) : WebRedirectStep
-    }
-
-    private fun pickMostActionableFailure(
-        apiFailure: CheckResult.Failure,
-        webFailure: CheckResult.Failure,
-    ): CheckResult.Failure = when {
-        webFailure.reason == FailureReason.NO_COMPATIBLE_ASSET ||
-            webFailure.reason == FailureReason.MISSING_CHECKSUM -> webFailure
-        apiFailure.reason == FailureReason.RATE_LIMITED -> apiFailure
-        webFailure.reason == FailureReason.RATE_LIMITED -> webFailure
-        webFailure.reason == FailureReason.INVALID_RESPONSE && apiFailure.detail == "HTTP 404" -> webFailure
-        webFailure.reason == FailureReason.HTTP_ERROR -> webFailure
-        apiFailure.reason == FailureReason.HTTP_ERROR -> apiFailure
-        webFailure.reason == FailureReason.INVALID_RESPONSE -> webFailure
-        apiFailure.reason == FailureReason.INVALID_RESPONSE -> apiFailure
-        else -> webFailure
-    }
-
-    /** 拉取最新正式 Release，默认只检查当前应用专属清单，网络失败时读取同端 Release 的清单副本。 */
+    /** 拉取最新正式 Release，默认只检查当前应用专属清单，网络失败时读取同端 Release 的清单副本；严禁转向仓库级 latest。 */
     suspend fun checkLatestRelease(
         http: OkHttpClient = defaultHttpClient,
         supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty(),
         apiUrl: String = UPDATE_FEED_URL_PLACEHOLDER,
         flavorTag: String = clientPlatform.flavorTag,
-        webLatestUrl: String = "",
     ): CheckResult {
         if (apiUrl == UPDATE_FEED_URL_PLACEHOLDER) {
             return DeviceUpdateFeed.check(http, flavorTag, supportedAbis)
         }
-        if (apiUrl.isBlank() && webLatestUrl.isBlank()) {
+        if (apiUrl.isBlank()) {
             return CheckResult.Failure(FailureReason.NOT_CONFIGURED)
         }
-        if (apiUrl.isBlank()) {
-            return fetchFromWeb(http, supportedAbis, webLatestUrl, flavorTag)
-        }
-        val apiResult = fetchFromApi(http, supportedAbis, apiUrl, flavorTag)
-        if (apiResult is CheckResult.Success) return apiResult
-        val apiFailure = apiResult as CheckResult.Failure
-        val shouldFallback = webLatestUrl.isNotBlank() &&
-            apiFailure.reason in setOf(
-                FailureReason.RATE_LIMITED,
-                FailureReason.NETWORK_ERROR,
-                FailureReason.HTTP_ERROR,
-            )
-        if (!shouldFallback) return apiFailure
-        return when (val webResult = fetchFromWeb(http, supportedAbis, webLatestUrl, flavorTag)) {
-            is CheckResult.Success -> webResult
-            is CheckResult.Failure -> pickMostActionableFailure(apiFailure, webResult)
-        }
+        return fetchFromApi(http, supportedAbis, apiUrl, flavorTag)
     }
 
     /** 拉取 GitHub 最新正式 Release 并自动匹配当前端变体、设备 ABI 与 SHA256SUMS.txt 校验和。 */
@@ -522,8 +290,7 @@ object GithubReleaseUpdater {
         supportedAbis: List<String> = Build.SUPPORTED_ABIS?.toList().orEmpty(),
         apiUrl: String = UPDATE_FEED_URL_PLACEHOLDER,
         flavorTag: String = clientPlatform.flavorTag,
-        webLatestUrl: String = "",
-    ): Release? = (checkLatestRelease(http, supportedAbis, apiUrl, flavorTag, webLatestUrl) as? CheckResult.Success)?.release
+    ): Release? = (checkLatestRelease(http, supportedAbis, apiUrl, flavorTag) as? CheckResult.Success)?.release
 
     /** 占位：未配置自有上报地址前不外发任何崩溃日志。 */
     fun reportCrash(ctx: Context, message: String) {

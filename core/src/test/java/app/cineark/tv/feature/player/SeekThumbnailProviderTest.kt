@@ -1,9 +1,6 @@
 package app.cineark.tv.feature.player
 
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.ImageBitmapConfig
-import androidx.compose.ui.graphics.colorspace.ColorSpace
-import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import android.graphics.Bitmap
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.DiskLruFileCache
@@ -588,23 +585,8 @@ class SeekThumbnailProviderTest {
         }
     }
 
-    private fun fakeImageBitmap(): ImageBitmap = object : ImageBitmap {
-        override val width: Int = 320
-        override val height: Int = 180
-        override val config: ImageBitmapConfig = ImageBitmapConfig.Argb8888
-        override val colorSpace: ColorSpace = ColorSpaces.Srgb
-        override val hasAlpha: Boolean = false
-        override fun readPixels(
-            buffer: IntArray,
-            startX: Int,
-            startY: Int,
-            width: Int,
-            height: Int,
-            bufferOffset: Int,
-            stride: Int,
-        ) = Unit
-        override fun prepareToDraw() = Unit
-    }
+    private fun fakeBitmap(): Bitmap =
+        Bitmap::class.java.getDeclaredConstructor().apply { isAccessible = true }.newInstance()
 
     @Test
     fun bifIndexRejectsTruncatedAndMalformedOffsets() {
@@ -663,7 +645,7 @@ class SeekThumbnailProviderTest {
 
             val decoder: (ByteArray, Int, Int, Long) -> BifFrameDecodeResult = { bytes, offset, length, _ ->
                 if (length >= 2 && bytes[offset] == 0xFF.toByte() && bytes[offset + 1] == 0xD8.toByte()) {
-                    BifFrameDecodeResult.Ok(fakeImageBitmap())
+                    BifFrameDecodeResult.Ok(fakeBitmap())
                 } else {
                     BifFrameDecodeResult.Corrupt
                 }

@@ -2,8 +2,6 @@ package app.cineark.tv.feature.player
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.TrickplayInfo
 import okhttp3.ResponseBody
@@ -22,7 +20,7 @@ internal fun ResponseBody.readPreviewBytes(limit: Int): ByteArray? {
 }
 
 internal sealed interface BifFrameDecodeResult {
-    data class Ok(val bitmap: ImageBitmap) : BifFrameDecodeResult
+    data class Ok(val bitmap: Bitmap) : BifFrameDecodeResult
     data object Corrupt : BifFrameDecodeResult
     data object Unavailable : BifFrameDecodeResult
 }
@@ -48,7 +46,7 @@ internal fun decodeBifFrameDefault(bytes: ByteArray, offset: Int, length: Int, m
     }
     val bmp = BitmapFactory.decodeByteArray(bytes, offset, length)
         ?: return BifFrameDecodeResult.Corrupt
-    return BifFrameDecodeResult.Ok(bmp.asImageBitmap())
+    return BifFrameDecodeResult.Ok(bmp)
 }
 
 internal fun decodePreview(bytes: ByteArray, offset: Int, length: Int, maxPixels: Long): Bitmap? {

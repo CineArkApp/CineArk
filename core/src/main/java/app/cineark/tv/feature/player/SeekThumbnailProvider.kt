@@ -2,8 +2,6 @@ package app.cineark.tv.feature.player
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
@@ -101,12 +99,12 @@ class SeekThumbnailSession internal constructor(
     private val bifKey = "bif_v2|${server.cacheScope()}|${item.id.length}:${item.id}|${mediaSourceId.orEmpty()}|w320"
     @Volatile private var loadedBif: LoadedBif? = null
 
-    private val chapterCache = BoundedLruMap<Int, ImageBitmap>(12)
+    private val chapterCache = BoundedLruMap<Int, Bitmap>(12)
     private val chapterRetryAt = BoundedLruMap<Int, Long>(64)
 
     @Volatile private var released = false
 
-    suspend fun thumbnailAt(positionMs: Long): ImageBitmap? = withContext(Dispatchers.IO) {
+    suspend fun thumbnailAt(positionMs: Long): Bitmap? = withContext(Dispatchers.IO) {
         if (released || token.isBlank()) return@withContext null
 
         // 1. Jellyfin Trickplay 雪碧图
@@ -125,7 +123,7 @@ class SeekThumbnailSession internal constructor(
         srcId: String,
         info: TrickplayInfo,
         positionMs: Long,
-    ): ImageBitmap? {
+    ): Bitmap? {
         val coord = info.tileCoordFor(positionMs) ?: return null
         val cached = synchronized(tileLock) {
             if (released) return null
@@ -143,7 +141,7 @@ class SeekThumbnailSession internal constructor(
             val w = info.width.coerceAtMost(tileBitmap.width - x)
             val h = info.height.coerceAtMost(tileBitmap.height - y)
             if (w <= 0 || h <= 0) return null
-            Bitmap.createBitmap(tileBitmap, x, y, w, h).asImageBitmap()
+            Bitmap.createBitmap(tileBitmap, x, y, w, h)
         }.getOrNull()
     }
 
@@ -233,7 +231,7 @@ class SeekThumbnailSession internal constructor(
         }
     }
 
-    private suspend fun loadBifFrame(positionMs: Long): ImageBitmap? {
+    private suspend fun loadBifFrame(positionMs: Long): Bitmap? {
         val loaded = loadedBif ?: bifMutex.withLock {
             if (released) return null
             loadedBif ?: loadBifIndex(skipCache = false)?.also { entry ->
@@ -339,7 +337,7 @@ class SeekThumbnailSession internal constructor(
         return null
     }
 
-    private suspend fun loadChapterFrame(positionMs: Long): ImageBitmap? {
+    private suspend fun loadChapterFrame(positionMs: Long): Bitmap? {
         val (chIdx, tag) = findChapterImageIndex(item.chapters, positionMs) ?: return null
         chapterCache[chIdx]?.let { return it }
         if (released) return null
@@ -348,7 +346,7 @@ class SeekThumbnailSession internal constructor(
         val encTag = URLEncoder.encode(tag, "UTF-8")
         val url = "$prefix/Items/${item.id}/Images/Chapter/$chIdx?maxWidth=320&tag=$encTag"
         var missing = false
-        val bmp = fetchBitmap(url, MAX_FRAME_PIXELS) { missing = true }?.asImageBitmap()
+        val bmp = fetchBitmap(url, MAX_FRAME_PIXELS) { missing = true }
         synchronized(tileLock) {
             if (released) return null
             if (bmp != null) {
