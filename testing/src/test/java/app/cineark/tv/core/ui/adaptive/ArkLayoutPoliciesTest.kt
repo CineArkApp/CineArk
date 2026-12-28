@@ -8,11 +8,6 @@ import org.junit.Test
 
 class ArkLayoutPoliciesTest {
 
-    private val tvProfile = resolveArkUiProfile(
-        isTvDevice = true,
-        windowWidthDp = 960,
-        windowHeightDp = 540,
-    )
     private val phonePortrait = resolveArkUiProfile(
         isTvDevice = false,
         windowWidthDp = 390,
@@ -48,7 +43,6 @@ class ArkLayoutPoliciesTest {
 
     @Test
     fun dashboardNavChromeSwitchesToBottomBarOnPhoneAndCompactNonTv() {
-        assertEquals(ArkDashboardNavChrome.TOP_DOCK, resolveDashboardNavChrome(tvProfile))
         assertEquals(ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM, resolveDashboardNavChrome(phonePortrait))
         assertEquals(ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM, resolveDashboardNavChrome(phoneLandscape))
         assertEquals(ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM, resolveDashboardNavChrome(tabletPortrait))
@@ -59,7 +53,6 @@ class ArkLayoutPoliciesTest {
 
     @Test
     fun settingsLayoutModeAdaptsAcrossThreeTwoAndSinglePane() {
-        assertEquals(ArkSettingsLayoutMode.THREE_PANE, resolveSettingsLayoutMode(tvProfile))
         assertEquals(ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN, resolveSettingsLayoutMode(phonePortrait))
         assertEquals(ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN, resolveSettingsLayoutMode(phoneLandscape))
         assertEquals(ArkSettingsLayoutMode.TWO_PANE, resolveSettingsLayoutMode(tabletPortrait))
@@ -141,7 +134,6 @@ class ArkLayoutPoliciesTest {
     @Test
     fun gridColumnsAndFeatureGatesMatchPlatformExpectations() {
         // Library poster grid
-        assertEquals(5, resolveLibraryGridColumns(tvProfile))
         assertEquals(3, resolveLibraryGridColumns(phonePortrait))
         assertEquals(3, resolveLibraryGridColumns(desktopNarrow))
         assertNull(resolveLibraryGridColumns(tabletPortrait))
@@ -149,65 +141,23 @@ class ArkLayoutPoliciesTest {
         assertNull(resolveLibraryGridColumns(desktopWide))
 
         // Library directory grid
-        assertEquals(4, resolveLibraryDirectoryColumns(tvProfile))
         assertEquals(2, resolveLibraryDirectoryColumns(phonePortrait))
         assertEquals(3, resolveLibraryDirectoryColumns(tabletPortrait))
         assertEquals(4, resolveLibraryDirectoryColumns(desktopWide))
 
         // Who is watching
         assertEquals(2, resolveWhoIsWatchingColumns(phonePortrait))
-        assertNull(resolveWhoIsWatchingColumns(tvProfile))
         assertNull(resolveWhoIsWatchingColumns(desktopWide))
 
         // Auto trailer
-        assertTrue(resolveShouldAutoPlayHeroTrailer(tvProfile))
         assertFalse(resolveShouldAutoPlayHeroTrailer(phonePortrait))
         assertFalse(resolveShouldAutoPlayHeroTrailer(phoneLandscape))
         assertTrue(resolveShouldAutoPlayHeroTrailer(desktopWide))
 
-        // QR login
-        assertTrue(resolveShouldShowQrLogin(tvProfile))
-        assertTrue(resolveShouldShowQrLogin(desktopWide))
-        assertFalse(resolveShouldShowQrLogin(desktopNarrow))
-        assertFalse(resolveShouldShowQrLogin(phonePortrait))
-        assertFalse(resolveShouldShowQrLogin(tabletPortrait))
-        assertFalse(resolveShouldShowQrLogin(tabletLandscape))
-
-        // TV hints
-        assertTrue(resolveShouldShowTvHints(tvProfile))
-        assertFalse(resolveShouldShowTvHints(phonePortrait))
-        assertFalse(resolveShouldShowTvHints(desktopWide))
-
-        // Display refresh rate matching (TV only)
-        assertTrue(resolveShouldShowDisplayRefreshRate(tvProfile))
-        assertFalse(resolveShouldShowDisplayRefreshRate(phonePortrait))
-        assertFalse(resolveShouldShowDisplayRefreshRate(phoneLandscape))
-        assertFalse(resolveShouldShowDisplayRefreshRate(tabletPortrait))
-        assertFalse(resolveShouldShowDisplayRefreshRate(tabletLandscape))
-        assertFalse(resolveShouldShowDisplayRefreshRate(desktopWide))
-        assertFalse(resolveShouldShowDisplayRefreshRate(desktopNarrow))
-
-        // TV focus, D-Pad seek & IEC passthrough settings (TV only)
-        listOf(
-            phonePortrait,
-            phoneLandscape,
-            tabletPortrait,
-            tabletLandscape,
-            desktopWide,
-            desktopNarrow,
-        ).forEach { nonTv ->
-            assertFalse(resolveShouldShowTvFocusSettings(nonTv))
-            assertFalse(resolveShouldShowDpadSeekSettings(nonTv))
-            assertFalse(resolveShouldShowIecPassthrough(nonTv))
-        }
-        assertTrue(resolveShouldShowTvFocusSettings(tvProfile))
-        assertTrue(resolveShouldShowDpadSeekSettings(tvProfile))
-        assertTrue(resolveShouldShowIecPassthrough(tvProfile))
     }
 
     @Test
     fun episodeGridColumnsAdaptByWindowSizeAndPlatform() {
-        assertEquals(10, resolveEpisodeGridColumns(tvProfile))
         assertEquals(5, resolveEpisodeGridColumns(phonePortrait))
         assertEquals(8, resolveEpisodeGridColumns(tabletPortrait))
         assertEquals(10, resolveEpisodeGridColumns(phoneLandscape))
@@ -216,9 +166,7 @@ class ArkLayoutPoliciesTest {
     }
 
     @Test
-    fun heroThumbClickActionUsesTwoStepPreviewOnNonTvAndDirectOpenOnTv() {
-        assertEquals(HeroThumbClickAction.OPEN_DETAILS, resolveHeroThumbClickAction(tvProfile, tappedIndex = 2, activeIndex = 0))
-        assertEquals(HeroThumbClickAction.OPEN_DETAILS, resolveHeroThumbClickAction(tvProfile, tappedIndex = 0, activeIndex = 0))
+    fun heroThumbClickActionUsesTwoStepPreviewOnNonTv() {
 
         assertEquals(HeroThumbClickAction.SELECT_HERO, resolveHeroThumbClickAction(phonePortrait, tappedIndex = 2, activeIndex = 0))
         assertEquals(HeroThumbClickAction.OPEN_DETAILS, resolveHeroThumbClickAction(phonePortrait, tappedIndex = 2, activeIndex = 2))
@@ -229,7 +177,6 @@ class ArkLayoutPoliciesTest {
 
     @Test
     fun heroThumbStripHiddenOnPhoneAndCompactNonTv() {
-        assertTrue(resolveShouldShowHeroThumbStrip(tvProfile))
         assertFalse(resolveShouldShowHeroThumbStrip(phonePortrait))
         assertFalse(resolveShouldShowHeroThumbStrip(phoneLandscape))
         assertFalse(resolveShouldShowHeroThumbStrip(desktopNarrow))
@@ -239,7 +186,6 @@ class ArkLayoutPoliciesTest {
 
     @Test
     fun pageBackButtonShownOnlyOnDesktop() {
-        assertFalse(resolveShouldShowPageBackButton(tvProfile))
         assertFalse(resolveShouldShowPageBackButton(phonePortrait))
         assertFalse(resolveShouldShowPageBackButton(phoneLandscape))
         assertFalse(resolveShouldShowPageBackButton(tabletPortrait))

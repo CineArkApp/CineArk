@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.details
 
-import androidx.compose.animation.core.animateFloatAsState
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -45,7 +45,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -55,21 +54,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
-import app.cineark.tv.core.ui.theme.ArkFocusBg
-import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
 import app.cineark.tv.core.ui.theme.CineArkTextBody
-import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.yield
@@ -129,7 +124,7 @@ internal fun OverviewReaderOverlay(
             .fillMaxSize()
             .background(CineArkScrimHeavy)
             .pointerInput(Unit) { detectTapGestures {} }
-            .padding(horizontal = if (profile.isTv) 112.dp else 56.dp, vertical = if (profile.isTv) 76.dp else 48.dp),
+            .padding(horizontal = 56.dp, vertical = 48.dp),
     ) {
         Row(
             Modifier.fillMaxSize(),
@@ -147,9 +142,7 @@ internal fun OverviewReaderOverlay(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (!profile.isTv) {
-                        ArkCompactBackButton(onClick = onDismiss)
-                    }
+                    ArkCompactBackButton(onClick = onDismiss)
                     Text(
                         text = title,
                         style = MaterialTheme.typography.headlineLarge,
@@ -179,7 +172,6 @@ internal fun OverviewReaderOverlay(
         }
     }
 }
-
 
 @Composable
 internal fun DetailsEpisodeMenuSidePanel(
@@ -243,18 +235,11 @@ internal fun EpisodeMenuRow(
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused && profile.useFocusZoom) 1.02f else 1f,
-        animationSpec = DetailsFocusScaleSpec,
-        label = "episode_menu_row_scale",
-    )
     Row(
         Modifier
             .fillMaxWidth()
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(DetailsCardShape10)
             .then(
                 if (focused) Modifier.background(DetailsSidePanelFocusBrush, DetailsCardShape10)
@@ -314,18 +299,11 @@ internal fun VersionPanelRow(
     primaryContent: (@Composable (focused: Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(
-        targetValue = if (focused && profile.useFocusZoom) 1.02f else 1f,
-        animationSpec = DetailsFocusScaleSpec,
-        label = "version_panel_row_scale",
-    )
     Row(
         Modifier
             .fillMaxWidth()
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(DetailsCardShape10)
             .then(
                 when {

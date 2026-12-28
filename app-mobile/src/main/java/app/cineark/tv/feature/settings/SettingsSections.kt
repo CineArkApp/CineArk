@@ -134,7 +134,7 @@ internal fun PlaybackDecodeContent(
     SettingsSectionCard("画质与音频", accent, onInspect, railFocus) {
         Drill(
             label = "默认视频版本",
-            summary = formatVideoVersionRuleSummary(s, isTv = false),
+            summary = formatVideoVersionRuleSummary(s),
             badgeText = "选流规则",
             description = "多版本片源按分辨率、HDR、音轨与码率自动选择。",
             hint = "进入配置",

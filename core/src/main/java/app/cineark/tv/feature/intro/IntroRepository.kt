@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.intro
 
+import app.cineark.tv.core.data.net.restrictCleartextToLan
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.db.MetadataCache
@@ -42,7 +43,7 @@ import app.cineark.tv.feature.server.IntroLookupRequest
  *                    > TheIntroDB v4(introdb) > AniSkip v2(aniskip) > TheOtherDB(theotherdb) > Seekr(seekr)。
  */
 class IntroRepository(
-    private val http: OkHttpClient = OkHttpClient(),
+    private val http: OkHttpClient = OkHttpClient.Builder().restrictCleartextToLan().build(),
     private val cache: MetadataCacheDao? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     introDb: IntroDbProvider? = null,

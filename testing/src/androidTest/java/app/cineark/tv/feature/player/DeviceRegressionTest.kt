@@ -14,6 +14,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
+import androidx.compose.ui.text.AnnotatedString
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -109,11 +110,15 @@ class DeviceRegressionTest {
         val field = compose.onNode(hasSetTextAction(), useUnmergedTree = true)
         field.performTextInput(sample)
         field.assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
-        compose.onNodeWithText(sample).assertDoesNotExist()
+        field.assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.EditableText, AnnotatedString("•••••••••••")
+        ))
         compose.onNodeWithContentDescription("显示密码").performClick()
-        compose.onNodeWithText(sample).assertIsDisplayed()
+        field.assert(SemanticsMatcher.expectValue(SemanticsProperties.EditableText, AnnotatedString(sample)))
         compose.onNodeWithContentDescription("隐藏密码").performClick()
-        compose.onNodeWithText(sample).assertDoesNotExist()
+        field.assert(SemanticsMatcher.expectValue(
+            SemanticsProperties.EditableText, AnnotatedString("•••••••••••")
+        ))
         compose.runOnIdle { assertEquals(sample, latest) }
     }
 

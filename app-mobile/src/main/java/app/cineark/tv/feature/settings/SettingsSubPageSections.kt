@@ -23,7 +23,6 @@ import app.cineark.tv.core.data.home.HomeChart
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.VideoVersionRule
 
@@ -36,10 +35,9 @@ internal fun VideoVersionPolicySubPageContent(
     firstFocus: FocusRequester,
     onInspect: (SettingInspectorInfo) -> Unit,
 ) {
-    val isTvProfile = LocalArkUiProfile.current.isTv
     SettingsSectionCard("快捷预设", accent, onInspect, inspectorSection = subPage.title) {
         VIDEO_VERSION_PRESETS.forEachIndexed { idx, (name, desc) ->
-            val displayName = if (!isTvProfile && name == "电视兼容优先") "兼容优先" else name
+            val displayName = if (name == "电视兼容优先") "兼容优先" else name
             CheckOption(
                 label = displayName, subtitle = desc, checked = s.defaultVideoVersion == name,
                 onBadge = "当前预设", offBadge = "套用", hint = "套用预设",
@@ -212,7 +210,7 @@ internal fun HomeChartLayoutsSubPageContent(
         }
     }
     SettingsSectionCard(
-        if (LocalArkUiProfile.current.isTv) "逐榜自定义（←→ 调档）" else "逐榜自定义",
+        "逐榜自定义",
         accent, onInspect, inspectorSection = subPage.title,
     ) {
         val orientations = HomeChartLayoutPolicy.parse(s.homeChartLayouts)

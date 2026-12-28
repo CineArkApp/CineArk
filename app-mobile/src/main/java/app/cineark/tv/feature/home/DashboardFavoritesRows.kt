@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkSectionTitle
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
@@ -143,7 +142,6 @@ internal fun FavoriteTypeRowItem(
     onBodyCardFocused: (String?) -> Unit,
 ) {
     val dimens = LocalArkDimens.current
-    val profile = LocalArkUiProfile.current
     val typeRow = entry.typeRow
     val sectionKey = entry.sectionKey
     val hasOverflow = typeRow.cards.size > rowLimit
@@ -169,7 +167,7 @@ internal fun FavoriteTypeRowItem(
         if (isMultiServer) {
             FavoriteTypeSubHeader(
                 title = typeRow.title,
-                rowFocused = if (profile.useFocusZoom) rowFocused else true,
+                rowFocused = true,
                 isCompactChrome = isCompactChrome,
                 showMobileViewAll = isCompactChrome && hasOverflow,
                 onViewAll = openRowAll,
@@ -188,7 +186,7 @@ internal fun FavoriteTypeRowItem(
             ) {
                 ArkSectionTitle(
                     title = typeRow.title,
-                    rowFocused = if (profile.useFocusZoom) rowFocused else true,
+                    rowFocused = true,
                     modifier = Modifier.weight(1f, fill = false),
                 )
                 if (isCompactChrome && hasOverflow) {

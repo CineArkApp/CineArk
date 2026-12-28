@@ -3,9 +3,7 @@ package app.cineark.tv.core.ui.theme
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -28,7 +26,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -366,10 +363,10 @@ fun ArkMediaCard(
         ArkCardCaption(
             title = title,
             subtitle = subtitle,
-            rowFocused = if (profile.useFocusZoom) rowFocused else true,
-            cardFocused = if (profile.useFocusZoom) focused else hovered,
+            rowFocused = true,
+            cardFocused = hovered,
             twoLines = twoLineCaption,
-            alwaysShow = alwaysShowCaption || !profile.useFocusZoom,
+            alwaysShow = true,
         )
     }
 }
@@ -420,7 +417,7 @@ fun <T> ArkMediaBookshelfRow(
     ) {
         ArkSectionTitle(
             title = title,
-            rowFocused = if (profile.useFocusZoom) rowFocused else true,
+            rowFocused = true,
             modifier = Modifier.padding(horizontal = horizontalPadding),
             sourceLabel = sourceLabel,
         )
@@ -475,12 +472,6 @@ fun <T> ArkMediaBookshelfRow(
                 }
             }
         }
-        if (pivotSpec != null && profile.usePivotScroll) {
-            CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                rowContent()
-            }
-        } else {
-            rowContent()
-        }
+        rowContent()
     }
 }

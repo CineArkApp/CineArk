@@ -129,11 +129,10 @@ internal fun formatRatingSourcesSummary(raw: String): String {
 
 internal fun formatVideoVersionRuleSummary(
     s: AppSettingsStore.Settings,
-    isTv: Boolean = true,
 ): String {
     val preset = s.defaultVideoVersion.trim()
     if (preset == "电视兼容优先") {
-        return if (isTv) preset else "兼容优先"
+        return "兼容优先"
     }
     if (preset in listOf("影院发烧", "均衡高画质", "流畅省流", "最高画质", "1080p", "省流")) {
         return preset
@@ -199,4 +198,3 @@ internal fun formatHomeChartLayoutsBadge(raw: String, homeRankingsEnabled: Boole
         null -> "自定义"
     }
 }
-

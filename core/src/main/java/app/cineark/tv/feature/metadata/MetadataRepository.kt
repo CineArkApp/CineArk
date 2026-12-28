@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.metadata
 
+import app.cineark.tv.core.data.net.restrictCleartextToLan
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.db.MetadataCacheDao
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -22,13 +23,13 @@ import okhttp3.OkHttpClient
  */
 class MetadataRepository(
     private val cache: MetadataCacheDao,
-    private val http: OkHttpClient = OkHttpClient(),
+    private val http: OkHttpClient = OkHttpClient.Builder().restrictCleartextToLan().build(),
     private val tmdbKeyProvider: () -> String = { "" },
     private val languageProvider: () -> String = { "zh-CN" },
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val swrScope: CoroutineScope? = null,
 ) {
-    constructor(cache: MetadataCacheDao, tmdbKey: String) : this(cache, OkHttpClient(), { tmdbKey })
+    constructor(cache: MetadataCacheDao, tmdbKey: String) : this(cache = cache, tmdbKeyProvider = { tmdbKey })
     constructor(cache: MetadataCacheDao, http: OkHttpClient, tmdbKey: String) : this(cache, http, { tmdbKey })
     constructor(
         cache: MetadataCacheDao,

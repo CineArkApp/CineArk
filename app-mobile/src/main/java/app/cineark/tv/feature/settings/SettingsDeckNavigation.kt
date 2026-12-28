@@ -27,7 +27,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.BuildConfig
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 
@@ -131,13 +130,6 @@ internal fun SettingsDeckHeader(
                     text = "v${BuildConfig.VERSION_NAME}",
                     style = MaterialTheme.typography.labelSmall,
                     color = SettingsDeckPalette.TextSecondary,
-                )
-            }
-            if (LocalArkUiProfile.current.isTv) {
-                Text(
-                    text = "←→ 调档 · 确定 · 返回",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = SettingsDeckPalette.TextMuted,
                 )
             }
         }

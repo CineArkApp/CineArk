@@ -30,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +54,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
@@ -63,7 +61,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.feature.server.LibraryItem
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.delay
 
 internal val PlayerTrackShape3 = RoundedCornerShape(3.dp)
 internal val PlayerThumbShape10 = RoundedCornerShape(10.dp)
@@ -145,24 +142,14 @@ internal fun PlayerErrorOverlay(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val profile = LocalArkUiProfile.current
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { retryFocus.requestFocus() }
-    }
     Column(
         modifier = modifier
-            .then(
-                if (profile.isTv) {
-                    Modifier.widthIn(min = 380.dp, max = 560.dp)
-                } else {
-                    Modifier.fillMaxWidth(0.90f).widthIn(max = 460.dp)
-                },
-            )
+            .fillMaxWidth(0.90f).widthIn(max = 460.dp)
             .clip(PlayerCardShape18)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, PlayerCardShape18)
-            .padding(horizontal = if (profile.isTv) 28.dp else 20.dp, vertical = if (profile.isTv) 24.dp else 20.dp),
+            .padding(horizontal = 20.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -171,7 +158,7 @@ internal fun PlayerErrorOverlay(
             errorMessage,
             style = MaterialTheme.typography.bodySmall,
             color = OsdTextSecondary,
-            maxLines = if (profile.isTv) 4 else 6,
+            maxLines = 6,
             overflow = TextOverflow.Ellipsis,
         )
         Spacer(Modifier.height(4.dp))
@@ -322,23 +309,10 @@ internal fun NextEpisodeCountdownCard(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val profile = LocalArkUiProfile.current
     val playNowFocus = remember { FocusRequester() }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) {
-            delay(32)
-            runCatching { playNowFocus.requestFocus() }
-        }
-    }
     Column(
         modifier = modifier
-            .then(
-                if (profile.isTv) {
-                    Modifier.width(310.dp)
-                } else {
-                    Modifier.fillMaxWidth(0.88f).widthIn(max = 310.dp)
-                },
-            )
+            .fillMaxWidth(0.88f).widthIn(max = 310.dp)
             .clip(PlayerCardShape16)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, PlayerCardShape16)
@@ -360,4 +334,3 @@ internal fun NextEpisodeCountdownCard(
         }
     }
 }
-

@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,14 +29,11 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -66,8 +62,6 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 
 internal val LibraryGridFilterPillShape = RoundedCornerShape(10.dp)
 internal val LibraryGridRetryPillShape = RoundedCornerShape(12.dp)
@@ -85,7 +79,6 @@ internal val LibraryGridCardScrimBrush = Brush.verticalGradient(
 internal val LibraryGridButtonScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
 
 internal const val LIBRARY_FILTER_THRESHOLD = 8
-
 
 /**
  * 全屏 2:1 媒体库原图封面目录页（从左侧抽屉「其余 N 个 ›」进入）：
@@ -115,7 +108,6 @@ fun DashboardLibraryDirectoriesGrid(
     val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val cols = when {
-        profile.isTv -> 4
         profile.isMobileLayout -> 2
         else -> resolveLibraryDirectoryColumns(profile)
     }
@@ -136,52 +128,10 @@ fun DashboardLibraryDirectoriesGrid(
     val gridState = rememberLazyGridState()
     var screenHasFocus by remember { mutableStateOf(false) }
     var gridFocused by remember { mutableStateOf(false) }
-    val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
-    val latestGridFocused by rememberUpdatedState(gridFocused)
-    var initialGridCardFocused by remember(server.id) { mutableStateOf(false) }
     val hasRetryButton = !error.isNullOrBlank() && views.isEmpty() && onRetry != null
-    val awaitingInitialGridFocus = profile.isTv && filteredViews.isNotEmpty() && !initialGridCardFocused
 
     LaunchedEffect(server.id, selectedFilter) {
         gridState.scrollToItem(0)
-    }
-
-    LaunchedEffect(server.id, profile.isTv, filteredViews.isNotEmpty(), hasRetryButton) {
-        if (!profile.isTv) return@LaunchedEffect
-        if (filteredViews.isNotEmpty()) {
-            if (initialGridCardFocused && latestScreenHasFocus) return@LaunchedEffect
-            withFrameNanos { }
-            var landed = false
-            for (attempt in 0 until 32) {
-                val requested = runCatching { firstCardFocus.requestFocus() }.isSuccess
-                withFrameNanos { }
-                if (requested && latestGridFocused) {
-                    withFrameNanos { }
-                    if (latestGridFocused) {
-                        landed = true
-                        break
-                    }
-                }
-                if (attempt >= 12) delay(16)
-            }
-            initialGridCardFocused = true
-            if (!landed && !latestScreenHasFocus) {
-                withFrameNanos { }
-                runCatching { backFocus.requestFocus() }
-            }
-        } else if (!latestScreenHasFocus) {
-            val fallbackTarget = if (hasRetryButton) retryFocus else backFocus
-            withFrameNanos { }
-            for (attempt in 0 until 8) {
-                runCatching { fallbackTarget.requestFocus() }
-                withFrameNanos { }
-                if (latestScreenHasFocus) return@LaunchedEffect
-                delay(25)
-            }
-            if (!latestScreenHasFocus && fallbackTarget !== backFocus) {
-                runCatching { backFocus.requestFocus() }
-            }
-        }
     }
 
     Box(
@@ -223,7 +173,7 @@ fun DashboardLibraryDirectoriesGrid(
                     onClick = onBack,
                     focusRequester = backFocus,
                     downFocusRequester = backDownFocus,
-                    canFocus = !awaitingInitialGridFocus,
+                    canFocus = true,
                 )
                 Text(
                     text = "${server.name.ifBlank { server.baseUrl }} · 媒体库 (${views.size})",
@@ -397,4 +347,3 @@ fun DashboardLibraryDirectoriesGrid(
         }
     }
 }
-

@@ -13,7 +13,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.feature.account.AddAccountScreen
 import app.cineark.tv.feature.account.LoginScreen
 import app.cineark.tv.feature.account.ServerPickerScreen
@@ -25,7 +24,7 @@ import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.player.PlayerScreen
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.settings.SettingsScreenV2
-import app.cineark.tv.feature.settings.resolveBackupRestoreSourceLabel
+import app.cineark.tv.feature.settings.BACKUP_RESTORE_SOURCE
 import app.cineark.tv.feature.state.AccountUiState
 
 @Composable
@@ -151,7 +150,6 @@ internal fun SettingsRouteHost(
     val maintenanceState by vm.maintenanceState.collectAsStateWithLifecycle()
     val homeState by vm.homeState.collectAsStateWithLifecycle()
     val localBackupExists = remember(activeRoute) { BackupManager.defaultBackupFile(context).exists() }
-    val settingsUiProfile = LocalArkUiProfile.current
     LaunchedEffect(Unit) { vm.refreshCacheStatus() }
     SettingsScreenV2(
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
@@ -167,7 +165,7 @@ internal fun SettingsRouteHost(
         onRestoreBackup = { vm.restoreBackup() },
         onProvideExportSnapshot = { vm.exportBackupSnapshotJson() },
         onConfirmRestoreData = { data ->
-            vm.applyRestoredBackup(data = data, sourceLabel = resolveBackupRestoreSourceLabel(settingsUiProfile))
+            vm.applyRestoredBackup(data = data, sourceLabel = BACKUP_RESTORE_SOURCE)
         },
         localBackupExists = localBackupExists,
         libraryViews = homeState.libraryViews,
@@ -276,7 +274,6 @@ internal fun AddAccountRouteHost(
     vm: MainViewModel,
     nav: AppNavigationController,
 ) {
-    val uiProfile = LocalArkUiProfile.current
     DisposableEffect(vm) {
         vm.clearLoginState()
         onDispose { vm.clearLoginState() }
@@ -301,7 +298,7 @@ internal fun AddAccountRouteHost(
             vm.restoreBackup { if (vm.accountState.value.servers.isNotEmpty()) nav.resetTo(Route.Dashboard) }
         },
         onConfirmRestoreData = { data ->
-            vm.applyRestoredBackup(data = data, sourceLabel = resolveBackupRestoreSourceLabel(uiProfile)) {
+            vm.applyRestoredBackup(data = data, sourceLabel = BACKUP_RESTORE_SOURCE) {
                 if (vm.accountState.value.servers.isNotEmpty()) nav.resetTo(Route.Dashboard)
             }
         },

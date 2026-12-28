@@ -2,7 +2,6 @@ package app.cineark.tv.feature.details
 
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -44,7 +43,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -66,7 +64,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
-import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.feature.server.LibraryItem
 /** 选集展示视图模式：剧照卡片 / 数字网格。 */
@@ -171,12 +168,6 @@ fun SegmentedEpisodePicker(
 
     val profile = LocalArkUiProfile.current
     val isCompactMobile = profile.isMobileLayout
-    LaunchedEffect(initialFocusOnCurrent, initialFocusTrigger, episodes.size, profile.isTv) {
-        if (profile.isTv && initialFocusOnCurrent && episodes.isNotEmpty()) {
-            kotlinx.coroutines.delay(56)
-            runCatching { focusTargetForContent.requestFocus() }
-        }
-    }
 
     Column(
         modifier = modifier
@@ -364,22 +355,12 @@ fun SegmentedEpisodePicker(
                             },
                             onClick = {
                                 selectedBucketIdx = idx
-                                if (profile.isTv) runCatching { focusTargetForContent.requestFocus() }
                             },
                         )
                     }
                 }
             } else {
                 Spacer(Modifier.weight(1f))
-            }
-
-            if (profile.isTv && !hintText.isNullOrBlank()) {
-                Text(
-                    text = hintText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CineArkTextBody,
-                    maxLines = 1,
-                )
             }
 
             if (episodes.size > 12) {
@@ -451,19 +432,9 @@ internal fun PickerMiniPill(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused && LocalArkUiProfile.current.useFocusZoom) 1.06f else 1f,
-        animationSpec = EpFocusScaleSpec,
-        label = "epMiniPillScale",
-    )
     Row(
         modifier = Modifier
             .zIndex(if (focused) 1f else 0f)
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
             .clip(EpPillShape)
             .background(
                 when {
@@ -590,4 +561,3 @@ internal fun ModeSegmentButton(
         )
     }
 }
-

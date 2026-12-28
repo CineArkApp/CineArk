@@ -18,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -43,7 +42,6 @@ import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.PersonDetailsState
-import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -88,11 +86,6 @@ fun PersonDetailsScreen(
     LaunchedEffect(returnFocus) {
         if (returnFocus != null) activeReturnFocus = returnFocus
     }
-    var focusedWorkTarget by remember { mutableStateOf<Pair<PersonReturnSection, String>?>(null) }
-    val latestFocusedWorkTarget by rememberUpdatedState(focusedWorkTarget)
-    val hasAnyWork = !personState?.works.isNullOrEmpty() ||
-        !personState?.tmdbCredits.isNullOrEmpty() ||
-        !personState?.episodes.isNullOrEmpty()
     val workReturnIdx = remember(activeReturnFocus, personState?.works) {
         val rf = activeReturnFocus?.takeIf { it.section == PersonReturnSection.WORK } ?: return@remember null
         val list = personState?.works.orEmpty()
@@ -126,101 +119,12 @@ fun PersonDetailsScreen(
         label = "personAmbient",
     )
 
-    LaunchedEffect(showBioOverlay, profile.isTv) {
-        if (showBioOverlay) {
-            hadBioOverlay = true
-        } else if (hadBioOverlay && profile.isTv) {
-            hadBioOverlay = false
-            withFrameNanos { }
-            if (runCatching { bioButtonFocus.requestFocus() }.isFailure) {
-                runCatching { firstWorkFocus.requestFocus() }
-            }
-        }
-    }
-
-    var initialWorkFocusHandled by remember(member?.name) { mutableStateOf(false) }
-    LaunchedEffect(personState?.loading, hasAnyWork, profile.isTv, returnFocus) {
+    LaunchedEffect(personState?.loading, returnFocus) {
+        val pending = returnFocus ?: return@LaunchedEffect
         if (personState == null || personState.loading) return@LaunchedEffect
-        val pending = returnFocus
-        if (pending == null) {
-            if (initialWorkFocusHandled) return@LaunchedEffect
-            if (hasAnyWork) {
-                initialWorkFocusHandled = true
-                if (profile.isTv) {
-                    withFrameNanos { }
-                    for (attempt in 0 until 8) {
-                        if (runCatching { firstWorkFocus.requestFocus() }.isSuccess) break
-                        withFrameNanos { }
-                    }
-                }
-            }
-            return@LaunchedEffect
-        }
-        initialWorkFocusHandled = true
-        if (!profile.isTv) {
-            if (pending.scrollY > 0) {
-                withFrameNanos { }
-                scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-            }
-            onReturnFocusConsumed?.invoke()
-            return@LaunchedEffect
-        }
-        withFrameNanos { }
         if (pending.scrollY > 0) {
-            for (waitFrame in 0 until 12) {
-                if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
-                withFrameNanos { }
-            }
-            scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-            withFrameNanos { }
-        }
-        val (targetListState, targetIdx, desiredKey) = when (pending.section) {
-            PersonReturnSection.WORK -> {
-                val idx = workReturnIdx
-                Triple(worksListState, idx, idx?.let { personState.works.getOrNull(it)?.id })
-            }
-            PersonReturnSection.TMDB_CREDIT -> {
-                val idx = tmdbReturnIdx
-                Triple(tmdbListState, idx, idx?.let { personState.tmdbCredits.getOrNull(it)?.id })
-            }
-            PersonReturnSection.EPISODE -> {
-                val idx = episodeReturnIdx
-                Triple(episodesListState, idx, idx?.let { personState.episodes.getOrNull(it)?.id })
-            }
-        }
-        var landed = false
-        if (targetIdx != null && desiredKey != null) {
-            for (attempt in 0 until 32) {
-                if (pending.scrollY > 0) {
-                    val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
-                    if (scrollState.value != targetY) {
-                        scrollState.scrollTo(targetY)
-                        withFrameNanos { }
-                    }
-                }
-                if (targetListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                    targetListState.scrollToItem(targetIdx)
-                    withFrameNanos { }
-                    continue
-                }
-                val ok = runCatching { returnWorkFocus.requestFocus() }.isSuccess
-                withFrameNanos { }
-                if (ok && latestFocusedWorkTarget == (pending.section to desiredKey)) {
-                    withFrameNanos { }
-                    if (latestFocusedWorkTarget == (pending.section to desiredKey)) {
-                        landed = true
-                        break
-                    }
-                }
-                if (attempt >= 12) delay(16)
-            }
-        }
-        if (landed && pending.scrollY > 0) {
             withFrameNanos { }
             scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-        }
-        if (!landed && hasAnyWork) {
-            runCatching { firstWorkFocus.requestFocus() }
         }
         onReturnFocusConsumed?.invoke()
     }
@@ -263,7 +167,7 @@ fun PersonDetailsScreen(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
+                .horizontalDisplayCutoutPadding().navigationBarsPadding()
                 .verticalScroll(scrollState)
                 .padding(bottom = 48.dp),
         ) {
@@ -282,7 +186,6 @@ fun PersonDetailsScreen(
                 cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 unpinLeftFocus = unpinLeftFocus,
                 onFocusedImage = { focusedWorkImage = it },
-                onFocusedWork = { sec, key -> focusedWorkTarget = sec to key },
                 onWorkClick = { idx, work ->
                     onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.WORK, work.id, idx, scrollState.value))
                     onItemClick(work)

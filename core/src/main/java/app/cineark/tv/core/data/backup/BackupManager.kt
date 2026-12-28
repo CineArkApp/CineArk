@@ -26,6 +26,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.TimeZone
 import java.util.zip.GZIPInputStream
 
@@ -112,11 +113,11 @@ object BackupManager {
         val backup = json.decodeFromString(CineArkBackup.serializer(), rawJson)
         require(backup.format == BACKUP_FORMAT) { "不支持的备份格式：${backup.format}" }
         require(backup.version == BACKUP_VERSION) { "不支持的备份版本：${backup.version}" }
-        val accounts = backup.accounts.mapNotNull { entry ->
-            val serverId = entry.serverId.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
-            val baseUrl = entry.baseUrl.trim().takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val accounts = backup.accounts.map { entry ->
+            val serverId = entry.serverId.trim()
+            val baseUrl = entry.baseUrl.trim()
             val type = runCatching { ServerType.valueOf(entry.serverType.uppercase(Locale.US)) }
-                .getOrDefault(ServerType.JELLYFIN)
+                .getOrNull() ?: throw IllegalArgumentException("备份账号服务器类型无效")
             ServerAccount(
                 serverId = serverId,
                 physicalServerId = entry.physicalServerId,
@@ -134,6 +135,7 @@ object BackupManager {
                 defaultBaseUrl = entry.defaultBaseUrl.ifBlank { baseUrl },
             )
         }
+        validateAccounts(accounts)
         val settings = backup.settings.filterKeys { AppSettingsStore.supportsSetting(it) }.mapValues { (key, v) ->
             requireNotNull(fromSettingValue(v)) { "备份设置值无效：$key" }
         }
@@ -202,18 +204,20 @@ object BackupManager {
         data: RestoreData,
         sourceLabel: String = defaultBackupFile(ctx).absolutePath,
     ): BackupResult = withContext(Dispatchers.IO) {
+        val accounts = data.accounts.toList()
+        validateAccounts(accounts)
         val settings = AppSettingsStore.deviceSettings(data.settings.toMap())
         validateSettings(settings)
         val prefs = ctx.getSharedPreferences(SETTINGS_PREF_NAME, Context.MODE_PRIVATE)
         restoreMutex.withLock {
             // 写入开始后不在两种存储之间响应取消，避免只恢复其中一部分。
             withContext(NonCancellable) {
-                restoreValidated(dao, data.accounts, settings, prefs)
+                restoreValidated(dao, accounts, settings, prefs)
             }
         }
         BackupResult(
             filePath = sourceLabel,
-            accountCount = data.accounts.size,
+            accountCount = accounts.size,
             settingCount = settings.size,
         )
     }
@@ -223,6 +227,18 @@ object BackupManager {
         check(file.exists()) { "未找到备份文件：${file.absolutePath}" }
         val data = decodeBackupBytes(file.readBytes())
         applyRestoreData(ctx, dao, data, file.absolutePath)
+    }
+
+    private fun validateAccounts(accounts: List<ServerAccount>) {
+        val ids = mutableSetOf<String>()
+        for (account in accounts) {
+            val id = account.serverId.trim()
+            require(id.isNotEmpty() && ids.add(id) && account.userId.isNotBlank() &&
+                account.accessToken.isNotBlank() && account.baseUrl.toHttpUrlOrNull() != null &&
+                (account.defaultBaseUrl.isBlank() || account.defaultBaseUrl.toHttpUrlOrNull() != null) &&
+                (account.selectedUrl == null || account.selectedUrl.toHttpUrlOrNull() != null)
+            ) { "备份账号信息无效或重复" }
+        }
     }
 
     private fun validateSettings(values: Map<String, Any?>) {

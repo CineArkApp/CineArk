@@ -33,31 +33,6 @@ data class ArkDimens(
     val sidePanelWidth: Dp,
 )
 
-/** TV 默认度量：与现有 `ArkCardMetrics` 逐项完全一致，确保 Android TV 零回归。 */
-val TvDefaultArkDimens = ArkDimens(
-    pageMarginHorizontal = 58.dp,
-    portraitCardWidth = 138.dp,
-    landscapeCardWidth = 222.dp,
-    heroThumbWidth = 164.dp,
-    portraitSpacing = 26.dp,
-    landscapeSpacing = 28.dp,
-    heroThumbSpacing = 22.dp,
-    rowTopPadding = 24.dp,
-    rowBottomPadding = 20.dp,
-    castAvatarSize = 134.dp,
-    castSpacing = 26.dp,
-    episodeSpacing = 28.dp,
-    cardCornerRadius = 14.dp,
-    compactCornerRadius = 10.dp,
-    dockCornerRadius = 16.dp,
-    dockItemCornerRadius = 12.dp,
-    defaultCardScale = 1.11f,
-    wideCardScale = 1.09f,
-    circleCardScale = 1.12f,
-    libraryMinCellWidth = 156.dp,
-    sidePanelWidth = 340.dp,
-)
-
 /** 手机竖屏紧凑度量。 */
 val PhoneCompactArkDimens = ArkDimens(
     pageMarginHorizontal = 16.dp,
@@ -135,10 +110,9 @@ val DesktopArkDimens = ArkDimens(
 
 /** 根据当前 UI 画像解析对应动态度量令牌。 */
 fun resolveArkDimens(profile: ArkUiProfile): ArkDimens = when (profile.formFactor) {
-    ArkFormFactor.TV -> TvDefaultArkDimens
     ArkFormFactor.DESKTOP -> if (profile.isCompact) PhoneCompactArkDimens else DesktopArkDimens
     ArkFormFactor.PHONE -> if (profile.isCompact) PhoneCompactArkDimens else TabletMediumArkDimens
     ArkFormFactor.TABLET -> if (profile.isCompact) PhoneCompactArkDimens else TabletMediumArkDimens
 }
 
-val LocalArkDimens = compositionLocalOf { TvDefaultArkDimens }
+val LocalArkDimens = compositionLocalOf { PhoneCompactArkDimens }

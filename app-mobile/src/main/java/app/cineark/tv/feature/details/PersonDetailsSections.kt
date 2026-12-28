@@ -4,7 +4,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +30,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -286,7 +284,7 @@ internal fun PersonFilmographySection(
         Text(
             text = "单集", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
             fontWeight = FontWeight.Medium,
-            color = if (epRowFocused || !profile.useFocusZoom) ArkTextPrimary else ArkTextSecondary,
+            color = ArkTextPrimary,
             modifier = Modifier.padding(start = sideMargin, bottom = 4.dp),
         )
         val row: @Composable () -> Unit = {
@@ -363,7 +361,7 @@ internal fun PersonBioOverlay(
         Modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
-            .padding(horizontal = if (profile.isTv) 120.dp else 56.dp, vertical = if (profile.isTv) 84.dp else 48.dp),
+            .padding(horizontal = 56.dp, vertical = 48.dp),
     ) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(56.dp), verticalAlignment = Alignment.Top) {
             Column(

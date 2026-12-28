@@ -48,11 +48,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -191,38 +186,23 @@ fun ArkAdaptiveSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(CineArkScrimMedium)
-                    .then(
-                        if (!profile.isTv) {
-                            Modifier.clickable(
-                                interactionSource = scrimInteraction,
-                                indication = null,
-                                onClick = onDismiss,
-                            )
-                        } else {
-                            Modifier
-                        },
+                    .clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = onDismiss,
                     ),
             )
             Column(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .then(if (!profile.isTv) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
+                    .displayCutoutPadding().navigationBarsPadding()
                     .width(sidePanelWidth)
                     .fillMaxHeight()
                     .padding(if (profile.isPhone) 14.dp else 24.dp)
                     .clip(AdaptiveSidePanelShape)
-                    .background(if (profile.isTv) CineArkGlassFillStrong.copy(alpha = 1f) else CineArkGlassFillStrong)
+                    .background(CineArkGlassFillStrong)
                     .border(1.dp, CineArkGlassBorder, AdaptiveSidePanelShape)
                     .pointerInput(Unit) { detectTapGestures {} }
-                    .then(
-                        if (profile.isTv) {
-                            Modifier.onPreviewKeyEvent { ev ->
-                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionLeft
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
                     .focusProperties { exit = { FocusRequester.Cancel } }
                     .focusGroup()
                     .padding(horizontal = horizontalPadding, vertical = 22.dp)

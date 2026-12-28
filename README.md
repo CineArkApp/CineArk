@@ -20,7 +20,7 @@
 
 **下载与升级**　[Android TV](downloads/tv.md) · [手机和平板](downloads/mobile.md)
 
-旧用户首次请手动安装同端、同签名的新正式版一次，直接覆盖并保留原应用数据。后续由本端独立检查更新。
+首次安装请按设备选择 TV 或手机版。后续升级由各端独立检查，使用同一签名并保留本机数据。
 
 ## 界面预览（占位）
 
@@ -36,7 +36,7 @@
 
 ## 特性
 
-- **双服务支持**：原生对接 Jellyfin 与 Emby 服务器，支持局域网自动发现、多账号切换、多线路备用地址。
+- **双服务支持**：原生对接 Jellyfin 与 Emby 服务器，支持局域网自动发现、多账号切换、多线路备用地址。公网和经代理访问的服务器请填写完整的 `https://` 地址。仅在可信局域网内直连时使用 HTTP。
 - **电视遥控优先**：专为 D-Pad 方向键与焦点导航设计的界面、琥珀金语义主题、卡片缩放动效与环境光晕。
 - **强力播放栈**：
   - AndroidX Media3 / ExoPlayer（`1.9.3`）核心播放器。
@@ -111,7 +111,7 @@ Debug 产物位于各应用的 `build/outputs/apk/debug/`，包名后缀为 `.de
 
 发布时在 `app-tv/build.gradle.kts` 或 `app-mobile/build.gradle.kts` 中单独递增目标端的 `versionCode` 并更新 `versionName`，再推送对应端的标签。工作流会检查标签版本与 APK 一致，每个 Release 只上传该端的两个签名包、`SHA256SUMS.txt` 及稳定版的本端 JSON 清单。普通 `v*` 标签不再触发发布。带 `-beta.1` 等后缀的预发布版本不会进入正式更新通道。
 
-客户端先读本端更新分支的清单，网络或 HTTP 失败时再从同端稳定 Release 读取清单附件。下载后核对大小、SHA-256、包名、版本和签名。TV 和手机的标签分别由 `release-tv.yml`、`release-mobile.yml` 处理。
+客户端先读本端更新分支的清单，网络或 HTTP 失败时通过 GitHub Contents API 读取同一分支的同一文件。只有校验通过并提交到该分支的版本才会进入应用内更新。下载后核对大小、SHA-256、包名、版本和签名。TV 和手机的标签分别由 `release-tv.yml`、`release-mobile.yml` 处理。
 
 发布正式包前，请在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下 Secrets：
 
@@ -121,7 +121,7 @@ Debug 产物位于各应用的 `build/outputs/apk/debug/`，包名后缀为 `.de
 | `RELEASE_STORE_PASSWORD` | 是 | Keystore 密码 |
 | `RELEASE_KEY_ALIAS` | 是 | 签名密钥别名 |
 | `RELEASE_KEY_PASSWORD` | 是 | 签名密钥密码 |
-| `RELEASE_CERT_SHA256` | 否 | 旧正式包签名证书的 SHA-256 指纹，建议配置 |
+| `RELEASE_CERT_SHA256` | 是 | 首次发布前确定的正式签名证书 SHA-256 指纹，64 位十六进制，无冒号。后续还会核对该端历史签名 |
 | `TMDB_API_KEY` | 否 | 构建时可选注入的 TMDB API Key |
 
 ## 开源协议与免责声明

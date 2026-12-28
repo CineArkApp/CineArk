@@ -53,7 +53,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
@@ -149,7 +148,6 @@ internal fun <T> SettingStepperRow(
         extraModifier = keyModifier,
         spacerWidth = 10.dp,
     ) { focused ->
-        val isTouchStepper = !LocalArkUiProfile.current.isTv
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(
                 modifier = Modifier
@@ -160,15 +158,13 @@ internal fun <T> SettingStepperRow(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Box(
-                    modifier = if (isTouchStepper) {
-                        Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = !atStart) {
-                                val (next, consumed) = stepOption(current, options, -1)
-                                if (consumed && next != current) onSelect(next)
-                            }
-                    } else Modifier,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !atStart) {
+                            val (next, consumed) = stepOption(current, options, -1)
+                            if (consumed && next != current) onSelect(next)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -192,15 +188,13 @@ internal fun <T> SettingStepperRow(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
                 Box(
-                    modifier = if (isTouchStepper) {
-                        Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .clickable(enabled = !atEnd) {
-                                val (next, consumed) = stepOption(current, options, +1)
-                                if (consumed && next != current) onSelect(next)
-                            }
-                    } else Modifier,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable(enabled = !atEnd) {
+                            val (next, consumed) = stepOption(current, options, +1)
+                            if (consumed && next != current) onSelect(next)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(

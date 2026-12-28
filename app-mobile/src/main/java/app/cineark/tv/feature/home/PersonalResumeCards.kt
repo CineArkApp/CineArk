@@ -1,8 +1,5 @@
 package app.cineark.tv.feature.home
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,7 +33,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,7 +50,6 @@ import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBeamBrush
-import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
@@ -121,18 +114,11 @@ internal fun PersonalResumeCard(
         onFocused = onCardFocused,
         modifier = modifier,
     ) { focused ->
-        if (!profile.isTv) {
-            PersonalCardMoreButton(
-                onClick = onMoreClick,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp),
-            )
-        }
-        val pillAlphaState = animateFloatAsState(
-            targetValue = if (focused && profile.useFocusZoom) 1f else 0f,
-            animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-            label = "historyResumePillAlpha",
+        PersonalCardMoreButton(
+            onClick = onMoreClick,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(6.dp),
         )
         if (progress > 0f) {
             Box(
@@ -152,30 +138,6 @@ internal fun PersonalResumeCard(
                         .background(CineArkBeamBrush),
                 )
             }
-        }
-        Row(
-            Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 8.dp, bottom = 14.dp)
-                .graphicsLayer { alpha = pillAlphaState.value }
-                .background(CineArkBg.copy(alpha = 0.86f), ResumePillShape)
-                .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), ResumePillShape)
-                .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = CineArkGoldLight,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                text = "继续播放",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = ArkTextPrimary,
-            )
         }
     }
 }
@@ -201,7 +163,7 @@ internal fun PersonalViewAllCard(
     var focused by remember { mutableStateOf(false) }
     val cardWidth = if (isPortrait) dimens.portraitCardWidth else dimens.landscapeCardWidth
     val ratio = if (isPortrait) 2f / 3f else 16f / 9f
-    val captionReserve = if (profile.isCompact && !profile.isTv) 44.dp else 62.dp
+    val captionReserve = if (profile.isCompact) 44.dp else 62.dp
 
     Column(
         modifier = modifier

@@ -23,11 +23,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.ui.adaptive.ArkDashboardNavChrome
-import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import app.cineark.tv.core.ui.adaptive.resolveDashboardNavChrome
@@ -185,20 +183,8 @@ internal fun DashboardContent(
     LaunchedEffect(returnToHeroSignal) {
         if (returnToHeroSignal > 0 && tab == DashboardTab.HOME) {
             listState.animateScrollToItem(0, 0)
-            if (!uiProfile.isTv) return@LaunchedEffect
-            val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
-            if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                heroStripListState.scrollToItem(targetIdx)
-            }
-            for (attempt in 0 until 5) {
-                yield()
-                val ok = runCatching { contentFocusRequester.requestFocus() }.isSuccess
-                if (ok) break
-                delay(50)
-            }
         }
     }
-    val dimens = LocalArkDimens.current
     val sectionEntryRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun sectionEntryRequester(key: String): FocusRequester =
         sectionEntryRequesters.getOrPut(key) { FocusRequester() }

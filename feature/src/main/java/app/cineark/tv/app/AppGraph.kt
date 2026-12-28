@@ -1,5 +1,6 @@
 package app.cineark.tv.app
 
+import app.cineark.tv.core.data.net.restrictCleartextToLan
 import android.content.Context
 import androidx.core.content.edit
 import androidx.room.withTransaction
@@ -52,6 +53,7 @@ class AppGraph(private val ctx: Context) {
             maxRequestsPerHost = 3
         }
         OkHttpClient.Builder()
+            .restrictCleartextToLan()
             .dispatcher(dispatcher)
             .addInterceptor(RequestBackoff())
             .connectionPool(sharedConnectionPool)

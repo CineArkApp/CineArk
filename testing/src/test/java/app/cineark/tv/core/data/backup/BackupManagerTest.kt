@@ -179,6 +179,27 @@ class BackupManagerTest {
         assertEquals(avatarJson, fromGz.accounts[0].avatarOverrideJson)
     }
 
+    @Test
+    fun oneDamagedAccountRejectsTheEntireSnapshotIncludingValidSettings() {
+        val good = """{"serverId":"one","userId":"u","baseUrl":"https://one.test","accessToken":"test"}"""
+        val second = good.replace("one", "two")
+        val json = rawSettingsSnapshot(mapOf("skip_intro" to ("BOOLEAN" to "false")))
+        fun snapshot(entry: String) = json.replace("[]", "[$good,$entry]")
+        assertEquals(2, BackupManager.decodeSnapshot(snapshot(second)).accounts.size)
+        for (broken in listOf(
+            second.replace("\"two\"", "\" \""),
+            second.replace("https://two.test", " "),
+            second.replace("https://two.test", "invalid"),
+            second.replace("\"test\"", "\"\""),
+            second.replace("\"u\"", "\"\""),
+            second.replaceFirst("{", """{"serverType":"UNKNOWN","""),
+            good,
+        )) {
+            assertTrue(runCatching { BackupManager.decodeSnapshot(snapshot(broken)) }
+                .exceptionOrNull() is IllegalArgumentException)
+        }
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun decodeSnapshotRejectsUnknownFormat() {
         val bad = """

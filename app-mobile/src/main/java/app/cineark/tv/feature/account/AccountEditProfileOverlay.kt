@@ -12,7 +12,6 @@ import androidx.compose.ui.focus.FocusRequester
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.AccountLibraryIcon
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 
 /**
  * 编辑显示资料双栏浮层：
@@ -32,7 +31,6 @@ fun AccountEditProfileOverlay(
     onSave: (displayName: String, username: String, avatarOverride: AccountAvatar?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
     var userInput by remember(account.id) { mutableStateOf(account.userName) }
     var serverInput by remember(account.id) { mutableStateOf(account.serverName) }
     var selectedAvatar by remember(account.id) { mutableStateOf(account.avatarOverride) }
@@ -44,9 +42,6 @@ fun AccountEditProfileOverlay(
     }
     var iconQuery by remember(account.id) { mutableStateOf("") }
     val nameFieldFocus = remember { FocusRequester() }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { nameFieldFocus.requestFocus() }
-    }
     LaunchedEffect(activeTab, hasOnlineCatalog) {
         if (hasOnlineCatalog && activeTab == AVATAR_TAB_ICON_PACK && iconCatalog.isEmpty() && !iconCatalogLoading) {
             onLoadIconCatalog()

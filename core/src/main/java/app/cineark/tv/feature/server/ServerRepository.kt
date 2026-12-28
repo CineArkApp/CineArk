@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.server
 
+import app.cineark.tv.core.data.net.restrictCleartextToLan
 import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerAccount
@@ -22,7 +23,7 @@ import java.io.File
  */
 class ServerRepository(
     private val dao: ServerAccountDao,
-    http: OkHttpClient = OkHttpClient(),
+    http: OkHttpClient = OkHttpClient.Builder().restrictCleartextToLan().build(),
     private val filesDir: File? = null,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val deleteAccount: (suspend (String) -> Unit)? = null,

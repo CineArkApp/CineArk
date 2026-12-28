@@ -16,11 +16,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
@@ -139,7 +137,6 @@ internal fun SettingsMultiPaneLayout(
     middlePaneBody: @Composable () -> Unit,
     preview: @Composable () -> Unit = {},
 ) {
-    val focusManager = LocalFocusManager.current
     val hPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 36.dp else 24.dp
     val vPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 16.dp else 14.dp
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = hPad, vertical = vPad)) {
@@ -177,7 +174,6 @@ internal fun SettingsMultiPaneLayout(
                         onFocus = { onRailFocus(category) },
                         onClick = {
                             onRailClick(category)
-                            if (profile.isTv) focusManager.moveFocus(FocusDirection.Right)
                         },
                     )
                 }

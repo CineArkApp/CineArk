@@ -3,7 +3,6 @@ package app.cineark.tv.feature.settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -28,9 +27,6 @@ internal fun SettingsMultiSelectSubPage(
     val accent = category.accent
     val profile = LocalArkUiProfile.current
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(subPage, profile.isTv) {
-        if (profile.isTv) runCatching { firstFocus.requestFocus() }
-    }
 
     when (subPage) {
         SettingsSubPage.RATING_SOURCES -> SettingsSectionCard("评分来源", accent, onInspect, inspectorSection = subPage.title) {
@@ -98,7 +94,7 @@ internal fun SettingsMultiSelectSubPage(
         SettingsSubPage.OPEN_SOURCE_LICENSES -> Unit
     }
 
-    if (profile.isTv || resolveShouldShowPageBackButton(profile)) {
+    if (resolveShouldShowPageBackButton(profile)) {
         SettingsSectionCard("导航", accent, onInspect, inspectorSection = subPage.title) {
             Action(
                 label = "返回上级分类", subtitle = "回到「${category.label}」",

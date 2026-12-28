@@ -224,7 +224,7 @@ fun DashboardScreen(
         onSetLastTopBarIndex = { lastTopBarIndex = it },
         onReturnFocusConsumed = onReturnFocusConsumed,
     )
-    val shouldBackToHero by remember(selectedTab, showHero, effectiveListState, uiProfile.isTv) {
+    val shouldBackToHero by remember(selectedTab, showHero, effectiveListState) {
         derivedStateOf {
             shouldDashboardBackReturnToHero(
                 selectedTab = selectedTab,
@@ -232,7 +232,7 @@ fun DashboardScreen(
                 firstVisibleItemIndex = effectiveListState.firstVisibleItemIndex,
                 firstVisibleItemScrollOffset = effectiveListState.firstVisibleItemScrollOffset,
                 heroFocused = heroFocused,
-                requireHeroFocus = uiProfile.isTv,
+                requireHeroFocus = false,
             )
         }
     }

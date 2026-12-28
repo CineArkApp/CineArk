@@ -1,9 +1,6 @@
 package app.cineark.tv.feature.settings
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,7 +32,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +39,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 
 internal val SettingCardShape = RoundedCornerShape(16.dp)
@@ -55,11 +50,7 @@ internal val SettingIconBoxShape = RoundedCornerShape(8.dp)
 internal val SettingAccentBarShape = RoundedCornerShape(1.dp)
 internal val SettingDotShape = RoundedCornerShape(2.dp)
 
-/**
- * 统一绘制阶段零重组设置行外壳：
- * - `animateFloatAsState` 与 `animateColorAsState` 仅在 `graphicsLayer` / `drawBehind` 阶段读取 `.value`；
- * - 聚焦切换与遥控器连按时零动画帧重组。
- */
+/** 聚焦时在绘制阶段更新设置行的背景颜色。 */
 @Composable
 internal fun SettingRowShell(
     label: String,
@@ -77,17 +68,10 @@ internal fun SettingRowShell(
     leading: (@Composable (focused: Boolean) -> Unit)? = null,
     trailing: @Composable (focused: Boolean) -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
-    val isTouchMobile = !profile.isTv
     var focused by remember { mutableStateOf(false) }
     LaunchedEffect(focused, inspector) {
         if (focused) onInspect(inspector)
     }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused && profile.useFocusZoom) 1.015f else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
-        label = "settingRowScale",
-    )
     val bgState = animateColorAsState(
         targetValue = if (focused) SettingsDeckPalette.RowFocusBg else SettingsDeckPalette.RowIdleBg,
         animationSpec = tween(120),
@@ -96,11 +80,6 @@ internal fun SettingRowShell(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                val s = scaleState.value
-                scaleX = s
-                scaleY = s
-            }
             .clip(SettingRowShape)
             .drawBehind { drawRect(bgState.value) }
             .focusProperties {
@@ -112,7 +91,7 @@ internal fun SettingRowShell(
                 if (it.isFocused) onInspect(inspector)
             }
             .arkInteractive(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = if (isTouchMobile) maxOf(verticalPadding, 11.dp) else verticalPadding),
+            .padding(horizontal = 12.dp, vertical = maxOf(verticalPadding, 11.dp)),
         horizontalArrangement = horizontalArrangement,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -122,7 +101,7 @@ internal fun SettingRowShell(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
-                style = if (isTouchMobile) MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp) else MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
                 fontWeight = if (focused || boldWhenUnfocused) FontWeight.SemiBold else FontWeight.Medium,
                 color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
                 maxLines = 1,
@@ -132,10 +111,10 @@ internal fun SettingRowShell(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = if (isTouchMobile) 12.sp else 11.sp,
+                        fontSize = 12.sp,
                     ),
                     color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
-                    maxLines = if (isTouchMobile) 2 else 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -371,4 +350,3 @@ internal fun SettingsSectionCard(
 ) = SettingsSectionCard(title = title, accent = accent, modifier = modifier) {
     SettingsSectionScope(inspectorSection, accent, leftFocusTarget, onInspect, this).content()
 }
-

@@ -3,7 +3,6 @@ package app.cineark.tv.feature.home
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,12 +26,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,8 +63,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalExpandedGridTarget
@@ -99,14 +94,12 @@ internal fun PersonalExpandedGridOverlay(
     val isPortrait = target.feed == PersonalFeed.FAVORITES
     val cols = if (isPortrait) {
         when {
-            profile.isTv -> 5
             profile.isCompact -> 3
             profile.windowSize == ArkWindowSize.MEDIUM -> 4
             else -> 6
         }
     } else {
         when {
-            profile.isTv -> 4
             profile.isCompact -> 2
             profile.windowSize == ArkWindowSize.MEDIUM -> 3
             else -> 4
@@ -116,84 +109,24 @@ internal fun PersonalExpandedGridOverlay(
     val firstCardFocus = remember { FocusRequester() }
     val returnCardFocus = remember { FocusRequester() }
     var gridFocused by remember { mutableStateOf(false) }
-    var focusedCardKey by remember { mutableStateOf<String?>(null) }
-    val latestGridFocused by rememberUpdatedState(gridFocused)
-    val latestFocusedCardKey by rememberUpdatedState(focusedCardKey)
-    var gridFocusSettled by remember(target) { mutableStateOf(false) }
     var activeReturnKey by remember(target) { mutableStateOf(returnFocusCardKey) }
     var returnConsumedLocal by remember(target) { mutableStateOf(false) }
     LaunchedEffect(returnFocusCardKey) {
         if (returnFocusCardKey != null) {
             activeReturnKey = returnFocusCardKey
             returnConsumedLocal = false
-            gridFocusSettled = false
         }
     }
     val returnTargetIdx = remember(cards, activeReturnKey) {
         if (activeReturnKey.isNullOrBlank()) -1 else cards.indexOfFirst { it.key == activeReturnKey }
     }
     val needsReturnFocus = !activeReturnKey.isNullOrBlank() && !returnConsumedLocal
-    val awaitingGridFocus = profile.isTv && !focusBlocked && cards.isNotEmpty() && (!gridFocusSettled || needsReturnFocus)
 
-    LaunchedEffect(target, cards.size, profile.isTv, returnTargetIdx, needsReturnFocus, focusBlocked) {
+    LaunchedEffect(target, cards.size, returnTargetIdx, needsReturnFocus, focusBlocked) {
         if (focusBlocked) return@LaunchedEffect
-        if (!profile.isTv) {
-            gridFocusSettled = true
-            if (needsReturnFocus) {
-                returnConsumedLocal = true
-                onReturnFocusConsumed?.invoke()
-            }
-            return@LaunchedEffect
-        }
-        if (gridFocusSettled && !needsReturnFocus) return@LaunchedEffect
-        val restoreIdx = if (needsReturnFocus && returnTargetIdx >= 0) returnTargetIdx else -1
-        val desiredKey = if (restoreIdx >= 0) cards[restoreIdx].key else null
-        awaitComposeFrameOrYield()
-        var landed = false
-        for (attempt in 0 until 36) {
-            if (restoreIdx >= 0) {
-                if (gridState.layoutInfo.visibleItemsInfo.none { it.index == restoreIdx }) {
-                    gridState.scrollToItem(restoreIdx)
-                    awaitComposeFrameOrYield()
-                    continue
-                }
-                val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
-                awaitComposeFrameOrYield()
-                if (requested && latestGridFocused && latestFocusedCardKey == desiredKey) {
-                    awaitComposeFrameOrYield()
-                    if (latestGridFocused && latestFocusedCardKey == desiredKey) {
-                        landed = true
-                        break
-                    }
-                }
-            } else if (cards.isNotEmpty()) {
-                val requested = runCatching { firstCardFocus.requestFocus() }.isSuccess
-                awaitComposeFrameOrYield()
-                if (requested && latestGridFocused) {
-                    awaitComposeFrameOrYield()
-                    if (latestGridFocused) {
-                        landed = true
-                        break
-                    }
-                }
-            } else {
-                gridFocusSettled = true
-                awaitComposeFrameOrYield()
-                if (runCatching { backFocus.requestFocus() }.isSuccess) {
-                    landed = true
-                    break
-                }
-            }
-            if (attempt >= 12) delay(16)
-        }
-        gridFocusSettled = true
         if (needsReturnFocus) {
             returnConsumedLocal = true
             onReturnFocusConsumed?.invoke()
-        }
-        if (!landed && !latestGridFocused) {
-            awaitComposeFrameOrYield()
-            runCatching { backFocus.requestFocus() }
         }
     }
 
@@ -220,7 +153,7 @@ internal fun PersonalExpandedGridOverlay(
             PersonalGridBackButton(
                 onClick = onBack,
                 focusRequester = backFocus,
-                canFocus = !awaitingGridFocus,
+                canFocus = true,
                 onDown = if (cards.isNotEmpty()) {
                     { runCatching { firstCardFocus.requestFocus() } }
                 } else null,
@@ -288,7 +221,6 @@ internal fun PersonalExpandedGridOverlay(
                     } else Modifier
                     val cardModifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused || it.hasFocus) focusedCardKey = card.key }
                         .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow)
                     if (isPortrait) {
                         PersonalFavoritePosterCard(

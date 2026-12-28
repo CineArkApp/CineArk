@@ -37,7 +37,7 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
-      - name: Check tag and load previous stable version
+      - name: Check tag and load highest published stable version
         shell: bash
         run: |
           set -euo pipefail
@@ -54,9 +54,12 @@ jobs:
           ref=$(git ls-remote --heads origin "refs/heads/$branch")
           if [[ -n "$ref" ]]; then
             git fetch --no-tags origin "refs/heads/$branch"
-            git show "FETCH_HEAD:updates/$CHANNEL.json" > "$RUNNER_TEMP/previous.json"
+            git show "FETCH_HEAD:updates/$CHANNEL.highest.json" > "$RUNNER_TEMP/previous.json"
             echo "PREVIOUS=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
           fi
+
+      - name: Test publication checks
+        run: node --test .github/scripts/release.test.mjs
 
       - name: Restore release keystore
         env:
@@ -119,23 +122,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,assets > "$RUNNER_TEMP/published.json"
+          # Read server-computed digests from the release API. Missing digests fail closed.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+            --jq '{tagName: .tag_name, isDraft: .draft, isPrerelease: .prerelease, assets: .assets}' \
+            > "$RUNNER_TEMP/published.json"
           node .github/scripts/release.mjs "$CHANNEL" "$GITHUB_REF_NAME" --verify-release "$RUNNER_TEMP/published.json"
 
       - name: Advance the stable channel and download page
         if: env.PRERELEASE == 'false'
         run: |
           set -euo pipefail
-          # Use a separate index so neither the checkout nor unrelated files enter the feed.
-          export GIT_INDEX_FILE="$RUNNER_TEMP/$CHANNEL.index"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          parent=()
-          if [[ -n "${PREVIOUS:-}" ]]; then
-            git read-tree "$PREVIOUS"
-            parent=(-p "$PREVIOUS")
-          fi
-          git update-index --add --cacheinfo "100644,$(git hash-object -w "dist/$CHANNEL.json"),updates/$CHANNEL.json"
-          git update-index --add --cacheinfo "100644,$(git hash-object -w "dist/$CHANNEL.md"),downloads/$CHANNEL.md"
-          commit=$(git commit-tree "$(git write-tree)" "${parent[@]}" -m "Update $GITHUB_REF_NAME")
+          commit=$(node .github/scripts/channel-commit.mjs "$CHANNEL" "$GITHUB_REF_NAME" "${PREVIOUS:-}")
           git push origin "$commit:refs/heads/updates-$CHANNEL"

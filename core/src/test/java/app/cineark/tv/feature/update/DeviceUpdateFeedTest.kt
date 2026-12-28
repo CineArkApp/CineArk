@@ -36,6 +36,20 @@ class DeviceUpdateFeedTest {
                 .body(text.toResponseBody("application/json".toMediaType())).build()
         }.build()
 
+    @Test fun validManifestFromDowngradedResponseIsRejectedOnBothEndpoints() = runBlocking {
+        val hosts = mutableListOf<String>()
+        val http = OkHttpClient.Builder().followSslRedirects(true).addInterceptor { chain ->
+            val req = chain.request()
+            hosts.add(req.url.host)
+            val insecure = req.newBuilder().url(req.url.newBuilder().scheme("http").build()).build()
+            Response.Builder().request(insecure).protocol(Protocol.HTTP_1_1).code(200).message("test")
+                .body(manifest("tv").toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        assertEquals(CheckResult.Failure(FailureReason.INVALID_RESPONSE),
+            DeviceUpdateFeed.check(http, "tv", listOf(arm64)))
+        assertEquals(listOf("raw.githubusercontent.com", "api.github.com"), hosts)
+    }
+
     @Test fun bothChannelsRequireExactIdentityAndRespectDeviceAbiOrder() {
         for (channel in listOf("tv", "mobile")) {
             val doc = manifest(channel)
@@ -67,78 +81,79 @@ class DeviceUpdateFeedTest {
         assertTrue(calls.single().endsWith("/updates-mobile/updates/mobile.json"))
     }
 
-    @Test fun outageSkipsAnotherPlatformsReleasesAndPaginates() = runBlocking {
-        val paths = mutableListOf<String>()
-        val client = client { req ->
-            paths += req.url.encodedPath
-            fun item(name: String) = """{"tag_name":"$name","draft":false,"prerelease":false}"""
-            when {
-                req.url.host == "raw.githubusercontent.com" -> 503 to ""
-                req.url.queryParameter("page") == "1" -> 200 to List(100) { item("tv-v3.0.0") }.joinToString(",", "[", "]")
-                req.url.queryParameter("page") == "2" -> 200 to "[${item("mobile-v1.2.3")}]"
-                req.url.encodedPath.endsWith("/mobile-v1.2.3/mobile.json") -> 200 to manifest("mobile")
-                else -> 404 to ""
-            }
-        }
-        val result = DeviceUpdateFeed.check(client, "mobile", listOf(arm64)) as CheckResult.Success
-        assertEquals("mobile-v1.2.3", result.release.tag)
-        assertEquals(4, paths.size)
-        assertFalse(paths.any { it.contains("/latest") || it.contains("/tv-v") })
-    }
-
-    @Test fun rateLimitIsNotReportedAsIncompatibleDevice() = runBlocking {
-        val result = DeviceUpdateFeed.check(client { 429 to "" }, "tv", listOf(arm64))
-        assertEquals(CheckResult.Failure(FailureReason.RATE_LIMITED), result)
-    }
-
-    @Test fun incompletePaginationAndOtherPlatformOnlyFallbackReturnFailureNotUpToDate() = runBlocking {
-        fun item(name: String, draft: Boolean = false, prerelease: Boolean = false) =
-            """{"tag_name":"$name","draft":$draft,"prerelease":$prerelease}"""
-        // Incomplete pagination (20 full pages of other-client releases): must fail, never succeed.
-        var pagesFetched = 0
-        val paginatedClient = client { req ->
-            when {
-                req.url.host == "raw.githubusercontent.com" -> 503 to ""
-                else -> {
-                    pagesFetched++
-                    200 to List(100) { item("tv-v9.9.9") }.joinToString(",", "[", "]")
+    @Test fun outageReadsOnlyTheCommittedChannelEvenWithMoreThanOnePageOfReleases() = runBlocking {
+        for (channel in listOf("tv", "mobile")) {
+            val calls = mutableListOf<String>()
+            val http = client { req ->
+                calls += req.url.toString()
+                when (req.url.host) {
+                    "raw.githubusercontent.com" -> 503 to ""
+                    else -> {
+                        assertEquals("application/vnd.github.raw+json", req.header("Accept"))
+                        assertEquals("/repos/CineArkApp/CineArk/contents/updates/$channel.json", req.url.encodedPath)
+                        assertEquals("updates-$channel", req.url.queryParameter("ref"))
+                        200 to manifest(channel).replace("1.2.3", "1.2.4").replace(":21", ":22")
+                    }
                 }
             }
+            val result = DeviceUpdateFeed.check(http, channel, listOf(arm64)) as CheckResult.Success
+            assertEquals(22L, result.release.versionCode)
+            assertEquals(2, calls.size)
+            assertFalse(calls.any { "/releases" in it || "/latest" in it })
         }
-        assertEquals(
-            CheckResult.Failure(FailureReason.HTTP_ERROR),
-            DeviceUpdateFeed.check(paginatedClient, "mobile", listOf(arm64)),
-        )
-        assertEquals(20, pagesFetched)
-
-        // Single partial page containing only opposite-client releases or prereleases: must fail (not NO_COMPATIBLE_ASSET).
-        val onlyOtherClient = client { req ->
-            if (req.url.host == "raw.githubusercontent.com") 503 to ""
-            else 200 to "[${item("tv-v2.0.0")},${item("mobile-v1.3.0-beta.1", prerelease = true)},${item("mobile-v1.3.0", draft = true)}]"
-        }
-        assertEquals(
-            CheckResult.Failure(FailureReason.HTTP_ERROR),
-            DeviceUpdateFeed.check(onlyOtherClient, "mobile", listOf(arm64)),
-        )
     }
 
-    @Test fun fallbackPicksHighestSemVerStableTagOnPage() = runBlocking {
-        val manifestV2 = manifest("tv").replace("1.2.3", "1.2.4").replace(":21", ":22")
-        val client = client { req ->
-            when {
-                req.url.host == "raw.githubusercontent.com" -> 503 to ""
-                req.url.queryParameter("page") == "1" -> 200 to """[
-                    {"tag_name":"tv-v1.2.3","draft":false,"prerelease":false},
-                    {"tag_name":"tv-v1.2.5-rc.1","draft":false,"prerelease":true},
-                    {"tag_name":"tv-v1.2.4","draft":false,"prerelease":false}
-                ]"""
-                req.url.encodedPath.endsWith("/tv-v1.2.4/tv.json") -> 200 to manifestV2
-                else -> 404 to ""
+    @Test fun interruptedPublicationAndRollbackCannotBeOverriddenByAVisibleRelease() = runBlocking {
+        // Tag 1.2.4 is visible, but the channel still points to (or was reverted to) 1.2.3.
+        for (outage in listOf(false, true)) {
+            val http = client { req ->
+                when {
+                    req.url.host == "raw.githubusercontent.com" && outage -> 503 to ""
+                    "/releases" in req.url.encodedPath -> error("uncommitted release queried")
+                    else -> 200 to manifest("mobile")
+                }
+            }
+            val result = DeviceUpdateFeed.check(http, "mobile", listOf(arm32)) as CheckResult.Success
+            assertEquals("mobile-v1.2.3", result.release.tag)
+        }
+    }
+
+    @Test fun failedOrInvalidMirrorIsNeverReportedAsUpToDate() = runBlocking {
+        for ((status, body, reason) in listOf(
+            Triple(429, "", FailureReason.RATE_LIMITED),
+            Triple(403, "", FailureReason.RATE_LIMITED),
+            Triple(404, "", FailureReason.HTTP_ERROR),
+            Triple(200, "[]", FailureReason.INVALID_RESPONSE),
+            Triple(200, manifest("mobile"), FailureReason.INVALID_RESPONSE),
+            Triple(200, manifest("tv").replaceFirst("{", """{"paused":true,"""), FailureReason.INVALID_RESPONSE),
+        )) {
+            var calls = 0
+            val http = client { if (++calls == 1) 503 to "" else status to body }
+            assertEquals(CheckResult.Failure(reason), DeviceUpdateFeed.check(http, "tv", listOf(arm64)))
+            assertEquals(2, calls)
+        }
+    }
+
+    @Test fun onlyNewerSameClientAndSameSignerCanReachInstaller() {
+        for ((channel, pkg) in listOf("tv" to "app.cineark.tv", "mobile" to "app.cineark.app")) {
+            val release = (DeviceUpdateFeed.parse(manifest(channel), channel, listOf(arm64)) as CheckResult.Success).release
+            fun verify(
+                installed: Long = 20, archive: Long = 21, name: String? = "1.2.3", id: String = pkg,
+                old: Set<String> = setOf("first"), new: Set<String> = old, target: String = channel,
+            ) = UpdateCoordinator.verifyIdentity(release, pkg, installed, old, id, archive, name, new, target)
+
+            verify()
+            verify(installed = 12)
+            for (invalid in listOf<() -> Unit>(
+                { verify(installed = 21) }, { verify(installed = 22) }, { verify(archive = 22) },
+                { verify(name = "1.2.4") }, { verify(name = null) }, { verify(id = "$pkg.debug") },
+                { verify(new = setOf("other")) }, { verify(new = setOf("first", "other")) },
+                { verify(old = emptySet()) }, { verify(new = emptySet()) },
+                { verify(target = if (channel == "tv") "mobile" else "tv") },
+            )) {
+                assertTrue(runCatching(invalid).exceptionOrNull() is IllegalArgumentException)
             }
         }
-        val res = DeviceUpdateFeed.check(client, "tv", listOf(arm64)) as CheckResult.Success
-        assertEquals("tv-v1.2.4", res.release.tag)
-        assertEquals(22L, res.release.versionCode)
     }
 
     @Test fun updateCoordinatorRejectsInvalidMetadataTruncatedOversizedAndWrongHash() = runBlocking {

@@ -8,7 +8,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -32,7 +31,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -63,7 +61,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.exoplayer.ExoPlayer
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.HeroThumbClickAction
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
@@ -106,7 +103,7 @@ internal fun DashboardHeroBackdropLayer(
     if (activeTrailerPlayer != null) {
         DashboardHeroTrailerView(player = activeTrailerPlayer, modifier = Modifier.fillMaxSize())
     }
-    if (profile.isTv || pagerState == null || items.isEmpty()) {
+    if (pagerState == null || items.isEmpty()) {
         Crossfade(
             targetState = displayedBgUrl,
             animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
@@ -212,7 +209,7 @@ internal fun DashboardHeroMetadataBlock(
                     )
                 }
             }
-            if (!profile.isTv && !isCompactMobile) {
+            if (!isCompactMobile) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -389,9 +386,6 @@ internal fun DashboardHeroThumbStrip(
                         )
                         .onFocusChanged {
                             focused = it.isFocused || it.hasFocus
-                            if (it.isFocused && (profile.isTv || profile.inputMode == ArkInputMode.DPAD)) {
-                                onHeroSelected(idx)
-                            }
                         }
                         .arkInteractive(
                             onClick = {

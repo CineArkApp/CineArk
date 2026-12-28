@@ -277,14 +277,10 @@ internal fun DashboardScreenOverlays(
                 Modifier
                     .fillMaxSize()
                     .background(CineArkScrimMedium)
-                    .then(
-                        if (!uiProfile.isTv) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSetHomeResumeMenuTarget(null) },
-                            )
-                        } else Modifier,
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSetHomeResumeMenuTarget(null) },
                     ),
             ) {
                 ResumeActionSidePanel(

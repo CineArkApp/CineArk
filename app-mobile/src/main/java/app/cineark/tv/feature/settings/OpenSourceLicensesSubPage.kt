@@ -5,25 +5,20 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -36,14 +31,12 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.theme.CineArkBg
-import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -89,11 +82,6 @@ internal fun OpenSourceLicensesSubPage(
     }
 
     val licenseProfile = LocalArkUiProfile.current
-    LaunchedEffect(licenseProfile.isTv) {
-        if (licenseProfile.isTv) runCatching { readerFocus.requestFocus() }
-    }
-
-    val atBottom = scrollState.maxValue == 0 || scrollState.value >= scrollState.maxValue
 
     SettingsSectionCard(title = "开源协议与版本信息", accent = accent) {
         SettingInfoStrip(
@@ -172,27 +160,6 @@ internal fun OpenSourceLicensesSubPage(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (licenseProfile.isTv) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = if (atBottom) "已到底部 · 按 ↓ 返回" else "↑↓ 滚动正文",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (readerFocused) accent else SettingsDeckPalette.TextMuted,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(1.dp)
-                        .background(CineArkGlassHighlight),
-                )
-            }
             Text(
                 text = noticeText,
                 style = MaterialTheme.typography.bodySmall.copy(
@@ -205,7 +172,7 @@ internal fun OpenSourceLicensesSubPage(
         }
     }
 
-    if (licenseProfile.isTv || resolveShouldShowPageBackButton(licenseProfile)) {
+    if (resolveShouldShowPageBackButton(licenseProfile)) {
         SettingsSectionCard(title = "导航", accent = accent) {
             SettingActionRow(
                 label = "返回上级分类",

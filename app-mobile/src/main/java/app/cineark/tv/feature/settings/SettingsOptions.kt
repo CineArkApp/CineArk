@@ -10,8 +10,6 @@ import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowDpadSeekSettings
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvFocusSettings
 import app.cineark.tv.core.ui.theme.CineArkPalette
 
 /**
@@ -45,9 +43,9 @@ internal enum class SettingsSubPage(val title: String, val subtitle: String) {
 }
 
 internal fun SettingsCategory.subtitleFor(profile: ArkUiProfile): String = when (this) {
-    SettingsCategory.DisplayVisual -> if (resolveShouldShowTvFocusSettings(profile)) "首页、海报与焦点" else "首页、海报与语言"
+    SettingsCategory.DisplayVisual -> "首页、海报与语言"
     SettingsCategory.PlaybackDecode -> "画质、音频与字幕"
-    SettingsCategory.ControlsSkip -> if (resolveShouldShowDpadSeekSettings(profile)) "快进与片头尾跳过" else "退出确认与片头尾"
+    SettingsCategory.ControlsSkip -> "退出确认与片头尾"
     SettingsCategory.Danmaku -> "弹幕源与样式"
     SettingsCategory.LibraryServices -> "排序、搜索与 TMDB"
     SettingsCategory.DataAbout -> "备份、缓存与更新"
@@ -57,42 +55,24 @@ internal fun defaultInspectorFor(
     category: SettingsCategory,
     profile: ArkUiProfile? = null,
 ): SettingInspectorInfo = when (category) {
-    SettingsCategory.DisplayVisual -> if (profile != null && !resolveShouldShowTvFocusSettings(profile)) {
-        SettingInspectorInfo(
-            section = "界面与视觉",
-            title = "首页与海报",
-            description = "启动页、推荐过滤、海报样式与元数据语言。",
-            hint = "→ 进入配置",
-        )
-    } else {
-        SettingInspectorInfo(
-            section = "界面与视觉",
-            title = "首页与焦点",
-            description = "启动页、推荐过滤、海报样式与焦点效果。",
-            hint = "→ 进入配置",
-        )
-    }
+    SettingsCategory.DisplayVisual -> SettingInspectorInfo(
+        section = "界面与视觉",
+        title = "首页与海报",
+        description = "启动页、推荐过滤、海报样式与元数据语言。",
+        hint = "→ 进入配置",
+    )
     SettingsCategory.PlaybackDecode -> SettingInspectorInfo(
         section = "播放与解码",
         title = "画质、音频与字幕",
         description = "视频版本、音频输出、缓冲与字幕样式。",
         hint = "→ 进入配置",
     )
-    SettingsCategory.ControlsSkip -> if (profile != null && !resolveShouldShowDpadSeekSettings(profile)) {
-        SettingInspectorInfo(
-            section = "播控与跳过",
-            title = "进度与跳过",
-            description = "片头片尾标记、退出确认与自动跳过。",
-            hint = "→ 进入配置",
-        )
-    } else {
-        SettingInspectorInfo(
-            section = "播控与跳过",
-            title = "快进与跳过",
-            description = "快进步长、跳转延迟与片头片尾跳过。",
-            hint = "→ 进入配置",
-        )
-    }
+    SettingsCategory.ControlsSkip -> SettingInspectorInfo(
+        section = "播控与跳过",
+        title = "进度与跳过",
+        description = "片头片尾标记、退出确认与自动跳过。",
+        hint = "→ 进入配置",
+    )
     SettingsCategory.Danmaku -> SettingInspectorInfo(
         section = "弹幕体验",
         title = "弹幕源与样式",

@@ -3,7 +3,6 @@ package app.cineark.tv.feature.home
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -36,7 +35,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -88,7 +86,6 @@ import app.cineark.tv.core.ui.theme.optionalFocusRequesters
 import app.cineark.tv.feature.server.MediaLibraryView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 import app.cineark.tv.core.ui.theme.CineArkBeamBrush
 import app.cineark.tv.core.ui.theme.DashboardLibraryTileBrush
 import app.cineark.tv.core.ui.theme.ResumePillShape
@@ -295,12 +292,12 @@ internal fun DashboardLibraryViewCard(
                 }
             }
         }
-        val keepCaption = captionAlwaysShow || !profile.useFocusZoom
+        val keepCaption = true
         ArkCardCaption(
             title = view.name,
             subtitle = badgeLabel,
             rowFocused = if (keepCaption) true else rowFocused,
-            cardFocused = if (profile.useFocusZoom) focused else hovered,
+            cardFocused = hovered,
             twoLines = captionTwoLines,
             alwaysShow = keepCaption,
         )
@@ -487,4 +484,3 @@ internal fun DashboardLibrariesRow(
         )
     }
 }
-

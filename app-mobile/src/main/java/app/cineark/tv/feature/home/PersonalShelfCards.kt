@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkFocusBg
@@ -218,7 +217,6 @@ internal fun PersonalFavoritePosterCard(
     focusModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
-    val profile = LocalArkUiProfile.current
     val item = card.item
     ArkMediaCard(
         title = item.cardTitleText(),
@@ -246,14 +244,12 @@ internal fun PersonalFavoritePosterCard(
         onFocused = onCardFocused,
         modifier = modifier,
     ) {
-        if (!profile.isTv) {
-            PersonalCardMoreButton(
-                onClick = onMoreClick,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(6.dp),
-            )
-        }
+        PersonalCardMoreButton(
+            onClick = onMoreClick,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(6.dp),
+        )
     }
 }
 
@@ -293,8 +289,6 @@ internal fun PersonalCardActionSheet(
     onRemove: (PersonalCard) -> Unit,
 ) {
     if (card == null) return
-    val profile = LocalArkUiProfile.current
-    val autoFocusFirst = !profile.useBottomSheetForPanels && profile.isTv
     val serverName = card.serverLabel.trim().ifBlank { card.server.name.ifBlank { card.server.baseUrl } }
     val canDirectPlay = card.item.type != ItemType.SERIES && card.item.type != ItemType.SEASON
     val primaryLabel = if (feed == PersonalFeed.RESUME) "继续播放" else "立即观看"
@@ -314,7 +308,7 @@ internal fun PersonalCardActionSheet(
             PersonalSheetActionRow(
                 label = primaryLabel,
                 icon = Icons.Rounded.PlayArrow,
-                autoFocus = autoFocusFirst,
+                autoFocus = false,
                 focusKey = card.key,
                 onClick = {
                     onDismiss()
@@ -325,7 +319,7 @@ internal fun PersonalCardActionSheet(
         PersonalSheetActionRow(
             label = "进入详情页",
             icon = Icons.AutoMirrored.Filled.OpenInNew,
-            autoFocus = autoFocusFirst && !canDirectPlay,
+            autoFocus = false,
             focusKey = card.key,
             onClick = {
                 onDismiss()

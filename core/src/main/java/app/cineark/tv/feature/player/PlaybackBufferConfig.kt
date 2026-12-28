@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import app.cineark.tv.core.data.net.restrictCleartextToLan
 import android.app.ActivityManager
 import android.content.Context
 import android.net.Uri
@@ -229,6 +230,7 @@ fun createStreamingHttpClient(
             }
             response
         }
+        .restrictCleartextToLan()
         .build()
 }
 

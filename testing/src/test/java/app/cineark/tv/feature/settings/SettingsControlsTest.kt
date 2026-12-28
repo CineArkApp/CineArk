@@ -101,16 +101,11 @@ class SettingsControlsTest {
     @Test
     fun mobileCopyHidesTvOnlyTermsWhileKeepingTvSemantics() {
         val compatSettings = AppSettingsStore.Settings(defaultVideoVersion = "电视兼容优先")
-        assertEquals("电视兼容优先", formatVideoVersionRuleSummary(compatSettings, isTv = true))
-        assertEquals("兼容优先", formatVideoVersionRuleSummary(compatSettings, isTv = false))
-
-        val phoneProfile = resolveArkUiProfile(isTvDevice = false, windowWidthDp = 390, windowHeightDp = 844)
-        val tvProfile = resolveArkUiProfile(isTvDevice = true, windowWidthDp = 960, windowHeightDp = 540)
-
-        assertFalse(SettingsCategory.DisplayVisual.subtitleFor(phoneProfile).contains("焦点"))
-        assertFalse(SettingsCategory.ControlsSkip.subtitleFor(phoneProfile).contains("快进"))
-        assertTrue(SettingsCategory.DisplayVisual.subtitleFor(tvProfile).contains("焦点"))
-        assertTrue(SettingsCategory.ControlsSkip.subtitleFor(tvProfile).contains("快进"))
+        val tv = app.cineark.tv.core.clientPlatform.isTv
+        assertEquals(if (tv) "电视兼容优先" else "兼容优先", formatVideoVersionRuleSummary(compatSettings))
+        val profile = resolveArkUiProfile(isTvDevice = tv, windowWidthDp = 960, windowHeightDp = 540)
+        assertEquals(tv, SettingsCategory.DisplayVisual.subtitleFor(profile).contains("焦点"))
+        assertEquals(tv, SettingsCategory.ControlsSkip.subtitleFor(profile).contains("快进"))
     }
 
     @Test

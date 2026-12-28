@@ -27,9 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -45,8 +43,6 @@ import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
-import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
-import app.cineark.tv.feature.home.TOPBAR_IDX_SEARCH
 import app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.LibraryItem
@@ -56,9 +52,6 @@ import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.SearchUiState
 import app.cineark.tv.feature.state.formatSearchWarning
 import app.cineark.tv.feature.state.personalServers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 
 internal val SearchFieldShape = RoundedCornerShape(10.dp)
 internal val SearchPillShape = RoundedCornerShape(50)
@@ -118,10 +111,9 @@ fun SearchScreen(
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = !profile.isTv
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val showMobileBottomDock = isCompactMobile && !imeVisible
+    val showMobileBottomDock = !imeVisible
     var localQuery by remember { mutableStateOf("") }
     val query = externalQuery ?: localQuery
     val setQuery: (String) -> Unit = { next ->
@@ -133,11 +125,6 @@ fun SearchScreen(
     val effectiveResultsListState = resultsListState ?: internalResultsListState
     val internalRowListStates = remember { mutableMapOf<String, LazyListState>() }
     val effectiveRowListStates = rowListStates ?: internalRowListStates
-    val hasInitialResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
-    var resultReturnPending by remember { mutableStateOf(profile.isTv && returnFocus != null && hasInitialResults) }
-    LaunchedEffect(returnFocus, hasInitialResults) {
-        if (returnFocus == null || !hasInitialResults) resultReturnPending = false
-    }
     val searchServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
         accountState.personalServers()
     }
@@ -149,83 +136,33 @@ fun SearchScreen(
     val firstResultFocus = remember { FocusRequester() }
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
     var topBarFocused by remember { mutableStateOf(false) }
-    var wasExternalOverlay by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
-    val scope = rememberCoroutineScope()
     val submitSearch: () -> Unit = {
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) { keyboardController?.hide(); onSearch(trimmed) }
     }
     LaunchedEffect(query.trim()) { onQueryEdited(query) }
     DisposableEffect(Unit) { onDispose { onCancelSearch() } }
-    LaunchedEffect(profile.isTv) {
-        if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
-        if (returnFocus != null && (searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty())) {
-            return@LaunchedEffect
-        }
-        withFrameNanos { }
-        if (query.isBlank() || (searchState.serverSearchResults.isEmpty() && searchState.searchResults.isEmpty())) {
-            runCatching { focusRequester.requestFocus() }
-        } else {
-            for (attempt in 0 until 16) {
-                if (runCatching { firstResultFocus.requestFocus() }.isSuccess) break
-                withFrameNanos { }
-            }
-        }
-    }
-    LaunchedEffect(hasExternalOverlay, profile.isTv, isCompactMobile) {
-        if (hasExternalOverlay) { wasExternalOverlay = true; return@LaunchedEffect }
-        if (wasExternalOverlay) {
-            wasExternalOverlay = false
-            if (profile.isTv && !isCompactMobile) {
-                for (attempt in 0 until 10) {
-                    yield(); runCatching { topBarRequesters[TOPBAR_IDX_ACCOUNT].requestFocus() }; yield()
-                    if (topBarFocused) return@LaunchedEffect
-                    delay(25)
-                }
-                runCatching { focusRequester.requestFocus() }
-            }
-        }
-    }
     Box(modifier.fillMaxSize().background(ArkBgDeep)) {
-        Column(Modifier.fillMaxSize().padding(top = if (isCompactMobile) 0.dp else 110.dp)) {
+        Column(Modifier.fillMaxSize()) {
             val trimmedQuery = query.trim()
             val hasResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
             val hasSearchHistory = trimmedQuery.isEmpty() && searchState.searchHistory.isNotEmpty()
             val isSearchingCurrent = searchState.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != searchState.lastSearchQuery)
-            val moveDownFromSearchField: () -> Unit = {
-                keyboardController?.hide()
-                when {
-                    showMultiServerControls -> runCatching { searchControlsFirstFocus.requestFocus() }
-                    hasResults -> runCatching { firstResultFocus.requestFocus() }
-                    hasSearchHistory -> runCatching { firstHistoryFocus.requestFocus() }
-                }
-            }
-            if (isCompactMobile) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalDisplayCutoutPadding().padding(
-                        start = dimens.pageMarginHorizontal, end = dimens.pageMarginHorizontal,
-                        top = rememberCompactTopSafePadding(extra = 8.dp), bottom = if (showMultiServerControls) 8.dp else 10.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (resolveShouldShowPageBackButton(profile)) ArkCompactBackButton(onClick = onBack)
-                    ArkSearchField(
-                        query = query, searching = searchState.searchLoading, focusRequester = focusRequester,
-                        onValueChange = setQuery, onSearch = submitSearch,
-                        onClear = { setQuery(""); onClearSearch() },
-                        onMoveUp = {}, onMoveDown = moveDownFromSearchField, modifier = Modifier.weight(1f),
-                    )
-                }
-            } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalDisplayCutoutPadding().padding(
+                    start = dimens.pageMarginHorizontal, end = dimens.pageMarginHorizontal,
+                    top = rememberCompactTopSafePadding(extra = 8.dp), bottom = if (showMultiServerControls) 8.dp else 10.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (resolveShouldShowPageBackButton(profile)) ArkCompactBackButton(onClick = onBack)
                 ArkSearchField(
                     query = query, searching = searchState.searchLoading, focusRequester = focusRequester,
                     onValueChange = setQuery, onSearch = submitSearch,
                     onClear = { setQuery(""); onClearSearch() },
-                    onMoveUp = { keyboardController?.hide(); runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() } },
-                    onMoveDown = moveDownFromSearchField,
-                    modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal),
+                    modifier = Modifier.weight(1f),
                 )
             }
             if (showMultiServerControls) {
@@ -244,11 +181,11 @@ fun SearchScreen(
                         }
                     },
                     modifier = Modifier.fillMaxWidth()
-                        .then(if (isCompactMobile) Modifier.horizontalDisplayCutoutPadding() else Modifier)
-                        .padding(top = if (isCompactMobile) 2.dp else 12.dp, bottom = if (isCompactMobile) 8.dp else 14.dp),
+                        .horizontalDisplayCutoutPadding()
+                        .padding(top = 2.dp, bottom = 8.dp),
                 )
             } else {
-                Spacer(Modifier.height(if (isCompactMobile) 10.dp else 26.dp))
+                Spacer(Modifier.height(10.dp))
             }
             if (trimmedQuery.isNotEmpty() && !isSearchingCurrent && searchState.searchError == null) {
                 formatSearchWarning(accountState.servers, searchState.failedSearchServers)?.let { warning ->
@@ -262,7 +199,7 @@ fun SearchScreen(
             }
             SearchResultsContentBody(
                 searchState = searchState, trimmedQuery = trimmedQuery, hasResults = hasResults,
-                isSearchingCurrent = isSearchingCurrent, isCompactMobile = isCompactMobile, isTv = profile.isTv,
+                isSearchingCurrent = isSearchingCurrent, isCompactMobile = true,
                 showMultiServerControls = showMultiServerControls, showCardServerBadge = showCardServerBadge,
                 showMobileBottomDock = showMobileBottomDock, navBarBottom = navBarBottom,
                 firstHistoryFocus = firstHistoryFocus, firstResultFocus = firstResultFocus,
@@ -271,20 +208,12 @@ fun SearchScreen(
                 returnFocus = returnFocus,
                 onSaveReturnFocus = onSaveReturnFocus,
                 onReturnFocusConsumed = onReturnFocusConsumed,
-                onResultsFocusSettled = { resultReturnPending = false },
                 showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
                 cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 unpinLeftFocus = unpinLeftFocus,
                 onSelectHistory = { term -> setQuery(term); keyboardController?.hide(); onSearch(term) },
-                onRemoveHistory = { term ->
-                    val removingLast = searchState.searchHistory.size <= 1
-                    onRemoveSearchHistory(term)
-                    if (profile.isTv && removingLast) scope.launch { yield(); runCatching { focusRequester.requestFocus() } }
-                },
-                onClearHistory = {
-                    onClearSearchHistory()
-                    if (profile.isTv) scope.launch { yield(); runCatching { focusRequester.requestFocus() } }
-                },
+                onRemoveHistory = onRemoveSearchHistory,
+                onClearHistory = onClearSearchHistory,
                 onMoveUpFromHistoryHeader = {
                     runCatching { (if (showMultiServerControls) searchControlsFirstFocus else focusRequester).requestFocus() }
                 },
@@ -292,7 +221,7 @@ fun SearchScreen(
             )
         }
         SearchNavigation(
-            accountState, !hasExternalOverlay && !resultReturnPending, topBarRequesters,
+            accountState, !hasExternalOverlay, topBarRequesters,
             { topBarFocused = it }, focusRequester, onTabSelected, onSettingsClick,
             onAccountClick, showMobileBottomDock,
         )

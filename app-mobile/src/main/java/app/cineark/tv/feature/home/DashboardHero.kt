@@ -94,7 +94,7 @@ internal fun DashboardHero(
     val allowAutoTrailer = resolveShouldAutoPlayHeroTrailer(profile)
     val showHeroThumbStrip = resolveShouldShowHeroThumbStrip(profile)
     val safeHeroIndex = if (items.isNotEmpty()) heroIndex.coerceIn(0, items.lastIndex) else 0
-    val pagerState = if (!profile.isTv && items.isNotEmpty()) {
+    val pagerState = if (items.isNotEmpty()) {
         rememberPagerState(initialPage = safeHeroIndex, pageCount = { items.size })
     } else null
     if (pagerState != null) {

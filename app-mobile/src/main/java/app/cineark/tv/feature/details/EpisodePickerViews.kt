@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -30,7 +29,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -119,7 +117,6 @@ internal fun EpisodeCardsStrip(
     val isCompactMobile = profile.isMobileLayout
     val cardWidth = when {
         compactDrawerStyle -> if (isCompactMobile && !profile.isLandscape) 176.dp else 208.dp
-        profile.isTv -> 276.dp
         isCompactMobile -> 184.dp
         else -> dimens.landscapeCardWidth
     }
@@ -189,7 +186,7 @@ internal fun EpisodeCardsStrip(
                                 focused = focused,
                                 hovered = hovered,
                                 pressed = pressed,
-                                scale = if (compactDrawerStyle) (if (profile.useFocusZoom) 1.05f else 1f) else dimens.wideCardScale,
+                                scale = if (compactDrawerStyle) 1f else dimens.wideCardScale,
                                 shape = ArkCardShape,
                                 imageUrl = thumbUrl,
                                 enableGlow = cardGlowEnabled,
@@ -366,21 +363,11 @@ internal fun EpisodeNumberGrid(
                         val isPlayed = ep.userDataPlayed
                         var focused by remember { mutableStateOf(false) }
                         val numText = ep.indexNumber?.toString() ?: (absRelIdx + 1).toString()
-                        val cellScaleState = animateFloatAsState(
-                            targetValue = if (focused && profile.useFocusZoom) 1.06f else 1f,
-                            animationSpec = EpFocusScaleSpec,
-                            label = "epGridCellScale",
-                        )
                         Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(42.dp)
                                 .zIndex(if (focused) 1f else 0f)
-                                .graphicsLayer {
-                                    val s = cellScaleState.value
-                                    scaleX = s
-                                    scaleY = s
-                                }
                                 .clip(EpGridCellShape)
                                 .background(
                                     when {

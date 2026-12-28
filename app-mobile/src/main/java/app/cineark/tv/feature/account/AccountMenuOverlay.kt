@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -245,13 +244,7 @@ fun AccountMenuOverlay(
                 AccountMenuCapsule("确认移除", onClick = { onAction(AccountMenuAction.REMOVE) })
             }
         }
-        LaunchedEffect(Unit) {
-            if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
-        }
         return
-    }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
     }
     if (profile.isMobileLayout) {
         val compactTopSafe = rememberCompactTopSafePadding(extra = 12.dp)
@@ -420,4 +413,3 @@ internal fun AccountMenuCapsule(
         }
     }
 }
-

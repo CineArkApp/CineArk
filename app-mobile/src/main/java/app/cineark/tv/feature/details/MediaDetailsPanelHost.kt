@@ -129,7 +129,7 @@ internal fun BoxScope.MediaDetailsPanelHost(
                     Modifier
                         .fillMaxSize()
                         .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissVersion) else Modifier),
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissVersion),
                 ) {
                     DetailsVersionSidePanel(
                         header = "选择视频版本",
@@ -177,7 +177,7 @@ internal fun BoxScope.MediaDetailsPanelHost(
                     Modifier
                         .fillMaxSize()
                         .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissAudio) else Modifier),
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissAudio),
                 ) {
                     DetailsAudioSidePanel(
                         subtitle = audioSub,
@@ -218,7 +218,7 @@ internal fun BoxScope.MediaDetailsPanelHost(
                     Modifier
                         .fillMaxSize()
                         .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissCrossServer) else Modifier),
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissCrossServer),
                 ) {
                     DetailsCrossServerVersionPanel(
                         candidates = detailsState.crossServerVersions,
@@ -316,7 +316,7 @@ internal fun BoxScope.MediaDetailsPanelHost(
                     Modifier
                         .fillMaxSize()
                         .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissEpMenu) else Modifier),
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissEpMenu),
                 ) {
                     if (menuEpisodeSubVersions) {
                         val epHints = listOfNotNull(

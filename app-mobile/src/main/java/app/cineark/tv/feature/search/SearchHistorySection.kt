@@ -21,7 +21,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
@@ -41,7 +40,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,10 +60,7 @@ import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
-import app.cineark.tv.core.ui.theme.CineArkTextDim
 import androidx.compose.runtime.DisposableEffect
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 
 /** 空态下的共享搜索历史区：展示最近确认搜索的关键词，支持点击重搜、单条删除与一键清空。 */
 @OptIn(ExperimentalLayoutApi::class)
@@ -73,7 +68,6 @@ import kotlinx.coroutines.yield
 internal fun SearchHistorySection(
     history: List<String>,
     isCompactMobile: Boolean,
-    isTv: Boolean,
     firstItemFocus: FocusRequester,
     bottomPadding: androidx.compose.ui.unit.Dp,
     onSelect: (String) -> Unit,
@@ -83,7 +77,6 @@ internal fun SearchHistorySection(
     modifier: Modifier = Modifier,
 ) {
     val dimens = LocalArkDimens.current
-    val scope = rememberCoroutineScope()
     val itemFocusRequesters = remember { mutableMapOf<String, FocusRequester>() }
     DisposableEffect(history) {
         itemFocusRequesters.keys.retainAll(history.toSet())
@@ -121,13 +114,6 @@ internal fun SearchHistorySection(
                     fontWeight = FontWeight.SemiBold,
                     color = ArkTextSecondary,
                 )
-                if (isTv) {
-                    Text(
-                        text = "长按删除",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CineArkTextDim,
-                    )
-                }
             }
             SearchHistoryClearButton(
                 onClick = onClearAll,
@@ -149,26 +135,9 @@ internal fun SearchHistorySection(
                 }
                 SearchHistoryChip(
                     term = term,
-                    isTv = isTv,
                     focusRequester = chipFocus,
                     onClick = { onSelect(term) },
-                    onRemove = {
-                        val nextTarget = if (isTv) {
-                            val remaining = history.filterNot { it == term }
-                            val nextTerm = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))
-                            if (nextTerm != null) {
-                                if (remaining.firstOrNull() == nextTerm) firstItemFocus
-                                else itemFocusRequesters[nextTerm]
-                            } else null
-                        } else null
-                        onRemove(term)
-                        if (nextTarget != null) {
-                            scope.launch {
-                                yield()
-                                runCatching { nextTarget.requestFocus() }
-                            }
-                        }
-                    },
+                    onRemove = { onRemove(term) },
                 )
             }
         }
@@ -232,58 +201,11 @@ internal fun SearchHistoryClearButton(
 @Composable
 internal fun SearchHistoryChip(
     term: String,
-    isTv: Boolean,
     focusRequester: FocusRequester,
     onClick: () -> Unit,
     onRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val scaleState = animateFloatAsState(
-        targetValue = if (focused) 1.04f else 1f,
-        animationSpec = SearchFocusScaleSpec,
-        label = "searchHistoryChipScale",
-    )
-    if (isTv) {
-        Row(
-            modifier = modifier
-                .height(36.dp)
-                .graphicsLayer {
-                    val s = scaleState.value
-                    scaleX = s
-                    scaleY = s
-                }
-                .clip(SearchPillShape)
-                .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
-                .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
-                .focusRequester(focusRequester)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
-                .onPreviewKeyEvent { ev ->
-                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.Delete) {
-                        onRemove()
-                        true
-                    } else false
-                }
-                .arkInteractive(
-                    onClick = onClick,
-                    onLongClick = onRemove,
-                    onLongClickLabel = "删除搜索历史",
-                )
-                .padding(horizontal = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = term,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-                color = if (focused) ArkFocusText else ArkTextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp),
-            )
-        }
-        return
-    }
 
     Row(
         modifier = modifier
@@ -335,4 +257,3 @@ internal fun SearchHistoryChip(
         }
     }
 }
-

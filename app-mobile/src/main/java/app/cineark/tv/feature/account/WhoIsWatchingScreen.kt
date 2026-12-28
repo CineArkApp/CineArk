@@ -6,7 +6,6 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -63,8 +62,6 @@ import androidx.compose.ui.zIndex
 import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.ServerRoute
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
@@ -72,20 +69,16 @@ import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvHints
 import app.cineark.tv.core.ui.adaptive.resolveWhoIsWatchingColumns
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
-import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
-import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
@@ -117,7 +110,6 @@ data class WatchAccount(
     val selectedRouteUrl: String? = null,
 )
 
-
 /** 账号选择页：居中大标题 + 账号卡行 + 添加账号 + 全局提示。 */
 @Composable
 fun WhoIsWatchingScreen(
@@ -132,16 +124,6 @@ fun WhoIsWatchingScreen(
     val gridCols = resolveWhoIsWatchingColumns(profile)
     val firstFocus = remember { FocusRequester() }
     var screenHasFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(accounts.size, profile.isTv) {
-        if (!profile.isTv) return@LaunchedEffect
-        for (attempt in 0 until 10) {
-            yield()
-            runCatching { firstFocus.requestFocus() }
-            yield()
-            if (screenHasFocus) break
-            delay(25)
-        }
-    }
     var focusedAccount by remember(accounts) { mutableStateOf(accounts.firstOrNull()) }
     val context = LocalContext.current
     var ambientColor by remember { mutableStateOf(WhoDefaultGlow) }
@@ -181,7 +163,7 @@ fun WhoIsWatchingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
+                .horizontalDisplayCutoutPadding().navigationBarsPadding()
                 .padding(
                     start = if (gridCols != null) dimens.pageMarginHorizontal else 48.dp,
                     end = if (gridCols != null) dimens.pageMarginHorizontal else 48.dp,
@@ -265,7 +247,7 @@ fun WhoIsWatchingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (!profile.isTv) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                        .horizontalScroll(rememberScrollState())
                         .onFocusChanged { anyCardFocused = it.hasFocus },
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.Top,
@@ -301,7 +283,7 @@ private fun AccountCard(
     rowFocused: Boolean = false,
     outerSize: Dp = 176.dp,
     avatarSize: Dp = 128.dp,
-    showManageButton: Boolean = !LocalArkUiProfile.current.isTv,
+    showManageButton: Boolean = true,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onFocused: () -> Unit = {},

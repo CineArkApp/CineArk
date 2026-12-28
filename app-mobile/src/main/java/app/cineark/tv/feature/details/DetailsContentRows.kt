@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.details
 
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -31,7 +30,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,14 +41,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -59,7 +55,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -317,9 +312,8 @@ internal fun DetailsTrailerRow(
     unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val cardWidth = if (profile.isTv) 262.dp else dimens.landscapeCardWidth
+    val cardWidth = dimens.landscapeCardWidth
     var rowFocused by remember { mutableStateOf(false) }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ArkSectionTitle(
@@ -343,7 +337,6 @@ internal fun DetailsTrailerRow(
                     item = item,
                     cardWidth = cardWidth,
                     cardScale = dimens.wideCardScale,
-                    useFocusZoom = false,
                     onClick = {
                         when (item) {
                             is DetailsTrailerItem.External -> onPlayExternal(idx, item)
@@ -375,7 +368,6 @@ private fun TrailerCard(
     item: DetailsTrailerItem,
     cardWidth: Dp,
     cardScale: Float,
-    useFocusZoom: Boolean,
     onClick: () -> Unit = {},
     rowFocused: Boolean = false,
     cardGlowEnabled: Boolean = true,
@@ -383,12 +375,6 @@ private fun TrailerCard(
     modifier: Modifier = Modifier,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val density = LocalDensity.current
-    val captionShiftPxState = animateFloatAsState(
-        targetValue = if (focused && useFocusZoom) with(density) { 8.dp.toPx() } else 0f,
-        animationSpec = DetailsCaptionShiftSpring,
-        label = "trailerCaptionShift",
-    )
     val thumbUrl = remember(item.thumbnailUrl) { optimizeCardImageUrl(item.thumbnailUrl, 640) }
     Column(
         modifier
@@ -473,7 +459,6 @@ private fun TrailerCard(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer { translationY = captionShiftPxState.value }
                 .padding(top = 10.dp),
         )
     }

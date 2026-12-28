@@ -80,8 +80,6 @@ import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 
 // —— 统一左侧滑出「服务器与媒体库」抽屉（TV 与手机统一从屏幕左侧滑入）——
@@ -251,37 +249,9 @@ internal fun ServerLibraryDrawerPanel(
     val closeBtnFocus = remember { FocusRequester() }
     val focusTargetServerId = servers.firstOrNull { it.id == activeServerId }?.id
         ?: servers.firstOrNull()?.id
-    val initialServerFocus = if (focusTargetServerId != null && focusTargetServerId == servers.firstOrNull()?.id) {
-        firstServerFocus
-    } else {
-        activeServerFocus
-    }
     LaunchedEffect(visible) {
         if (visible) {
             expandedServerIds = emptySet()
-        }
-    }
-    LaunchedEffect(visible, profile.isTv, servers.isNotEmpty(), focusTargetServerId) {
-        if (!visible || !profile.isTv) return@LaunchedEffect
-        if (servers.isEmpty()) {
-            yield()
-            runCatching { closeBtnFocus.requestFocus() }
-            return@LaunchedEffect
-        }
-        for (attempt in 0 until 8) {
-            yield()
-            runCatching { initialServerFocus.requestFocus() }
-            yield()
-            if (panelHasFocus) return@LaunchedEffect
-            if (initialServerFocus !== firstServerFocus) {
-                runCatching { firstServerFocus.requestFocus() }
-                yield()
-                if (panelHasFocus) return@LaunchedEffect
-            }
-            delay(20)
-        }
-        if (!panelHasFocus) {
-            runCatching { closeBtnFocus.requestFocus() }
         }
     }
 
@@ -489,4 +459,3 @@ internal fun DrawerCloseIconButton(
         )
     }
 }
-

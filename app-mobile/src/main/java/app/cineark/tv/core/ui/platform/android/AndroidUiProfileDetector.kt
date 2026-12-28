@@ -37,7 +37,6 @@ fun rememberAndroidArkUiProfile(lastInputMode: ArkInputMode? = null): ArkUiProfi
     val config = LocalConfiguration.current
     return remember(config.screenWidthDp, config.screenHeightDp, lastInputMode) {
         resolveArkUiProfile(
-            isTvDevice = false,
             isDesktopDevice = false,
             windowWidthDp = config.screenWidthDp,
             windowHeightDp = config.screenHeightDp,

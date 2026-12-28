@@ -33,9 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -75,7 +73,6 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.SearchUiState
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun SearchResultsContentBody(
@@ -84,7 +81,6 @@ internal fun SearchResultsContentBody(
     hasResults: Boolean,
     isSearchingCurrent: Boolean,
     isCompactMobile: Boolean,
-    isTv: Boolean,
     showMultiServerControls: Boolean,
     showCardServerBadge: Boolean,
     showMobileBottomDock: Boolean,
@@ -96,7 +92,6 @@ internal fun SearchResultsContentBody(
     returnFocus: SearchReturnFocus? = null,
     onSaveReturnFocus: ((SearchReturnFocus) -> Unit)? = null,
     onReturnFocusConsumed: (() -> Unit)? = null,
-    onResultsFocusSettled: () -> Unit = {},
     showCardWatchIndicators: Boolean,
     showCardRatings: Boolean,
     cardGlowEnabled: Boolean,
@@ -115,7 +110,6 @@ internal fun SearchResultsContentBody(
         trimmedQuery.isEmpty() && searchState.searchHistory.isNotEmpty() -> SearchHistorySection(
             history = searchState.searchHistory,
             isCompactMobile = isCompactMobile,
-            isTv = isTv,
             firstItemFocus = firstHistoryFocus,
             bottomPadding = if (showMobileBottomDock) 112.dp + navBarBottom else 32.dp,
             onSelect = onSelectHistory,
@@ -156,10 +150,6 @@ internal fun SearchResultsContentBody(
             LaunchedEffect(returnFocus) {
                 if (returnFocus != null) activeReturn = returnFocus
             }
-            var resultsFocused by remember { mutableStateOf(false) }
-            var focusedCardKey by remember { mutableStateOf<String?>(null) }
-            val latestResultsFocused by rememberUpdatedState(resultsFocused)
-            val latestFocusedCardKey by rememberUpdatedState(focusedCardKey)
             val resolvedReturn = remember(activeReturn, allRows) {
                 val target = activeReturn ?: return@remember null
                 val rowIdx = allRows.indexOfFirst { it.key == target.rowKey }
@@ -171,60 +161,13 @@ internal fun SearchResultsContentBody(
                     ?: target.fallbackIndex.coerceIn(0, row.cards.lastIndex)
                 Triple(rowIdx, row.key, cardIdx)
             }
-            LaunchedEffect(returnFocus, allRows.size, isTv) {
-                val pending = returnFocus ?: return@LaunchedEffect
-                if (!isTv) {
-                    onResultsFocusSettled()
-                    onReturnFocusConsumed?.invoke()
-                    return@LaunchedEffect
-                }
-                val rowIdx = allRows.indexOfFirst { it.key == pending.rowKey }
-                if (rowIdx < 0 || allRows[rowIdx].cards.isEmpty()) {
-                    onResultsFocusSettled()
-                    onReturnFocusConsumed?.invoke()
-                    return@LaunchedEffect
-                }
-                val row = allRows[rowIdx]
-                val cardIdx = row.cards.indexOfFirst { it.key == pending.cardKey }
-                    .takeIf { it >= 0 }
-                    ?: pending.fallbackIndex.coerceIn(0, row.cards.lastIndex)
-                val desiredKey = row.cards[cardIdx].key
-                val hState = rowListStates.getOrPut(row.key) { LazyListState() }
-                withFrameNanos { }
-                var landed = false
-                for (attempt in 0 until 36) {
-                    if (resultsListState.layoutInfo.visibleItemsInfo.none { it.index == rowIdx }) {
-                        resultsListState.scrollToItem(rowIdx)
-                        withFrameNanos { }
-                        continue
-                    }
-                    if (hState.layoutInfo.visibleItemsInfo.none { it.index == cardIdx }) {
-                        hState.scrollToItem(cardIdx)
-                        withFrameNanos { }
-                        continue
-                    }
-                    val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
-                    withFrameNanos { }
-                    if (requested && latestResultsFocused && latestFocusedCardKey == desiredKey) {
-                        withFrameNanos { }
-                        if (latestResultsFocused && latestFocusedCardKey == desiredKey) {
-                            landed = true
-                            break
-                        }
-                    }
-                    if (attempt >= 12) delay(16)
-                }
-                if (!landed) {
-                    runCatching { firstResultFocus.requestFocus() }
-                }
-                onResultsFocusSettled()
+            LaunchedEffect(returnFocus, allRows.size) {
+                if (returnFocus == null) return@LaunchedEffect
                 onReturnFocusConsumed?.invoke()
             }
             LazyColumn(
                 state = resultsListState,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .onFocusChanged { resultsFocused = it.hasFocus },
+                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = if (showMobileBottomDock) 112.dp + navBarBottom else 32.dp),
             ) {
@@ -253,7 +196,6 @@ internal fun SearchResultsContentBody(
                         firstCardFocus = if (rowIdx == 0) firstResultFocus else null,
                         returnFocusTargetIndex = resolvedReturn?.takeIf { it.second == row.key }?.third,
                         returnCardFocusRequester = returnCardFocus,
-                        onCardFocused = { key -> focusedCardKey = key },
                     )
                 }
             }

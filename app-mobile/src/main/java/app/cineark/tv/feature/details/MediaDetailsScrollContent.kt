@@ -31,7 +31,6 @@ import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.CastMember
-import app.cineark.tv.feature.metadata.Trailer
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
@@ -113,7 +112,6 @@ internal data class DetailsScrollActions(
     val onTrailerClick: (Int, DetailsTrailerItem.Metadata) -> Unit,
     val onPlayExternal: (Int, DetailsTrailerItem.External) -> Unit,
     val onSimilarClick: (Int, LibraryItem) -> Unit,
-    val onRowCardFocused: (DetailsReturnSection, String) -> Unit,
 )
 
 /**
@@ -141,7 +139,7 @@ internal fun MediaDetailsScrollContent(
         Column(
             Modifier
                 .fillMaxSize()
-                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                .horizontalDisplayCutoutPadding()
                 .focusProperties {
                     enter = {
                         when {
@@ -193,7 +191,7 @@ internal fun MediaDetailsScrollContent(
                     onLongClickEpisode = actions.onLongClickEpisode,
                     horizontalPadding = sideMargin,
                     badgeTextForCurrent = "当前在看",
-                    hintText = if (profile.isTv && focus.episodeRowFocused) "长按确定更多选项" else null,
+                    hintText = null,
                     cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,
@@ -219,7 +217,6 @@ internal fun MediaDetailsScrollContent(
                     listState = focus.castListState,
                     returnFocusTargetIndex = focus.castReturnTargetIdx,
                     returnFocusRequester = focus.returnRowFocusRequester,
-                    onCardFocused = { key -> actions.onRowCardFocused(DetailsReturnSection.CAST, key) },
                     sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
@@ -241,7 +238,6 @@ internal fun MediaDetailsScrollContent(
                     listState = focus.trailerListState,
                     returnFocusTargetIndex = focus.trailerReturnTargetIdx,
                     returnFocusRequester = focus.returnRowFocusRequester,
-                    onCardFocused = { key -> actions.onRowCardFocused(DetailsReturnSection.TRAILER, key) },
                     sideMargin = sideMargin, cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
@@ -255,7 +251,6 @@ internal fun MediaDetailsScrollContent(
                     listState = focus.similarListState,
                     returnFocusTargetIndex = focus.similarReturnTargetIdx,
                     returnFocusRequester = focus.returnRowFocusRequester,
-                    onCardFocused = { key -> actions.onRowCardFocused(DetailsReturnSection.SIMILAR, key) },
                     sideMargin = sideMargin,
                     showCardWatchIndicators = data.showCardWatchIndicators, showCardRatings = data.showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
@@ -265,7 +260,7 @@ internal fun MediaDetailsScrollContent(
 
             Spacer(
                 Modifier
-                    .then(if (!profile.isTv) Modifier.navigationBarsPadding() else Modifier)
+                    .navigationBarsPadding()
                     .height(48.dp),
             )
         }

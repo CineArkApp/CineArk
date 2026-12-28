@@ -21,13 +21,10 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
@@ -51,8 +48,6 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.LibraryUiState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 
 /**
  * 媒体库网格页。
@@ -150,7 +145,7 @@ fun LibraryScreen(
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     val isCompactMobile = profile.isMobileLayout
-    val navBarBottom = if (!profile.isTv) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val headerTitle = titleOverride ?: activeServer?.name ?: "媒体库"
     val filterSummary = remember(statusFilter, typeFilter) {
         val parts = buildList {
@@ -163,51 +158,23 @@ fun LibraryScreen(
     val scopeKey = remember(titleOverride, activeLibraryViewId, activeServer?.id) {
         Triple(titleOverride, activeLibraryViewId, activeServer?.id)
     }
-    var screenHasFocus by remember { mutableStateOf(false) }
-    val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
-    var gridFocusSettled by remember(scopeKey) { mutableStateOf(false) }
-    LaunchedEffect(returnFocusItemId) {
-        if (returnFocusItemId != null) gridFocusSettled = false
-    }
-    val awaitingGridFocus = profile.isTv && openPanel == null && displayed.isNotEmpty() && (!gridFocusSettled || returnFocusItemId != null)
     val headerFirstFocus = remember { FocusRequester() }
-    LaunchedEffect(displayed.isEmpty(), loading, openPanel, profile.isTv) {
-        if (profile.isTv && !loading && displayed.isEmpty() && openPanel == null && !latestScreenHasFocus) {
-            for (attempt in 0 until 8) {
-                withFrameNanos { }
-                runCatching { headerFirstFocus.requestFocus() }
-                withFrameNanos { }
-                if (latestScreenHasFocus) break
-                delay(25)
-            }
-        }
-    }
-    var hadOpenPanel by remember { mutableStateOf(false) }
-    LaunchedEffect(openPanel, profile.isTv) {
-        if (openPanel != null) {
-            hadOpenPanel = true
-        } else if (hadOpenPanel && profile.isTv) {
-            hadOpenPanel = false
-            withFrameNanos { }
-            if (!latestScreenHasFocus) runCatching { headerFirstFocus.requestFocus() }
-        }
-    }
 
-    Box(modifier.fillMaxSize().background(LibraryBg).onFocusChanged { screenHasFocus = it.hasFocus }) {
+    Box(modifier.fillMaxSize().background(LibraryBg)) {
         Column(modifier.fillMaxSize()) {
             LibraryHeaderRow(
                 libraryName = headerTitle, filterLabel = filterSummary, sortLabel = "排序：${sortBy.label}",
                 descending = descending, showBackButton = resolveShouldShowPageBackButton(profile),
-                compact = isCompactMobile, canFocus = !awaitingGridFocus, firstFocusRequester = headerFirstFocus, onBack = onBack,
+                compact = isCompactMobile, canFocus = true, firstFocusRequester = headerFirstFocus, onBack = onBack,
                 onFilterClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.FILTER },
                 onSortClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.SORT },
                 onOptionsClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.OPTIONS },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                    .horizontalDisplayCutoutPadding()
                     .padding(
                         start = dimens.pageMarginHorizontal, end = dimens.pageMarginHorizontal,
-                        top = if (profile.isTv) 34.dp else if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 18.dp,
+                        top = if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 18.dp,
                         bottom = if (isCompactMobile) 10.dp else 16.dp,
                     ),
             )
@@ -224,13 +191,11 @@ fun LibraryScreen(
                 else -> LibraryPosterGridSection(
                     displayed = displayed, gridState = gridState, fixedCols = resolveLibraryGridColumns(profile),
                     profile = profile, isCompactMobile = isCompactMobile, navBarBottom = navBarBottom,
-                    openPanel = openPanel, screenHasFocus = screenHasFocus, headerFirstFocus = headerFirstFocus,
                     returnFocusItemId = returnFocusItemId,
                     scopeKey = scopeKey,
                     loadingMore = libraryState.libraryLoadingMore,
                     showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    onGridFocusSettled = { gridFocusSettled = true },
                     onReturnFocusConsumed = onReturnFocusConsumed, onItemClicked = onItemClicked,
                     onOpenOptionsPanel = { openPanel = LibrarySidePanel.OPTIONS },
                 )

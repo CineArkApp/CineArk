@@ -7,7 +7,6 @@ import androidx.compose.runtime.compositionLocalOf
  * 设备形态分类（决定导航骨架与布局策略）。
  */
 enum class ArkFormFactor {
-    TV,
     PHONE,
     TABLET,
     DESKTOP,
@@ -26,7 +25,6 @@ enum class ArkWindowSize {
  * 当前活跃输入模态（与设备形态正交解耦，支持手机接键鼠、桌面触屏等动态切换）。
  */
 enum class ArkInputMode {
-    DPAD,
     TOUCH,
     POINTER_KEYBOARD,
 }
@@ -35,7 +33,6 @@ enum class ArkInputMode {
  * 平台无关原始输入事件分类，供运行时状态机动态更新 [ArkInputMode]。
  */
 enum class ArkRawInputEvent {
-    DPAD_KEY,
     KEYBOARD_KEY,
     TOUCH,
     MOUSE_POINTER,
@@ -54,17 +51,16 @@ data class ArkUiProfile(
     val windowWidthDp: Int,
     val windowHeightDp: Int,
 ) {
-    val isTv: Boolean get() = formFactor == ArkFormFactor.TV
+    val isTv: Boolean get() = false
     val isPhone: Boolean get() = formFactor == ArkFormFactor.PHONE
     val isCompact: Boolean get() = windowSize == ArkWindowSize.COMPACT
     /** 手机形态（含横屏）或任意端窄窗，用于保持移动端安全区、单栏与精简导航壳。 */
-    val isMobileLayout: Boolean get() = !isTv && (isCompact || isPhone)
-    val useFocusZoom: Boolean get() = inputMode == ArkInputMode.DPAD
+    val isMobileLayout: Boolean get() = isCompact || isPhone
+    val useFocusZoom: Boolean get() = false
     val useHoverEffects: Boolean get() = inputMode == ArkInputMode.POINTER_KEYBOARD
     val useTouchRipple: Boolean get() = inputMode == ArkInputMode.TOUCH
-    val usePivotScroll: Boolean get() = inputMode == ArkInputMode.DPAD
-    val useDeferredTextInput: Boolean get() = formFactor == ArkFormFactor.TV
-    val useBottomSheetForPanels: Boolean get() = windowSize == ArkWindowSize.COMPACT && !isTv
+    val usePivotScroll: Boolean get() = false
+    val useBottomSheetForPanels: Boolean get() = windowSize == ArkWindowSize.COMPACT
 }
 
 /** 按逻辑窗口宽度（dp）解析窗口分级。 */
@@ -78,7 +74,7 @@ fun resolveArkWindowSize(widthDp: Int): ArkWindowSize = when {
  * 纯函数（供 JVM 单测）：根据设备特征、窗口逻辑尺寸与最近输入模态生成 [ArkUiProfile]。
  */
 fun resolveArkUiProfile(
-    isTvDevice: Boolean,
+    isTvDevice: Boolean = false,
     isDesktopDevice: Boolean = false,
     windowWidthDp: Int,
     windowHeightDp: Int,
@@ -86,21 +82,16 @@ fun resolveArkUiProfile(
     forcedFormFactor: ArkFormFactor? = null,
     forcedInputMode: ArkInputMode? = null,
 ): ArkUiProfile {
+    require(!isTvDevice) { "移动端不支持电视布局" }
     val safeW = windowWidthDp.coerceAtLeast(0)
     val safeH = windowHeightDp.coerceAtLeast(0)
     val formFactor = forcedFormFactor ?: when {
         isDesktopDevice -> ArkFormFactor.DESKTOP
-        isTvDevice -> ArkFormFactor.TV
         minOf(safeW, safeH) >= 600 -> ArkFormFactor.TABLET
         else -> ArkFormFactor.PHONE
     }
-    val windowSize = if (formFactor == ArkFormFactor.TV) {
-        ArkWindowSize.EXPANDED
-    } else {
-        resolveArkWindowSize(safeW)
-    }
+    val windowSize = resolveArkWindowSize(safeW)
     val defaultInputMode = when (formFactor) {
-        ArkFormFactor.TV -> ArkInputMode.DPAD
         ArkFormFactor.DESKTOP -> ArkInputMode.POINTER_KEYBOARD
         ArkFormFactor.PHONE, ArkFormFactor.TABLET -> ArkInputMode.TOUCH
     }
@@ -124,38 +115,11 @@ fun resolveInputModeTransition(
     event: ArkRawInputEvent,
 ): ArkInputMode = when (event) {
     ArkRawInputEvent.TOUCH -> ArkInputMode.TOUCH
-    ArkRawInputEvent.MOUSE_POINTER -> ArkInputMode.POINTER_KEYBOARD
-    ArkRawInputEvent.DPAD_KEY -> if (formFactor == ArkFormFactor.DESKTOP) {
-        ArkInputMode.POINTER_KEYBOARD
-    } else {
-        ArkInputMode.DPAD
-    }
-    ArkRawInputEvent.KEYBOARD_KEY -> if (formFactor == ArkFormFactor.TV) {
-        ArkInputMode.DPAD
-    } else {
-        ArkInputMode.POINTER_KEYBOARD
-    }
-}
-
-/**
- * 纯函数（供 JVM 单测）：仅在 TV 形态下启用 960×540dp 归一化密度；
- * 手机横屏、平板与 Windows 桌面窗口一律保持系统原生密度。
- */
-fun resolveEffectiveDensity(
-    formFactor: ArkFormFactor,
-    widthPx: Int,
-    heightPx: Int,
-    systemDensity: Float,
-    tvNormalizer: (Int, Int, Float) -> Float,
-): Float = if (formFactor == ArkFormFactor.TV) {
-    tvNormalizer(widthPx, heightPx, systemDensity)
-} else {
-    systemDensity
+    ArkRawInputEvent.MOUSE_POINTER, ArkRawInputEvent.KEYBOARD_KEY -> ArkInputMode.POINTER_KEYBOARD
 }
 
 val LocalArkUiProfile = compositionLocalOf {
     resolveArkUiProfile(
-        isTvDevice = false,
         windowWidthDp = 390,
         windowHeightDp = 844,
     )

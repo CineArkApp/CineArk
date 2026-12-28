@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -17,10 +16,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkBgDeep
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 
 internal val AddAccountLogoShape = RoundedCornerShape(6.dp)
 internal val AddAccountFieldShape = RoundedCornerShape(12.dp)
@@ -46,7 +42,6 @@ fun AddAccountScreen(
     onLoginWithTypeMode: ((name: String, baseUrl: String, explicitType: ServerType?, user: String, pass: String) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
-    val profile = LocalArkUiProfile.current
     var baseUrl by remember { mutableStateOf("") }
     // null = 自动探测（默认），也可手动切为 Emby / Jellyfin 绕过反代屏蔽探测导致的误判。
     var explicitType by remember { mutableStateOf<ServerType?>(null) }
@@ -69,16 +64,6 @@ fun AddAccountScreen(
     val passFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
     var screenHasFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(profile.isTv) {
-        if (!profile.isTv) return@LaunchedEffect
-        for (attempt in 0 until 10) {
-            yield()
-            runCatching { serverFocus.requestFocus() }
-            yield()
-            if (screenHasFocus) break
-            delay(25)
-        }
-    }
     fun submitLogin() {
         val url = baseUrl.trim().trimEnd('/')
         val cleanUser = user.trim()

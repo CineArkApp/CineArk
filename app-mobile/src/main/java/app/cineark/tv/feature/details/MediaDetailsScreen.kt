@@ -115,7 +115,7 @@ fun MediaDetailsScreen(
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val sideMargin = if (profile.isTv) DetailsSideMargin else dimens.pageMarginHorizontal
+    val sideMargin = dimens.pageMarginHorizontal
     val isCompactMobile = profile.isMobileLayout
     val item = detailsState.currentItem
     val md = detailsState.metadata
@@ -190,10 +190,6 @@ fun MediaDetailsScreen(
     LaunchedEffect(returnFocus) {
         if (returnFocus != null) activeReturnFocus = returnFocus
     }
-    var focusedRowTarget by remember { mutableStateOf<Pair<DetailsReturnSection, String>?>(null) }
-    val latestFocusedRowTarget by rememberUpdatedState(focusedRowTarget)
-    val latestEpisodeRowFocused by rememberUpdatedState(episodeRowFocused)
-    val latestHeroHasFocus by rememberUpdatedState(heroHasFocus)
     var pendingOverlayReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
     var pendingEpisodeMenuRestore by remember { mutableStateOf(false) }
     val coroutineScope = rememberCoroutineScope()
@@ -280,7 +276,7 @@ fun MediaDetailsScreen(
     val episodeTopPadPx = with(LocalDensity.current) { 34.dp.toPx().roundToInt() }
     val pageKey = item?.id ?: md?.externalIds?.imdb ?: md?.externalIds?.douban ?: md?.title
     var initialFocusHandled by remember(pageKey) { mutableStateOf(false) }
-    LaunchedEffect(pageKey, returnFocus, profile.isTv) {
+    LaunchedEffect(pageKey, returnFocus) {
         if (pageKey == null) return@LaunchedEffect
         val pending = returnFocus
         if (pending == null) {
@@ -288,161 +284,14 @@ fun MediaDetailsScreen(
             initialFocusHandled = true
             restoringReturnFocus = false
             scrollState.scrollTo(0)
-            if (profile.isTv) {
-                withFrameNanos { }
-                for (attempt in 0 until 8) {
-                    if (runCatching { playFocus.requestFocus() }.isSuccess && latestHeroHasFocus) break
-                    withFrameNanos { }
-                }
-            }
             return@LaunchedEffect
         }
         initialFocusHandled = true
         restoringReturnFocus = true
         try {
-            if (!profile.isTv) {
-                if (pending.scrollY > 0) {
-                    withFrameNanos { }
-                    scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-                }
-                onReturnFocusConsumed?.invoke()
-                return@LaunchedEffect
-            }
-            withFrameNanos { }
-            if (pending.section == DetailsReturnSection.EPISODE && pending.itemKey.isNotBlank()) {
-                lastMenuEpisodeId = pending.itemKey
-            }
             if (pending.scrollY > 0) {
-                // 等待底部行（演职员/预告片/更多类似的）完成测量撑开 scrollState.maxValue，避免沿用上一级短详情页的旧高度被截断。
-                for (waitFrame in 0 until 12) {
-                    if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
-                    withFrameNanos { }
-                }
-                scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-                withFrameNanos { }
-            }
-            var landed = false
-            when (pending.section) {
-                DetailsReturnSection.PLAY -> {
-                    scrollState.scrollTo(0)
-                    for (attempt in 0 until 12) {
-                        val ok = runCatching { playFocus.requestFocus() }.isSuccess
-                        withFrameNanos { }
-                        if (ok && latestHeroHasFocus) { landed = true; break }
-                    }
-                }
-                DetailsReturnSection.EPISODE -> {
-                    if (detailsState.episodes.isNotEmpty()) {
-                        for (attempt in 0 until 32) {
-                            if (pending.scrollY > 0) {
-                                val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
-                                if (scrollState.value != targetY) {
-                                    scrollState.scrollTo(targetY)
-                                    withFrameNanos { }
-                                }
-                            }
-                            val ok = runCatching { menuReturnEpisodeFocus.requestFocus() }.isSuccess
-                            withFrameNanos { }
-                            if (ok && latestEpisodeRowFocused) {
-                                withFrameNanos { }
-                                if (latestEpisodeRowFocused) { landed = true; break }
-                            }
-                            if (attempt >= 12) delay(16)
-                        }
-                    }
-                }
-                DetailsReturnSection.CAST -> {
-                    val idx = castReturnTargetIdx
-                    if (idx != null && idx in castList.indices) {
-                        val desiredKey = castMemberReturnKey(castList[idx])
-                        for (attempt in 0 until 32) {
-                            if (pending.scrollY > 0) {
-                                val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
-                                if (scrollState.value != targetY) {
-                                    scrollState.scrollTo(targetY)
-                                    withFrameNanos { }
-                                }
-                            }
-                            if (castListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
-                                castListState.scrollToItem(idx)
-                                withFrameNanos { }
-                                continue
-                            }
-                            val ok = runCatching { returnRowFocusRequester.requestFocus() }.isSuccess
-                            withFrameNanos { }
-                            val hit = latestFocusedRowTarget == (DetailsReturnSection.CAST to desiredKey)
-                            if (ok && hit) {
-                                withFrameNanos { }
-                                if (latestFocusedRowTarget == (DetailsReturnSection.CAST to desiredKey)) { landed = true; break }
-                            }
-                            if (attempt >= 12) delay(16)
-                        }
-                    }
-                }
-                DetailsReturnSection.TRAILER -> {
-                    val idx = trailerReturnTargetIdx
-                    if (idx != null && idx in trailerList.indices) {
-                        val desiredKey = trailerList[idx].key
-                        for (attempt in 0 until 32) {
-                            if (pending.scrollY > 0) {
-                                val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
-                                if (scrollState.value != targetY) {
-                                    scrollState.scrollTo(targetY)
-                                    withFrameNanos { }
-                                }
-                            }
-                            if (trailerListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
-                                trailerListState.scrollToItem(idx)
-                                withFrameNanos { }
-                                continue
-                            }
-                            val ok = runCatching { returnRowFocusRequester.requestFocus() }.isSuccess
-                            withFrameNanos { }
-                            val hit = latestFocusedRowTarget == (DetailsReturnSection.TRAILER to desiredKey)
-                            if (ok && hit) {
-                                withFrameNanos { }
-                                if (latestFocusedRowTarget == (DetailsReturnSection.TRAILER to desiredKey)) { landed = true; break }
-                            }
-                            if (attempt >= 12) delay(16)
-                        }
-                    }
-                }
-                DetailsReturnSection.SIMILAR -> {
-                    val idx = similarReturnTargetIdx
-                    if (idx != null && idx in detailsState.similarItems.indices) {
-                        val desiredKey = detailsState.similarItems[idx].id
-                        for (attempt in 0 until 32) {
-                            if (pending.scrollY > 0) {
-                                val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
-                                if (scrollState.value != targetY) {
-                                    scrollState.scrollTo(targetY)
-                                    withFrameNanos { }
-                                }
-                            }
-                            if (similarListState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
-                                similarListState.scrollToItem(idx)
-                                withFrameNanos { }
-                                continue
-                            }
-                            val ok = runCatching { returnRowFocusRequester.requestFocus() }.isSuccess
-                            withFrameNanos { }
-                            val hit = latestFocusedRowTarget == (DetailsReturnSection.SIMILAR to desiredKey)
-                            if (ok && hit) {
-                                withFrameNanos { }
-                                if (latestFocusedRowTarget == (DetailsReturnSection.SIMILAR to desiredKey)) { landed = true; break }
-                            }
-                            if (attempt >= 12) delay(16)
-                        }
-                    }
-                }
-            }
-            if (landed && pending.scrollY > 0) {
-                // 落焦后二次校准纵滚位置，抵消 requestFocus 内部默认 bringIntoView 可能引发的半屏偏移。
                 withFrameNanos { }
                 scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-            }
-            if (!landed) {
-                runCatching { playFocus.requestFocus() }
             }
             onReturnFocusConsumed?.invoke()
         } finally {
@@ -596,7 +445,7 @@ fun MediaDetailsScreen(
                 CircularProgressIndicator(
                     color = ArkTextPrimary.copy(alpha = 0.62f), strokeWidth = 2.dp,
                     modifier = Modifier.align(Alignment.TopEnd)
-                        .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
+                        .horizontalDisplayCutoutPadding()
                         .padding(top = if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 28.dp, end = sideMargin)
                         .size(18.dp),
                 )
@@ -707,7 +556,6 @@ fun MediaDetailsScreen(
                     onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.SIMILAR, sim.id, idx, scrollState.value))
                     onSimilarClick(sim)
                 },
-                onRowCardFocused = { sec, key -> focusedRowTarget = sec to key },
             ),
         )
         if (resolveShouldShowPageBackButton(profile) && !hasSideOverlay) {

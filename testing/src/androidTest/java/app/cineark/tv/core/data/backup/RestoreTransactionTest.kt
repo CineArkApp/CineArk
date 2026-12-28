@@ -53,6 +53,12 @@ class RestoreTransactionTest {
                 listOf(original.copy(accessToken = "new"), original.copy(serverId = "second", userId = "another-user")),
                 mapOf("skip_intro" to false, "seek_delay_sec" to 4),
             )
+            val damaged = data.copy(accounts = data.accounts + original.copy(serverId = "third", baseUrl = " "))
+            assertTrue(runCatching { BackupManager.applyRestoreData(isolated, dao, damaged, "test") }
+                .exceptionOrNull() is IllegalArgumentException)
+            assertEquals(listOf(original), dao.all())
+            assertTrue(prefs.getBoolean("skip_intro", false))
+            assertTrue(failNext)
             val invalid = data.copy(settings = mapOf("skip_intro" to "false"))
             assertTrue(runCatching { BackupManager.applyRestoreData(isolated, dao, invalid, "test") }
                 .exceptionOrNull() is IllegalArgumentException)

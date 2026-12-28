@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.danmaku
 
+import app.cineark.tv.core.data.net.restrictCleartextToLan
 import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.core.data.net.withRequestBackoff
 import kotlinx.coroutines.Dispatchers
@@ -350,6 +351,7 @@ class DanmakuRepository(
         ): List<File> = DanmakuCacheStore.findLocalXmlFiles(streamUrl, localDanmakuDir, itemId, keyword, episode, seasonNumber)
 
         fun defaultHttp() = OkHttpClient.Builder()
+            .restrictCleartextToLan()
             .connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
     }
 }

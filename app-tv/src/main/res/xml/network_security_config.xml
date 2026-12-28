@@ -1,8 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 用户可配置任意局域网 HTTP 媒体服务器，无法用构建期域名列表穷举。
-     此配置允许所有主机的明文流量，并不限定在局域网。 -->
+<!-- 局域网服务器由用户运行时指定。MediaNetworkPolicy 仅允许实际连接到本地地址的直连 HTTP。 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors><certificates src="system" /></trust-anchors>
     </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">themoviedb.org</domain>
+        <domain includeSubdomains="true">tmdb.org</domain>
+        <domain includeSubdomains="true">douban.com</domain>
+        <domain includeSubdomains="true">doubanio.com</domain>
+        <domain includeSubdomains="true">imdb.com</domain>
+    </domain-config>
 </network-security-config>

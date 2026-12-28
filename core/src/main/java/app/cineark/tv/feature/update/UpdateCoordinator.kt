@@ -142,6 +142,18 @@ object UpdateCoordinator {
         }
     }
 
+    internal fun <T> verifyIdentity(
+        release: GithubReleaseUpdater.Release,
+        installedPackage: String, installedCode: Long, installedSigners: Set<T>,
+        archivePackage: String, archiveCode: Long, archiveVersion: String?, archiveSigners: Set<T>,
+        channel: String,
+    ) {
+        require(archivePackage == installedPackage) { "安装包与当前应用不匹配" }
+        require(archiveCode == release.versionCode && archiveCode > installedCode &&
+            !archiveVersion.isNullOrBlank() && release.tag == "$channel-v$archiveVersion") { "安装包版本不匹配" }
+        require(installedSigners.isNotEmpty() && installedSigners == archiveSigners) { "安装包签名不匹配" }
+    }
+
     @Suppress("DEPRECATION")
     private fun verifyArchive(ctx: Context, file: File, release: GithubReleaseUpdater.Release) {
         val pm = ctx.packageManager
@@ -149,17 +161,16 @@ object UpdateCoordinator {
             else PackageManager.GET_SIGNATURES
         val installed = pm.getPackageInfo(ctx.packageName, flags)
         val apk = requireNotNull(pm.getPackageArchiveInfo(file.absolutePath, flags)) { "无法读取安装包" }
-        require(apk.packageName == ctx.packageName) { "安装包与当前应用不匹配" }
-        require(PackageInfoCompat.getLongVersionCode(apk) == release.versionCode &&
-            release.versionCode > PackageInfoCompat.getLongVersionCode(installed) &&
-            release.tag == "${clientPlatform.flavorTag}-v${apk.versionName}") { "安装包版本不匹配" }
         fun signers(info: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) {
             info.signingInfo?.apkContentsSigners?.toSet().orEmpty()
         } else {
             info.signatures?.toSet().orEmpty()
         }
-        val expected = signers(installed)
-        require(expected.isNotEmpty() && expected == signers(apk)) { "安装包签名不匹配" }
+        verifyIdentity(
+            release, ctx.packageName, PackageInfoCompat.getLongVersionCode(installed), signers(installed),
+            apk.packageName, PackageInfoCompat.getLongVersionCode(apk), apk.versionName, signers(apk),
+            clientPlatform.flavorTag,
+        )
     }
 
     private fun install(ctx: Context, apk: File) {
