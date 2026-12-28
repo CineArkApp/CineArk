@@ -9,15 +9,9 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
-import app.cineark.tv.core.ui.adaptive.SettingsBackAction
 
 @Composable
 internal fun DeviceSettingsLayout(
-    compactDetailOpen: Boolean,
-    backAction: SettingsBackAction,
-    onSelectCategory: (SettingsCategory) -> Unit,
-    onCloseSubPage: () -> Unit,
-    onBackToCategoryList: () -> Unit,
     profile: ArkUiProfile,
     layoutMode: ArkSettingsLayoutMode,
     selected: SettingsCategory,
@@ -26,6 +20,7 @@ internal fun DeviceSettingsLayout(
     railFocusRequesters: Map<SettingsCategory, FocusRequester>,
     middleScrollState: ScrollState,
     settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     inspector: SettingInspectorInfo,
     activeAccountLabel: String?,
     activeServerLabel: String?,
@@ -46,7 +41,7 @@ internal fun DeviceSettingsLayout(
         onRailFocus, onRailClick, onMiddlePaneFocusChanged, middlePaneBody,
     ) {
         SettingsRightStage(
-            category = selected, settings = settings, inspector = inspector,
+            category = selected, settings = settings, tvSettings = tvSettings, inspector = inspector,
             tmdbStatus = tmdbStatus, cacheStatus = cacheStatus,
             backupStatus = backupStatus, updateStatus = updateStatus,
             localBackupExists = localBackupExists, modifier = Modifier.width(244.dp),

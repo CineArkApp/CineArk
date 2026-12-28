@@ -8,11 +8,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.resolveShouldAutoPlayHeroTrailer
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowDpadSeekSettings
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvFocusSettings
 import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import kotlin.math.abs
@@ -22,6 +17,7 @@ import kotlin.math.abs
 @Composable
 internal fun DisplayVisualContent(
     s: AppSettingsStore.Settings,
+    tv: TvSettings,
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
@@ -31,8 +27,6 @@ internal fun DisplayVisualContent(
     onOpenRecFilter: () -> Unit,
     onOpenRatingSources: () -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
-    val showTvFocus = resolveShouldShowTvFocusSettings(profile)
     SettingsSectionCard("启动与首页", accent, onInspect, railFocus) {
         Stepper(
             label = "启动页面",
@@ -50,17 +44,15 @@ internal fun DisplayVisualContent(
             offBadge = "显示",
             onChange = { store?.setHideHomeRecommendations(it) },
         )
-        if (resolveShouldAutoPlayHeroTrailer(profile)) {
-            Toggle(
-                label = "预告片播放声音",
-                subtitle = "首页与详情页自动播预告片时开启声音",
-                checked = s.trailerAudioEnabled,
-                description = "默认静音自动播放背景预告片；开启后将输出原声音频。",
-                onBadge = "有声",
-                offBadge = "静音",
-                onChange = { store?.setTrailerAudioEnabled(it) },
-            )
-        }
+        Toggle(
+            label = "预告片播放声音",
+            subtitle = "首页与详情页自动播预告片时开启声音",
+            checked = s.trailerAudioEnabled,
+            description = "默认静音自动播放背景预告片；开启后将输出原声音频。",
+            onBadge = "有声",
+            offBadge = "静音",
+            onChange = { store?.setTrailerAudioEnabled(it) },
+        )
         Drill(
             label = "首页推荐过滤",
             summary = formatHomeRecSummary(s.homeRecFilter),
@@ -72,7 +64,7 @@ internal fun DisplayVisualContent(
         )
     }
 
-    SettingsSectionCard(if (showTvFocus) "海报与焦点" else "海报与角标", accent, onInspect, railFocus) {
+    SettingsSectionCard("海报与焦点", accent, onInspect, railFocus) {
         Toggle(
             label = "横版海报",
             subtitle = "使用 16:9 横版海报",
@@ -109,7 +101,7 @@ internal fun DisplayVisualContent(
             modifier = Modifier.focusRequester(ratingSourcesFocus),
             onClick = onOpenRatingSources,
         )
-        DeviceFocusRows(s, store)
+        DeviceFocusRows(tv, store)
     }
 
     SettingsSectionCard("语言与元数据", accent, onInspect, railFocus) {
@@ -127,6 +119,7 @@ internal fun DisplayVisualContent(
 @Composable
 internal fun PlaybackDecodeContent(
     s: AppSettingsStore.Settings,
+    tv: TvSettings,
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
@@ -136,42 +129,40 @@ internal fun PlaybackDecodeContent(
     onOpenVideoVersionPolicy: () -> Unit,
     onOpenPreferredSubtitles: () -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
-    val showIec = resolveShouldShowIecPassthrough(profile)
     SettingsSectionCard("画质与音频", accent, onInspect, railFocus) {
         Drill(
             label = "默认视频版本",
-            summary = formatVideoVersionRuleSummary(s, isTv = profile.isTv),
+            summary = formatVideoVersionRuleSummary(s, isTv = true),
             badgeText = "选流规则",
             description = "多版本片源按分辨率、HDR、音轨与码率自动选择。",
             hint = "进入配置",
             modifier = Modifier.focusRequester(videoVersionFocus),
             onClick = onOpenVideoVersionPolicy,
         )
-        val audioOptions = AudioOutputMode.entriesForPlatform(isTv = showIec)
-        val currentAudioMode = AudioOutputMode.effectiveForPlatform(s.audioOutputModeEnum, isTv = showIec)
+        val audioOptions = AudioOutputMode.entriesForPlatform(isTv = true)
+        val currentAudioMode = AudioOutputMode.effectiveForPlatform(s.audioOutputModeEnum, isTv = true)
         Stepper(
             label = "音频输出模式",
-            subtitle = currentAudioMode.subtitleFor(isTv = showIec),
+            subtitle = currentAudioMode.subtitleFor(isTv = true),
             options = audioOptions,
             current = currentAudioMode,
-            valueLabel = { it.labelFor(isTv = showIec) },
-            description = currentAudioMode.descriptionFor(isTv = showIec),
+            valueLabel = { it.labelFor(isTv = true) },
+            description = currentAudioMode.descriptionFor(isTv = true),
             onSelect = { store?.setAudioOutputMode(it) },
         )
         val currentDvMode = s.dvCompatModeEnum
         Stepper(
             label = "杜比视界 P7 兼容",
-            subtitle = currentDvMode.subtitleFor(isTv = profile.isTv),
+            subtitle = currentDvMode.subtitleFor(isTv = true),
             options = DolbyVisionCompatMode.entries,
             current = currentDvMode,
             valueLabel = { it.label },
-            description = currentDvMode.descriptionFor(isTv = profile.isTv),
+            description = currentDvMode.descriptionFor(isTv = true),
             onSelect = { store?.setDvCompatMode(it) },
         )
     }
 
-    DeviceDisplaySettings(s, store, accent, onInspect, railFocus)
+    DeviceDisplaySettings(tv, store, accent, onInspect, railFocus)
 
     SettingsSectionCard("缓冲与预加载", accent, onInspect, railFocus) {
         Stepper(
@@ -268,6 +259,7 @@ internal fun PlaybackDecodeContent(
 @Composable
 internal fun ControlsSkipContent(
     s: AppSettingsStore.Settings,
+    tv: TvSettings,
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
@@ -275,9 +267,8 @@ internal fun ControlsSkipContent(
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenIntroSources: () -> Unit,
 ) {
-    val showDpadSeek = resolveShouldShowDpadSeekSettings(LocalArkUiProfile.current)
-    SettingsSectionCard(if (showDpadSeek) "进度跳转与退出" else "进度与退出", accent, onInspect, railFocus) {
-        DeviceSeekRows(s, store)
+    SettingsSectionCard("进度跳转与退出", accent, onInspect, railFocus) {
+        DeviceSeekRows(tv, store)
         Toggle(
             label = "进度条标记片头尾",
             subtitle = "在进度条上高亮片头与片尾区间",

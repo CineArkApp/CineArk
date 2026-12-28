@@ -68,8 +68,6 @@ android {
         versionCode = 12
         versionName = "0.1.11"
         applicationId = "app.cineark.tv"
-        buildConfigField("Boolean", "IS_TV_FLAVOR", "true")
-        buildConfigField("String", "FLAVOR_TAG", "\"tv\"")
         buildConfigField("String", "EMBY_DEVICE_ID", "\"cineark-tv\"")
         buildConfigField("String", "EMBY_DEVICE_NAME", "\"Android TV\"")
         minSdk = 24

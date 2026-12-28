@@ -13,10 +13,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import app.cineark.tv.app.CineArkApplication
-import app.cineark.tv.core.ui.adaptive.ArkFormFactor
-import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.PlayerSession
@@ -63,9 +62,9 @@ internal fun rememberSeekPreviewBitmap(
             previewBitmap = null
             return@LaunchedEffect
         }
-        // 快速连按或拖动时只加载最后停留的预览。
+        // 快速连按时只加载最后停留的预览。
         delay(150L)
-        val bmp = thumbnailSession.thumbnailAt(target)
+        val bmp = thumbnailSession.thumbnailAt(target)?.asImageBitmap()
         if (seekPreviewMs == target) {
             previewBitmap = bmp
         }
@@ -116,24 +115,17 @@ internal fun rememberAutoNextCountdownSec(
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerTimersAndChromeEffects(
     session: PlayerSession?,
-    controller: PlayerController?,
-    profile: ArkUiProfile,
     windowChrome: ArkWindowChrome,
-    isMobileTouch: Boolean,
     isPaused: Boolean,
     isBuffering: Boolean,
     osdVisible: Boolean,
     osdHideTick: Int,
     hasModalOverlay: Boolean,
-    isTouchScrubbing: Boolean,
     currentPlaybackIdentity: PlaybackSeekIdentity?,
     seekPreviewIdentity: PlaybackSeekIdentity?,
     seekPreviewMs: Long?,
     seekPreviewTick: Int,
     seekDelaySec: Int,
-    screenLocked: Boolean,
-    lockOverlayVisible: Boolean,
-    lockOverlayTick: Int,
     statusToast: String?,
     statusToastTick: Int,
     exitHintVisible: Boolean,
@@ -144,14 +136,12 @@ internal fun PlayerTimersAndChromeEffects(
     skipIntroFocusRequester: FocusRequester,
     videoFocusRequester: FocusRequester,
     onCommitSeekPreview: (PlaybackSeekIdentity, Long) -> Unit,
-    onHideLockOverlay: () -> Unit,
     onClearStatusToast: () -> Unit,
     onHideExitHint: () -> Unit,
     onHideOsd: () -> Unit,
 ) {
     val latestOnCommitSeekPreview by rememberUpdatedState(onCommitSeekPreview)
-    LaunchedEffect(currentPlaybackIdentity, seekPreviewIdentity, seekPreviewMs, seekPreviewTick, seekDelaySec, isTouchScrubbing) {
-        if (isTouchScrubbing) return@LaunchedEffect
+    LaunchedEffect(currentPlaybackIdentity, seekPreviewIdentity, seekPreviewMs, seekPreviewTick, seekDelaySec) {
         val pending = seekPreviewMs ?: return@LaunchedEffect
         val capturedIdentity = seekPreviewIdentity ?: return@LaunchedEffect
         if (currentPlaybackIdentity == null || capturedIdentity != currentPlaybackIdentity) return@LaunchedEffect
@@ -159,12 +149,6 @@ internal fun PlayerTimersAndChromeEffects(
         if (autoCommitMs > 0L) {
             delay(autoCommitMs)
             latestOnCommitSeekPreview(capturedIdentity, pending)
-        }
-    }
-    LaunchedEffect(screenLocked, lockOverlayVisible, lockOverlayTick) {
-        if (screenLocked && lockOverlayVisible) {
-            delay(3500)
-            onHideLockOverlay()
         }
     }
     LaunchedEffect(statusToastTick) {
@@ -179,14 +163,14 @@ internal fun PlayerTimersAndChromeEffects(
             onHideExitHint()
         }
     }
-    LaunchedEffect(osdVisible, osdHideTick, isPaused, hasModalOverlay, isTouchScrubbing) {
-        if (osdVisible && !isPaused && !hasModalOverlay && !isTouchScrubbing) {
+    LaunchedEffect(osdVisible, osdHideTick, isPaused, hasModalOverlay) {
+        if (osdVisible && !isPaused && !hasModalOverlay) {
             delay(5000)
             onHideOsd()
         }
     }
-    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard, isBuffering, isMobileTouch) {
-        if (!isMobileTouch && session != null && !osdVisible && !hasModalOverlay) {
+    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard, isBuffering) {
+        if (session != null && !osdVisible && !hasModalOverlay) {
             if (showSkipPill) {
                 for (attempt in 0 until 8) {
                     yield()
@@ -202,21 +186,6 @@ internal fun PlayerTimersAndChromeEffects(
         windowChrome.setKeepScreenOn(!isPaused)
         onDispose { windowChrome.setKeepScreenOn(false) }
     }
-    DisposableEffect(windowChrome, isMobileTouch, profile.formFactor) {
-        if (isMobileTouch) {
-            windowChrome.setImmersiveFullscreen(true)
-            if (profile.formFactor == ArkFormFactor.PHONE) {
-                windowChrome.requestOrientation(true)
-            }
-        }
-        onDispose {
-            if (isMobileTouch) {
-                windowChrome.resetBrightness()
-                windowChrome.setImmersiveFullscreen(false)
-                windowChrome.requestOrientation(null)
-            }
-        }
-    }
 }
 
 internal fun executePlayerBackAction(
@@ -226,7 +195,6 @@ internal fun executePlayerBackAction(
     promptSegKey: String?,
     returnToOsdOnOverlayClose: Boolean,
     videoFocusRequester: FocusRequester,
-    onShowLockBlocked: () -> Unit,
     onPopPanelSub: () -> Unit,
     onClosePanel: (reopenOsd: Boolean) -> Unit,
     onCloseEpisodes: () -> Unit,
@@ -238,7 +206,7 @@ internal fun executePlayerBackAction(
     onClearExitHintAndExit: () -> Unit,
 ) {
     when (action) {
-        PlayerBackAction.BLOCKED_BY_LOCK -> onShowLockBlocked()
+        PlayerBackAction.BLOCKED_BY_LOCK -> Unit
         PlayerBackAction.POP_PANEL_SUB -> {
             onPopPanelSub()
             doubleBackGuard.reset()

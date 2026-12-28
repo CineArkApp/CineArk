@@ -23,14 +23,14 @@ import app.cineark.tv.feature.details.EpisodeViewMode
 import app.cineark.tv.feature.details.SegmentedEpisodePicker
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.delay
 
 @Composable
 internal fun BoxScope.PlayerEpisodeDrawerOverlay(
     session: PlayerSession,
-    isMobileTouch: Boolean,
-    settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     episodes: List<LibraryItem>,
     seasons: List<LibraryItem>,
     selectedSeasonId: String?,
@@ -45,70 +45,40 @@ internal fun BoxScope.PlayerEpisodeDrawerOverlay(
     onSelectEpisode: (LibraryItem) -> Unit,
     onCloseEpisodeDrawer: () -> Unit,
 ) {
-    val drawerBody: @Composable BoxScope.() -> Unit = {
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .background(PlayerDrawerScrimBrush)
-                .then(
-                    if (isMobileTouch) {
-                        Modifier
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            )
-                            .displayCutoutPadding()
-                            .navigationBarsPadding()
-                    } else Modifier,
-                )
-                .padding(top = if (isMobileTouch) 18.dp else 52.dp, bottom = if (isMobileTouch) 14.dp else 22.dp),
-        ) {
-            SegmentedEpisodePicker(
-                episodes = episodes,
-                currentItemId = session.item.id,
-                seasons = seasons,
-                selectedSeasonId = selectedSeasonId,
-                onSelectSeason = onSelectSeason,
-                viewMode = episodeViewMode,
-                onViewModeChange = onSetEpisodeViewMode,
-                onSelectEpisode = { ep ->
-                    onSetReturnToOsd(false)
-                    onSetOsdRestoreFocusTarget(null)
-                    onSetEpisodeDrawerVisible(false)
-                    if (ep.id != session.item.id) onSelectEpisode(ep)
-                },
-                horizontalPadding = if (isMobileTouch) 16.dp else 48.dp,
-                badgeTextForCurrent = "当前播放",
-                hintText = when {
-                    isMobileTouch -> null
-                    episodes.size > 15 -> "CH± 翻段 · ↑ 切分段"
-                    returnToOsdOnOverlayClose -> "↑ 返回控制栏"
-                    else -> "↑ 关闭"
-                },
-                compactDrawerStyle = true,
-                unpinLeftFocus = settings.expUnpinLeftFocus,
-                initialFocusOnCurrent = !isMobileTouch,
-                initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
-                onMoveUpOut = onCloseEpisodeDrawer,
-            )
-        }
-    }
-    if (isMobileTouch) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onCloseEpisodeDrawer,
-                ),
-        ) {
-            drawerBody()
-        }
-    } else {
-        drawerBody()
+    Box(
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .fillMaxWidth()
+            .background(PlayerDrawerScrimBrush)
+            .padding(top = 52.dp, bottom = 22.dp),
+    ) {
+        SegmentedEpisodePicker(
+            episodes = episodes,
+            currentItemId = session.item.id,
+            seasons = seasons,
+            selectedSeasonId = selectedSeasonId,
+            onSelectSeason = onSelectSeason,
+            viewMode = episodeViewMode,
+            onViewModeChange = onSetEpisodeViewMode,
+            onSelectEpisode = { ep ->
+                onSetReturnToOsd(false)
+                onSetOsdRestoreFocusTarget(null)
+                onSetEpisodeDrawerVisible(false)
+                if (ep.id != session.item.id) onSelectEpisode(ep)
+            },
+            horizontalPadding = 48.dp,
+            badgeTextForCurrent = "当前播放",
+            hintText = when {
+                episodes.size > 15 -> "CH± 翻段 · ↑ 切分段"
+                returnToOsdOnOverlayClose -> "↑ 返回控制栏"
+                else -> "↑ 关闭"
+            },
+            compactDrawerStyle = true,
+            unpinLeftFocus = tvSettings.expUnpinLeftFocus,
+            initialFocusOnCurrent = true,
+            initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
+            onMoveUpOut = onCloseEpisodeDrawer,
+        )
     }
 }
 
@@ -120,7 +90,6 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
     controller: PlayerController,
     player: androidx.media3.exoplayer.ExoPlayer?,
     profile: ArkUiProfile,
-    isMobileTouch: Boolean,
     settings: AppSettingsStore.Settings,
     settingsStore: AppSettingsStore?,
     aspectMode: PlayerAspectMode,

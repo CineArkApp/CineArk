@@ -19,36 +19,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun BoxScope.PlaybackInteraction(
-    controller: PlayerController?,
     player: androidx.media3.exoplayer.ExoPlayer?,
     displayTitle: String,
-    windowChrome: ArkWindowChrome,
     hasModalOverlay: Boolean,
-    hasError: Boolean,
     isPaused: Boolean,
     osdVisible: Boolean,
-    screenLocked: Boolean,
-    lockOverlayVisible: Boolean,
-    preBoostSpeed: Float?,
-    playbackIdentity: PlaybackSeekIdentity?,
     seekPreviewMs: Long?,
-    onSetOsdVisible: (Boolean) -> Unit,
-    onBumpOsdHide: () -> Unit,
-    onSetLockOverlayVisible: (Boolean) -> Unit,
-    onBumpLockOverlay: () -> Unit,
-    onSetPreBoostSpeed: (Float?) -> Unit,
-    onTouchSeekPreview: (PlaybackSeekIdentity?, Long, Long) -> Unit,
-    onTouchSeekCommit: (PlaybackSeekIdentity?, Long) -> Unit,
-    onTouchSeekCancel: (PlaybackSeekIdentity?) -> Unit,
-    onSetScreenLocked: (Boolean) -> Unit,
-    onShowToast: (String) -> Unit,
 ) {
     AnimatedVisibility(
         visible = isPaused && seekPreviewMs == null && !osdVisible && !hasModalOverlay,

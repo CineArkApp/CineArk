@@ -25,6 +25,7 @@ import app.cineark.tv.feature.account.ServerLibraryDrawerOverlay
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.account.WatchAccount
 import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.feature.state.orderedServerLibraries
 import app.cineark.tv.feature.state.personalServers
@@ -108,6 +109,7 @@ internal fun CineArkDrawerAndLibraryGridHost(
     homeLibraryViews: List<MediaLibraryView>,
     hasHomeItems: Boolean,
     appSettings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     vm: MainViewModel,
     nav: AppNavigationController,
 ) {
@@ -134,8 +136,8 @@ internal fun CineArkDrawerAndLibraryGridHost(
                 loading = rawLibs.loading,
                 error = rawLibs.error,
                 onRetry = { vm.retryServerLibraries(allLibServer.id) },
-                cardGlowEnabled = appSettings.cardGlowEnabled,
-                cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+                cardGlowEnabled = tvSettings.cardGlowEnabled,
+                cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
                 modifier = Modifier.fillMaxSize(),
             )
         }

@@ -98,6 +98,7 @@ internal val PreviewSubtitleShadow = Shadow(
 internal fun SettingsRightStage(
     category: SettingsCategory,
     settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     inspector: SettingInspectorInfo,
     tmdbStatus: String?,
     cacheStatus: String?,
@@ -149,9 +150,9 @@ internal fun SettingsRightStage(
                 )
             }
             when (category) {
-                SettingsCategory.DisplayVisual -> PosterCardPreview(settings, category.accent)
-                SettingsCategory.PlaybackDecode -> SubtitleFramePreview(settings)
-                SettingsCategory.ControlsSkip -> PlaybackTimelinePreview(settings)
+                SettingsCategory.DisplayVisual -> PosterCardPreview(settings, tvSettings, category.accent)
+                SettingsCategory.PlaybackDecode -> SubtitleFramePreview(settings, tvSettings)
+                SettingsCategory.ControlsSkip -> PlaybackTimelinePreview(settings, tvSettings)
                 SettingsCategory.Danmaku -> DanmakuCanvasPreview(settings, category.accent)
                 SettingsCategory.LibraryServices -> LibraryTelemetryPreview(settings, tmdbStatus, category.accent)
                 SettingsCategory.DataAbout -> DataHealthPreview(

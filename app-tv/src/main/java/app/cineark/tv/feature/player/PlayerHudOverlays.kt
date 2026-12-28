@@ -73,8 +73,6 @@ internal fun PlayerInfoHud(
     controller: PlayerController,
     aspectMode: PlayerAspectMode,
     displayRefreshRateHz: Float = 0f,
-    isMobileTouch: Boolean = false,
-    onDismiss: (() -> Unit)? = null,
     session: PlayerSession? = null,
 ) {
     val stats = controller.mediaStats
@@ -144,19 +142,10 @@ internal fun PlayerInfoHud(
 
     Column(
         modifier = Modifier
-            .then(if (isMobileTouch) Modifier.widthIn(max = 316.dp) else Modifier.width(370.dp))
+            .width(370.dp)
             .clip(PlayerCardShape14)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
-            .then(
-                if (isMobileTouch && onDismiss != null) {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                } else Modifier,
-            )
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -186,9 +175,6 @@ internal fun PlayerInfoHud(
                             maxLines = 1,
                         )
                     }
-                }
-                if (isMobileTouch) {
-                    Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
                 }
             }
         }
@@ -246,7 +232,6 @@ internal fun SeekPreviewHud(
     delayLabel: String,
     introSegments: List<IntroSegment>,
     previewBitmap: ImageBitmap? = null,
-    isMobileTouch: Boolean = false,
 ) {
     Box(Modifier.fillMaxSize()) {
         val abs = kotlin.math.abs(deltaMs) / 1000
@@ -358,14 +343,13 @@ internal fun SeekPreviewHud(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(PlayerSeekBarScrimBrush)
-                .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
-                .padding(horizontal = if (isMobileTouch) 20.dp else 48.dp, vertical = if (isMobileTouch) 16.dp else 26.dp),
+                .padding(horizontal = 48.dp, vertical = 26.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 fmtMs(previewPosMs),
-                style = if (isMobileTouch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = Color.White,
             )
             Box(Modifier.weight(1f).height(20.dp), contentAlignment = Alignment.CenterStart) {
@@ -386,7 +370,7 @@ internal fun SeekPreviewHud(
             val remain = (totalDurMs - previewPosMs).coerceAtLeast(0L)
             Text(
                 "-${fmtMs(remain)}",
-                style = if (isMobileTouch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall,
                 color = OsdTextSecondary,
             )
         }

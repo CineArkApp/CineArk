@@ -59,12 +59,12 @@ import app.cineark.tv.core.ui.theme.CineArkTextBody
 @Composable
 internal fun PosterCardPreview(
     settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     accent: Color,
 ) {
-    val showTvFocus = resolveShouldShowTvFocusSettings(LocalArkUiProfile.current)
     val cardWidth = if (settings.landscapePoster) 158.dp else 86.dp
     val cardHeight = if (settings.landscapePoster) 89.dp else 120.dp
-    val breathAlphaState: State<Float>? = if (showTvFocus && settings.cardBorderBreathingEnabled) {
+    val breathAlphaState: State<Float>? = if (tvSettings.cardBorderBreathingEnabled) {
         rememberInfiniteTransition(label = "previewBorderBreath").animateFloat(
             initialValue = 1.0f,
             targetValue = 0.58f,
@@ -96,7 +96,7 @@ internal fun PosterCardPreview(
                 .background(CineArkBg),
             contentAlignment = Alignment.Center,
         ) {
-            if (showTvFocus && settings.cardGlowEnabled) {
+            if (tvSettings.cardGlowEnabled) {
                 Box(
                     modifier = Modifier
                         .size(width = cardWidth + 52.dp, height = cardHeight + 48.dp)
@@ -105,30 +105,21 @@ internal fun PosterCardPreview(
             }
             Box(
                 modifier = Modifier
-                    .then(
-                        if (showTvFocus) {
-                            Modifier
-                                .size(width = cardWidth + 5.dp, height = cardHeight + 5.dp)
-                                .drawBehind {
-                                    val strokePx = 2.dp.toPx()
-                                    val halfStroke = strokePx / 2f
-                                    val radiusPx = 11.dp.toPx()
-                                    drawRoundRect(
-                                        brush = PreviewBorderBrush,
-                                        topLeft = Offset(halfStroke, halfStroke),
-                                        size = Size(size.width - strokePx, size.height - strokePx),
-                                        cornerRadius = CornerRadius(radiusPx, radiusPx),
-                                        style = Stroke(width = strokePx),
-                                        alpha = breathAlphaState?.value ?: 1.0f,
-                                    )
-                                }
-                                .padding(3.dp)
-                        } else {
-                            Modifier
-                                .size(width = cardWidth, height = cardHeight)
-                                .border(1.dp, CineArkGlassBorder, PreviewInnerShape8)
-                        },
-                    )
+                    .size(width = cardWidth + 5.dp, height = cardHeight + 5.dp)
+                    .drawBehind {
+                        val strokePx = 2.dp.toPx()
+                        val halfStroke = strokePx / 2f
+                        val radiusPx = 11.dp.toPx()
+                        drawRoundRect(
+                            brush = PreviewBorderBrush,
+                            topLeft = Offset(halfStroke, halfStroke),
+                            size = Size(size.width - strokePx, size.height - strokePx),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
+                            style = Stroke(width = strokePx),
+                            alpha = breathAlphaState?.value ?: 1.0f,
+                        )
+                    }
+                    .padding(3.dp)
                     .clip(PreviewInnerShape8)
                     .background(PreviewPosterBrush),
             ) {
@@ -201,7 +192,10 @@ internal fun PosterCardPreview(
 }
 
 @Composable
-internal fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
+internal fun SubtitleFramePreview(
+    settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
+) {
     val subColor = when (settings.subtitleColor) {
         "黄色" -> CineArkPalette.SubtitleSwatches.Yellow
         "浅灰" -> CineArkPalette.SubtitleSwatches.LightGray
@@ -279,15 +273,13 @@ internal fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
                 }
             }
         }
-        val profile = LocalArkUiProfile.current
-        val showIec = resolveShouldShowIecPassthrough(profile)
-        val effectiveAudio = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = showIec)
+        val effectiveAudio = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = true)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PreviewMiniChip("音频：${effectiveAudio.shortLabelFor(isTv = showIec)}", Modifier.weight(1f))
-            PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings, isTv = profile.isTv)}")
+            PreviewMiniChip("音频：${effectiveAudio.shortLabelFor(isTv = true)}", Modifier.weight(1f))
+            PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings, isTv = true)}")
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -302,34 +294,28 @@ internal fun SubtitleFramePreview(settings: AppSettingsStore.Settings) {
         ) {
             PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}", Modifier.weight(1f))
         }
-        val showRefreshRate = resolveShouldShowDisplayRefreshRate(LocalArkUiProfile.current)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (showRefreshRate) {
-                val rateLabel = if (settings.autoMatchFrameRate) "自动匹配" else "系统默认"
-                val delayLabel = formatRefreshRateDelayLabel(settings.refreshRateSwitchDelayMs)
-                PreviewMiniChip("刷新率：$rateLabel · 延迟 $delayLabel", Modifier.weight(1f))
-                PreviewMiniChip(
-                    if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
-                )
-            } else {
-                PreviewMiniChip(
-                    if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
-                    Modifier.weight(1f),
-                )
-            }
+            val rateLabel = if (tvSettings.autoMatchFrameRate) "自动匹配" else "系统默认"
+            val delayLabel = formatRefreshRateDelayLabel(tvSettings.refreshRateSwitchDelayMs)
+            PreviewMiniChip("刷新率：$rateLabel · 延迟 $delayLabel", Modifier.weight(1f))
+            PreviewMiniChip(
+                if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
+            )
         }
     }
 }
 
 @Composable
-internal fun PlaybackTimelinePreview(settings: AppSettingsStore.Settings) {
-    val showDpadSeek = resolveShouldShowDpadSeekSettings(LocalArkUiProfile.current)
-    val stepSec = settings.seekStepMs / 1000L
-    val seekPillLabel = if (showDpadSeek) "« ${stepSec}s  |  ${stepSec}s »" else "« 10s  |  10s »"
-    val seekHintLabel = if (showDpadSeek) "跳转延迟：${formatSeekDelayLabel(settings.seekDelaySec)}" else "双击快退/快进 · 拖动即跳"
+internal fun PlaybackTimelinePreview(
+    settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
+) {
+    val stepSec = tvSettings.seekStepMs / 1000L
+    val seekPillLabel = "« ${stepSec}s  |  ${stepSec}s »"
+    val seekHintLabel = "跳转延迟：${formatSeekDelayLabel(tvSettings.seekDelaySec)}"
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             modifier = Modifier

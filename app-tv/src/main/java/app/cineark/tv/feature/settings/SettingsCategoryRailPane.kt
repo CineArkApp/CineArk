@@ -34,6 +34,7 @@ internal fun SettingsCategoryMiddleContent(
     selected: SettingsCategory,
     subPage: SettingsSubPage?,
     settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     store: AppSettingsStore?,
     libraryViews: List<MediaLibraryView>,
     middleScrollState: ScrollState,
@@ -75,7 +76,7 @@ internal fun SettingsCategoryMiddleContent(
     }
     when (selected) {
         SettingsCategory.DisplayVisual -> DisplayVisualContent(
-            s = settings, store = store, accent = selected.accent, railFocus = railTarget,
+            s = settings, tv = tvSettings, store = store, accent = selected.accent, railFocus = railTarget,
             recFilterFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_REC_FILTER),
             ratingSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.RATING_SOURCES),
             onInspect = onInspect,
@@ -83,7 +84,7 @@ internal fun SettingsCategoryMiddleContent(
             onOpenRatingSources = { onOpenSubPage(SettingsSubPage.RATING_SOURCES) },
         )
         SettingsCategory.PlaybackDecode -> PlaybackDecodeContent(
-            s = settings, store = store, accent = selected.accent, railFocus = railTarget,
+            s = settings, tv = tvSettings, store = store, accent = selected.accent, railFocus = railTarget,
             videoVersionFocus = subParentFocusRequesters.getValue(SettingsSubPage.VIDEO_VERSION_POLICY),
             preferredSubtitlesFocus = subParentFocusRequesters.getValue(SettingsSubPage.PREFERRED_SUBTITLES),
             onInspect = onInspect,
@@ -91,7 +92,7 @@ internal fun SettingsCategoryMiddleContent(
             onOpenPreferredSubtitles = { onOpenSubPage(SettingsSubPage.PREFERRED_SUBTITLES) },
         )
         SettingsCategory.ControlsSkip -> ControlsSkipContent(
-            s = settings, store = store, accent = selected.accent, railFocus = railTarget,
+            s = settings, tv = tvSettings, store = store, accent = selected.accent, railFocus = railTarget,
             introSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.INTRO_SOURCES),
             onInspect = onInspect,
             onOpenIntroSources = { onOpenSubPage(SettingsSubPage.INTRO_SOURCES) },

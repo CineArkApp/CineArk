@@ -36,7 +36,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
@@ -297,7 +296,7 @@ internal fun BentoAudioTab(
     onClosePanel: () -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val showIec = resolveShouldShowIecPassthrough(LocalArkUiProfile.current) && BuildConfig.IS_TV_FLAVOR
+        val showIec = true
         val audioModes = AudioOutputMode.entriesForPlatform(isTv = showIec)
         val effectiveMode = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = showIec)
         val modeIdx = audioModes.indexOf(effectiveMode).coerceAtLeast(0)

@@ -12,6 +12,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.IntSize
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.details.EpisodeViewMode
+import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.state.PlayerSession
 
 @Immutable
@@ -39,9 +40,7 @@ internal fun resolvePlaybackSeekIdentity(
 }
 
 @Stable
-internal class PlayerOverlayUiState(
-    var isMobileTouch: Boolean,
-) {
+internal class PlayerOverlayUiState {
     var osdVisible by mutableStateOf(false)
     var panel by mutableStateOf<OsdPanel?>(null)
     var panelSubRoute by mutableStateOf<PlaybackSubPanel?>(null)
@@ -52,11 +51,6 @@ internal class PlayerOverlayUiState(
     var episodeViewMode by mutableStateOf(EpisodeViewMode.CARDS)
     var showInfoHud by mutableStateOf(false)
     var aspectMode by mutableStateOf(PlayerAspectMode.FIT)
-    var screenLocked by mutableStateOf(false)
-    var lockOverlayVisible by mutableStateOf(false)
-    var lockOverlayTick by mutableIntStateOf(0)
-    var isTouchScrubbing by mutableStateOf(false)
-    var preBoostSpeed by mutableStateOf<Float?>(null)
     var statusToast by mutableStateOf<String?>(null)
     var statusToastTick by mutableIntStateOf(0)
     var osdHideTick by mutableIntStateOf(0)
@@ -67,7 +61,6 @@ internal class PlayerOverlayUiState(
     var seekPreviewMs by mutableStateOf<Long?>(null)
     var seekOriginMs by mutableStateOf<Long?>(null)
     var seekPreviewIdentity by mutableStateOf<PlaybackSeekIdentity?>(null)
-    var touchScrubbingIdentity by mutableStateOf<PlaybackSeekIdentity?>(null)
     var lastSeekIdentity by mutableStateOf<PlaybackSeekIdentity?>(null)
     var seekPreviewTick by mutableIntStateOf(0)
     var lastSeekKeyAtMs by mutableLongStateOf(0L)
@@ -89,9 +82,6 @@ internal class PlayerOverlayUiState(
 
     fun activeSeekOriginMs(currentIdentity: PlaybackSeekIdentity?): Long? =
         seekOriginMs.takeIf { currentIdentity != null && seekPreviewIdentity == currentIdentity }
-
-    fun activeTouchScrubbing(currentIdentity: PlaybackSeekIdentity?): Boolean =
-        isTouchScrubbing && (touchScrubbingIdentity == null || touchScrubbingIdentity == currentIdentity)
 
     fun resetSeekStreak() {
         consecutiveSeekCount = 0
@@ -124,72 +114,9 @@ internal class PlayerOverlayUiState(
             seekOriginMs = null
             seekPreviewIdentity = null
         }
-        if (touchScrubbingIdentity != currentIdentity) {
-            isTouchScrubbing = false
-            touchScrubbingIdentity = null
-        }
         if (lastSeekIdentity != currentIdentity) {
             resetSeekStreak()
         }
-    }
-
-    fun setTouchScrubbing(scrubbing: Boolean, identity: PlaybackSeekIdentity?) {
-        if (scrubbing) {
-            isTouchScrubbing = true
-            touchScrubbingIdentity = identity
-        } else if (identity == null || touchScrubbingIdentity == null || touchScrubbingIdentity == identity) {
-            isTouchScrubbing = false
-            touchScrubbingIdentity = null
-        }
-    }
-
-    fun updateTouchSeekPreview(identity: PlaybackSeekIdentity?, originMs: Long, targetMs: Long) {
-        if (identity == null) return
-        isTouchScrubbing = true
-        touchScrubbingIdentity = identity
-        osdVisible = false
-        seekOriginMs = originMs
-        seekPreviewMs = targetMs
-        seekPreviewIdentity = identity
-    }
-
-    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    fun commitTouchSeekIfValid(
-        expectedIdentity: PlaybackSeekIdentity?,
-        targetMs: Long,
-        currentIdentityProvider: () -> PlaybackSeekIdentity?,
-        controller: PlayerController?,
-    ): Boolean {
-        val liveIdentity = currentIdentityProvider()
-        if (expectedIdentity == null || liveIdentity == null || liveIdentity != expectedIdentity) {
-            cancelTouchSeek(expectedIdentity)
-            return false
-        }
-        val p = controller?.player ?: run {
-            cancelTouchSeek(expectedIdentity)
-            return false
-        }
-        if (p.duration <= 0L) {
-            cancelTouchSeek(expectedIdentity)
-            return false
-        }
-        p.seekTo(targetMs.coerceIn(0L, p.duration))
-        cancelTouchSeek(expectedIdentity)
-        return true
-    }
-
-    fun cancelTouchSeek(expectedIdentity: PlaybackSeekIdentity?) {
-        if (expectedIdentity == null) {
-            isTouchScrubbing = false
-            touchScrubbingIdentity = null
-            clearSeekPreview()
-            return
-        }
-        if (touchScrubbingIdentity == expectedIdentity) {
-            isTouchScrubbing = false
-            touchScrubbingIdentity = null
-        }
-        clearSeekPreviewForIdentity(expectedIdentity)
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -232,8 +159,6 @@ internal class PlayerOverlayUiState(
     fun openPanel(target: OsdPanel, sub: PlaybackSubPanel?, fromOsd: Boolean, restorePill: OsdPillTarget?) {
         osdVisible = false
         episodeDrawerVisible = false
-        isTouchScrubbing = false
-        touchScrubbingIdentity = null
         clearSeekPreview()
         doubleBackGuard.reset()
         returnToOsdOnOverlayClose = fromOsd
@@ -242,7 +167,7 @@ internal class PlayerOverlayUiState(
         } else if (!fromOsd) {
             osdRestoreFocusTarget = null
         }
-        panelOpenedDirectlyToSub = (fromOsd || isMobileTouch) && sub != null
+        panelOpenedDirectlyToSub = fromOsd && sub != null
         panel = target
         panelSubRoute = sub
     }
@@ -277,7 +202,7 @@ internal class PlayerOverlayUiState(
     fun triggerSeekStep(
         dir: Int,
         controller: PlayerController?,
-        settings: AppSettingsStore.Settings,
+        tvSettings: TvSettings,
         playbackIdentity: PlaybackSeekIdentity? = resolvePlaybackSeekIdentity(session = null, controller = controller),
         nowMs: Long = SystemClock.elapsedRealtime(),
     ) {
@@ -293,9 +218,9 @@ internal class PlayerOverlayUiState(
         lastSeekIdentity = resolvedIdentity
         lastSeekDir = dir
         lastSeekKeyAtMs = nowMs
-        val baseStep = resolveEffectiveSeekStepMs(settings.seekStepMs)
+        val baseStep = resolveEffectiveSeekStepMs(tvSettings.seekStepMs)
         val step = computeAcceleratedSeekStepMs(baseStep, consecutiveSeekCount)
-        if (settings.seekDelaySec <= 0) {
+        if (tvSettings.seekDelaySec <= 0) {
             val target = (p.currentPosition.coerceAtLeast(0L) + dir * step).coerceIn(0L, p.duration)
             p.seekTo(target)
             seekPreviewMs = null
@@ -335,18 +260,13 @@ internal class PlayerOverlayUiState(
                 osdVisible = osdVisible,
                 panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
                 skipPromptVisible = showSkipPill,
-                screenLocked = isMobileTouch && screenLocked,
+                screenLocked = false,
             ),
             doubleBackGuard = doubleBackGuard,
             doubleBackToExitPlayer = settings.doubleBackToExitPlayer,
             promptSegKey = promptSegKey,
             returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,
             videoFocusRequester = videoFocusRequester,
-            onShowLockBlocked = {
-                lockOverlayVisible = true
-                lockOverlayTick += 1
-                showToast("屏幕已锁，点击左上角解锁")
-            },
             onPopPanelSub = { panelSubRoute = null },
             onClosePanel = { reopenOsd ->
                 panel = null
@@ -360,11 +280,7 @@ internal class PlayerOverlayUiState(
             },
             onCloseEpisodes = ::closeEpisodeDrawer,
             onCloseInfoHud = { showInfoHud = false },
-            onCancelSeekPreview = {
-                isTouchScrubbing = false
-                touchScrubbingIdentity = null
-                clearSeekPreview()
-            },
+            onCancelSeekPreview = ::clearSeekPreview,
             onHideOsd = {
                 osdVisible = false
                 returnToOsdOnOverlayClose = false

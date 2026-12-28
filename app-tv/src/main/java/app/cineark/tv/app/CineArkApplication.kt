@@ -6,6 +6,7 @@ import android.os.Build
 import android.util.Log
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.CrashHandler
+import app.cineark.tv.core.crash.CrashReportActivity
 import app.cineark.tv.core.crash.StartupGuard
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.MediaImageCacheKeyInterceptor
@@ -25,7 +26,7 @@ import java.io.File
  * CineArk 应用入口。
  * 负责隔离 `:crash` 崩溃上报进程、初始化启动保护与崩溃日志落盘，以及显式注册 Coil 3 图片组件。
  */
-class CineArkApplication : Application(), AppGraphOwner, SingletonImageLoader.Factory {
+class CineArkApplication : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
@@ -62,7 +63,7 @@ class CineArkApplication : Application(), AppGraphOwner, SingletonImageLoader.Fa
             }
             .build()
 
-    override val graph: AppGraph by lazy { AppGraph(this) }
+    val graph: AppGraph by lazy { AppGraph(this) }
 
     @Volatile
     var isCrashProcess: Boolean = false
@@ -72,16 +73,16 @@ class CineArkApplication : Application(), AppGraphOwner, SingletonImageLoader.Fa
         super.attachBaseContext(base)
         isCrashProcess = detectCrashProcess()
         if (isCrashProcess) return
-        StartupGuard.recoveryCount = StartupGuard.read(this)
+        StartupGuard.recoveryCount = StartupGuard.read(this, BuildConfig.VERSION_NAME)
         StartupGuard.recoveryMode = StartupGuard.recoveryCount >= 2
         StartupGuard.startupCompleted = false
-        CrashHandler.install(this)
+        CrashHandler.install(this, CrashReportActivity::class.java, BuildConfig.VERSION_NAME)
     }
 
     override fun onCreate() {
         super.onCreate()
         if (isCrashProcess || StartupGuard.recoveryMode) return
-        StartupGuard.write(this, StartupGuard.recoveryCount)
+        StartupGuard.write(this, StartupGuard.recoveryCount, BuildConfig.VERSION_NAME)
     }
 
     private fun detectCrashProcess(): Boolean {

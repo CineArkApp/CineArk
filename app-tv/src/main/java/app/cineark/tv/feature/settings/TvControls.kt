@@ -8,18 +8,18 @@ import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
 
 @Composable
-internal fun SettingsSectionScope.DeviceFocusRows(s: AppSettingsStore.Settings, store: AppSettingsStore?) {
+internal fun SettingsSectionScope.DeviceFocusRows(tv: TvSettings, store: AppSettingsStore?) {
     Toggle(
         label = "卡片光晕",
         subtitle = "聚焦时显示封面主色光晕",
-        checked = s.cardGlowEnabled,
+        checked = tv.cardGlowEnabled,
         description = "在聚焦卡片周围投射柔和的封面主色光晕。",
         onChange = { store?.setCardGlowEnabled(it) },
     )
     Toggle(
         label = "焦点边框呼吸",
         subtitle = "聚焦边框柔和明暗呼吸",
-        checked = s.cardBorderBreathingEnabled,
+        checked = tv.cardBorderBreathingEnabled,
         description = "关闭后聚焦边框保持常亮。",
         offBadge = "恒亮",
         onChange = { store?.setCardBorderBreathingEnabled(it) },
@@ -27,7 +27,7 @@ internal fun SettingsSectionScope.DeviceFocusRows(s: AppSettingsStore.Settings, 
     Toggle(
         label = "焦点自由移动",
         subtitle = "横向滚动时不强制靠左对齐",
-        checked = s.expUnpinLeftFocus,
+        checked = tv.expUnpinLeftFocus,
         description = "允许焦点停留在列表当前位置。",
         onBadge = "自由",
         offBadge = "锁定左侧",
@@ -36,11 +36,11 @@ internal fun SettingsSectionScope.DeviceFocusRows(s: AppSettingsStore.Settings, 
 }
 
 @Composable
-internal fun SettingsSectionScope.DeviceSeekRows(s: AppSettingsStore.Settings, store: AppSettingsStore?) {
+internal fun SettingsSectionScope.DeviceSeekRows(tv: TvSettings, store: AppSettingsStore?) {
     Stepper(
         label = "快进 / 快退步长",
         options = SEEK_STEP_OPTIONS,
-        current = s.seekStepMs,
+        current = tv.seekStepMs,
         valueLabel = { "${it / 1000L} 秒" },
         description = "方向键单次快进或快退时长。",
         onSelect = { store?.setSeekStepMs(it) },
@@ -48,7 +48,7 @@ internal fun SettingsSectionScope.DeviceSeekRows(s: AppSettingsStore.Settings, s
     Stepper(
         label = "跳转确认延迟",
         options = SEEK_DELAY_OPTIONS,
-        current = s.seekDelaySec,
+        current = tv.seekDelaySec,
         valueLabel = ::formatSeekDelayLabel,
         description = "连按方向键后等待跳转的延迟，设为即时则立即跳转。",
         onSelect = { store?.setSeekDelaySec(it) },
@@ -57,7 +57,7 @@ internal fun SettingsSectionScope.DeviceSeekRows(s: AppSettingsStore.Settings, s
 
 @Composable
 internal fun DeviceDisplaySettings(
-    s: AppSettingsStore.Settings,
+    tv: TvSettings,
     store: AppSettingsStore?,
     accent: Color,
     onInspect: (SettingInspectorInfo) -> Unit,
@@ -67,7 +67,7 @@ internal fun DeviceDisplaySettings(
         Toggle(
             label = "自动匹配视频帧率",
             subtitle = "按片源帧率自动切换刷新率",
-            checked = s.autoMatchFrameRate,
+            checked = tv.autoMatchFrameRate,
             description = "自动匹配 23.976 / 24 / 25 / 50 / 60Hz；系统已自带匹配可关闭。",
             onBadge = "已开启",
             offBadge = "系统默认",
@@ -76,7 +76,7 @@ internal fun DeviceDisplaySettings(
         Stepper(
             label = "切换黑屏延迟起播",
             options = REFRESH_RATE_DELAY_OPTIONS,
-            current = s.refreshRateSwitchDelayMs,
+            current = tv.refreshRateSwitchDelayMs,
             valueLabel = ::formatRefreshRateDelayLabel,
             description = "HDMI 切换刷新率时暂缓起播，避免黑屏漏看片头。",
             onSelect = { store?.setRefreshRateSwitchDelayMs(it) },

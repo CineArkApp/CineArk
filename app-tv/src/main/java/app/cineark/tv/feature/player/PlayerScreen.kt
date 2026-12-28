@@ -22,6 +22,7 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.settings.rememberTvSettings
 import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
@@ -61,19 +62,17 @@ fun PlayerScreen(
 ) {
     val profile = LocalArkUiProfile.current
     val windowChrome = LocalArkWindowChrome.current
-    val isMobileTouch = !app.cineark.tv.BuildConfig.IS_TV_FLAVOR
     val fallbackSettings = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (settingsStore?.state ?: fallbackSettings).collectAsState()
+    val tvSettings = rememberTvSettings(settingsStore)
 
-    val ui = remember { PlayerOverlayUiState(isMobileTouch) }
-    ui.isMobileTouch = isMobileTouch
+    val ui = remember { PlayerOverlayUiState() }
     val latestSession by rememberUpdatedState(session)
     val latestController by rememberUpdatedState(controller)
-    val latestSettings by rememberUpdatedState(settings)
+    val latestTvSettings by rememberUpdatedState(tvSettings)
     val currentPlaybackIdentity = resolvePlaybackSeekIdentity(session, controller)
     val activeSeekPreviewMs = ui.activeSeekPreviewMs(currentPlaybackIdentity)
     val activeSeekOriginMs = ui.activeSeekOriginMs(currentPlaybackIdentity)
-    val activeTouchScrubbing = ui.activeTouchScrubbing(currentPlaybackIdentity)
     var autoNextCancelledForId by remember(session?.item?.id) { mutableStateOf(false) }
     var dismissedSkipSegmentKey by remember(session?.item?.id) { mutableStateOf<String?>(null) }
 
@@ -99,7 +98,7 @@ fun PlayerScreen(
         if (idx >= 0 && idx + 1 < episodes.size) episodes[idx + 1] else null
     }
 
-    val displayRateController = rememberPlayerDisplayRateController(profile, controller, session, settings)
+    val displayRateController = rememberPlayerDisplayRateController(controller, session, tvSettings)
     val previewBitmap = rememberSeekPreviewBitmap(session, httpClient, activeSeekPreviewMs)
     val player = controller?.player
     val isBuffering = controller == null || controller.isBuffering
@@ -130,7 +129,6 @@ fun PlayerScreen(
     val skipIntroFocusRequester = remember { FocusRequester() }
     val clearSeekBeforeTransition: () -> Unit = {
         ui.clearSeekPreview()
-        ui.setTouchScrubbing(false, null)
     }
     val handleSelectEpisode: (LibraryItem) -> Unit = { next ->
         clearSeekBeforeTransition()
@@ -149,7 +147,7 @@ fun PlayerScreen(
         ui.triggerSeekStep(
             dir = dir,
             controller = liveCtrl,
-            settings = latestSettings,
+            tvSettings = latestTvSettings,
             playbackIdentity = resolvePlaybackSeekIdentity(latestSession, liveCtrl),
         )
     }
@@ -168,15 +166,14 @@ fun PlayerScreen(
     ArkBackHandler(enabled = true) { handleBack() }
 
     PlayerTimersAndChromeEffects(
-        session = session, controller = controller, profile = profile, windowChrome = windowChrome,
-        isMobileTouch = isMobileTouch, isPaused = isPaused, isBuffering = isBuffering,
+        session = session, windowChrome = windowChrome,
+        isPaused = isPaused, isBuffering = isBuffering,
         osdVisible = ui.osdVisible, osdHideTick = ui.osdHideTick, hasModalOverlay = hasModalOverlay,
-        isTouchScrubbing = activeTouchScrubbing,
         currentPlaybackIdentity = currentPlaybackIdentity,
         seekPreviewIdentity = ui.seekPreviewIdentity,
         seekPreviewMs = activeSeekPreviewMs, seekPreviewTick = ui.seekPreviewTick,
-        seekDelaySec = settings.seekDelaySec, screenLocked = ui.screenLocked, lockOverlayVisible = ui.lockOverlayVisible,
-        lockOverlayTick = ui.lockOverlayTick, statusToast = ui.statusToast, statusToastTick = ui.statusToastTick,
+        seekDelaySec = tvSettings.seekDelaySec,
+        statusToast = ui.statusToast, statusToastTick = ui.statusToastTick,
         exitHintVisible = ui.exitHintVisible, exitHintTick = ui.exitHintTick, showSkipPill = showSkipPill,
         promptSegKey = promptSegKey, showAutoNextCard = showAutoNextCard,
         skipIntroFocusRequester = skipIntroFocusRequester, videoFocusRequester = videoFocusRequester,
@@ -188,7 +185,6 @@ fun PlayerScreen(
                 controller = latestController,
             )
         },
-        onHideLockOverlay = { ui.lockOverlayVisible = false },
         onClearStatusToast = { ui.statusToast = null },
         onHideExitHint = { ui.exitHintVisible = false },
         onHideOsd = { ui.osdVisible = false },
@@ -250,36 +246,18 @@ fun PlayerScreen(
 
         PlayerHudPromptHost(
             session = session, controller = controller, player = player, displayTitle = displayTitle,
-            profile = profile, isMobileTouch = isMobileTouch, windowChrome = windowChrome, settings = settings,
+            settings = settings, tvSettings = tvSettings,
             aspectMode = ui.aspectMode, displayRateController = displayRateController, statusToast = ui.statusToast,
             exitHintVisible = ui.exitHintVisible, hasModalOverlay = hasModalOverlay, hasError = hasError,
             isPaused = isPaused, showInfoHud = ui.showInfoHud, osdVisible = ui.osdVisible,
-            screenLocked = ui.screenLocked, lockOverlayVisible = ui.lockOverlayVisible, preBoostSpeed = ui.preBoostSpeed,
-            playbackIdentity = currentPlaybackIdentity,
-            isTouchScrubbing = activeTouchScrubbing, seekOriginMs = activeSeekOriginMs, seekPreviewMs = activeSeekPreviewMs,
+            seekOriginMs = activeSeekOriginMs, seekPreviewMs = activeSeekPreviewMs,
             previewBitmap = previewBitmap, showSkipPill = showSkipPill, promptSeg = promptSeg,
             promptSegKey = promptSegKey, skipIntroFocusRequester = skipIntroFocusRequester,
             videoFocusRequester = videoFocusRequester, doubleBackGuard = ui.doubleBackGuard,
             showAutoNextCard = showAutoNextCard, nextEpisode = nextEpisode, autoNextCountdownSec = autoNextCountdownSec,
             onSetOsdVisible = { ui.osdVisible = it }, onBumpOsdHide = { ui.osdHideTick += 1 },
-            onSetLockOverlayVisible = { ui.lockOverlayVisible = it }, onBumpLockOverlay = { ui.lockOverlayTick += 1 },
-            onSetPreBoostSpeed = { ui.preBoostSpeed = it },
-            onTouchSeekPreview = { identity, originMs, targetMs ->
-                if (identity != null && identity == resolvePlaybackSeekIdentity(latestSession, latestController)) {
-                    ui.updateTouchSeekPreview(identity, originMs, targetMs)
-                }
-            },
-            onTouchSeekCommit = { identity, targetMs ->
-                ui.commitTouchSeekIfValid(
-                    expectedIdentity = identity,
-                    targetMs = targetMs,
-                    currentIdentityProvider = { resolvePlaybackSeekIdentity(latestSession, latestController) },
-                    controller = latestController,
-                )
-            },
-            onTouchSeekCancel = { identity -> ui.cancelTouchSeek(identity) },
             onClearSeekPreview = { ui.clearSeekPreview() },
-            onSetScreenLocked = { ui.screenLocked = it }, onSetShowInfoHud = { ui.showInfoHud = it },
+            onSetShowInfoHud = { ui.showInfoHud = it },
             onShowToast = ui::showToast, onDismissSkipSegment = { dismissedSkipSegmentKey = it },
             onCancelAutoNextForItem = { autoNextCancelledForId = true },
             onTriggerSeekStep = triggerSeekStep, onSelectEpisode = handleSelectEpisode,
@@ -287,20 +265,17 @@ fun PlayerScreen(
         )
         PlayerPanelHost(
             session = session, controller = controller, player = player, displayTitle = displayTitle,
-            profile = profile, isMobileTouch = isMobileTouch, windowChrome = windowChrome, settings = settings,
+            profile = profile, settings = settings, tvSettings = tvSettings,
             settingsStore = settingsStore, aspectMode = ui.aspectMode, showInfoHud = ui.showInfoHud,
             osdVisible = ui.osdVisible, seekPreviewMs = activeSeekPreviewMs, hasModalOverlay = hasModalOverlay,
             episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
-            nextEpisode = nextEpisode, promptSeg = promptSeg,
+            promptSeg = promptSeg,
             episodeDrawerVisible = ui.episodeDrawerVisible, episodeViewMode = ui.episodeViewMode,
             panel = ui.panel, panelSubRoute = ui.panelSubRoute,
             panelOpenedDirectlyToSub = ui.panelOpenedDirectlyToSub,
             returnToOsdOnOverlayClose = ui.returnToOsdOnOverlayClose,
             osdRestoreFocusTarget = ui.osdRestoreFocusTarget,
             onBumpOsdHide = { ui.osdHideTick += 1 },
-            onSetTouchScrubbing = { scrubbing ->
-                ui.setTouchScrubbing(scrubbing, resolvePlaybackSeekIdentity(latestSession, latestController))
-            },
             onSetOsdVisible = { ui.osdVisible = it },
             onSetEpisodeDrawerVisible = { ui.episodeDrawerVisible = it },
             onSetEpisodeViewMode = { ui.episodeViewMode = it },
@@ -308,8 +283,7 @@ fun PlayerScreen(
             onSetPanelOpenedDirectlyToSub = { ui.panelOpenedDirectlyToSub = it },
             onSetReturnToOsd = { ui.returnToOsdOnOverlayClose = it },
             onSetOsdRestoreFocusTarget = { ui.osdRestoreFocusTarget = it },
-            onSetShowInfoHud = { ui.showInfoHud = it }, onSetScreenLocked = { ui.screenLocked = it },
-            onSetLockOverlayVisible = { ui.lockOverlayVisible = it }, onBumpLockOverlay = { ui.lockOverlayTick += 1 },
+            onSetShowInfoHud = { ui.showInfoHud = it },
             onSetAspectMode = { ui.aspectMode = it }, onShowToast = ui::showToast,
             onOpenPanel = ui::openPanel, onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
             onCloseSidePanelOneStep = ui::closeSidePanelOneStep,
@@ -317,7 +291,6 @@ fun PlayerScreen(
             onSwitchVersion = handleSwitchVersion, onOpenItemDetails = onOpenItemDetails,
             onMarkIntroStart = onMarkIntroStart, onMarkIntroEnd = onMarkIntroEnd,
             onMarkOutroStart = onMarkOutroStart, onClearIntroMark = onClearIntroMark,
-            onBack = onBack,
         )
     }
 }

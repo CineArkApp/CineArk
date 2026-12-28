@@ -19,6 +19,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.feature.main.MainViewModel
+import app.cineark.tv.feature.settings.TvSettings
+import app.cineark.tv.feature.settings.rememberTvSettings
 import app.cineark.tv.feature.state.DashboardTab
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -38,6 +40,7 @@ internal fun CineArkAppHost(
 ) {
     val accountState by vm.accountState.collectAsStateWithLifecycle()
     val appSettings by vm.settingsStore.state.collectAsState()
+    val tvSettings = rememberTvSettings(vm.settingsStore)
     val hasAllLibrariesGrid by remember(vm) {
         vm.personalState.map { it.allLibrariesGridServer != null }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
@@ -126,11 +129,11 @@ internal fun CineArkAppHost(
                 .focusGroup(),
         ) {
             when (activeRoute) {
-                Route.Dashboard -> DashboardRouteHost(accountState, appSettings, hasServers, hasRootOverlay, vm, nav)
-                Route.Search -> SearchRouteHost(accountState, appSettings, hasServers, hasRootOverlay, vm, nav)
-                Route.Library -> LibraryRouteHost(accountState, appSettings, hasServers, vm, nav)
-                Route.Details -> DetailsRouteHost(accountState, appSettings, hasServers, vm, nav, onStartExternalIntent)
-                Route.PersonDetails -> PersonDetailsRouteHost(appSettings, hasServers, vm, nav)
+                Route.Dashboard -> DashboardRouteHost(accountState, appSettings, tvSettings, hasServers, hasRootOverlay, vm, nav)
+                Route.Search -> SearchRouteHost(accountState, appSettings, tvSettings, hasServers, hasRootOverlay, vm, nav)
+                Route.Library -> LibraryRouteHost(accountState, appSettings, tvSettings, hasServers, vm, nav)
+                Route.Details -> DetailsRouteHost(accountState, appSettings, tvSettings, hasServers, vm, nav, onStartExternalIntent)
+                Route.PersonDetails -> PersonDetailsRouteHost(appSettings, tvSettings, hasServers, vm, nav)
                 Route.Player -> PlayerRouteHost(hasServers, vm, nav)
                 Route.Settings -> SettingsRouteHost(context, activeRoute, accountState, hasServers, vm, nav)
                 Route.ServerPicker -> ServerPickerRouteHost(accountState, hasServers, vm, nav)
@@ -139,7 +142,7 @@ internal fun CineArkAppHost(
                 Route.AddAccount -> AddAccountRouteHost(context, activeRoute, accountState, hasServers, vm, nav)
             }
         }
-        CineArkDrawerOverlaySubscriptionHost(activeRoute, hasServers, accountState, appSettings, vm, nav)
+        CineArkDrawerOverlaySubscriptionHost(activeRoute, hasServers, accountState, appSettings, tvSettings, vm, nav)
     }
 }
 
@@ -149,6 +152,7 @@ private fun CineArkDrawerOverlaySubscriptionHost(
     hasServers: Boolean,
     accountState: app.cineark.tv.feature.state.AccountUiState,
     appSettings: app.cineark.tv.core.settings.AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     vm: MainViewModel,
     nav: AppNavigationController,
 ) {
@@ -168,6 +172,7 @@ private fun CineArkDrawerOverlaySubscriptionHost(
         homeLibraryViews = homeLibraryViews,
         hasHomeItems = hasHomeItems,
         appSettings = appSettings,
+        tvSettings = tvSettings,
         vm = vm,
         nav = nav,
     )

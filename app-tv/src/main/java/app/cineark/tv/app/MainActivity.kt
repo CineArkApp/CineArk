@@ -1,21 +1,17 @@
 package app.cineark.tv.app
 
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.RecoveryActivity
 import app.cineark.tv.core.crash.StartupGuard
 import app.cineark.tv.core.ui.adaptive.ArkFormFactor
@@ -23,56 +19,35 @@ import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.ArkRawInputEvent
 import app.cineark.tv.core.ui.adaptive.resolveInputModeTransition
 import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
-import app.cineark.tv.core.ui.platform.android.detectIsAndroidTv
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.core.ui.theme.GlobalTvLongPressKeyGuard
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.main.TvKeyState
 import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.settings.TvSettingsStore
 
 /**
- * 主 Activity 纯生命周期外壳：负责系统栏、输入模式监听、深链入口与崩溃恢复守卫，
+ * TV 主 Activity 生命周期外壳：负责遥控输入模式监听、长按按键守卫、深链入口与崩溃恢复守卫，
  * 路由与界面渲染分别委托给 [AppNavigationController] 与 [CineArkAppHost]。
  */
 class MainActivity : ComponentActivity() {
 
-    private val vm: MainViewModel by viewModels()
+    private val vm: MainViewModel by viewModels {
+        val graph = (application as CineArkApplication).graph
+        MainViewModel.factory(
+            app = application,
+            graph = graph,
+            disableExoFrameRateSwitching = { TvSettingsStore.read(graph.settingsStore).autoMatchFrameRate },
+        )
+    }
     private val keyState = TvKeyState()
-    private val isTvDevice by lazy { detectIsAndroidTv(this) }
     private var lastInputMode by mutableStateOf<ArkInputMode?>(null)
     private val nav by lazy { AppNavigationController(vm) }
     private fun recordInputEvent(raw: ArkRawInputEvent) {
-        val formFactor = if (isTvDevice) ArkFormFactor.TV else ArkFormFactor.PHONE
-        val current = lastInputMode ?: if (isTvDevice) ArkInputMode.DPAD else ArkInputMode.TOUCH
-        val next = resolveInputModeTransition(formFactor, current, raw)
+        val current = lastInputMode ?: ArkInputMode.DPAD
+        val next = resolveInputModeTransition(ArkFormFactor.TV, current, raw)
         if (next != lastInputMode) lastInputMode = next
-    }
-
-    private fun applyNonTvSystemBars(hideNavigationBar: Boolean) {
-        if (isTvDevice) return
-        runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                val attrs = window.attributes
-                attrs.layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                } else {
-                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-                window.attributes = attrs
-            }
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = false
-                if (hideNavigationBar) {
-                    hide(WindowInsetsCompat.Type.systemBars())
-                } else {
-                    hide(WindowInsetsCompat.Type.statusBars())
-                    show(WindowInsetsCompat.Type.navigationBars())
-                }
-            }
-        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -85,17 +60,7 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
-        StartupGuard.write(this, StartupGuard.recoveryCount)
-        if (!isTvDevice) {
-            @Suppress("DEPRECATION")
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            @Suppress("DEPRECATION")
-            run {
-                window.statusBarColor = 0xFF0B0D12.toInt()
-                window.navigationBarColor = 0xFF0B0D12.toInt()
-            }
-            applyNonTvSystemBars(hideNavigationBar = false)
-        }
+        StartupGuard.write(this, StartupGuard.recoveryCount, BuildConfig.VERSION_NAME)
         setContent {
             CineArkTheme(lastInputMode = lastInputMode) {
                 CineArkAppHost(
@@ -163,16 +128,9 @@ class MainActivity : ComponentActivity() {
         return super.dispatchGenericMotionEvent(ev)
     }
 
-    override fun onResume() {
-        super.onResume()
-        applyNonTvSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
-    }
-
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) {
-            applyNonTvSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
-        } else {
+        if (!hasFocus) {
             keyState.clear()
             GlobalTvLongPressKeyGuard.guard.clear()
         }

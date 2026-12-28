@@ -6,13 +6,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
-import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.feature.details.EpisodeViewMode
 import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.state.PlayerSession
 
 @Composable
@@ -23,9 +23,8 @@ internal fun BoxScope.PlayerPanelHost(
     player: androidx.media3.exoplayer.ExoPlayer?,
     displayTitle: String,
     profile: ArkUiProfile,
-    isMobileTouch: Boolean,
-    windowChrome: ArkWindowChrome,
     settings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     settingsStore: AppSettingsStore?,
     aspectMode: PlayerAspectMode,
     showInfoHud: Boolean,
@@ -35,7 +34,6 @@ internal fun BoxScope.PlayerPanelHost(
     episodes: List<LibraryItem>,
     seasons: List<LibraryItem>,
     selectedSeasonId: String?,
-    nextEpisode: LibraryItem?,
     promptSeg: IntroSegment?,
     episodeDrawerVisible: Boolean,
     episodeViewMode: EpisodeViewMode,
@@ -45,7 +43,6 @@ internal fun BoxScope.PlayerPanelHost(
     returnToOsdOnOverlayClose: Boolean,
     osdRestoreFocusTarget: OsdPillTarget?,
     onBumpOsdHide: () -> Unit,
-    onSetTouchScrubbing: (Boolean) -> Unit,
     onSetOsdVisible: (Boolean) -> Unit,
     onSetEpisodeDrawerVisible: (Boolean) -> Unit,
     onSetEpisodeViewMode: (EpisodeViewMode) -> Unit,
@@ -55,9 +52,6 @@ internal fun BoxScope.PlayerPanelHost(
     onSetReturnToOsd: (Boolean) -> Unit,
     onSetOsdRestoreFocusTarget: (OsdPillTarget?) -> Unit,
     onSetShowInfoHud: (Boolean) -> Unit,
-    onSetScreenLocked: (Boolean) -> Unit,
-    onSetLockOverlayVisible: (Boolean) -> Unit,
-    onBumpLockOverlay: () -> Unit,
     onSetAspectMode: (PlayerAspectMode) -> Unit,
     onShowToast: (String) -> Unit,
     onOpenPanel: (OsdPanel, PlaybackSubPanel?, Boolean, OsdPillTarget?) -> Unit,
@@ -71,7 +65,6 @@ internal fun BoxScope.PlayerPanelHost(
     onMarkIntroEnd: (LibraryItem, Long, Long) -> Unit,
     onMarkOutroStart: (LibraryItem, Long, Long) -> Unit,
     onClearIntroMark: (LibraryItem, Long) -> Unit,
-    onBack: () -> Unit,
 ) {
     if (osdVisible && seekPreviewMs == null && !hasModalOverlay && controller != null) {
         val activeIntroPrompt = if (promptSeg != null && settings.introSkipBehavior == "仅提示" &&
@@ -79,19 +72,28 @@ internal fun BoxScope.PlayerPanelHost(
                 (promptSeg.kind == IntroKind.ED && settings.skipOutro))
         ) promptSeg else null
         PlaybackControls(
-            session, controller, displayTitle, profile,
-            windowChrome, settings, aspectMode, showInfoHud,
-            episodes, nextEpisode, osdRestoreFocusTarget, onBumpOsdHide,
-            onSetTouchScrubbing, onSetOsdVisible, onSetEpisodeDrawerVisible, onSetReturnToOsd,
-            onSetOsdRestoreFocusTarget, onSetShowInfoHud, onSetScreenLocked, onSetLockOverlayVisible,
-            onBumpLockOverlay, onOpenPanel, onSelectEpisode, onBack,
-            activeIntroPrompt,
+            session = session,
+            controller = controller,
+            displayTitle = displayTitle,
+            settings = settings,
+            tvSettings = tvSettings,
+            aspectMode = aspectMode,
+            episodes = episodes,
+            osdRestoreFocusTarget = osdRestoreFocusTarget,
+            onBumpOsdHide = onBumpOsdHide,
+            onSetOsdVisible = onSetOsdVisible,
+            onSetEpisodeDrawerVisible = onSetEpisodeDrawerVisible,
+            onSetReturnToOsd = onSetReturnToOsd,
+            onSetOsdRestoreFocusTarget = onSetOsdRestoreFocusTarget,
+            onOpenPanel = onOpenPanel,
+            activeIntroPrompt = activeIntroPrompt,
         )
     }
 
     if (episodeDrawerVisible && episodes.isNotEmpty()) {
         PlayerEpisodeDrawerOverlay(
-            session = session, isMobileTouch = isMobileTouch, settings = settings,
+            session = session,
+            tvSettings = tvSettings,
             episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
             episodeDrawerVisible = episodeDrawerVisible, episodeViewMode = episodeViewMode,
             returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,
@@ -106,7 +108,7 @@ internal fun BoxScope.PlayerPanelHost(
     if (panelKind != null && controller != null) {
         PlayerBentoOrSheetOverlay(
             panelKind = panelKind, session = session, controller = controller, player = player,
-            profile = profile, isMobileTouch = isMobileTouch, settings = settings, settingsStore = settingsStore,
+            profile = profile, settings = settings, settingsStore = settingsStore,
             aspectMode = aspectMode, showInfoHud = showInfoHud,
             panelSubRoute = panelSubRoute, panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
             returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,

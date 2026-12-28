@@ -25,6 +25,7 @@ import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.player.PlayerScreen
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.settings.SettingsScreenV2
+import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.settings.resolveBackupRestoreSourceLabel
 import app.cineark.tv.feature.state.AccountUiState
 
@@ -32,6 +33,7 @@ import app.cineark.tv.feature.state.AccountUiState
 internal fun DetailsRouteHost(
     accountState: AccountUiState,
     appSettings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     hasServers: Boolean,
     vm: MainViewModel,
     nav: AppNavigationController,
@@ -80,14 +82,16 @@ internal fun DetailsRouteHost(
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
         ratingSources = appSettings.ratingSources,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+        cardGlowEnabled = tvSettings.cardGlowEnabled,
+        cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
+        unpinLeftFocus = tvSettings.expUnpinLeftFocus,
     )
 }
 
 @Composable
 internal fun PersonDetailsRouteHost(
     appSettings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     hasServers: Boolean,
     vm: MainViewModel,
     nav: AppNavigationController,
@@ -104,9 +108,9 @@ internal fun PersonDetailsRouteHost(
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+        cardGlowEnabled = tvSettings.cardGlowEnabled,
+        cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
+        unpinLeftFocus = tvSettings.expUnpinLeftFocus,
         returnFocus = nav.personReturnFocus,
         onSaveReturnFocus = { nav.personReturnFocus = it },
         onReturnFocusConsumed = { nav.personReturnFocus = null },

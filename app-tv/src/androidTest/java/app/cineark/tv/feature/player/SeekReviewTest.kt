@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import app.cineark.tv.feature.settings.TvSettingsStore
 import app.cineark.tv.feature.settings.setSeekDelaySec
 import app.cineark.tv.feature.settings.setSeekStepMs
 
@@ -73,7 +74,7 @@ class SeekReviewTest {
     @Test
     fun selectedThirtySecondsIsActuallyThirty() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val data = buildSilentWav(100)
         val http = wavClient(data)
         lateinit var ctrl: PlayerController
@@ -89,9 +90,9 @@ class SeekReviewTest {
             val delta = compose.runOnUiThread {
                 val exo = ctrl.player!!
                 val before = exo.currentPosition
-                val prefs = graph.settingsStore.state.value
+                val prefs = TvSettingsStore.read(graph.settingsStore)
                 assertEquals(30000L, prefs.seekStepMs)
-                PlayerOverlayUiState(false).triggerSeekStep(1, ctrl, prefs)
+                PlayerOverlayUiState().triggerSeekStep(1, ctrl, prefs)
                 exo.currentPosition - before
             }
             assertEquals("remote seek step in ms", 30000L, delta)
@@ -106,7 +107,7 @@ class SeekReviewTest {
     @Test
     fun pendingSeekCannotJumpNextEpisode() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val data = buildSilentWav(100)
         val http = wavClient(data)
         val epA = LibraryItem(id = "a", name = "A", type = ItemType.EPISODE, seriesId = "series", indexNumber = 1)
@@ -165,7 +166,7 @@ class SeekReviewTest {
     @Test
     fun episodeBNormalSeekConfirmAndCancelWorkAfterSwitch() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val http = wavClient(buildSilentWav(100))
         val epA = LibraryItem(id = "a", name = "A", type = ItemType.EPISODE, seriesId = "series", indexNumber = 1)
         val epB = epA.copy(id = "b", name = "B", indexNumber = 2)
@@ -260,7 +261,7 @@ class SeekReviewTest {
     @Test
     fun autoPlayNextDuringDelayedSeekDoesNotJumpNextEpisode() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val http = wavClient(buildSilentWav(100))
         val epA = LibraryItem(id = "a", name = "A", type = ItemType.EPISODE, seriesId = "series", indexNumber = 1)
         val epB = epA.copy(id = "b", name = "B", indexNumber = 2)
@@ -323,7 +324,7 @@ class SeekReviewTest {
     @Test
     fun sameEpisodeRebuildCancelsPendingSeek() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val http = wavClient(buildSilentWav(100))
         val epA = LibraryItem(id = "a", name = "A", type = ItemType.EPISODE, seriesId = "series", indexNumber = 1)
         val active = mutableStateOf(PlayerSession(item = epA))
@@ -384,7 +385,7 @@ class SeekReviewTest {
     @Test
     fun rapidSwitchesAndAtoBtoAPreserveNewEpisodePreview() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val http = wavClient(buildSilentWav(100))
         val epA = LibraryItem(id = "a", name = "A", type = ItemType.EPISODE, seriesId = "series", indexNumber = 1)
         val epB = epA.copy(id = "b", name = "B", indexNumber = 2)
@@ -463,7 +464,7 @@ class SeekReviewTest {
     @Test
     fun sameItemVersionSwitchCancelsPendingSeek() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val http = wavClient(buildSilentWav(100))
         val epA = LibraryItem(id = "a", name = "A", type = ItemType.EPISODE, seriesId = "series", indexNumber = 1)
         val active = mutableStateOf(PlayerSession(item = epA, activeVersionId = "v1"))
@@ -515,7 +516,7 @@ class SeekReviewTest {
     @Test
     fun allFourSeekStepsForwardAndRewindImmediateAndDelayed() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val http = wavClient(buildSilentWav(200))
         val ep = LibraryItem(id = "s", name = "Step", type = ItemType.MOVIE)
         lateinit var ctrl: PlayerController
@@ -590,7 +591,7 @@ class SeekReviewTest {
     @Test
     fun focusedProgressBarAndLongPressAndShortVideoBounds() {
         val graph = (context.applicationContext as CineArkApplication).graph
-        val old = graph.settingsStore.state.value
+        val old = TvSettingsStore.read(graph.settingsStore)
         val wavLong = buildSilentWav(600)
         val wavShort = buildSilentWav(20)
         val http = wavClientByPath(mapOf("/long.wav" to wavLong, "/short.wav" to wavShort))
@@ -650,9 +651,9 @@ class SeekReviewTest {
             compose.waitForIdle()
 
             // 2) Rapid repeated press acceleration (30s -> 60s -> 120s capped)
-            val ui = PlayerOverlayUiState(isMobileTouch = false)
+            val ui = PlayerOverlayUiState()
             compose.runOnUiThread {
-                val prefs = graph.settingsStore.state.value
+                val prefs = TvSettingsStore.read(graph.settingsStore)
                 ctrl.player!!.seekTo(0L)
                 val baseNow = SystemClock.elapsedRealtime()
                 val deltas = mutableListOf<Long>()
@@ -676,12 +677,12 @@ class SeekReviewTest {
             compose.waitUntil(12_000) { compose.runOnUiThread { ctrl.player!!.duration in 18_000L..22_000L } }
             compose.runOnUiThread {
                 val dur = ctrl.player!!.duration
-                val prefs = graph.settingsStore.state.value
+                val prefs = TvSettingsStore.read(graph.settingsStore)
                 ctrl.player!!.seekTo(5_000L)
-                PlayerOverlayUiState(false).triggerSeekStep(1, ctrl, prefs)
+                PlayerOverlayUiState().triggerSeekStep(1, ctrl, prefs)
                 val clampedPos = ctrl.player!!.currentPosition
                 assertTrue("short video forward clamps to duration $dur, got $clampedPos", clampedPos in (dur - 1L)..dur)
-                PlayerOverlayUiState(false).triggerSeekStep(-1, ctrl, prefs)
+                PlayerOverlayUiState().triggerSeekStep(-1, ctrl, prefs)
                 assertEquals("short video rewind clamps to 0ms", 0L, ctrl.player!!.currentPosition)
             }
         } finally {

@@ -17,6 +17,7 @@ import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.search.SearchScreen
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
 import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.personalExpandedGridCards
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.map
 internal fun DashboardRouteHost(
     accountState: AccountUiState,
     appSettings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     hasServers: Boolean,
     hasRootOverlay: Boolean,
     vm: MainViewModel,
@@ -140,9 +142,9 @@ internal fun DashboardRouteHost(
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
         ratingSources = appSettings.ratingSources,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+        cardGlowEnabled = tvSettings.cardGlowEnabled,
+        cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
+        unpinLeftFocus = tvSettings.expUnpinLeftFocus,
         onLibraryViewClick = { view ->
             nav.resetLibraryBrowseState()
             nav.activeLibraryView = view
@@ -176,6 +178,7 @@ internal fun DashboardRouteHost(
 internal fun SearchRouteHost(
     accountState: AccountUiState,
     appSettings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     hasServers: Boolean,
     hasRootOverlay: Boolean,
     vm: MainViewModel,
@@ -213,9 +216,9 @@ internal fun SearchRouteHost(
         onSelectSearchServerScope = { serverId -> vm.selectSearchServerScope(serverId, nav.searchQuery) },
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+        cardGlowEnabled = tvSettings.cardGlowEnabled,
+        cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
+        unpinLeftFocus = tvSettings.expUnpinLeftFocus,
         externalQuery = nav.searchQuery,
         onQueryChange = { nav.searchQuery = it },
         resultsListState = nav.searchResultsListState,
@@ -230,6 +233,7 @@ internal fun SearchRouteHost(
 internal fun LibraryRouteHost(
     accountState: AccountUiState,
     appSettings: AppSettingsStore.Settings,
+    tvSettings: TvSettings,
     hasServers: Boolean,
     vm: MainViewModel,
     nav: AppNavigationController,
@@ -256,8 +260,8 @@ internal fun LibraryRouteHost(
         defaultSortSetting = appSettings.libraryDefaultSort,
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
+        cardGlowEnabled = tvSettings.cardGlowEnabled,
+        cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
         externalGridState = nav.libraryGridState,
         externalSortBy = nav.librarySortBy,
         externalDescending = nav.libraryDescending,
@@ -272,6 +276,6 @@ internal fun LibraryRouteHost(
         returnFocusItemId = nav.libraryReturnFocusItemId,
         onReturnFocusConsumed = { nav.libraryReturnFocusItemId = null },
         activeLibraryViewId = nav.activeLibraryView?.id,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
+        unpinLeftFocus = tvSettings.expUnpinLeftFocus,
     )
 }

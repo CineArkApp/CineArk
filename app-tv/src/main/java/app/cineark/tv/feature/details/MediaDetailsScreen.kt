@@ -112,6 +112,7 @@ fun MediaDetailsScreen(
     ratingSources: String = AppSettingsStore.DEFAULT_RATING_SOURCES,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
@@ -655,7 +656,7 @@ fun MediaDetailsScreen(
                 trailerReturnTargetIdx = trailerReturnTargetIdx,
                 similarReturnTargetIdx = similarReturnTargetIdx,
                 returnRowFocusRequester = returnRowFocusRequester,
-                unpinLeftFocus = appSettings.expUnpinLeftFocus,
+                unpinLeftFocus = unpinLeftFocus,
             ),
             actions = DetailsScrollActions(
                 onHeroFocusChanged = { heroHasFocus = it },

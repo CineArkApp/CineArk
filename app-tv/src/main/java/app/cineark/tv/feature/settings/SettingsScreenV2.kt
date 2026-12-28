@@ -65,7 +65,6 @@ fun SettingsScreenV2(
     var savedScrollBeforeSubPage by remember { mutableIntStateOf(0) }
     var middlePaneFocused by remember { mutableStateOf(false) }
     val latestMiddlePaneFocused by rememberUpdatedState(middlePaneFocused)
-    var compactDetailOpen by remember { mutableStateOf(false) }
     val backup = rememberDeviceBackup(
         onExportBackup, onRestoreBackup, onProvideExportSnapshot, onConfirmRestoreData, localBackupExists,
     )
@@ -76,23 +75,22 @@ fun SettingsScreenV2(
     val middleScrollState = rememberScrollState()
     val fallbackFlow = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (store?.state ?: fallbackFlow).collectAsState()
+    val tvSettings = rememberTvSettings(store)
 
-    // 仅 TV 端进入设置页时自动聚焦左侧当前分类
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) {
-            withFrameNanos { }
-            runCatching { railFocusRequesters[selected]?.requestFocus() }
-        }
+    // TV 端进入设置页时自动聚焦左侧当前分类
+    LaunchedEffect(Unit) {
+        withFrameNanos { }
+        runCatching { railFocusRequesters[selected]?.requestFocus() }
     }
     LaunchedEffect(selected) { middleScrollState.scrollTo(0) }
     LaunchedEffect(activeSubPage) {
         if (activeSubPage != null) middleScrollState.scrollTo(0)
     }
-    LaunchedEffect(selected, profile.isTv) {
+    LaunchedEffect(selected) {
         if (activeSubPage == null) inspector = defaultInspectorFor(selected, profile)
     }
     // 从子页返回时恢复进入前的滚动位置并跨帧确认还原父行焦点（期间锁定左栏避免首帧抢焦）
-    LaunchedEffect(activeSubPage, profile.isTv) {
+    LaunchedEffect(activeSubPage) {
         if (activeSubPage == null && lastSubPage != null) {
             val prev = lastSubPage
             withFrameNanos { }
@@ -100,7 +98,7 @@ fun SettingsScreenV2(
                 middleScrollState.scrollTo(savedScrollBeforeSubPage.coerceIn(0, middleScrollState.maxValue))
                 withFrameNanos { }
             }
-            if (profile.isTv && prev != null) {
+            if (prev != null) {
                 var landed = false
                 for (attempt in 0 until 24) {
                     val ok = runCatching { subParentFocusRequesters[prev]?.requestFocus() }.isSuccess
@@ -125,15 +123,14 @@ fun SettingsScreenV2(
     val backAction = resolveSettingsBackAction(
         mode = layoutMode,
         hasSubPage = activeSubPage != null,
-        compactDetailOpen = compactDetailOpen,
+        compactDetailOpen = false,
         middlePaneFocused = middlePaneFocused,
     )
     ArkBackHandler(enabled = !backup.modalOpen && backAction != SettingsBackAction.EXIT_SCREEN) {
         when (backAction) {
             SettingsBackAction.CLOSE_SUB_PAGE -> activeSubPage = null
-            SettingsBackAction.BACK_TO_CATEGORY_LIST -> compactDetailOpen = false
             SettingsBackAction.FOCUS_RAIL -> runCatching { railFocusRequesters[selected]?.requestFocus() }
-            SettingsBackAction.EXIT_SCREEN -> Unit
+            SettingsBackAction.BACK_TO_CATEGORY_LIST, SettingsBackAction.EXIT_SCREEN -> Unit
         }
     }
 
@@ -171,7 +168,7 @@ fun SettingsScreenV2(
         )
         val middlePaneBody: @Composable () -> Unit = {
             SettingsCategoryMiddleContent(
-                selected = selected, subPage = subPage, settings = settings, store = store,
+                selected = selected, subPage = subPage, settings = settings, tvSettings = tvSettings, store = store,
                 libraryViews = libraryViews, middleScrollState = middleScrollState,
                 railTarget = railFocusRequesters.getValue(selected),
                 subParentFocusRequesters = subParentFocusRequesters,
@@ -191,15 +188,9 @@ fun SettingsScreenV2(
                 .focusGroup(),
         ) {
             DeviceSettingsLayout(
-                compactDetailOpen = compactDetailOpen, backAction = backAction,
-                onSelectCategory = { category ->
-                    selected = category; inspector = defaultInspectorFor(category, profile); compactDetailOpen = true
-                },
-                onCloseSubPage = { activeSubPage = null },
-                onBackToCategoryList = { compactDetailOpen = false },
                 profile = profile, layoutMode = layoutMode, selected = selected, subPage = subPage,
                 railFocusEnabled = railFocusEnabled, railFocusRequesters = railFocusRequesters,
-                middleScrollState = middleScrollState, settings = settings, inspector = inspector,
+                middleScrollState = middleScrollState, settings = settings, tvSettings = tvSettings, inspector = inspector,
                 activeAccountLabel = activeAccountLabel, activeServerLabel = activeServerLabel,
                 tmdbStatus = tmdbStatus, cacheStatus = cacheStatus, backupStatus = backupStatus,
                 updateStatus = updateStatus, localBackupExists = localBackupExists, onBack = onBack,

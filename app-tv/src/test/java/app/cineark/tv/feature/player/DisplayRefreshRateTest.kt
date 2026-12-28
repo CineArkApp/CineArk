@@ -142,8 +142,9 @@ class DisplayRefreshRateTest {
 
         // 验证旧备份不含新字段时默认向后兼容解码
         val decoded = AppSettingsStore.decodeSettings(emptyMap<String, Any>(), strict = true)
-        assertFalse(decoded.autoMatchFrameRate)
-        assertEquals(2_000, decoded.refreshRateSwitchDelayMs)
+        val tvDecoded = app.cineark.tv.feature.settings.TvSettingsStore.decode(emptyMap<String, Any>(), strict = true)
+        assertFalse(tvDecoded.autoMatchFrameRate)
+        assertEquals(2_000, tvDecoded.refreshRateSwitchDelayMs)
         assertFalse(decoded.nextEpisodePreload)
         assertEquals(90, decoded.nextEpisodePreloadTriggerPercent)
     }
