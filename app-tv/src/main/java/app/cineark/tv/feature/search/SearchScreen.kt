@@ -1,0 +1,266 @@
+package app.cineark.tv.feature.search
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.theme.ArkAccentGold
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
+import app.cineark.tv.feature.home.TOPBAR_IDX_SEARCH
+import app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT
+import app.cineark.tv.feature.metadata.providers.TmdbProvider
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.SearchUiState
+import app.cineark.tv.feature.state.formatSearchWarning
+import app.cineark.tv.feature.state.personalServers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
+
+internal val SearchFieldShape = RoundedCornerShape(10.dp)
+internal val SearchPillShape = RoundedCornerShape(50)
+internal val SearchServerBadgeShape = RoundedCornerShape(6.dp)
+internal val SearchFocusScaleSpec = spring<Float>(
+    dampingRatio = Spring.DampingRatioNoBouncy,
+    stiffness = 700f,
+)
+
+internal fun shouldShowSearchMultiServerRow(servers: List<MediaServer>): Boolean =
+    servers.size > 1
+
+internal fun shouldShowSearchCardServerBadge(
+    servers: List<MediaServer>,
+    crossServerSearch: Boolean,
+    searchServerScopeId: String?,
+): Boolean = servers.size > 1 && crossServerSearch && searchServerScopeId == null
+
+/**
+ * 媒体搜索页。
+ * 数据消费 SearchUiState / AccountUiState 领域切片，避免跨领域无关重组。
+ */
+@Composable
+fun SearchScreen(
+    searchState: SearchUiState,
+    accountState: AccountUiState,
+    onSearch: (String) -> Unit,
+    onQueryEdited: (String) -> Unit,
+    onCancelSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+    onClearSearch: () -> Unit = {},
+    onRemoveSearchHistory: (String) -> Unit = {},
+    onClearSearchHistory: () -> Unit = {},
+    onPick: (TmdbProvider.SearchHit) -> Unit,
+    onPickLibraryItem: (LibraryItem) -> Unit = {},
+    onPickCrossServerItem: (MediaServer, LibraryItem) -> Unit = { _, item -> onPickLibraryItem(item) },
+    onBack: () -> Unit,
+    onTabSelected: (DashboardTab) -> Unit = { onBack() },
+    onSettingsClick: () -> Unit = {},
+    onAccountClick: () -> Unit = {},
+    hasExternalOverlay: Boolean = false,
+    crossServerSearch: Boolean = false,
+    onToggleCrossServerSearch: (Boolean) -> Unit = {},
+    onSelectSearchServerScope: (String?) -> Unit = {},
+    showCardWatchIndicators: Boolean = true,
+    showCardRatings: Boolean = true,
+    cardGlowEnabled: Boolean = true,
+    cardBorderBreathingEnabled: Boolean = true,
+    unpinLeftFocus: Boolean = false,
+    externalQuery: String? = null,
+    onQueryChange: ((String) -> Unit)? = null,
+    resultsListState: LazyListState? = null,
+    rowListStates: MutableMap<String, LazyListState>? = null,
+    returnFocus: SearchReturnFocus? = null,
+    onSaveReturnFocus: ((SearchReturnFocus) -> Unit)? = null,
+    onReturnFocusConsumed: (() -> Unit)? = null,
+) {
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    var localQuery by remember { mutableStateOf("") }
+    val query = externalQuery ?: localQuery
+    val setQuery: (String) -> Unit = { next ->
+        if (next != query) onReturnFocusConsumed?.invoke()
+        localQuery = next
+        onQueryChange?.invoke(next)
+    }
+    val internalResultsListState = rememberLazyListState()
+    val effectiveResultsListState = resultsListState ?: internalResultsListState
+    val internalRowListStates = remember { mutableMapOf<String, LazyListState>() }
+    val effectiveRowListStates = rowListStates ?: internalRowListStates
+    val hasInitialResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
+    var resultReturnPending by remember { mutableStateOf(profile.isTv && returnFocus != null && hasInitialResults) }
+    LaunchedEffect(returnFocus, hasInitialResults) {
+        if (returnFocus == null || !hasInitialResults) resultReturnPending = false
+    }
+    val searchServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
+        accountState.personalServers()
+    }
+    val showMultiServerControls = shouldShowSearchMultiServerRow(searchServers)
+    val showCardServerBadge = shouldShowSearchCardServerBadge(searchServers, crossServerSearch, searchState.searchServerScopeId)
+    val focusRequester = remember { FocusRequester() }
+    val searchControlsFirstFocus = remember { FocusRequester() }
+    val firstHistoryFocus = remember { FocusRequester() }
+    val firstResultFocus = remember { FocusRequester() }
+    val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
+    var topBarFocused by remember { mutableStateOf(false) }
+    var wasExternalOverlay by remember { mutableStateOf(false) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val scope = rememberCoroutineScope()
+    val submitSearch: () -> Unit = {
+        val trimmed = query.trim()
+        if (trimmed.isNotEmpty()) { keyboardController?.hide(); onSearch(trimmed) }
+    }
+    LaunchedEffect(query.trim()) { onQueryEdited(query) }
+    DisposableEffect(Unit) { onDispose { onCancelSearch() } }
+    LaunchedEffect(profile.isTv) {
+        if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
+        if (returnFocus != null && (searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty())) {
+            return@LaunchedEffect
+        }
+        withFrameNanos { }
+        if (query.isBlank() || (searchState.serverSearchResults.isEmpty() && searchState.searchResults.isEmpty())) {
+            runCatching { focusRequester.requestFocus() }
+        } else {
+            for (attempt in 0 until 16) {
+                if (runCatching { firstResultFocus.requestFocus() }.isSuccess) break
+                withFrameNanos { }
+            }
+        }
+    }
+    LaunchedEffect(hasExternalOverlay, profile.isTv) {
+        if (hasExternalOverlay) { wasExternalOverlay = true; return@LaunchedEffect }
+        if (wasExternalOverlay) {
+            wasExternalOverlay = false
+            if (profile.isTv) {
+                for (attempt in 0 until 10) {
+                    yield(); runCatching { topBarRequesters[TOPBAR_IDX_ACCOUNT].requestFocus() }; yield()
+                    if (topBarFocused) return@LaunchedEffect
+                    delay(25)
+                }
+                runCatching { focusRequester.requestFocus() }
+            }
+        }
+    }
+    Box(modifier.fillMaxSize().background(ArkBgDeep)) {
+        Column(Modifier.fillMaxSize().padding(top = 110.dp)) {
+            val trimmedQuery = query.trim()
+            val hasResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
+            val hasSearchHistory = trimmedQuery.isEmpty() && searchState.searchHistory.isNotEmpty()
+            val isSearchingCurrent = searchState.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != searchState.lastSearchQuery)
+            val moveDownFromSearchField: () -> Unit = {
+                keyboardController?.hide()
+                when {
+                    showMultiServerControls -> runCatching { searchControlsFirstFocus.requestFocus() }
+                    hasResults -> runCatching { firstResultFocus.requestFocus() }
+                    hasSearchHistory -> runCatching { firstHistoryFocus.requestFocus() }
+                }
+            }
+            ArkSearchField(
+                query = query, searching = searchState.searchLoading, focusRequester = focusRequester,
+                onValueChange = setQuery, onSearch = submitSearch,
+                onClear = { setQuery(""); onClearSearch() },
+                onMoveUp = { keyboardController?.hide(); runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() } },
+                onMoveDown = moveDownFromSearchField,
+                modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal),
+            )
+            if (showMultiServerControls) {
+                SearchMultiServerControlRow(
+                    servers = searchServers, activeServerId = accountState.activeServer?.id,
+                    crossServerSearch = crossServerSearch, selectedServerScopeId = searchState.searchServerScopeId,
+                    failedServerIds = if (trimmedQuery.isNotEmpty() && !isSearchingCurrent) searchState.failedSearchServers.toSet() else emptySet(),
+                    firstControlFocus = searchControlsFirstFocus,
+                    onToggleCrossServer = { onToggleCrossServerSearch(!crossServerSearch) },
+                    onSelectScope = onSelectSearchServerScope,
+                    onMoveUp = { runCatching { focusRequester.requestFocus() } },
+                    onMoveDown = {
+                        when {
+                            hasResults -> runCatching { firstResultFocus.requestFocus() }
+                            hasSearchHistory -> runCatching { firstHistoryFocus.requestFocus() }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                        .padding(top = 12.dp, bottom = 14.dp),
+                )
+            } else {
+                Spacer(Modifier.height(26.dp))
+            }
+            if (trimmedQuery.isNotEmpty() && !isSearchingCurrent && searchState.searchError == null) {
+                formatSearchWarning(accountState.servers, searchState.failedSearchServers)?.let { warning ->
+                    Text(
+                        warning,
+                        modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal, vertical = 4.dp),
+                        style = MaterialTheme.typography.bodySmall, color = ArkAccentGold,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            SearchResultsContentBody(
+                searchState = searchState, trimmedQuery = trimmedQuery, hasResults = hasResults,
+                isSearchingCurrent = isSearchingCurrent, isTv = profile.isTv,
+                showMultiServerControls = showMultiServerControls, showCardServerBadge = showCardServerBadge,
+                firstHistoryFocus = firstHistoryFocus, firstResultFocus = firstResultFocus,
+                resultsListState = effectiveResultsListState,
+                rowListStates = effectiveRowListStates,
+                returnFocus = returnFocus,
+                onSaveReturnFocus = onSaveReturnFocus,
+                onReturnFocusConsumed = onReturnFocusConsumed,
+                onResultsFocusSettled = { resultReturnPending = false },
+                showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
+                cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                unpinLeftFocus = unpinLeftFocus,
+                onSelectHistory = { term -> setQuery(term); keyboardController?.hide(); onSearch(term) },
+                onRemoveHistory = { term ->
+                    val removingLast = searchState.searchHistory.size <= 1
+                    onRemoveSearchHistory(term)
+                    if (profile.isTv && removingLast) scope.launch { yield(); runCatching { focusRequester.requestFocus() } }
+                },
+                onClearHistory = {
+                    onClearSearchHistory()
+                    if (profile.isTv) scope.launch { yield(); runCatching { focusRequester.requestFocus() } }
+                },
+                onMoveUpFromHistoryHeader = {
+                    runCatching { (if (showMultiServerControls) searchControlsFirstFocus else focusRequester).requestFocus() }
+                },
+                onPick = onPick, onPickLibraryItem = onPickLibraryItem, onPickCrossServerItem = onPickCrossServerItem,
+            )
+        }
+        SearchNavigation(
+            accountState, !hasExternalOverlay && !resultReturnPending, topBarRequesters,
+            { topBarFocused = it }, focusRequester, onTabSelected, onSettingsClick,
+            onAccountClick,
+        )
+    }
+}

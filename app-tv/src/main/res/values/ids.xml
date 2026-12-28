@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <item name="view_tree_navigation_event_dispatcher_owner" type="id" />
+    <item name="androidx_compose_ui_view_compose_view_context" type="id" />
+    <item name="exo_media_route_button_placeholder" type="id" />
+    <item name="auto_clear_focus_behavior_tag" type="id" />
+    <item name="compose_prefetch_scheduler" type="id" />
+</resources>
