@@ -18,6 +18,10 @@
   <img src="https://img.shields.io/badge/Platform-Android%20TV%20(API%2024%2B)-F5A623.svg" alt="Platform: Android TV" />
 </p>
 
+**下载与升级**　[Android TV](downloads/tv.md) · [手机和平板](downloads/mobile.md)
+
+旧用户首次请手动安装同端、同签名的新正式版一次，直接覆盖并保留原应用数据。后续由本端独立检查更新。
+
 ## 界面预览（占位）
 
 > 创建仓库并完成实机/模拟器截图后，请将图片放入 `docs/screenshots/` 目录并替换下方占位说明。
@@ -42,15 +46,17 @@
   - 多源弹幕聚合与时间轴渲染。
   - 多源片头 / 片尾跳过（本地按季记忆、服务端标记、内嵌章节 / ASS 歌词 OP/ED、TheIntroDB、AniSkip，以及可选补充源）。
   - 多版本片源智能优选策略与 TMDB / Bangumi 等元数据补充。
-- **局域网扫码工具**：手机扫码添加账号、配置线路、导出/恢复 `.json` 或 `.gz` 备份（`cineark.backup` 格式）。
+- **TV 版**支持遥控器焦点、方向键快进、刷新率匹配、IEC61937 音频直通，以及通过局域网扫码登录、配置线路和传输备份。
+- **手机版**支持手机和平板，提供底部导航、触控手势、锁屏、旋转和系统文件选择器备份。导入电视备份时会过滤电视专属设置。
 - **应用内开源声明**：在「设置 -> 数据与关于 -> 开源许可与声明」中可直接通过遥控器浏览 GPL-3.0 与第三方组件声明。
 
 ## 外置 ASS 字幕字体指南
 
 播放内嵌或外挂 ASS / SSA 特效字幕时，如需补充电视系统缺失的字体，可将字体文件放入应用专属外部目录：
 
-- **Release 包**：`Android/data/app.cineark.tv/files/fonts/`
-- **Debug 包**：`Android/data/app.cineark.tv.debug/files/fonts/`
+- **TV** 使用 `Android/data/app.cineark.tv/files/fonts/`
+- **Mobile** 使用 `Android/data/app.cineark.app/files/fonts/`
+- Debug 版在应用 ID 后追加 `.debug`。
 
 说明（与 `AssSubtitleSupport.kt` 实现一致）：
 
@@ -77,30 +83,17 @@ CineArk 在默认状态下尽量减少不必要的外部网络请求；以下表
 
 ## 构建与测试
 
-环境要求：**JDK 17**、**Android SDK Platform 35**、**Build Tools 35.0.0**。
+两个应用使用独立的入口、界面、设置、资源和版本配置。手机与平板安装同一应用。数据与播放引擎在 `core`，业务状态和会话调度在 `feature`。详见[开发手册](docs/development.md)、[拆分记录](docs/device-migration.md)与[测试及发布手册](docs/testing-and-release.md)。
+
+使用 JDK 17、Android SDK Platform 36 和 Build Tools 35.0.0。以下为 Windows PowerShell 命令，Linux 或 macOS 改用 `./gradlew`。
 
 ```powershell
-# Windows：运行单元测试并构建 Debug APK
-.\gradlew.bat :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
-
-# Windows：运行单元测试并构建 TV 和移动端的四个 Release 分包
-.\gradlew.bat :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleRelease
+.\gradlew.bat :core:testDebugUnitTest :feature:testDebugUnitTest
+.\gradlew.bat :app-tv:testDebugUnitTest :app-tv:assembleDebug :app-tv:lintDebug
+.\gradlew.bat :app-mobile:testDebugUnitTest :app-mobile:assembleDebug :app-mobile:lintDebug
 ```
 
-> TV 和移动端的 Release 包各含一种 ARM 架构，分别输出到 app/build/outputs/apk/tv/release/ 和 app/build/outputs/apk/mobile/release/。Debug 构建含 x86_64，可用于模拟器回归。
-
-```bash
-# Linux / macOS
-chmod +x gradlew
-./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
-```
-
-接入空白测试设备后可运行以下命令，覆盖遥控器与触控密码输入、窄屏多来源评分、播放进度迁移、缓存清理及离线播放。测试会安装 Debug 应用。
-
-```powershell
-.\gradlew.bat :app:connectedTvDebugAndroidTest :app:connectedMobileDebugAndroidTest
-.\gradlew.bat :app:lintTvDebug :app:lintMobileDebug
-```
+Debug 产物位于各应用的 `build/outputs/apk/debug/`，包名后缀为 `.debug`。Release 默认按两种 ARM 架构分包，输出到各自的 `build/outputs/apk/release/`。调试包和 `-PsplitAbi=false` 通用包还包含 x86_64。
 
 ### 可选本地配置
 
@@ -110,7 +103,15 @@ chmod +x gradlew
 ## GitHub Actions CI / Release
 
 - **CI（`.github/workflows/ci.yml`）**：在 `push main` 和 `pull_request` 时自动执行双端单元测试、Lint 与 Debug 构建，归档测试报告和 Debug APK。
-- **Release** 在推送 v* 标签时构建两端的四个签名 APK 与 SHA256SUMS.txt。电视包后缀为 tv-arm64-v8a 或 tv-armeabi-v7a，移动包后缀为 mobile-aarch64 或 mobile-armv7，以避免旧版 TV 按完整 ABI 子串选错包。
+
+| 端 | 应用 ID | Release 标签示例 | APK 文件后缀 |
+| --- | --- | --- | --- |
+| TV | `app.cineark.tv` | `tv-v0.1.11` | `tv-arm64-v8a`、`tv-armeabi-v7a` |
+| 手机和平板 | `app.cineark.app` | `mobile-v0.1.11` | `mobile-aarch64`、`mobile-armv7` |
+
+发布时在 `app-tv/build.gradle.kts` 或 `app-mobile/build.gradle.kts` 中单独递增目标端的 `versionCode` 并更新 `versionName`，再推送对应端的标签。工作流会检查标签版本与 APK 一致，每个 Release 只上传该端的两个签名包、`SHA256SUMS.txt` 及稳定版的本端 JSON 清单。普通 `v*` 标签不再触发发布。带 `-beta.1` 等后缀的预发布版本不会进入正式更新通道。
+
+客户端先读本端更新分支的清单，网络或 HTTP 失败时再从同端稳定 Release 读取清单附件。下载后核对大小、SHA-256、包名、版本和签名。TV 和手机的标签分别由 `release-tv.yml`、`release-mobile.yml` 处理。
 
 发布正式包前，请在 GitHub 仓库的 **Settings -> Secrets and variables -> Actions** 中配置以下 Secrets：
 
@@ -120,12 +121,13 @@ chmod +x gradlew
 | `RELEASE_STORE_PASSWORD` | 是 | Keystore 密码 |
 | `RELEASE_KEY_ALIAS` | 是 | 签名密钥别名 |
 | `RELEASE_KEY_PASSWORD` | 是 | 签名密钥密码 |
+| `RELEASE_CERT_SHA256` | 否 | 旧正式包签名证书的 SHA-256 指纹，建议配置 |
 | `TMDB_API_KEY` | 否 | 构建时可选注入的 TMDB API Key |
 
 ## 开源协议与免责声明
 
 - 本项目采用 **[GNU General Public License v3.0 (GPL-3.0)](LICENSE)** 许可协议。
-- 第三方组件与开源许可说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 及应用内「设置 -> 数据与关于 -> 开源许可与声明」（对应资源文件 [THIRD_PARTY_NOTICES.txt](app/src/main/assets/licenses/THIRD_PARTY_NOTICES.txt)）。
+- 第三方组件与开源许可说明见 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) 及应用内「设置 -> 数据与关于 -> 开源许可与声明」（对应资源文件 [TV](app-tv/src/main/assets/licenses/THIRD_PARTY_NOTICES.txt) 和 [手机](app-mobile/src/main/assets/licenses/THIRD_PARTY_NOTICES.txt)）。
 - 参与贡献请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)；安全漏洞报告请阅读 [SECURITY.md](SECURITY.md)；版本变更记录见 [CHANGELOG.md](CHANGELOG.md)。
 
 > **商标与非关联声明**：Jellyfin、Emby、TMDB、Bangumi、豆瓣、IMDb、烂番茄、弹弹play 及其他提及的第三方名称与商标均归各自所有者所有，本项目仅用于描述接口互操作性，与上述服务及其运营方不存在任何官方关联或背书关系。CineArk 不提供、不托管也不分发任何影视内容。

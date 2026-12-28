@@ -5,29 +5,32 @@
 ## 开发环境
 
 - **JDK**: 17（推荐 Eclipse Temurin 17）
-- **Android SDK**: Platform 35、`buildToolsVersion = 35.0.0`
+- **Android SDK**: Platform 36、`buildToolsVersion = 35.0.0`
 - **Gradle**: 使用仓库自带 `./gradlew`（Gradle 8.13）
 - **推荐 IDE**: Android Studio Ladybug 或更新版本
 
 ## 常用构建与测试命令
 
+请先阅读[开发手册](docs/development.md)和[测试矩阵](docs/testing-and-release.md)。两端页面、设置和设备能力分别归属 `app-tv` 与 `app-mobile`。公共业务和引擎改动需要验证两端。
+
 Linux / macOS:
 
 ```bash
 chmod +x gradlew
-./gradlew :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
+./gradlew testDebugUnitTest :app-tv:assembleDebug :app-mobile:assembleDebug
 ```
 
 Windows PowerShell:
 
 ```powershell
-.\gradlew.bat :app:testTvDebugUnitTest :app:testMobileDebugUnitTest :app:assembleDebug
+.\gradlew.bat testDebugUnitTest :app-tv:assembleDebug :app-mobile:assembleDebug
 ```
 
 ## 代码与设计规范
 
-1. **Android TV 遥控器体验优先**
-   - 新增交互控件与弹层必须支持 D-Pad 上/下/左/右导航及 `OK` / `Back` 按键。
+1. **按端验证交互**
+   - 手机和平板验证触控、长按、横竖屏、外接键盘和系统返回。
+   - TV 新增交互控件与弹层必须支持 D-Pad 上/下/左/右导航及 `OK` / `Back` 按键。
    - 关闭弹层或从设置子页返回时，需确保焦点准确恢复到原入口控件。
 2. **统一语义色板**
    - 界面配色统一使用 `CineArkTheme`、`CineArkPalette`、`TvFocus` 或 `SettingsDeckPalette` 语义令牌，避免在业务 UI 中新增硬编码 `Color(0x...)` 色值。
