@@ -2,7 +2,7 @@
 .gradle/
 .kotlin/
 build/
-app/build/
+/dist/
 captures/
 *.apk
 *.aab

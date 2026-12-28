@@ -16,4 +16,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "cineark"
-include(":app")
+include(":core", ":feature", ":app-tv", ":app-mobile")
