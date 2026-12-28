@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Cross-compile minimal LGPL-2.1+ FFmpeg spdif muxer and link libcineark_spdif.so
-# into app/src/main/jniLibs/<abi>/libcineark_spdif.so.
+# into app-tv/src/main/jniLibs/<abi>/libcineark_spdif.so.
 #
 # Usage:
 #   ANDROID_NDK_HOME=/path/to/ndk bash native/ffmpeg-spdif/build_ffmpeg_spdif.sh
@@ -29,7 +29,7 @@ FFMPEG_VERSION="${FFMPEG_VERSION:-7.1.1}"
 FFMPEG_SHA256="${FFMPEG_SHA256:-}"
 API_LEVEL="${API_LEVEL:-24}"
 BUILD_ROOT="${BUILD_ROOT:-/tmp/cineark-ffmpeg-spdif}"
-OUTPUT_JNILIBS="${REPO_ROOT}/app/src/main/jniLibs"
+OUTPUT_JNILIBS="${REPO_ROOT}/app-tv/src/main/jniLibs"
 
 HOST_OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "${HOST_OS}" in

@@ -104,7 +104,7 @@ jobs:
           )
 
           for ABI in ${ABIS}; do
-            SO="app/src/main/jniLibs/${ABI}/libcineark_spdif.so"
+            SO="app-tv/src/main/jniLibs/${ABI}/libcineark_spdif.so"
             if [ ! -s "${SO}" ]; then
               echo "ERROR: Missing or empty ${SO}" >&2
               exit 1

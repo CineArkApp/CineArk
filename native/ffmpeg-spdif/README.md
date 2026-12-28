@@ -20,7 +20,7 @@ Android `AudioFormat.ENCODING_IEC61937` 所需的 16-bit Little-Endian 突发流
 ### 方式一：GitHub Actions 一键构建（推荐）
 
 运行仓库工作流 `.github/workflows/build-ffmpeg-spdif.yml`（`workflow_dispatch`），
-下载 Artifact 并解压到 `app/src/main/jniLibs/`。
+下载 Artifact 并解压到 `app-tv/src/main/jniLibs/`。
 
 ### 方式二：Linux / WSL / macOS 本地构建
 
@@ -29,7 +29,7 @@ export ANDROID_NDK_HOME=/path/to/android-ndk-r27c
 ABIS="arm64-v8a armeabi-v7a x86_64" bash native/ffmpeg-spdif/build_ffmpeg_spdif.sh
 ```
 
-产出的 `.so` 文件会自动写入 `app/src/main/jniLibs/<abi>/libcineark_spdif.so`。
+产出的 `.so` 文件会自动写入 `app-tv/src/main/jniLibs/<abi>/libcineark_spdif.so`。
 
 ## 与 Kotlin 层对接
 
