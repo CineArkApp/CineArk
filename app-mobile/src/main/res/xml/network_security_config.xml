@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 用户可配置任意局域网 HTTP 媒体服务器，无法用构建期域名列表穷举。
+     此配置允许所有主机的明文流量，并不限定在局域网。 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+</network-security-config>
