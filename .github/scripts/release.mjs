@@ -115,9 +115,13 @@ for (const abi of ['arm64-v8a', 'armeabi-v7a']) {
 }
 const mapping = readFileSync('app-' + channel + '/build/outputs/mapping/release/mapping.txt', 'utf8')
 const tvTypes = ['app.cineark.tv.feature.player.audio.SpdifMuxer', 'app.cineark.tv.feature.account.QrLoginServer',
-  'app.cineark.tv.feature.player.DisplayRefreshRateController', 'com.google.zxing.qrcode.QRCodeWriter']
+  'app.cineark.tv.feature.player.DisplayRefreshRateController', 'com.google.zxing.qrcode.QRCodeWriter',
+  'app.cineark.tv.core.ui.theme.TvFocusKt', 'app.cineark.tv.core.ui.theme.TvButtonsAndCardsKt',
+  'app.cineark.tv.core.ui.theme.TvScrollAndBadgesKt', 'app.cineark.tv.feature.settings.TvSettingsStore']
 const mobileTypes = ['app.cineark.tv.feature.player.PlayerTouchGestureLayerKt',
-  'app.cineark.tv.feature.player.MobilePlayerOsdOverlayKt', 'app.cineark.tv.core.data.backup.MobileBackupFiles']
+  'app.cineark.tv.feature.player.MobilePlayerOsdOverlayKt', 'app.cineark.tv.core.data.backup.MobileBackupFiles',
+  'app.cineark.tv.core.ui.theme.ArkSurfaceTokensKt', 'app.cineark.tv.core.ui.theme.ArkMobileControlsKt',
+  'app.cineark.tv.core.ui.theme.ArkCardDecorationsKt']
 for (const name of tv ? mobileTypes : tvTypes) {
   assert(!mapping.includes('\n' + name + ' -> '), 'Unexpected opposite client class: ' + name)
 }
