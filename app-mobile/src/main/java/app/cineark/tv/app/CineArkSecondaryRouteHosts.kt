@@ -80,8 +80,6 @@ internal fun DetailsRouteHost(
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
         ratingSources = appSettings.ratingSources,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
     )
 }
 
@@ -104,9 +102,6 @@ internal fun PersonDetailsRouteHost(
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
         returnFocus = nav.personReturnFocus,
         onSaveReturnFocus = { nav.personReturnFocus = it },
         onReturnFocusConsumed = { nav.personReturnFocus = null },

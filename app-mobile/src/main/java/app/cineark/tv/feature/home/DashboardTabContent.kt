@@ -29,10 +29,9 @@ import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.ui.adaptive.ArkDashboardNavChrome
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import app.cineark.tv.core.ui.adaptive.resolveDashboardNavChrome
-import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
@@ -141,7 +140,7 @@ internal fun DashboardContent(
         onHeroFocusStateChanged(heroFocused)
         if (heroFocused) {
             if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat())
             } else if (listState.firstVisibleItemIndex > 0) {
                 listState.scrollToItem(0, 0)
             }
@@ -203,15 +202,8 @@ internal fun DashboardContent(
     val sectionEntryRequesters = remember { mutableMapOf<String, FocusRequester>() }
     fun sectionEntryRequester(key: String): FocusRequester =
         sectionEntryRequesters.getOrPut(key) { FocusRequester() }
-    val horizontalPivotSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = dimens.pageMarginHorizontal,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = dimens.pageMarginHorizontal,
-    )
-    val verticalPivotSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = if (showHero) 86.dp else 140.dp,
-        enabled = { !heroFocusedSync.value },
-    )
+    val horizontalPivotSpec = LocalBringIntoViewSpec.current
+    val verticalPivotSpec = LocalBringIntoViewSpec.current
 
     if (tab == DashboardTab.LIBRARY) {
         DashboardLibraryDirectoriesGrid(

@@ -45,7 +45,6 @@ import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkPalette
-import app.cineark.tv.core.ui.theme.GlobalHintText
 import app.cineark.tv.core.ui.theme.TopBarPillBg
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -237,7 +236,6 @@ fun LibraryScreen(
                 )
             }
         }
-        GlobalHintText(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 24.dp), text = "长按确定更多选项")
         val panel = openPanel
         if (panel != null) {
             LibrarySidePanelOverlay(

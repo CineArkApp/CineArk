@@ -77,46 +77,18 @@ fun SettingsScreenV2(
     val fallbackFlow = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (store?.state ?: fallbackFlow).collectAsState()
 
-    // 仅 TV 端进入设置页时自动聚焦左侧当前分类
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) {
-            withFrameNanos { }
-            runCatching { railFocusRequesters[selected]?.requestFocus() }
-        }
-    }
     LaunchedEffect(selected) { middleScrollState.scrollTo(0) }
     LaunchedEffect(activeSubPage) {
         if (activeSubPage != null) middleScrollState.scrollTo(0)
     }
-    LaunchedEffect(selected, profile.isTv) {
+    LaunchedEffect(selected) {
         if (activeSubPage == null) inspector = defaultInspectorFor(selected, profile)
     }
-    // 从子页返回时恢复进入前的滚动位置并跨帧确认还原父行焦点（期间锁定左栏避免首帧抢焦）
-    LaunchedEffect(activeSubPage, profile.isTv) {
+    LaunchedEffect(activeSubPage) {
         if (activeSubPage == null && lastSubPage != null) {
-            val prev = lastSubPage
             withFrameNanos { }
             if (savedScrollBeforeSubPage > 0) {
                 middleScrollState.scrollTo(savedScrollBeforeSubPage.coerceIn(0, middleScrollState.maxValue))
-                withFrameNanos { }
-            }
-            if (profile.isTv && prev != null) {
-                var landed = false
-                for (attempt in 0 until 24) {
-                    val ok = runCatching { subParentFocusRequesters[prev]?.requestFocus() }.isSuccess
-                    withFrameNanos { }
-                    if (ok && latestMiddlePaneFocused) {
-                        withFrameNanos { }
-                        if (latestMiddlePaneFocused) {
-                            landed = true
-                            break
-                        }
-                    }
-                    if (attempt >= 10) kotlinx.coroutines.delay(16)
-                }
-                if (!landed && !latestMiddlePaneFocused) {
-                    runCatching { railFocusRequesters[selected]?.requestFocus() }
-                }
             }
             lastSubPage = null
         }

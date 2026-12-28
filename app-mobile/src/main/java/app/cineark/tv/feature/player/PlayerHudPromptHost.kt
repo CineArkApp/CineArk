@@ -36,12 +36,9 @@ internal fun BoxScope.PlayerHudPromptHost(
     controller: PlayerController?,
     player: androidx.media3.exoplayer.ExoPlayer?,
     displayTitle: String,
-    profile: ArkUiProfile,
-    isMobileTouch: Boolean,
     windowChrome: ArkWindowChrome,
     settings: AppSettingsStore.Settings,
     aspectMode: PlayerAspectMode,
-    displayRateController: PlayerDisplaySync?,
     statusToast: String?,
     exitHintVisible: Boolean,
     hasModalOverlay: Boolean,
@@ -114,16 +111,16 @@ internal fun BoxScope.PlayerHudPromptHost(
             )
         }
 
-        // 顶部居中状态短提示（刷新率同步等待 / 画幅切换等）
-        val topBannerText = displayRateController?.syncNoticeText ?: statusToast
+        // 顶部居中状态短提示
+        val topBannerText = statusToast
         AnimatedVisibility(
             visible = topBannerText != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .then(if (isMobileTouch) Modifier.displayCutoutPadding() else Modifier)
-                .padding(top = if (isMobileTouch) 18.dp else 34.dp),
+                .displayCutoutPadding()
+                .padding(top = 18.dp),
         ) {
             Box(
                 Modifier
@@ -143,8 +140,8 @@ internal fun BoxScope.PlayerHudPromptHost(
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .then(if (isMobileTouch) Modifier.navigationBarsPadding() else Modifier)
-                .padding(bottom = if (isMobileTouch) 28.dp else 52.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 28.dp),
         ) {
             Box(
                 Modifier
@@ -161,37 +158,28 @@ internal fun BoxScope.PlayerHudPromptHost(
             }
         }
 
-        // 左上角播放信息 HUD（↑ 键或移动端顶栏信息按钮呼出）
+        // 左上角播放信息 HUD（移动端顶栏信息按钮呼出）
         AnimatedVisibility(
             visible = showInfoHud && controller != null && !hasError,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .then(
-                    if (isMobileTouch) {
-                        Modifier
-                            .displayCutoutPadding()
-                            .padding(start = 18.dp, top = 74.dp, end = 18.dp)
-                    } else {
-                        Modifier.padding(start = 36.dp, top = 28.dp)
-                    },
-                ),
+                .displayCutoutPadding()
+                .padding(start = 18.dp, top = 74.dp, end = 18.dp),
         ) {
             if (controller != null) {
                 PlayerInfoHud(
                     title = displayTitle,
                     controller = controller,
                     aspectMode = aspectMode,
-                    displayRefreshRateHz = displayRateController?.currentDisplayRefreshRateHz ?: 0f,
-                    isMobileTouch = isMobileTouch,
                     onDismiss = { onSetShowInfoHud(false) },
                     session = session,
                 )
             }
         }
 
-        // 快进/快退预览 HUD（支持 Trickplay / BIF / 章节缩略图 + 长按加速）
+        // 快进/快退预览 HUD
         val preview = seekPreviewMs
         if (preview != null && player != null) {
             val curPos = player.currentPosition.coerceAtLeast(0L)
@@ -205,11 +193,10 @@ internal fun BoxScope.PlayerHudPromptHost(
                 delayLabel = if (isTouchScrubbing) "松手立即跳转" else "",
                 introSegments = if (settings.markIntroOnBar) controller?.introSegments.orEmpty() else emptyList(),
                 previewBitmap = previewBitmap,
-                isMobileTouch = isMobileTouch,
             )
         }
 
-        // 「仅提示」跳过片头/片尾浮动胶囊（自动获焦：文案仅显示“跳过片头”/“跳过片尾”；确定跳过、↓ 开控制栏、←→ 快进退、↑ HUD、返回收起）
+        // 「仅提示」跳过片头/片尾浮动胶囊
         if (showSkipPill && promptSeg != null) {
             val isOp = promptSeg.kind == IntroKind.OP
             val skipLabel = resolveSkipSegmentLabel(promptSeg.kind)
@@ -219,12 +206,10 @@ internal fun BoxScope.PlayerHudPromptHost(
                 onClick = {
                     player?.seekTo(promptSeg.endMs)
                     onShowToast(if (isOp) "已跳过片头" else "已跳过片尾")
-                    runCatching { videoFocusRequester.requestFocus() }
                 },
                 onDismiss = {
                     onDismissSkipSegment(promptSegKey)
                     doubleBackGuard.reset()
-                    runCatching { videoFocusRequester.requestFocus() }
                 },
                 onOpenOsd = {
                     onClearSeekPreview()
@@ -235,11 +220,9 @@ internal fun BoxScope.PlayerHudPromptHost(
                 onSeekStep = onTriggerSeekStep,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
-                    .padding(
-                        end = if (isMobileTouch) 20.dp else 44.dp,
-                        bottom = if (isMobileTouch) 92.dp else 44.dp,
-                    ),
+                    .displayCutoutPadding()
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 92.dp),
             )
         }
 
@@ -255,11 +238,9 @@ internal fun BoxScope.PlayerHudPromptHost(
                 },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
-                    .padding(
-                        end = if (isMobileTouch) 20.dp else 44.dp,
-                        bottom = if (isMobileTouch) 24.dp else 44.dp,
-                    ),
+                    .displayCutoutPadding()
+                    .navigationBarsPadding()
+                    .padding(end = 20.dp, bottom = 24.dp),
             )
         }
 

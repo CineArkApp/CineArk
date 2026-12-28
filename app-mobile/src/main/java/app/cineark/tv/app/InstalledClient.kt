@@ -9,8 +9,8 @@ import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.buildDeviceAudioSink
 
 class InstalledClient : ClientPlatform {
-    override val isTv get() = BuildConfig.IS_TV_FLAVOR
-    override val flavorTag get() = BuildConfig.FLAVOR_TAG
+    override val isTv get() = false
+    override val flavorTag get() = "mobile"
     override val versionName get() = BuildConfig.VERSION_NAME
     override val versionCode get() = BuildConfig.VERSION_CODE
     override val embyDeviceId get() = BuildConfig.EMBY_DEVICE_ID

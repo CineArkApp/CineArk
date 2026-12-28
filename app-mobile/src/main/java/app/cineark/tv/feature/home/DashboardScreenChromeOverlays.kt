@@ -23,7 +23,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
-import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.DashboardTab
@@ -161,7 +160,7 @@ internal suspend fun scrollAndFocusDashboardTopBar(
     try {
         if (selectedTab == DashboardTab.HOME) {
             if (effectiveListState.firstVisibleItemIndex == 0 && effectiveListState.firstVisibleItemScrollOffset > 0) {
-                effectiveListState.animateScrollBy(-effectiveListState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                effectiveListState.animateScrollBy(-effectiveListState.firstVisibleItemScrollOffset.toFloat())
             } else if (effectiveListState.firstVisibleItemIndex > 0) {
                 effectiveListState.scrollToItem(0, 0)
             }

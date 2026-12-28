@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.RecoveryActivity
 import app.cineark.tv.core.crash.StartupGuard
 import app.cineark.tv.core.ui.adaptive.ArkFormFactor
@@ -23,31 +24,32 @@ import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.ArkRawInputEvent
 import app.cineark.tv.core.ui.adaptive.resolveInputModeTransition
 import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
-import app.cineark.tv.core.ui.platform.android.detectIsAndroidTv
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.server.MediaServer
 
 /**
- * 主 Activity 纯生命周期外壳：负责系统栏、输入模式监听、深链入口与崩溃恢复守卫，
+ * 移动端主 Activity 生命周期外壳：负责系统栏沉浸、输入模式监听、深链入口与崩溃恢复守卫，
  * 路由与界面渲染分别委托给 [AppNavigationController] 与 [CineArkAppHost]。
  */
 class MainActivity : ComponentActivity() {
 
-    private val vm: MainViewModel by viewModels()
-    private val isTvDevice by lazy { detectIsAndroidTv(this) }
+    private val vm: MainViewModel by viewModels {
+        MainViewModel.factory(
+            app = application,
+            graph = (application as CineArkApplication).graph,
+        )
+    }
     private var lastInputMode by mutableStateOf<ArkInputMode?>(null)
     private val nav by lazy { AppNavigationController(vm) }
     private fun recordInputEvent(raw: ArkRawInputEvent) {
-        val formFactor = if (isTvDevice) ArkFormFactor.TV else ArkFormFactor.PHONE
-        val current = lastInputMode ?: if (isTvDevice) ArkInputMode.DPAD else ArkInputMode.TOUCH
-        val next = resolveInputModeTransition(formFactor, current, raw)
+        val current = lastInputMode ?: ArkInputMode.TOUCH
+        val next = resolveInputModeTransition(ArkFormFactor.PHONE, current, raw)
         if (next != lastInputMode) lastInputMode = next
     }
 
-    private fun applyNonTvSystemBars(hideNavigationBar: Boolean) {
-        if (isTvDevice) return
+    private fun applyMobileSystemBars(hideNavigationBar: Boolean) {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val attrs = window.attributes
@@ -82,17 +84,15 @@ class MainActivity : ComponentActivity() {
             finish()
             return
         }
-        StartupGuard.write(this, StartupGuard.recoveryCount)
-        if (!isTvDevice) {
-            @Suppress("DEPRECATION")
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-            @Suppress("DEPRECATION")
-            run {
-                window.statusBarColor = 0xFF0B0D12.toInt()
-                window.navigationBarColor = 0xFF0B0D12.toInt()
-            }
-            applyNonTvSystemBars(hideNavigationBar = false)
+        StartupGuard.write(this, StartupGuard.recoveryCount, BuildConfig.VERSION_NAME)
+        @Suppress("DEPRECATION")
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = 0xFF0B0D12.toInt()
+            window.navigationBarColor = 0xFF0B0D12.toInt()
         }
+        applyMobileSystemBars(hideNavigationBar = false)
         setContent {
             CineArkTheme(lastInputMode = lastInputMode) {
                 CineArkAppHost(
@@ -146,13 +146,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyNonTvSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+        applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
-            applyNonTvSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+            applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
         }
         vm.onWindowFocus(hasFocus)
     }

@@ -57,7 +57,6 @@ import app.cineark.tv.core.ui.theme.PanelBg
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.theme.GlobalHintText
 
 /**
  * 服务器多线路管理浮层：
@@ -263,10 +262,6 @@ fun AccountServerRouteOverlay(
                 }
             }
         }
-        GlobalHintText(
-            modifier = Modifier.align(Alignment.BottomEnd),
-            text = "长按确定管理线路",
-        )
 
         // 长按自定义线路子菜单（编辑 / 删除）
         val targetRoute = actionRouteTarget

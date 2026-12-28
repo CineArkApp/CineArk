@@ -64,7 +64,6 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.delay
@@ -334,7 +333,6 @@ fun DashboardLibraryDirectoriesGrid(
                     }
                 }
                 else -> {
-                    val pivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
                     val lastRowStart = ((filteredViews.size - 1) / cols) * cols
                     val moveUpFromFirstRow: () -> Unit = {
                         val moved = if (filterOptions.isNotEmpty()) {
@@ -392,13 +390,7 @@ fun DashboardLibraryDirectoriesGrid(
                             .weight(1f)
                             .fillMaxWidth(),
                     ) {
-                        if (profile.usePivotScroll) {
-                            CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-                                gridBody()
-                            }
-                        } else {
-                            gridBody()
-                        }
+                        gridBody()
                     }
                 }
             }

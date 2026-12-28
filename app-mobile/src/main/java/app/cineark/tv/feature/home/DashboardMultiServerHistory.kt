@@ -32,7 +32,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.PersonalCard
@@ -145,13 +144,11 @@ internal fun MultiServerHistoryContent(
         onReturnFocusConsumed?.invoke()
     }
 
-    val pivotSpec = rememberArkPivotBringIntoViewSpec(38.dp)
-    CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-        LazyColumn(
-            state = historyListState,
-            modifier = modifier.fillMaxSize().padding(top = topPadding).onFocusChanged { listFocused = it.hasFocus },
-            contentPadding = PaddingValues(bottom = bottomPadding),
-        ) {
+    LazyColumn(
+        state = historyListState,
+        modifier = modifier.fillMaxSize().padding(top = topPadding).onFocusChanged { listFocused = it.hasFocus },
+        contentPadding = PaddingValues(bottom = bottomPadding),
+    ) {
             itemsIndexed(sections, key = { _, sec -> "history_srv_${sec.server.id}" }) { idx, sec ->
                 val sectionKey = "history_srv_${sec.server.id}"
                 val serverName = personalServerDisplayName(sec.server, sec.cards)
@@ -288,5 +285,4 @@ internal fun MultiServerHistoryContent(
                 }
             }
         }
-    }
 }

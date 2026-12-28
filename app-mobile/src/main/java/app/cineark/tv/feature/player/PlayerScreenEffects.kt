@@ -13,6 +13,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.core.ui.adaptive.ArkFormFactor
@@ -65,7 +66,7 @@ internal fun rememberSeekPreviewBitmap(
         }
         // 快速连按或拖动时只加载最后停留的预览。
         delay(150L)
-        val bmp = thumbnailSession.thumbnailAt(target)
+        val bmp = thumbnailSession.thumbnailAt(target)?.asImageBitmap()
         if (seekPreviewMs == target) {
             previewBitmap = bmp
         }
@@ -115,13 +116,9 @@ internal fun rememberAutoNextCountdownSec(
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerTimersAndChromeEffects(
-    session: PlayerSession?,
-    controller: PlayerController?,
     profile: ArkUiProfile,
     windowChrome: ArkWindowChrome,
-    isMobileTouch: Boolean,
     isPaused: Boolean,
-    isBuffering: Boolean,
     osdVisible: Boolean,
     osdHideTick: Int,
     hasModalOverlay: Boolean,
@@ -133,11 +130,6 @@ internal fun PlayerTimersAndChromeEffects(
     statusToastTick: Int,
     exitHintVisible: Boolean,
     exitHintTick: Int,
-    showSkipPill: Boolean,
-    promptSegKey: String?,
-    showAutoNextCard: Boolean,
-    skipIntroFocusRequester: FocusRequester,
-    videoFocusRequester: FocusRequester,
     onHideLockOverlay: () -> Unit,
     onClearStatusToast: () -> Unit,
     onHideExitHint: () -> Unit,
@@ -167,36 +159,19 @@ internal fun PlayerTimersAndChromeEffects(
             onHideOsd()
         }
     }
-    LaunchedEffect(session?.item?.id, osdVisible, hasModalOverlay, showSkipPill, promptSegKey, showAutoNextCard, isBuffering, isMobileTouch) {
-        if (!isMobileTouch && session != null && !osdVisible && !hasModalOverlay) {
-            if (showSkipPill) {
-                for (attempt in 0 until 8) {
-                    yield()
-                    if (runCatching { skipIntroFocusRequester.requestFocus() }.isSuccess) break
-                    delay(32)
-                }
-            } else if (!showAutoNextCard) {
-                runCatching { videoFocusRequester.requestFocus() }
-            }
-        }
-    }
     DisposableEffect(windowChrome, isPaused) {
         windowChrome.setKeepScreenOn(!isPaused)
         onDispose { windowChrome.setKeepScreenOn(false) }
     }
-    DisposableEffect(windowChrome, isMobileTouch, profile.formFactor) {
-        if (isMobileTouch) {
-            windowChrome.setImmersiveFullscreen(true)
-            if (profile.formFactor == ArkFormFactor.PHONE) {
-                windowChrome.requestOrientation(true)
-            }
+    DisposableEffect(windowChrome, profile.formFactor) {
+        windowChrome.setImmersiveFullscreen(true)
+        if (profile.formFactor == ArkFormFactor.PHONE) {
+            windowChrome.requestOrientation(true)
         }
         onDispose {
-            if (isMobileTouch) {
-                windowChrome.resetBrightness()
-                windowChrome.setImmersiveFullscreen(false)
-                windowChrome.requestOrientation(null)
-            }
+            windowChrome.resetBrightness()
+            windowChrome.setImmersiveFullscreen(false)
+            windowChrome.requestOrientation(null)
         }
     }
 }

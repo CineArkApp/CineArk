@@ -66,7 +66,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.state.PersonalFeed
@@ -250,7 +249,6 @@ internal fun PersonalExpandedGridOverlay(
             return@Column
         }
 
-        val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
         val lastRowStart = remember(cards.size, cols) { ((cards.size - 1) / cols) * cols }
         val gridContent: @Composable () -> Unit = {
             LazyVerticalGrid(
@@ -324,11 +322,7 @@ internal fun PersonalExpandedGridOverlay(
                 }
             }
         }
-        if (profile.usePivotScroll) {
-            CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) { gridContent() }
-        } else {
-            gridContent()
-        }
+        gridContent()
     }
 }
 

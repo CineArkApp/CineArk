@@ -154,10 +154,9 @@ fun resolveEffectiveDensity(
 }
 
 val LocalArkUiProfile = compositionLocalOf {
-    val tv = app.cineark.tv.BuildConfig.IS_TV_FLAVOR
     resolveArkUiProfile(
-        isTvDevice = tv,
-        windowWidthDp = if (tv) 960 else 390,
-        windowHeightDp = if (tv) 540 else 844,
+        isTvDevice = false,
+        windowWidthDp = 390,
+        windowHeightDp = 844,
     )
 }

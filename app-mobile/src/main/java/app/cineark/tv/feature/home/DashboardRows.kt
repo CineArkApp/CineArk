@@ -85,7 +85,6 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaLibraryView
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -388,7 +387,6 @@ internal fun DashboardLibraryDirectoriesGrid(
     val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val dirCols = resolveLibraryDirectoryColumns(profile)
-    val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
     val gridContent: @Composable () -> Unit = {
         LazyVerticalGrid(
             state = gridState,
@@ -429,13 +427,7 @@ internal fun DashboardLibraryDirectoriesGrid(
             }
         }
     }
-    if (profile.usePivotScroll) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
-            gridContent()
-        }
-    } else {
-        gridContent()
-    }
+    gridContent()
 }
 
 internal fun collectionTypeDisplayLabel(collectionType: String?): String? =

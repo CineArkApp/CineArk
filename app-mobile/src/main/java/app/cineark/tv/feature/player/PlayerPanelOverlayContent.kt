@@ -29,14 +29,11 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun BoxScope.PlayerEpisodeDrawerOverlay(
     session: PlayerSession,
-    isMobileTouch: Boolean,
-    settings: AppSettingsStore.Settings,
     episodes: List<LibraryItem>,
     seasons: List<LibraryItem>,
     selectedSeasonId: String?,
     episodeDrawerVisible: Boolean,
     episodeViewMode: EpisodeViewMode,
-    returnToOsdOnOverlayClose: Boolean,
     onSelectSeason: (String) -> Unit,
     onSetEpisodeViewMode: (EpisodeViewMode) -> Unit,
     onSetReturnToOsd: (Boolean) -> Unit,
@@ -45,25 +42,28 @@ internal fun BoxScope.PlayerEpisodeDrawerOverlay(
     onSelectEpisode: (LibraryItem) -> Unit,
     onCloseEpisodeDrawer: () -> Unit,
 ) {
-    val drawerBody: @Composable BoxScope.() -> Unit = {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onCloseEpisodeDrawer,
+            ),
+    ) {
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(PlayerDrawerScrimBrush)
-                .then(
-                    if (isMobileTouch) {
-                        Modifier
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = {},
-                            )
-                            .displayCutoutPadding()
-                            .navigationBarsPadding()
-                    } else Modifier,
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
                 )
-                .padding(top = if (isMobileTouch) 18.dp else 52.dp, bottom = if (isMobileTouch) 14.dp else 22.dp),
+                .displayCutoutPadding()
+                .navigationBarsPadding()
+                .padding(top = 18.dp, bottom = 14.dp),
         ) {
             SegmentedEpisodePicker(
                 episodes = episodes,
@@ -79,36 +79,16 @@ internal fun BoxScope.PlayerEpisodeDrawerOverlay(
                     onSetEpisodeDrawerVisible(false)
                     if (ep.id != session.item.id) onSelectEpisode(ep)
                 },
-                horizontalPadding = if (isMobileTouch) 16.dp else 48.dp,
+                horizontalPadding = 16.dp,
                 badgeTextForCurrent = "当前播放",
-                hintText = when {
-                    isMobileTouch -> null
-                    episodes.size > 15 -> "CH± 翻段 · ↑ 切分段"
-                    returnToOsdOnOverlayClose -> "↑ 返回控制栏"
-                    else -> "↑ 关闭"
-                },
+                hintText = null,
                 compactDrawerStyle = true,
-                unpinLeftFocus = settings.expUnpinLeftFocus,
-                initialFocusOnCurrent = !isMobileTouch,
+                unpinLeftFocus = false,
+                initialFocusOnCurrent = false,
                 initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
                 onMoveUpOut = onCloseEpisodeDrawer,
             )
         }
-    }
-    if (isMobileTouch) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onCloseEpisodeDrawer,
-                ),
-        ) {
-            drawerBody()
-        }
-    } else {
-        drawerBody()
     }
 }
 
@@ -120,7 +100,6 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
     controller: PlayerController,
     player: androidx.media3.exoplayer.ExoPlayer?,
     profile: ArkUiProfile,
-    isMobileTouch: Boolean,
     settings: AppSettingsStore.Settings,
     settingsStore: AppSettingsStore?,
     aspectMode: PlayerAspectMode,

@@ -84,7 +84,6 @@ import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.ResumePillShape
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.details.buildRatingBadges
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.LibraryItem
@@ -344,11 +343,6 @@ internal fun DashboardHeroThumbStrip(
 ) {
     val dimens = LocalArkDimens.current
     var stripFocused by remember { mutableStateOf(false) }
-    val heroStripPivotSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = dimens.pageMarginHorizontal,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = dimens.pageMarginHorizontal,
-    )
     val heroStripRow: @Composable () -> Unit = {
         LazyRow(
             state = stripListState,
@@ -473,9 +467,5 @@ internal fun DashboardHeroThumbStrip(
             }
         }
     }
-    if (profile.usePivotScroll) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides heroStripPivotSpec) { heroStripRow() }
-    } else {
-        heroStripRow()
-    }
+    heroStripRow()
 }

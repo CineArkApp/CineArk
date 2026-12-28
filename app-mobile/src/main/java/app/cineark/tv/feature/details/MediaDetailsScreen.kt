@@ -44,8 +44,8 @@ import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldAutoPlayHeroTrailer
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.home.rememberHeroTrailerPlayer
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Trailer
@@ -140,10 +140,7 @@ fun MediaDetailsScreen(
     val hasSideOverlay = showVersionPanel || showAudioPanel || showCrossServerPanel ||
         activeMenuEpisode != null || overviewOverride != null || showOverviewReader
     var restoringReturnFocus by remember { mutableStateOf(returnFocus != null) }
-    val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = 96.dp, keepWithinBounds = true, boundsPaddingDp = 96.dp, endBoundsPaddingDp = 112.dp,
-        enabled = { !heroHasFocus && !hasSideOverlay && !restoringReturnFocus },
-    )
+    val verticalKeepInBoundsSpec = LocalBringIntoViewSpec.current
     LaunchedEffect(heroHasFocus, hasSideOverlay, restoringReturnFocus) {
         if (heroHasFocus && !hasSideOverlay && !restoringReturnFocus && scrollState.value > 0) {
             delay(60)
@@ -655,7 +652,7 @@ fun MediaDetailsScreen(
                 trailerReturnTargetIdx = trailerReturnTargetIdx,
                 similarReturnTargetIdx = similarReturnTargetIdx,
                 returnRowFocusRequester = returnRowFocusRequester,
-                unpinLeftFocus = appSettings.expUnpinLeftFocus,
+                unpinLeftFocus = false,
             ),
             actions = DetailsScrollActions(
                 onHeroFocusChanged = { heroHasFocus = it },

@@ -14,8 +14,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.theme.ArkMediaBookshelfRow
 import app.cineark.tv.core.ui.theme.ArkMediaCard
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import app.cineark.tv.core.ui.theme.CardIdleBg
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
@@ -91,11 +91,6 @@ internal fun SearchPosterBookshelfRow(
     onCardFocused: ((String) -> Unit)? = null,
 ) {
     val dimens = LocalArkDimens.current
-    val searchPivot = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = dimens.pageMarginHorizontal,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = dimens.pageMarginHorizontal,
-    )
     ArkMediaBookshelfRow(
         title = title,
         items = cards,
@@ -104,7 +99,7 @@ internal fun SearchPosterBookshelfRow(
         spacing = dimens.portraitSpacing,
         topPadding = 6.dp,
         listState = listState,
-        pivotSpec = searchPivot,
+        pivotSpec = LocalBringIntoViewSpec.current,
         firstCardFocusRequester = firstCardFocus,
         returnFocusTargetIndex = returnFocusTargetIndex,
         returnCardFocusRequester = returnCardFocusRequester,

@@ -79,7 +79,6 @@ import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.resolveEpisodeGridColumns
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.LibraryItem
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -115,11 +114,6 @@ internal fun EpisodeCardsStrip(
         }
     }
     var rowFocused by remember { mutableStateOf(false) }
-    val pivotSpec = rememberArkPivotBringIntoViewSpec(
-        horizontalPadding,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = horizontalPadding,
-    )
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     val isCompactMobile = profile.isMobileLayout
@@ -325,13 +319,7 @@ internal fun EpisodeCardsStrip(
             }
         }
     }
-    if (profile.usePivotScroll) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-            stripContent()
-        }
-    } else {
-        stripContent()
-    }
+    stripContent()
 }
 
 /** 10 列紧凑数字网格模式（百集长剧最多 6~7 下直达任意一集）。 */

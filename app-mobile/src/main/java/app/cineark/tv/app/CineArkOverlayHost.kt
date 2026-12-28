@@ -134,8 +134,6 @@ internal fun CineArkDrawerAndLibraryGridHost(
                 loading = rawLibs.loading,
                 error = rawLibs.error,
                 onRetry = { vm.retryServerLibraries(allLibServer.id) },
-                cardGlowEnabled = appSettings.cardGlowEnabled,
-                cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
                 modifier = Modifier.fillMaxSize(),
             )
         }

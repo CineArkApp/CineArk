@@ -61,12 +61,10 @@ fun PlayerScreen(
 ) {
     val profile = LocalArkUiProfile.current
     val windowChrome = LocalArkWindowChrome.current
-    val isMobileTouch = !app.cineark.tv.BuildConfig.IS_TV_FLAVOR
     val fallbackSettings = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (settingsStore?.state ?: fallbackSettings).collectAsState()
 
-    val ui = remember { PlayerOverlayUiState(isMobileTouch) }
-    ui.isMobileTouch = isMobileTouch
+    val ui = remember { PlayerOverlayUiState() }
     val latestSession by rememberUpdatedState(session)
     val latestController by rememberUpdatedState(controller)
     val currentPlaybackIdentity = resolvePlaybackSeekIdentity(session, controller)
@@ -98,7 +96,6 @@ fun PlayerScreen(
         if (idx >= 0 && idx + 1 < episodes.size) episodes[idx + 1] else null
     }
 
-    val displayRateController = rememberPlayerDisplayRateController(profile, controller, session, settings)
     val previewBitmap = rememberSeekPreviewBitmap(session, httpClient, activeSeekPreviewMs)
     val player = controller?.player
     val isBuffering = controller == null || controller.isBuffering
@@ -161,15 +158,13 @@ fun PlayerScreen(
     ArkBackHandler(enabled = true) { handleBack() }
 
     PlayerTimersAndChromeEffects(
-        session = session, controller = controller, profile = profile, windowChrome = windowChrome,
-        isMobileTouch = isMobileTouch, isPaused = isPaused, isBuffering = isBuffering,
+        profile = profile, windowChrome = windowChrome,
+        isPaused = isPaused,
         osdVisible = ui.osdVisible, osdHideTick = ui.osdHideTick, hasModalOverlay = hasModalOverlay,
         isTouchScrubbing = activeTouchScrubbing,
         screenLocked = ui.screenLocked, lockOverlayVisible = ui.lockOverlayVisible,
         lockOverlayTick = ui.lockOverlayTick, statusToast = ui.statusToast, statusToastTick = ui.statusToastTick,
-        exitHintVisible = ui.exitHintVisible, exitHintTick = ui.exitHintTick, showSkipPill = showSkipPill,
-        promptSegKey = promptSegKey, showAutoNextCard = showAutoNextCard,
-        skipIntroFocusRequester = skipIntroFocusRequester, videoFocusRequester = videoFocusRequester,
+        exitHintVisible = ui.exitHintVisible, exitHintTick = ui.exitHintTick,
         onHideLockOverlay = { ui.lockOverlayVisible = false },
         onClearStatusToast = { ui.statusToast = null },
         onHideExitHint = { ui.exitHintVisible = false },
@@ -188,7 +183,6 @@ fun PlayerScreen(
                 handlePlayerGlobalKeyEvent(
                     event = event,
                     controller = controller,
-                    displayRateController = displayRateController,
                     episodeDrawerVisible = ui.episodeDrawerVisible,
                     nextEpisode = nextEpisode,
                     episodes = episodes,
@@ -211,29 +205,17 @@ fun PlayerScreen(
         val displayTitle = remember(session.item) { formatPlayerDisplayTitle(session.item) }
         PlayerVideoSurfaceHost(
             controller = controller, player = player, settings = settings, aspectMode = ui.aspectMode,
-            displayRateController = displayRateController, episodeDrawerVisible = ui.episodeDrawerVisible,
-            osdVisible = ui.osdVisible, hasModalOverlay = hasModalOverlay, isPaused = isPaused,
-            seekPreviewMs = activeSeekPreviewMs, videoFocusRequester = videoFocusRequester,
-            onTryCommitSeekPreview = {
-                val liveIdentity = resolvePlaybackSeekIdentity(latestSession, latestController)
-                ui.commitPendingSeekIfValid(
-                    expectedIdentity = liveIdentity,
-                    expectedTargetMs = null,
-                    currentIdentityProvider = { resolvePlaybackSeekIdentity(latestSession, latestController) },
-                    controller = latestController,
-                )
-            },
-            onShowOsdFromVideo = { ui.showOsdFromVideo() },
-            onToggleInfoHud = { ui.showInfoHud = !ui.showInfoHud },
-            onTriggerSeekStep = triggerSeekStep,
+            episodeDrawerVisible = ui.episodeDrawerVisible,
+            osdVisible = ui.osdVisible, isPaused = isPaused,
+            seekPreviewMs = activeSeekPreviewMs,
         )
 
         controller?.let { DanmakuOverlay(it) }
 
         PlayerHudPromptHost(
             session = session, controller = controller, player = player, displayTitle = displayTitle,
-            profile = profile, isMobileTouch = isMobileTouch, windowChrome = windowChrome, settings = settings,
-            aspectMode = ui.aspectMode, displayRateController = displayRateController, statusToast = ui.statusToast,
+            windowChrome = windowChrome, settings = settings,
+            aspectMode = ui.aspectMode, statusToast = ui.statusToast,
             exitHintVisible = ui.exitHintVisible, hasModalOverlay = hasModalOverlay, hasError = hasError,
             isPaused = isPaused, showInfoHud = ui.showInfoHud, osdVisible = ui.osdVisible,
             screenLocked = ui.screenLocked, lockOverlayVisible = ui.lockOverlayVisible, preBoostSpeed = ui.preBoostSpeed,
@@ -269,7 +251,7 @@ fun PlayerScreen(
         )
         PlayerPanelHost(
             session = session, controller = controller, player = player, displayTitle = displayTitle,
-            profile = profile, isMobileTouch = isMobileTouch, windowChrome = windowChrome, settings = settings,
+            profile = profile, windowChrome = windowChrome, settings = settings,
             settingsStore = settingsStore, aspectMode = ui.aspectMode, showInfoHud = ui.showInfoHud,
             osdVisible = ui.osdVisible, seekPreviewMs = activeSeekPreviewMs, hasModalOverlay = hasModalOverlay,
             episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,

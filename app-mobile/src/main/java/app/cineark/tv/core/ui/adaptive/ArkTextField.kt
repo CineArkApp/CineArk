@@ -39,10 +39,10 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.TvCardBg
-import app.cineark.tv.core.ui.theme.TvCardBorder
-import app.cineark.tv.core.ui.theme.TvCardFocusedBg
-import app.cineark.tv.core.ui.theme.TvFocusAccent
+import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkSurface
+import app.cineark.tv.core.ui.theme.CineArkSurfaceWarm
 
 /**
  * 三端统一单行输入框：
@@ -60,12 +60,12 @@ fun ArkTextField(
     textColor: Color = ArkTextPrimary,
     placeholderColor: Color = ArkHintGrey,
     labelDefaultColor: Color = ArkTextSecondary,
-    hintColor: Color = TvFocusAccent,
-    cursorColor: Color = TvFocusAccent,
-    containerBgDefault: Color = TvCardBg,
-    containerBgFocused: Color = TvCardFocusedBg,
-    borderDefault: Color = TvCardBorder,
-    borderFocused: Color = TvFocusAccent,
+    hintColor: Color = CineArkPrimary,
+    cursorColor: Color = CineArkPrimary,
+    containerBgDefault: Color = CineArkSurface,
+    containerBgFocused: Color = CineArkSurfaceWarm,
+    borderDefault: Color = CineArkBorderSubtle,
+    borderFocused: Color = CineArkPrimary,
     borderEditing: Color = borderFocused,
     borderWidthDefault: Dp = 1.dp,
     borderWidthFocused: Dp = 2.dp,

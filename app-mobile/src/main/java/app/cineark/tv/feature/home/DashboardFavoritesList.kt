@@ -38,7 +38,6 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.PersonalCard
@@ -212,13 +211,11 @@ internal fun DashboardFavoritesList(
         onReturnFocusConsumed?.invoke()
     }
 
-    val favPivotSpec = rememberArkPivotBringIntoViewSpec(38.dp)
-    CompositionLocalProvider(LocalBringIntoViewSpec provides favPivotSpec) {
-        LazyColumn(
-            state = favoritesListState,
-            modifier = modifier.fillMaxSize().padding(top = top).onFocusChanged { listFocused = it.hasFocus },
-            contentPadding = PaddingValues(bottom = bottomPad),
-        ) {
+    LazyColumn(
+        state = favoritesListState,
+        modifier = modifier.fillMaxSize().padding(top = top).onFocusChanged { listFocused = it.hasFocus },
+        contentPadding = PaddingValues(bottom = bottomPad),
+    ) {
             itemsIndexed(flatEntries, key = { _, entry -> entry.layoutKey }) { entryPos, entry ->
                 val sectionKey = entry.sectionKey
                 val entryReq = if (entryPos == 0) contentFocusRequester else sectionEntryRequester(sectionKey)
@@ -263,5 +260,4 @@ internal fun DashboardFavoritesList(
                 }
             }
         }
-    }
 }

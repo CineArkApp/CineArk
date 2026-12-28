@@ -23,7 +23,7 @@ class MobilePlayerKeyHandlingTest {
 
         assertFalse(
             handlePlayerGlobalKey(
-                key = Key.Menu, controller = null, displayRateController = null,
+                key = Key.Menu, controller = null,
                 episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
                 currentItemId = ep1.id, panelOpen = false,
                 onHandleBack = { backCalls++ }, onTriggerSeekStep = { seekDirs += it },
@@ -34,7 +34,7 @@ class MobilePlayerKeyHandlingTest {
         )
         assertFalse(
             handlePlayerGlobalKey(
-                key = Key.Info, controller = null, displayRateController = null,
+                key = Key.Info, controller = null,
                 episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
                 currentItemId = ep1.id, panelOpen = false,
                 onHandleBack = { backCalls++ }, onTriggerSeekStep = { seekDirs += it },
@@ -45,7 +45,7 @@ class MobilePlayerKeyHandlingTest {
         )
         assertTrue(
             handlePlayerGlobalKey(
-                key = Key.MediaRewind, controller = null, displayRateController = null,
+                key = Key.MediaRewind, controller = null,
                 episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
                 currentItemId = ep1.id, panelOpen = false,
                 onHandleBack = { backCalls++ }, onTriggerSeekStep = { seekDirs += it },
@@ -56,7 +56,7 @@ class MobilePlayerKeyHandlingTest {
         )
         assertTrue(
             handlePlayerGlobalKey(
-                key = Key.MediaPrevious, controller = null, displayRateController = null,
+                key = Key.MediaPrevious, controller = null,
                 episodeDrawerVisible = false, nextEpisode = null, episodes = listOf(ep1, ep2),
                 currentItemId = ep2.id, panelOpen = false,
                 onHandleBack = { backCalls++ }, onTriggerSeekStep = { seekDirs += it },
@@ -67,7 +67,7 @@ class MobilePlayerKeyHandlingTest {
         )
         assertTrue(
             handlePlayerGlobalKey(
-                key = Key.Escape, controller = null, displayRateController = null,
+                key = Key.Escape, controller = null,
                 episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
                 currentItemId = ep1.id, panelOpen = false,
                 onHandleBack = { backCalls++ }, onTriggerSeekStep = { seekDirs += it },

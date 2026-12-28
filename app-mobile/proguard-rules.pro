@@ -13,11 +13,6 @@
 }
 -keep class io.github.peerless2012.ass.** { *; }
 
-# AndroidViewModel created via reflection by default factory.
--keep class app.cineark.tv.feature.main.MainViewModel {
-    public <init>(android.app.Application);
-}
-
 # Coil 3 + OkHttp 3 + Okio.
 -dontwarn coil3.**
 -dontwarn okhttp3.**

@@ -65,7 +65,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.PersonDetailsState
@@ -225,9 +224,6 @@ internal fun PersonFilmographySection(
         return
     }
 
-    val personPivotSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = sideMargin, keepWithinBounds = unpinLeftFocus, boundsPaddingDp = sideMargin,
-    )
     if (hasServerWorks) {
         var worksRowFocused by remember { mutableStateOf(false) }
         val row: @Composable () -> Unit = {
@@ -255,7 +251,7 @@ internal fun PersonFilmographySection(
                 }
             }
         }
-        if (profile.usePivotScroll) CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { row() } else row()
+        row()
     } else if (hasTmdbCredits) {
         var tmdbRowFocused by remember { mutableStateOf(false) }
         val row: @Composable () -> Unit = {
@@ -282,7 +278,7 @@ internal fun PersonFilmographySection(
                 }
             }
         }
-        if (profile.usePivotScroll) CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { row() } else row()
+        row()
     }
     if (hasEpisodes) {
         var epRowFocused by remember { mutableStateOf(false) }
@@ -325,7 +321,7 @@ internal fun PersonFilmographySection(
                 }
             }
         }
-        if (profile.usePivotScroll) CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { row() } else row()
+        row()
     }
 }
 

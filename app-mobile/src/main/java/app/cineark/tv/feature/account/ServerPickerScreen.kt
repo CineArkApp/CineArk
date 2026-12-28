@@ -13,12 +13,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.Image
@@ -26,10 +22,10 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.theme.TvActionPill
-import app.cineark.tv.core.ui.theme.TvButton
-import app.cineark.tv.core.ui.theme.TvCard
-import app.cineark.tv.core.ui.theme.TvFocusAccent
+import app.cineark.tv.core.ui.theme.ArkActionPill
+import app.cineark.tv.core.ui.theme.ArkInteractiveCard
+import app.cineark.tv.core.ui.theme.ArkPrimaryButton
+import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.R
 
@@ -49,16 +45,13 @@ fun ServerPickerScreen(
     onDiscoveredPicked: (MediaServer) -> Unit = {},
 ) {
     val profile = LocalArkUiProfile.current
-    val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { initialFocus.requestFocus() }
-    }
     val hPad = if (profile.isMobileLayout) 16.dp else 28.dp
-    val topPad = if (!profile.isTv) rememberCompactTopSafePadding(extra = 10.dp) else 28.dp
+    val topPad = rememberCompactTopSafePadding(extra = 10.dp)
     Column(
         modifier
             .fillMaxSize()
-            .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
+            .horizontalDisplayCutoutPadding()
+            .navigationBarsPadding()
             .padding(start = hPad, end = hPad, top = topPad, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -76,7 +69,7 @@ fun ServerPickerScreen(
                 )
                 Text("CineArk", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 10.dp))
             }
-            TvActionPill("设置", onClick = onOpenSettings)
+            ArkActionPill("设置", onClick = onOpenSettings)
         }
         Text("媒体服务器", style = MaterialTheme.typography.titleMedium)
         LazyColumn(
@@ -84,7 +77,7 @@ fun ServerPickerScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(servers) { server ->
-                TvCard(onClick = { onServerPicked(server) }, modifier = Modifier.fillMaxWidth()) {
+                ArkInteractiveCard(onClick = { onServerPicked(server) }, modifier = Modifier.fillMaxWidth()) {
                     Row(
                         Modifier.fillMaxWidth().padding(18.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -102,14 +95,14 @@ fun ServerPickerScreen(
                                 Text(server.baseUrl, style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        Text(if (server.type.name == "JELLYFIN") "Jellyfin" else "Emby", color = TvFocusAccent)
+                        Text(if (server.type.name == "JELLYFIN") "Jellyfin" else "Emby", color = CineArkPrimary)
                     }
                 }
             }
             if (discovered.isNotEmpty()) {
                 item { Text("局域网发现", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp)) }
                 items(discovered) { server ->
-                    TvCard(onClick = { onDiscoveredPicked(server) }, modifier = Modifier.fillMaxWidth()) {
+                    ArkInteractiveCard(onClick = { onDiscoveredPicked(server) }, modifier = Modifier.fillMaxWidth()) {
                         Row(
                             Modifier.fillMaxWidth().padding(18.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -127,7 +120,7 @@ fun ServerPickerScreen(
                                     Text(server.baseUrl, style = MaterialTheme.typography.bodySmall)
                                 }
                             }
-                            Text("局域网发现", color = TvFocusAccent)
+                            Text("局域网发现", color = CineArkPrimary)
                         }
                     }
                 }
@@ -139,10 +132,10 @@ fun ServerPickerScreen(
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        TvButton(
+        ArkPrimaryButton(
             text = "添加服务器",
             onClick = onAddServer,
-            modifier = Modifier.focusRequester(initialFocus).padding(top = 4.dp),
+            modifier = Modifier.padding(top = 4.dp),
         )
     }
 }

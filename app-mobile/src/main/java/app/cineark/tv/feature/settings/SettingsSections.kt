@@ -10,9 +10,6 @@ import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldAutoPlayHeroTrailer
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowDpadSeekSettings
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvFocusSettings
 import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import kotlin.math.abs
@@ -32,7 +29,6 @@ internal fun DisplayVisualContent(
     onOpenRatingSources: () -> Unit,
 ) {
     val profile = LocalArkUiProfile.current
-    val showTvFocus = resolveShouldShowTvFocusSettings(profile)
     SettingsSectionCard("启动与首页", accent, onInspect, railFocus) {
         Stepper(
             label = "启动页面",
@@ -72,7 +68,7 @@ internal fun DisplayVisualContent(
         )
     }
 
-    SettingsSectionCard(if (showTvFocus) "海报与焦点" else "海报与角标", accent, onInspect, railFocus) {
+    SettingsSectionCard("海报与角标", accent, onInspect, railFocus) {
         Toggle(
             label = "横版海报",
             subtitle = "使用 16:9 横版海报",
@@ -109,7 +105,6 @@ internal fun DisplayVisualContent(
             modifier = Modifier.focusRequester(ratingSourcesFocus),
             onClick = onOpenRatingSources,
         )
-        DeviceFocusRows(s, store)
     }
 
     SettingsSectionCard("语言与元数据", accent, onInspect, railFocus) {
@@ -136,42 +131,38 @@ internal fun PlaybackDecodeContent(
     onOpenVideoVersionPolicy: () -> Unit,
     onOpenPreferredSubtitles: () -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
-    val showIec = resolveShouldShowIecPassthrough(profile)
     SettingsSectionCard("画质与音频", accent, onInspect, railFocus) {
         Drill(
             label = "默认视频版本",
-            summary = formatVideoVersionRuleSummary(s, isTv = profile.isTv),
+            summary = formatVideoVersionRuleSummary(s, isTv = false),
             badgeText = "选流规则",
             description = "多版本片源按分辨率、HDR、音轨与码率自动选择。",
             hint = "进入配置",
             modifier = Modifier.focusRequester(videoVersionFocus),
             onClick = onOpenVideoVersionPolicy,
         )
-        val audioOptions = AudioOutputMode.entriesForPlatform(isTv = showIec)
-        val currentAudioMode = AudioOutputMode.effectiveForPlatform(s.audioOutputModeEnum, isTv = showIec)
+        val audioOptions = AudioOutputMode.entriesForPlatform(isTv = false)
+        val currentAudioMode = AudioOutputMode.effectiveForPlatform(s.audioOutputModeEnum, isTv = false)
         Stepper(
             label = "音频输出模式",
-            subtitle = currentAudioMode.subtitleFor(isTv = showIec),
+            subtitle = currentAudioMode.subtitleFor(isTv = false),
             options = audioOptions,
             current = currentAudioMode,
-            valueLabel = { it.labelFor(isTv = showIec) },
-            description = currentAudioMode.descriptionFor(isTv = showIec),
+            valueLabel = { it.labelFor(isTv = false) },
+            description = currentAudioMode.descriptionFor(isTv = false),
             onSelect = { store?.setAudioOutputMode(it) },
         )
         val currentDvMode = s.dvCompatModeEnum
         Stepper(
             label = "杜比视界 P7 兼容",
-            subtitle = currentDvMode.subtitleFor(isTv = profile.isTv),
+            subtitle = currentDvMode.subtitleFor(isTv = false),
             options = DolbyVisionCompatMode.entries,
             current = currentDvMode,
             valueLabel = { it.label },
-            description = currentDvMode.descriptionFor(isTv = profile.isTv),
+            description = currentDvMode.descriptionFor(isTv = false),
             onSelect = { store?.setDvCompatMode(it) },
         )
     }
-
-    DeviceDisplaySettings(s, store, accent, onInspect, railFocus)
 
     SettingsSectionCard("缓冲与预加载", accent, onInspect, railFocus) {
         Stepper(
@@ -275,9 +266,7 @@ internal fun ControlsSkipContent(
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenIntroSources: () -> Unit,
 ) {
-    val showDpadSeek = resolveShouldShowDpadSeekSettings(LocalArkUiProfile.current)
-    SettingsSectionCard(if (showDpadSeek) "进度跳转与退出" else "进度与退出", accent, onInspect, railFocus) {
-        DeviceSeekRows(s, store)
+    SettingsSectionCard("进度与退出", accent, onInspect, railFocus) {
         Toggle(
             label = "进度条标记片头尾",
             subtitle = "在进度条上高亮片头与片尾区间",

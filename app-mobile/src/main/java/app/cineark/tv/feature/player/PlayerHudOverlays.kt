@@ -72,8 +72,6 @@ internal fun PlayerInfoHud(
     title: String,
     controller: PlayerController,
     aspectMode: PlayerAspectMode,
-    displayRefreshRateHz: Float = 0f,
-    isMobileTouch: Boolean = false,
     onDismiss: (() -> Unit)? = null,
     session: PlayerSession? = null,
 ) {
@@ -116,9 +114,7 @@ internal fun PlayerInfoHud(
     }
     val resText = if (stats.videoWidth > 0 && stats.videoHeight > 0) "${stats.videoWidth}×${stats.videoHeight}" else "读取中…"
     val fpsText = if (stats.videoFps > 0f) " · %.2f fps".format(stats.videoFps) else ""
-    val displayHzLabel = formatRefreshRateLabel(displayRefreshRateHz)
-    val displayHzText = if (displayHzLabel.isNotEmpty()) " · 屏幕 $displayHzLabel" else ""
-    val videoLine = listOfNotNull(resText, hudVideoCodec).joinToString(" · ") + fpsText + displayHzText
+    val videoLine = listOfNotNull(resText, hudVideoCodec).joinToString(" · ") + fpsText
     val videoValueColor = when {
         dvPath == ActiveDvOutputPath.CONVERTED_P81 -> CineArkInfoSoft
         dvPath == ActiveDvOutputPath.CONVERTED_HDR10 || showFallbackChip -> CineArkWarningSoft
@@ -144,12 +140,12 @@ internal fun PlayerInfoHud(
 
     Column(
         modifier = Modifier
-            .then(if (isMobileTouch) Modifier.widthIn(max = 316.dp) else Modifier.width(370.dp))
+            .widthIn(max = 316.dp)
             .clip(PlayerCardShape14)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
             .then(
-                if (isMobileTouch && onDismiss != null) {
+                if (onDismiss != null) {
                     Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -187,9 +183,7 @@ internal fun PlayerInfoHud(
                         )
                     }
                 }
-                if (isMobileTouch) {
-                    Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
-                }
+                Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
             }
         }
         InfoHudRow("片名", title)
@@ -246,7 +240,6 @@ internal fun SeekPreviewHud(
     delayLabel: String,
     introSegments: List<IntroSegment>,
     previewBitmap: ImageBitmap? = null,
-    isMobileTouch: Boolean = false,
 ) {
     Box(Modifier.fillMaxSize()) {
         val abs = kotlin.math.abs(deltaMs) / 1000
@@ -358,14 +351,15 @@ internal fun SeekPreviewHud(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .background(PlayerSeekBarScrimBrush)
-                .then(if (isMobileTouch) Modifier.displayCutoutPadding().navigationBarsPadding() else Modifier)
-                .padding(horizontal = if (isMobileTouch) 20.dp else 48.dp, vertical = if (isMobileTouch) 16.dp else 26.dp),
+                .displayCutoutPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
                 fmtMs(previewPosMs),
-                style = if (isMobileTouch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
             )
             Box(Modifier.weight(1f).height(20.dp), contentAlignment = Alignment.CenterStart) {
@@ -386,7 +380,7 @@ internal fun SeekPreviewHud(
             val remain = (totalDurMs - previewPosMs).coerceAtLeast(0L)
             Text(
                 "-${fmtMs(remain)}",
-                style = if (isMobileTouch) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelLarge,
                 color = OsdTextSecondary,
             )
         }

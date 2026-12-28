@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -27,12 +26,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
-import app.cineark.tv.core.ui.theme.arkCardFocus
+import app.cineark.tv.core.ui.theme.CineArkPrimary
 
 /**
- * 三端统一点击/长按/右键交互修饰符：
+ * 移动端点击/长按/外接鼠键交互修饰符：
  * - TOUCH（手机/平板）：`combinedClickable` + Material 3 `ripple()` 涟漪反馈
- * - POINTER_KEYBOARD（Windows/外接鼠键）：左键单击 + 右键触发 `onLongClick` + 手型悬停光标
+ * - POINTER_KEYBOARD（平板外接鼠键）：左键单击 + 右键触发 `onLongClick` + 手型悬停光标
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -44,47 +43,44 @@ fun Modifier.arkInteractive(
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
 ): Modifier {
     val inputMode = LocalArkUiProfile.current.inputMode
-    return when (inputMode) {
-        ArkInputMode.DPAD, ArkInputMode.TOUCH -> {
-            this.combinedClickable(
+    return if (inputMode == ArkInputMode.POINTER_KEYBOARD) {
+        val currentOnLongClick by rememberUpdatedState(onLongClick)
+        val secondaryClickModifier = if (onLongClick != null && enabled) {
+            Modifier.pointerInput(enabled) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                            event.changes.forEach { it.consume() }
+                            currentOnLongClick?.invoke()
+                        }
+                    }
+                }
+            }
+        } else {
+            Modifier
+        }
+        this
+            .hoverable(interactionSource = interactionSource, enabled = enabled)
+            .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
+            .then(secondaryClickModifier)
+            .combinedClickable(
                 enabled = enabled,
                 interactionSource = interactionSource,
-                indication = ripple(),
+                indication = null,
                 onClick = onClick,
                 onLongClick = onLongClick,
                 onLongClickLabel = onLongClickLabel,
             )
-        }
-        ArkInputMode.POINTER_KEYBOARD -> {
-            val currentOnLongClick by rememberUpdatedState(onLongClick)
-            val secondaryClickModifier = if (onLongClick != null && enabled) {
-                Modifier.pointerInput(enabled) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
-                                event.changes.forEach { it.consume() }
-                                currentOnLongClick?.invoke()
-                            }
-                        }
-                    }
-                }
-            } else {
-                Modifier
-            }
-            this
-                .hoverable(interactionSource = interactionSource, enabled = enabled)
-                .pointerHoverIcon(if (enabled) PointerIcon.Hand else PointerIcon.Default)
-                .then(secondaryClickModifier)
-                .combinedClickable(
-                    enabled = enabled,
-                    interactionSource = interactionSource,
-                    indication = null,
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                    onLongClickLabel = onLongClickLabel,
-                )
-        }
+    } else {
+        this.combinedClickable(
+            enabled = enabled,
+            interactionSource = interactionSource,
+            indication = ripple(),
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = onLongClickLabel,
+        )
     }
 }
 
@@ -94,10 +90,9 @@ private val TouchPressScaleSpec = spring<Float>(
 )
 
 /**
- * 三端统一卡片高亮修饰符：
- * - DPAD：沿用完整 `arkCardFocus`（1.11x 缩放 + 呼吸琥珀金框 + 9-patch 光晕 + 同排压暗）
- * - POINTER_KEYBOARD：基于 `focused || hovered` 提供轻量微抬 + 柔和金边 + 光晕（不呼吸、不压暗）
- * - TOUCH：无聚焦放大与呼吸框，仅保留轻按压态缩放（0.97f）与细描边
+ * 移动端卡片反馈修饰符：
+ * - TOUCH：按压微缩（0.97f）与细描边，无 TV 聚焦放大/呼吸光晕
+ * - POINTER_KEYBOARD（平板外接鼠键）：悬停/聚焦轻量描边提示
  */
 @Composable
 fun Modifier.arkCardHighlight(
@@ -105,63 +100,47 @@ fun Modifier.arkCardHighlight(
     hovered: Boolean = false,
     pressed: Boolean = false,
     scale: Float? = null,
-    ringWidth: Dp = 2.5.dp,
+    ringWidth: Dp = 2.dp,
     shape: Shape = RoundedCornerShape(LocalArkDimens.current.cardCornerRadius),
     imageUrl: String? = null,
     glowColor: Color? = null,
-    enableGlow: Boolean = true,
-    enableBreathing: Boolean = true,
-    gapWidth: Dp = 3.5.dp,
+    enableGlow: Boolean = false,
+    enableBreathing: Boolean = false,
+    gapWidth: Dp = 0.dp,
     dimmed: Boolean = false,
 ): Modifier {
     val profile = LocalArkUiProfile.current
-    val dimens = LocalArkDimens.current
-    return when {
-        profile.useFocusZoom -> {
-            this.arkCardFocus(
-                focused = focused,
-                scale = scale ?: dimens.defaultCardScale,
-                ringWidth = ringWidth,
+    if (profile.useHoverEffects) {
+        val active = focused || hovered
+        val hoverScale by animateFloatAsState(
+            targetValue = if (active) (scale ?: 1.02f).coerceAtMost(1.04f) else 1f,
+            animationSpec = TouchPressScaleSpec,
+            label = "arkPointerCardScale",
+        )
+        return this
+            .graphicsLayer {
+                scaleX = hoverScale
+                scaleY = hoverScale
+            }
+            .border(
+                width = if (active) ringWidth.coerceAtMost(2.dp) else 1.dp,
+                color = if (active) CineArkPrimary.copy(alpha = 0.85f) else CineArkBorderSubtle.copy(alpha = 0.55f),
                 shape = shape,
-                imageUrl = imageUrl,
-                glowColor = glowColor,
-                enableGlow = enableGlow,
-                enableBreathing = enableBreathing,
-                gapWidth = gapWidth,
-                dimmed = dimmed,
             )
-        }
-        profile.useHoverEffects -> {
-            val active = focused || hovered
-            this.arkCardFocus(
-                focused = active,
-                scale = scale ?: dimens.defaultCardScale,
-                ringWidth = 2.dp,
-                shape = shape,
-                imageUrl = imageUrl,
-                glowColor = glowColor,
-                enableGlow = enableGlow,
-                enableBreathing = false,
-                gapWidth = 2.5.dp,
-                dimmed = false,
-            )
-        }
-        else -> {
-            val pressScale by animateFloatAsState(
-                targetValue = if (pressed) 0.97f else 1f,
-                animationSpec = TouchPressScaleSpec,
-                label = "arkTouchCardScale",
-            )
-            this
-                .graphicsLayer {
-                    scaleX = pressScale
-                    scaleY = pressScale
-                }
-                .border(
-                    width = 1.dp,
-                    color = CineArkBorderSubtle.copy(alpha = 0.55f),
-                    shape = shape,
-                )
-        }
     }
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = TouchPressScaleSpec,
+        label = "arkTouchCardScale",
+    )
+    return this
+        .graphicsLayer {
+            scaleX = pressScale
+            scaleY = pressScale
+        }
+        .border(
+            width = 1.dp,
+            color = CineArkBorderSubtle.copy(alpha = 0.55f),
+            shape = shape,
+        )
 }

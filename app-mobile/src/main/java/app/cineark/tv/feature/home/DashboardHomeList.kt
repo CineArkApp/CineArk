@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
@@ -179,7 +178,7 @@ internal fun DashboardHomeList(
                     }
                 }
                 if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
-                    listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
+                    listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat())
                 }
             } finally {
                 if (verticalNavJob === coroutineContext[Job]) pendingHomeSectionIdx = null

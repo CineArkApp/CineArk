@@ -73,7 +73,6 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.core.model.normalizeDvProfile
@@ -103,19 +102,13 @@ internal fun DetailsSidePanelShell(
     horizontalPadding: Dp = 20.dp,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val isTv = LocalArkUiProfile.current.isTv
-    val panelBringIntoViewSpec = rememberArkPivotBringIntoViewSpec(
-        pivotOffsetDp = 16.dp,
-        keepWithinBounds = true,
-        boundsPaddingDp = 16.dp,
-    )
     Box(
         modifier
             .width(width)
             .fillMaxHeight()
             .padding(24.dp)
             .clip(DetailsSidePanelShape)
-            .background(if (isTv) CineArkGlassFillStrong.copy(alpha = 1f) else CineArkGlassFillStrong)
+            .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, DetailsSidePanelShape)
             .pointerInput(Unit) { detectTapGestures {} }
             .onPreviewKeyEvent { ev ->
@@ -124,16 +117,14 @@ internal fun DetailsSidePanelShell(
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup(),
     ) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides panelBringIntoViewSpec) {
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = horizontalPadding, vertical = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                content = content,
-            )
-        }
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = horizontalPadding, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            content = content,
+        )
     }
 }
 

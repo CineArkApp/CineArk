@@ -39,7 +39,6 @@ import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import kotlinx.coroutines.delay
@@ -146,7 +145,6 @@ internal fun LibraryPosterGridSection(
             runCatching { headerFirstFocus.requestFocus() }
         }
     }
-    val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
     val gridContent: @Composable () -> Unit = {
         LazyVerticalGrid(
             state = gridState,
@@ -190,11 +188,7 @@ internal fun LibraryPosterGridSection(
             }
         }
     }
-    if (profile.usePivotScroll) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) { gridContent() }
-    } else {
-        gridContent()
-    }
+    gridContent()
 }
 
 @Composable

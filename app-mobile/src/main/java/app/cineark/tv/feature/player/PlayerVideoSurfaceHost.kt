@@ -11,8 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.input.key.key
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -26,17 +24,10 @@ internal fun PlayerVideoSurfaceHost(
     player: ExoPlayer?,
     settings: AppSettingsStore.Settings,
     aspectMode: PlayerAspectMode,
-    displayRateController: PlayerDisplaySync?,
     episodeDrawerVisible: Boolean,
     osdVisible: Boolean,
-    hasModalOverlay: Boolean,
     isPaused: Boolean,
     seekPreviewMs: Long?,
-    videoFocusRequester: FocusRequester,
-    onTryCommitSeekPreview: () -> Boolean,
-    onShowOsdFromVideo: () -> Unit,
-    onToggleInfoHud: () -> Unit,
-    onTriggerSeekStep: (Int) -> Unit,
 ) {
     val assActive = controller?.isAssActive ?: false
     val currentAssHandler = controller?.assHandler
@@ -50,17 +41,7 @@ internal fun PlayerVideoSurfaceHost(
         controller?.setAssFontScaleForLabel(settings.subtitleSize)
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .deviceVideoInput(
-                controller, player, displayRateController, osdVisible, hasModalOverlay,
-                videoFocusRequester, onTryCommitSeekPreview, onShowOsdFromVideo, onToggleInfoHud, onTriggerSeekStep,
-            ),
-    ) {
-        // 按 ExoPlayer 实例生命周期重建 PlayerView/SurfaceView：
-        // 切源、切集（非预载）或解码/DV 模式重建时先卸载旧 Surface，确保电视盒子 HWC 下电视频层并释放旧 V4L2/DV 上下文，
-        // 避免新旧解码器在同一 SurfaceView 上热切换触发冲突的 HDR10 DRM + DV VSIF 黑屏。
+    Box(modifier = Modifier.fillMaxSize()) {
         if (player != null) {
             key(player) {
                 var lastAppliedSubKey by remember { mutableStateOf<String?>(null) }
@@ -81,7 +62,6 @@ internal fun PlayerVideoSurfaceHost(
                             isFocusable = false
                             isFocusableInTouchMode = false
                             assHostRef[0] = CineArkAssOverlayHost(this)
-                            displayRateController?.attachPlayerView(this)
                         }
                     },
                     update = { view ->
@@ -90,7 +70,6 @@ internal fun PlayerVideoSurfaceHost(
                             view.resizeMode = aspectMode.resizeMode
                         }
                         view.keepScreenOn = !isPaused
-                        displayRateController?.attachPlayerView(view)
                         val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive"
                         if (lastAppliedSubKey != subKey) {
                             lastAppliedSubKey = subKey
@@ -102,7 +81,6 @@ internal fun PlayerVideoSurfaceHost(
                         view.player = null
                         assHostRef[0]?.release()
                         assHostRef[0] = null
-                        displayRateController?.detachPlayerView(view)
                     },
                     modifier = Modifier.fillMaxSize(),
                 )

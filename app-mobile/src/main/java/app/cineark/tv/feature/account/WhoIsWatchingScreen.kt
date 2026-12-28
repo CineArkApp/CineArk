@@ -90,7 +90,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.GlobalHintText
 
 /** 账号选择页色板（映射至 CineArkTheme 语义色板）。 */
 private val WhoBg = ArkBgDeep
@@ -291,10 +290,6 @@ fun WhoIsWatchingScreen(
                 }
             }
         }
-        GlobalHintText(
-            modifier = Modifier.align(Alignment.BottomEnd),
-            text = "确定进入 · 长按管理",
-        )
     }
 }
 

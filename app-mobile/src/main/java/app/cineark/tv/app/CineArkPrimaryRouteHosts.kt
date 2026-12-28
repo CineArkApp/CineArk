@@ -140,9 +140,6 @@ internal fun DashboardRouteHost(
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
         ratingSources = appSettings.ratingSources,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
         onLibraryViewClick = { view ->
             nav.resetLibraryBrowseState()
             nav.activeLibraryView = view
@@ -213,9 +210,6 @@ internal fun SearchRouteHost(
         onSelectSearchServerScope = { serverId -> vm.selectSearchServerScope(serverId, nav.searchQuery) },
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
         externalQuery = nav.searchQuery,
         onQueryChange = { nav.searchQuery = it },
         resultsListState = nav.searchResultsListState,
@@ -256,8 +250,6 @@ internal fun LibraryRouteHost(
         defaultSortSetting = appSettings.libraryDefaultSort,
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,
-        cardGlowEnabled = appSettings.cardGlowEnabled,
-        cardBorderBreathingEnabled = appSettings.cardBorderBreathingEnabled,
         externalGridState = nav.libraryGridState,
         externalSortBy = nav.librarySortBy,
         externalDescending = nav.libraryDescending,
@@ -272,6 +264,5 @@ internal fun LibraryRouteHost(
         returnFocusItemId = nav.libraryReturnFocusItemId,
         onReturnFocusConsumed = { nav.libraryReturnFocusItemId = null },
         activeLibraryViewId = nav.activeLibraryView?.id,
-        unpinLeftFocus = appSettings.expUnpinLeftFocus,
     )
 }

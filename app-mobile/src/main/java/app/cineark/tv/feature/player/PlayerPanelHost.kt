@@ -23,7 +23,6 @@ internal fun BoxScope.PlayerPanelHost(
     player: androidx.media3.exoplayer.ExoPlayer?,
     displayTitle: String,
     profile: ArkUiProfile,
-    isMobileTouch: Boolean,
     windowChrome: ArkWindowChrome,
     settings: AppSettingsStore.Settings,
     settingsStore: AppSettingsStore?,
@@ -91,10 +90,9 @@ internal fun BoxScope.PlayerPanelHost(
 
     if (episodeDrawerVisible && episodes.isNotEmpty()) {
         PlayerEpisodeDrawerOverlay(
-            session = session, isMobileTouch = isMobileTouch, settings = settings,
+            session = session,
             episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
             episodeDrawerVisible = episodeDrawerVisible, episodeViewMode = episodeViewMode,
-            returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,
             onSelectSeason = onSelectSeason, onSetEpisodeViewMode = onSetEpisodeViewMode,
             onSetReturnToOsd = onSetReturnToOsd, onSetOsdRestoreFocusTarget = onSetOsdRestoreFocusTarget,
             onSetEpisodeDrawerVisible = onSetEpisodeDrawerVisible,
@@ -106,7 +104,7 @@ internal fun BoxScope.PlayerPanelHost(
     if (panelKind != null && controller != null) {
         PlayerBentoOrSheetOverlay(
             panelKind = panelKind, session = session, controller = controller, player = player,
-            profile = profile, isMobileTouch = isMobileTouch, settings = settings, settingsStore = settingsStore,
+            profile = profile, settings = settings, settingsStore = settingsStore,
             aspectMode = aspectMode, showInfoHud = showInfoHud,
             panelSubRoute = panelSubRoute, panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
             returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,

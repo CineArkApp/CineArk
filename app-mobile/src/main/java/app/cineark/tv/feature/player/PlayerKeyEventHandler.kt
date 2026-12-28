@@ -1,7 +1,5 @@
 package app.cineark.tv.feature.player
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -11,7 +9,6 @@ import app.cineark.tv.feature.server.LibraryItem
 internal fun handlePlayerGlobalKeyEvent(
     event: androidx.compose.ui.input.key.KeyEvent,
     controller: PlayerController?,
-    displayRateController: PlayerDisplaySync?,
     episodeDrawerVisible: Boolean,
     nextEpisode: LibraryItem?,
     episodes: List<LibraryItem>,
@@ -28,7 +25,6 @@ internal fun handlePlayerGlobalKeyEvent(
     return handlePlayerGlobalKey(
         key = event.key,
         controller = controller,
-        displayRateController = displayRateController,
         episodeDrawerVisible = episodeDrawerVisible,
         nextEpisode = nextEpisode,
         episodes = episodes,
@@ -46,7 +42,6 @@ internal fun handlePlayerGlobalKeyEvent(
 internal fun handlePlayerGlobalKey(
     key: Key,
     controller: PlayerController?,
-    displayRateController: PlayerDisplaySync?,
     episodeDrawerVisible: Boolean,
     nextEpisode: LibraryItem?,
     episodes: List<LibraryItem>,
@@ -59,29 +54,20 @@ internal fun handlePlayerGlobalKey(
     onOpenPlaybackPanel: () -> Unit,
     onToggleInfoHud: () -> Unit,
 ): Boolean = when (key) {
-        Key.Escape -> { onHandleBack(); true }
-        Key.MediaPlayPause -> {
-            if (controller?.isWaitingForDisplaySync == true) {
-                displayRateController?.cancelSyncHoldAndPlay()
-                true
-            } else {
-                val p = controller?.player ?: return false
-                if (p.playWhenReady) p.pause() else p.play()
-                true
-            }
-        }
-        Key.MediaPlay -> {
-            if (controller?.isWaitingForDisplaySync == true) displayRateController?.cancelSyncHoldAndPlay()
-            else controller?.player?.play()
-            true
-        }
-        Key.MediaPause -> { controller?.player?.pause(); true }
-        Key.MediaFastForward -> { if (!episodeDrawerVisible) { onTriggerSeekStep(1); true } else false }
-        Key.MediaRewind -> { if (!episodeDrawerVisible) { onTriggerSeekStep(-1); true } else false }
-        Key.MediaNext -> { if (nextEpisode != null) { onSelectEpisode(nextEpisode); true } else false }
-        Key.MediaPrevious -> {
-            val curIdx = episodes.indexOfFirst { it.id == currentItemId }
-            if (curIdx > 0) { onSelectEpisode(episodes[curIdx - 1]); true } else false
-        }
-        else -> false
+    Key.Escape -> { onHandleBack(); true }
+    Key.MediaPlayPause -> {
+        val p = controller?.player ?: return false
+        if (p.playWhenReady) p.pause() else p.play()
+        true
     }
+    Key.MediaPlay -> { controller?.player?.play(); true }
+    Key.MediaPause -> { controller?.player?.pause(); true }
+    Key.MediaFastForward -> { if (!episodeDrawerVisible) { onTriggerSeekStep(1); true } else false }
+    Key.MediaRewind -> { if (!episodeDrawerVisible) { onTriggerSeekStep(-1); true } else false }
+    Key.MediaNext -> { if (nextEpisode != null) { onSelectEpisode(nextEpisode); true } else false }
+    Key.MediaPrevious -> {
+        val curIdx = episodes.indexOfFirst { it.id == currentItemId }
+        if (curIdx > 0) { onSelectEpisode(episodes[curIdx - 1]); true } else false
+    }
+    else -> false
+}

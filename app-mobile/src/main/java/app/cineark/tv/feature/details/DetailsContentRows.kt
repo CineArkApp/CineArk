@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardShape
@@ -73,10 +74,8 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
-import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Trailer
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
@@ -203,112 +202,98 @@ internal fun DetailsCastRow(
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
-    val pivotSpec = rememberArkPivotBringIntoViewSpec(
-        sideMargin,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = sideMargin,
-    )
     Column(modifier.fillMaxWidth()) {
         ArkSectionTitle(
             title = "演职员",
             rowFocused = rowFocused,
             modifier = Modifier.padding(start = sideMargin),
         )
-        CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
-            LazyRow(
-                state = listState,
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                contentPadding = PaddingValues(
-                    start = sideMargin,
-                    end = sideMargin,
-                    top = 16.dp,
-                    bottom = 8.dp,
-                ),
-                modifier = Modifier
-
-                    .onFocusChanged { rowFocused = it.hasFocus },
-            ) {
-                items(cast.size) { idx ->
-                    val member = cast[idx]
-                    val memberKey = castMemberReturnKey(member)
-                    var focused by remember { mutableStateOf(false) }
-                    Column(
-                        Modifier
-                            .width(156.dp)
-                            .zIndex(if (focused) 1f else 0f)
-                            .then(
-                                if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
-                                    Modifier.focusRequester(returnFocusRequester)
-                                } else Modifier,
-                            )
-                            .onFocusChanged {
-                                focused = it.isFocused || it.hasFocus
-                                if (focused) onCardFocused?.invoke(memberKey)
-                            }
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when {
-                                    ev.key == Key.DirectionLeft && idx == 0 -> true
-                                    ev.key == Key.DirectionRight && idx == cast.lastIndex -> true
-                                    else -> false
-                                }
-                            }
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onPersonClick(idx, member) },
-                            ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(ArkCardMetrics.CastAvatarSize)
-                                .arkCardFocus(
-                                    focused = focused,
-                                    scale = ArkCardMetrics.CircleCardScale,
-                                    shape = CircleShape,
-                                    imageUrl = member.profileUrl,
-                                    enableGlow = cardGlowEnabled,
-                                    enableBreathing = cardBorderBreathingEnabled,
-                                    dimmed = rowFocused && !focused,
-                                )
-                                .background(CardIdleBg, CircleShape)
-                                .clip(CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            val avatarUrl = remember(member.profileUrl) { optimizeCardImageUrl(member.profileUrl, 256) }
-                            var imgLoaded by remember(avatarUrl) { mutableStateOf(false) }
-                            if (!imgLoaded) {
-                                Text(
-                                    text = member.name.take(1),
-                                    style = MaterialTheme.typography.displaySmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = CineArkTextDim,
-                                )
-                            }
-                            if (avatarUrl != null) {
-                                AsyncImage(
-                                    model = avatarUrl,
-                                    contentDescription = member.name,
-                                    contentScale = ContentScale.Crop,
-                                    onSuccess = { success ->
-                                        imgLoaded = true
-                                        ImagePaletteExtractor.cacheFromCoilImageAsync(avatarUrl, success.result.image)
-                                    },
-                                    modifier = Modifier.fillMaxSize().clip(CircleShape),
-                                )
+        LazyRow(
+            state = listState,
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            contentPadding = PaddingValues(
+                start = sideMargin,
+                end = sideMargin,
+                top = 16.dp,
+                bottom = 8.dp,
+            ),
+            modifier = Modifier.onFocusChanged { rowFocused = it.hasFocus },
+        ) {
+            items(cast.size) { idx ->
+                val member = cast[idx]
+                val memberKey = castMemberReturnKey(member)
+                var focused by remember { mutableStateOf(false) }
+                Column(
+                    Modifier
+                        .width(156.dp)
+                        .zIndex(if (focused) 1f else 0f)
+                        .then(
+                            if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
+                                Modifier.focusRequester(returnFocusRequester)
+                            } else Modifier,
+                        )
+                        .onFocusChanged {
+                            focused = it.isFocused || it.hasFocus
+                            if (focused) onCardFocused?.invoke(memberKey)
+                        }
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when {
+                                ev.key == Key.DirectionLeft && idx == 0 -> true
+                                ev.key == Key.DirectionRight && idx == cast.lastIndex -> true
+                                else -> false
                             }
                         }
-                        ArkCardCaption(
-                            title = member.name,
-                            subtitle = member.character,
-                            rowFocused = rowFocused,
-                            cardFocused = focused,
-                            twoLines = true,
-                            alwaysShow = true,
-                            subtitleMaxLines = 1,
-                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onPersonClick(idx, member) },
+                        ),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Box(
+                        Modifier
+                            .size(ArkCardMetrics.CastAvatarSize)
+                            .arkCardHighlight(
+                                focused = focused,
+                                shape = CircleShape,
+                            )
+                            .background(CardIdleBg, CircleShape)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val avatarUrl = remember(member.profileUrl) { optimizeCardImageUrl(member.profileUrl, 256) }
+                        var imgLoaded by remember(avatarUrl) { mutableStateOf(false) }
+                        if (!imgLoaded) {
+                            Text(
+                                text = member.name.take(1),
+                                style = MaterialTheme.typography.displaySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = CineArkTextDim,
+                            )
+                        }
+                        if (avatarUrl != null) {
+                            AsyncImage(
+                                model = avatarUrl,
+                                contentDescription = member.name,
+                                contentScale = ContentScale.Crop,
+                                onSuccess = { success ->
+                                    imgLoaded = true
+                                    ImagePaletteExtractor.cacheFromCoilImageAsync(avatarUrl, success.result.image)
+                                },
+                                modifier = Modifier.fillMaxSize().clip(CircleShape),
+                            )
+                        }
                     }
+                    ArkCardCaption(
+                        title = member.name,
+                        subtitle = member.character,
+                        rowFocused = rowFocused,
+                        cardFocused = focused,
+                        twoLines = true,
+                        alwaysShow = true,
+                        subtitleMaxLines = 1,
+                    )
                 }
             }
         }
@@ -342,53 +327,44 @@ internal fun DetailsTrailerRow(
             rowFocused = rowFocused,
             modifier = Modifier.padding(start = sideMargin),
         )
-        val trailerPivotSpec = rememberArkPivotBringIntoViewSpec(
-            sideMargin,
-            keepWithinBounds = unpinLeftFocus,
-            boundsPaddingDp = sideMargin,
-        )
-        CompositionLocalProvider(LocalBringIntoViewSpec provides trailerPivotSpec) {
-            LazyRow(
-                state = listState,
-                horizontalArrangement = Arrangement.spacedBy(dimens.episodeSpacing),
-                contentPadding = PaddingValues(
-                    start = sideMargin,
-                    end = sideMargin,
-                    top = 16.dp,
-                    bottom = 12.dp,
-                ),
-                modifier = Modifier
-
-                    .onFocusChanged { rowFocused = it.hasFocus },
-            ) {
-                itemsIndexed(items, key = { _, item -> item.key }) { idx, item ->
-                    TrailerCard(
-                        item = item,
-                        cardWidth = cardWidth,
-                        cardScale = dimens.wideCardScale,
-                        useFocusZoom = profile.useFocusZoom,
-                        onClick = {
-                            when (item) {
-                                is DetailsTrailerItem.External -> onPlayExternal(idx, item)
-                                is DetailsTrailerItem.Metadata -> onTrailerClick(idx, item)
-                            }
-                        },
-                        rowFocused = rowFocused,
-                        cardGlowEnabled = cardGlowEnabled,
-                        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                        modifier = Modifier
-                            .then(
-                                if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
-                                    Modifier.focusRequester(returnFocusRequester)
-                                } else Modifier,
-                            )
-                            .onFocusChanged { if (it.isFocused || it.hasFocus) onCardFocused?.invoke(item.key) }
-                            .arkHorizontalRowBoundaryTrap(
-                                isFirst = idx == 0,
-                                isLast = idx == items.lastIndex,
-                            ),
-                    )
-                }
+        LazyRow(
+            state = listState,
+            horizontalArrangement = Arrangement.spacedBy(dimens.episodeSpacing),
+            contentPadding = PaddingValues(
+                start = sideMargin,
+                end = sideMargin,
+                top = 16.dp,
+                bottom = 12.dp,
+            ),
+            modifier = Modifier.onFocusChanged { rowFocused = it.hasFocus },
+        ) {
+            itemsIndexed(items, key = { _, item -> item.key }) { idx, item ->
+                TrailerCard(
+                    item = item,
+                    cardWidth = cardWidth,
+                    cardScale = dimens.wideCardScale,
+                    useFocusZoom = false,
+                    onClick = {
+                        when (item) {
+                            is DetailsTrailerItem.External -> onPlayExternal(idx, item)
+                            is DetailsTrailerItem.Metadata -> onTrailerClick(idx, item)
+                        }
+                    },
+                    rowFocused = rowFocused,
+                    cardGlowEnabled = cardGlowEnabled,
+                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                    modifier = Modifier
+                        .then(
+                            if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
+                                Modifier.focusRequester(returnFocusRequester)
+                            } else Modifier,
+                        )
+                        .onFocusChanged { if (it.isFocused || it.hasFocus) onCardFocused?.invoke(item.key) }
+                        .arkHorizontalRowBoundaryTrap(
+                            isFirst = idx == 0,
+                            isLast = idx == items.lastIndex,
+                        ),
+                )
             }
         }
     }
@@ -430,14 +406,10 @@ private fun TrailerCard(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .arkCardFocus(
+                .arkCardHighlight(
                     focused = focused,
                     scale = cardScale,
                     shape = ArkCardShape,
-                    imageUrl = thumbUrl,
-                    enableGlow = cardGlowEnabled,
-                    enableBreathing = cardBorderBreathingEnabled,
-                    dimmed = rowFocused && !focused,
                 )
                 .background(CardIdleBg, ArkCardShape)
                 .clip(ArkCardShape),
@@ -525,11 +497,6 @@ internal fun DetailsSimilarRow(
     unpinLeftFocus: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
-    val pivotSpec = rememberArkPivotBringIntoViewSpec(
-        sideMargin,
-        keepWithinBounds = unpinLeftFocus,
-        boundsPaddingDp = sideMargin,
-    )
     ArkMediaBookshelfRow(
         title = "更多类似的",
         items = items,
@@ -541,7 +508,7 @@ internal fun DetailsSimilarRow(
         rowTopPadding = 16.dp,
         rowBottomPadding = 16.dp,
         listState = listState,
-        pivotSpec = pivotSpec,
+        pivotSpec = LocalBringIntoViewSpec.current,
         returnFocusTargetIndex = returnFocusTargetIndex,
         returnCardFocusRequester = returnFocusRequester,
     ) { idx, sim, rowFocused, _, returnReq ->

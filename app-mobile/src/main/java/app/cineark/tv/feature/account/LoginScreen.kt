@@ -33,9 +33,9 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
+import app.cineark.tv.core.ui.theme.ArkActionPill
+import app.cineark.tv.core.ui.theme.ArkPrimaryButton
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.TvActionPill
-import app.cineark.tv.core.ui.theme.TvButton
 import app.cineark.tv.core.ui.adaptive.ArkTextField
 import app.cineark.tv.feature.server.MediaServer
 
@@ -86,7 +86,7 @@ fun LoginScreen(
                 Text(server.baseUrl, style = MaterialTheme.typography.bodySmall)
             }
             if (resolveShouldShowPageBackButton(profile)) {
-                TvActionPill("返回", onClick = onBack)
+                ArkActionPill("返回", onClick = onBack)
             }
         }
         ArkTextField(
@@ -97,7 +97,7 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth(),
         )
         AccountPasswordField(value = pass, onValueChange = { pass = it })
-        TvButton(
+        ArkPrimaryButton(
             text = "登录",
             onClick = { onLogin(user.trim(), pass) },
             enabled = user.isNotBlank() && !loginLoading,

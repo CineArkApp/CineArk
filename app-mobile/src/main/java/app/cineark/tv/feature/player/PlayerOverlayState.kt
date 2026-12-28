@@ -39,9 +39,7 @@ internal fun resolvePlaybackSeekIdentity(
 }
 
 @Stable
-internal class PlayerOverlayUiState(
-    var isMobileTouch: Boolean,
-) {
+internal class PlayerOverlayUiState {
     var osdVisible by mutableStateOf(false)
     var panel by mutableStateOf<OsdPanel?>(null)
     var panelSubRoute by mutableStateOf<PlaybackSubPanel?>(null)
@@ -242,7 +240,7 @@ internal class PlayerOverlayUiState(
         } else if (!fromOsd) {
             osdRestoreFocusTarget = null
         }
-        panelOpenedDirectlyToSub = (fromOsd || isMobileTouch) && sub != null
+        panelOpenedDirectlyToSub = sub != null
         panel = target
         panelSubRoute = sub
     }
@@ -300,7 +298,7 @@ internal class PlayerOverlayUiState(
                 osdVisible = osdVisible,
                 panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
                 skipPromptVisible = showSkipPill,
-                screenLocked = isMobileTouch && screenLocked,
+                screenLocked = screenLocked,
             ),
             doubleBackGuard = doubleBackGuard,
             doubleBackToExitPlayer = settings.doubleBackToExitPlayer,
