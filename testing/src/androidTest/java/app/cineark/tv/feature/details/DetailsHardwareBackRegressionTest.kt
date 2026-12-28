@@ -45,7 +45,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.printToString
 import androidx.test.platform.app.InstrumentationRegistry
-import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.app.NavState
 import app.cineark.tv.app.Route
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -93,7 +93,7 @@ class DetailsHardwareBackRegressionTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private val tv = BuildConfig.IS_TV_FLAVOR
+    private val tv = clientPlatform.isTv
     private val host = object : ArkBackHandlerHost {
         @Composable
         override fun Register(enabled: Boolean, onBack: () -> Unit) {

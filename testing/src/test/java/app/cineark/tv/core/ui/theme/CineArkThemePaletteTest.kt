@@ -7,16 +7,10 @@ import org.junit.Test
 class CineArkThemePaletteTest {
 
     @Test
-    fun tvFocusAliasesStayBoundToCineArkTheme() {
-        assertEquals(CineArkPrimary, TvFocusAccent)
-        assertEquals(CineArkPrimary, TvFocusRing)
-        assertEquals(CineArkPrimary, TvSelectedBg)
-        assertEquals(CineArkPrimary, CardFocusRing)
+    fun coreSurfaceAliasesStayBoundToCineArkTheme() {
         assertEquals(CineArkPrimary, ArkAccentGold)
         assertEquals(CineArkPrimary, ArkAccentPrimary)
-
         assertEquals(CineArkBg, ArkBgDeep)
-        assertEquals(CineArkBg, CardFocusGap)
         assertEquals(CineArkOnDark, ArkTextPrimary)
         assertEquals(CineArkOnDark, ArkFocusBg)
         assertEquals(CineArkOnDark, FocusFillBg)

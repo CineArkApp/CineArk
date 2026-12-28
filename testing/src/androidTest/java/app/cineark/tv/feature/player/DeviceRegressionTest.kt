@@ -21,7 +21,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.compose.ui.unit.dp
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
-import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.app.MainActivity
 import app.cineark.tv.feature.server.CachedHome
@@ -83,10 +83,15 @@ class DeviceRegressionTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
 
+    private fun mainViewModel(): MainViewModel = compose.runOnIdle {
+        val app = compose.activity.application as CineArkApplication
+        ViewModelProvider(compose.activity, MainViewModel.factory(app, app.graph))[MainViewModel::class.java]
+    }
+
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun passwordStartsMaskedAndTogglesWithoutChangingInput() {
-        val tv = BuildConfig.IS_TV_FLAVOR
+        val tv = clientPlatform.isTv
         val profile = resolveArkUiProfile(tv, windowWidthDp = if (tv) 960 else 360, windowHeightDp = 720)
         val sample = "TestOnly123"
         var latest = ""
@@ -176,7 +181,7 @@ class DeviceRegressionTest {
                 id = prefix + id, name = id, userId = id, type = ServerType.JELLYFIN,
                 baseUrl = endpoint, accessToken = "test",
             )
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             try {
                 compose.runOnIdle { vm.openServer(account("A")) }
@@ -337,7 +342,7 @@ class DeviceRegressionTest {
                 id = prefix + id, name = id, userId = id, type = ServerType.JELLYFIN,
                 baseUrl = endpoint, accessToken = "test",
             )
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             try {
                 compose.runOnIdle { vm.openServer(account("A")) }
@@ -403,7 +408,7 @@ class DeviceRegressionTest {
             val original = account("original")
             val other = account("other")
             val item = LibraryItem("shared", "Movie", ItemType.MOVIE)
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             try {
                 compose.runOnIdle {
@@ -470,7 +475,7 @@ class DeviceRegressionTest {
                 id = prefix + "S", name = "S", userId = "S", type = ServerType.JELLYFIN,
                 baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
             )
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             try {
                 compose.runOnIdle { vm.openServer(srv) }
@@ -539,7 +544,7 @@ class DeviceRegressionTest {
                 id = UUID.randomUUID().toString(), name = "S", userId = "S", type = ServerType.JELLYFIN,
                 baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
             )
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             fun open(id: String) = compose.runOnIdle {
                 val parent = vm.viewModelScope.coroutineContext.job
@@ -605,7 +610,7 @@ class DeviceRegressionTest {
                 id = UUID.randomUUID().toString(), name = "S", userId = "S", type = ServerType.JELLYFIN,
                 baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
             )
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             try {
                 compose.runOnIdle {
@@ -660,7 +665,7 @@ class DeviceRegressionTest {
                 id = UUID.randomUUID().toString(), name = "S", userId = "S", type = ServerType.JELLYFIN,
                 baseUrl = "http://127.0.0.1:${server.port}", accessToken = "test",
             )
-            val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+            val vm = mainViewModel()
             compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
             fun open(id: String) {
                 vm.openItemOnServer(srv, LibraryItem(id = id, name = id, type = ItemType.SERIES))
@@ -772,7 +777,7 @@ class DeviceRegressionTest {
                         id = "${prefix}B1", name = "B1", userId = "B", type = ServerType.JELLYFIN,
                         baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
                     )
-                    val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                    val vm = mainViewModel()
                     compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
                     runBlocking {
                         graph.serverAccountDao.upsert(app.cineark.tv.core.auth.store.db.ServerAccount(
@@ -882,7 +887,7 @@ class DeviceRegressionTest {
                         id = "${prefix}B2", name = "B2", userId = "B", type = ServerType.JELLYFIN,
                         baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
                     )
-                    val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                    val vm = mainViewModel()
                     runBlocking {
                         graph.serverAccountDao.upsert(app.cineark.tv.core.auth.store.db.ServerAccount(
                             serverId = accA.id, name = accA.name, userId = "A", accessToken = "test",
@@ -1017,7 +1022,7 @@ class DeviceRegressionTest {
                     id = "${prefix}B", name = "ServerB", userId = "B", type = ServerType.JELLYFIN,
                     baseUrl = "http://127.0.0.1:${serverB.port}", accessToken = "test",
                 )
-                val vm = compose.runOnIdle { ViewModelProvider(compose.activity)[MainViewModel::class.java] }
+                val vm = mainViewModel()
                 compose.waitUntil(5000) { vm.uiState.value.serversLoaded }
                 try {
                     compose.runOnIdle { vm.openServer(accA) }
@@ -1083,7 +1088,7 @@ class DeviceRegressionTest {
     @OptIn(ExperimentalTestApi::class)
     @Test
     fun switchingEpisodesResetsPerEpisodeFlagsWhilePreservingScreenState() {
-        val tv = BuildConfig.IS_TV_FLAVOR
+        val tv = clientPlatform.isTv
         val profile = resolveArkUiProfile(tv, windowWidthDp = if (tv) 960 else 800, windowHeightDp = 480)
         val wav70s = buildSilentWav(70)
         val client = OkHttpClient.Builder().addInterceptor { chain ->

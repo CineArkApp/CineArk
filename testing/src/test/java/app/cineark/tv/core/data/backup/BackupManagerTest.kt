@@ -5,52 +5,91 @@ import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.settings.AppSettingsStore
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
-import app.cineark.tv.BuildConfig
 import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.util.zip.GZIPOutputStream
 
 class BackupManagerTest {
+
+    private fun rawSettingsSnapshot(entries: Map<String, Pair<String, String>>): String {
+        val body = entries.entries.joinToString(",\n") { (k, tv) ->
+            """    "$k": { "type": "${tv.first}", "value": ${tv.second} }"""
+        }
+        return """
+            {
+              "format": "cineark.backup",
+              "version": 1,
+              "createdAtUtc": "2026-12-20T00:00:00Z",
+              "appVersion": "0.1.10",
+              "accounts": [],
+              "settings": {
+            $body
+              }
+            }
+        """.trimIndent()
+    }
+
     @Test
     fun tvOnlyPreferencesStayOutOfMobileStorage() {
+        val tv = clientPlatform.isTv
         val input = mapOf(
             "auto_match_frame_rate" to true, "refresh_rate_switch_delay_ms" to 3000,
             "card_glow_enabled" to true, "card_border_breathing" to true, "exp_unpin_focus" to true,
             "seek_delay_sec" to 3, "seek_step_ms" to 15_000L, "audio_output_mode" to "iec61937",
             "skip_intro" to false,
         )
-        val expected = if (BuildConfig.IS_TV_FLAVOR) input else mapOf("skip_intro" to false)
+        val expected = if (tv) input else mapOf("skip_intro" to false)
         val json = BackupManager.encodeSnapshot(emptyList(), input)
         assertEquals(expected, BackupManager.decodeSnapshot(json).settings)
-        assertEquals(BuildConfig.IS_TV_FLAVOR, json.contains("auto_match_frame_rate"))
-        val legacy = BackupManager.encodeSnapshot(emptyList(), input.mapKeys { "legacy_" + it.key })
-        assertEquals(expected, BackupManager.decodeSnapshot(legacy.replace("legacy_", "")).settings)
-        assertEquals(BuildConfig.IS_TV_FLAVOR, AppSettingsStore.decodeSettings(input).autoMatchFrameRate)
-    }
+        assertEquals(tv, json.contains("auto_match_frame_rate"))
 
+        val legacyFromTv = rawSettingsSnapshot(
+            mapOf(
+                "auto_match_frame_rate" to ("BOOLEAN" to "true"),
+                "refresh_rate_switch_delay_ms" to ("INT" to "3000"),
+                "card_glow_enabled" to ("BOOLEAN" to "true"),
+                "card_border_breathing" to ("BOOLEAN" to "true"),
+                "exp_unpin_focus" to ("BOOLEAN" to "true"),
+                "seek_delay_sec" to ("INT" to "3"),
+                "seek_step_ms" to ("LONG" to "15000"),
+                "audio_output_mode" to ("STRING" to "\"iec61937\""),
+                "skip_intro" to ("BOOLEAN" to "false"),
+            ),
+        )
+        assertEquals(expected, BackupManager.decodeSnapshot(legacyFromTv).settings)
+    }
 
     @Test
     fun invalidTypedSettingsAreRejectedBeforeRestoreButExistingBadValuesUseDefaults() {
-        val bad = mapOf(
-            "danmaku_enabled" to "false",
-            "seek_delay_sec" to 3L,
-            "seek_step_ms" to 10,
-            "danmaku_opacity" to "0.5",
-            "startup_page" to false,
+        val tv = clientPlatform.isTv
+        val badJson = mapOf(
+            "danmaku_enabled" to ("STRING" to "\"false\""),
+            "seek_delay_sec" to ("LONG" to "3"),
+            "seek_step_ms" to ("INT" to "10"),
+            "danmaku_opacity" to ("STRING" to "\"0.5\""),
+            "startup_page" to ("BOOLEAN" to "false"),
         )
-        for ((key, value) in bad) {
-            val json = BackupManager.encodeSnapshot(emptyList(), mapOf("test_key" to value)).replace("test_key", key)
-            if (!BuildConfig.IS_TV_FLAVOR && key in setOf("seek_delay_sec", "seek_step_ms")) {
+        for ((key, typedVal) in badJson) {
+            val json = rawSettingsSnapshot(mapOf(key to typedVal))
+            if (!tv && key in setOf("seek_delay_sec", "seek_step_ms")) {
                 assertTrue(BackupManager.decodeSnapshot(json).settings.isEmpty())
                 continue
             }
             val failure = runCatching { BackupManager.decodeSnapshot(json) }.exceptionOrNull()
             assertTrue(key, failure is IllegalArgumentException && failure.message.orEmpty().contains(key))
         }
-        val recovered = AppSettingsStore.decodeSettings(bad + ("skip_intro" to false) + ("trailer_audio_enabled" to true))
+        val badValues = mapOf<String, Any?>(
+            "danmaku_enabled" to "false",
+            "danmaku_opacity" to "0.5",
+            "startup_page" to false,
+            "skip_intro" to false,
+            "trailer_audio_enabled" to true,
+        )
+        val recovered = AppSettingsStore.decodeSettings(badValues)
         assertEquals(AppSettingsStore.Settings(skipIntro = false, trailerAudioEnabled = true), recovered)
         assertEquals(false, AppSettingsStore.Settings().trailerAudioEnabled)
         assertEquals("", AppSettingsStore.decodeSettings(mapOf("intro_data_source" to "")).introDataSource)
@@ -69,6 +108,7 @@ class BackupManagerTest {
 
     @Test
     fun encodeAndDecodeSnapshotRoundTripsAccountsAndTypedSettings() {
+        val tv = clientPlatform.isTv
         val avatarJson = AccountAvatarPresets.encodeAvatarOverride(AccountAvatar.Emoji("🦊", 0xFFF5A623L))
         val routesJson = AccountAvatarPresets.encodeRoutes(
             listOf(ServerRoute("r1", "公网", "https://media.example.com")),
@@ -127,8 +167,8 @@ class BackupManagerTest {
 
         assertEquals(false, restored.settings["danmaku_enabled"])
         assertEquals(0.6f, restored.settings["danmaku_opacity"])
-        assertEquals(if (BuildConfig.IS_TV_FLAVOR) 15_000L else null, restored.settings["seek_step_ms"])
-        assertEquals(if (BuildConfig.IS_TV_FLAVOR) 3 else null, restored.settings["seek_delay_sec"])
+        assertEquals(if (tv) 15_000L else null, restored.settings["seek_step_ms"])
+        assertEquals(if (tv) 3 else null, restored.settings["seek_delay_sec"])
         assertEquals("key-abc", restored.settings["tmdb_api_key"])
 
         val gzBytes = ByteArrayOutputStream().also { baos ->

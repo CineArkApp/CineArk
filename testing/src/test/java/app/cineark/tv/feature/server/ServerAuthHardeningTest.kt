@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.server
 
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.auth.DeviceIdentityStore
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
@@ -109,7 +110,7 @@ class ServerAuthHardeningTest {
         val second = DeviceIdentityStore.generateNewDeviceId()
         assertNotEquals(first, second)
         assertNotEquals(BuildConfig.EMBY_DEVICE_ID, first)
-        assertTrue(first.startsWith("cineark-${BuildConfig.FLAVOR_TAG}-"))
+        assertTrue(first.startsWith("cineark-${clientPlatform.flavorTag}-"))
         assertTrue(MediaBrowserApiClient.isSafeHeaderValue(first))
     }
 
@@ -138,7 +139,7 @@ class ServerAuthHardeningTest {
 
     @Test
     fun embyAndJellyfinEmitCompleteStandardXEmbyHeadersAndUniqueDeviceId() = runBlocking {
-        val uniqueDeviceId = "cineark-${BuildConfig.FLAVOR_TAG}-11111111-2222-3333-4444-555555555555"
+        val uniqueDeviceId = "cineark-${clientPlatform.flavorTag}-11111111-2222-3333-4444-555555555555"
         var embyReq: Request? = null
         val embyClient = EmbyClient(
             server = MediaServer("e1", "Emby", "https://emby.example.com/emby", ServerType.EMBY),

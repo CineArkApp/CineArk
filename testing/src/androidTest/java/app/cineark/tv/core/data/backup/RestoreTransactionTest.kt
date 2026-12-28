@@ -5,7 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
-import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.auth.store.db.AuthDatabase
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
@@ -70,7 +70,7 @@ class RestoreTransactionTest {
             assertEquals(2, dao.all().size)
             assertEquals("new", dao.byServerId("server")?.accessToken)
             assertFalse(prefs.getBoolean("skip_intro", true))
-            if (BuildConfig.IS_TV_FLAVOR) {
+            if (clientPlatform.isTv) {
                 assertEquals(4, prefs.getInt("seek_delay_sec", 0))
             } else {
                 assertFalse(prefs.contains("seek_delay_sec"))

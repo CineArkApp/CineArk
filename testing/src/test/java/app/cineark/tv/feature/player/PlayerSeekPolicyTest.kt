@@ -73,18 +73,16 @@ class PlayerSeekPolicyTest {
     fun overlaySeekStateIsolatesIdentitiesPreservesScreenPrefsAndNeverClearsNewPreview() {
         val idA = PlaybackSeekIdentity(10L, "epA", "v1", "srcA", "https://example.test/a.wav")
         val idB = PlaybackSeekIdentity(11L, "epB", "v1", "srcB", "https://example.test/b.wav")
-        val ui = PlayerOverlayUiState(isMobileTouch = false)
+        val ui = PlayerOverlayUiState()
 
         // Page-level prefs must survive episode identity transitions
         ui.showInfoHud = true
         ui.aspectMode = PlayerAspectMode.ZOOM
 
-        // Stage preview, origin, touch scrubbing and streak for episode A
+        // Stage preview, origin and streak for episode A
         ui.seekPreviewIdentity = idA
         ui.seekOriginMs = 5_000L
         ui.seekPreviewMs = 15_000L
-        ui.isTouchScrubbing = true
-        ui.touchScrubbingIdentity = idA
         ui.lastSeekIdentity = idA
         ui.lastSeekDir = 1
         ui.lastSeekKeyAtMs = 1_000L
@@ -94,15 +92,12 @@ class PlayerSeekPolicyTest {
         assertEquals(5_000L, ui.activeSeekOriginMs(idA))
         assertNull(ui.activeSeekPreviewMs(idB))
         assertNull(ui.activeSeekOriginMs(idB))
-        assertFalse(ui.activeTouchScrubbing(idB))
 
-        // Transition to episode B clears A's preview/origin/touch/streak while keeping screen prefs
+        // Transition to episode B clears A's preview/origin/streak while keeping screen prefs
         ui.resetSeekStateForIdentityChange(idB)
         assertNull(ui.seekPreviewMs)
         assertNull(ui.seekOriginMs)
         assertNull(ui.seekPreviewIdentity)
-        assertFalse(ui.isTouchScrubbing)
-        assertNull(ui.touchScrubbingIdentity)
         assertEquals(0, ui.consecutiveSeekCount)
         assertEquals(0, ui.lastSeekDir)
         assertEquals(0L, ui.lastSeekKeyAtMs)
@@ -134,9 +129,6 @@ class PlayerSeekPolicyTest {
         assertEquals(21_000L, ui.activeSeekPreviewMs(idB))
         assertEquals(1_000L, ui.activeSeekOriginMs(idB))
 
-        ui.cancelTouchSeek(idA)
-        assertEquals(21_000L, ui.activeSeekPreviewMs(idB))
-
         // Matching identity clears preview cleanly if live identity already moved away
         assertFalse(
             ui.commitPendingSeekIfValid(
@@ -153,7 +145,7 @@ class PlayerSeekPolicyTest {
     @Test
     fun resetSeekStateForIdentityChangePreservesMatchingActivePreview() {
         val idB = PlaybackSeekIdentity(21L, "epB", "v1", "srcB", "https://example.test/b.wav")
-        val ui = PlayerOverlayUiState(isMobileTouch = false)
+        val ui = PlayerOverlayUiState()
         ui.seekPreviewIdentity = idB
         ui.seekOriginMs = 2_000L
         ui.seekPreviewMs = 12_000L

@@ -40,7 +40,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.swipeUp
 import androidx.test.platform.app.InstrumentationRegistry
-import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.app.NavState
 import app.cineark.tv.app.Route
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -75,7 +75,7 @@ import app.cineark.tv.feature.state.PersonalExpandedGridTarget
 @OptIn(ExperimentalTestApi::class)
 class DashboardFavoritesRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    private val tv = BuildConfig.IS_TV_FLAVOR
+    private val tv = clientPlatform.isTv
     private val host = object : ArkBackHandlerHost {
         @Composable override fun Register(enabled: Boolean, onBack: () -> Unit) {
             BackHandler(enabled, onBack)

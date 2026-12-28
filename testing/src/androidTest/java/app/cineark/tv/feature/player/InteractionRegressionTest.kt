@@ -12,7 +12,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
-import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.app.CineArkApplication
 import app.cineark.tv.app.NavState
 import app.cineark.tv.app.Route
@@ -48,7 +48,7 @@ import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
 @OptIn(ExperimentalTestApi::class)
 class InteractionRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
-    private val tv = BuildConfig.IS_TV_FLAVOR
+    private val tv = clientPlatform.isTv
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val host = object : ArkBackHandlerHost {

@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.player.audio
 
-import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.settings.AudioOutputMode
 import org.junit.Assert.assertEquals
@@ -15,7 +15,7 @@ class AudioOutputModeSettingsTest {
         assertEquals(AudioOutputMode.IEC61937, AudioOutputMode.defaultForPlatform(isTv = true))
         assertEquals(AudioOutputMode.SYSTEM, AudioOutputMode.defaultForPlatform(isTv = false))
         assertEquals(
-            AudioOutputMode.defaultForPlatform(BuildConfig.IS_TV_FLAVOR).prefValue,
+            AudioOutputMode.defaultForPlatform(clientPlatform.isTv).prefValue,
             AppSettingsStore.DEFAULT_AUDIO_OUTPUT_MODE,
         )
     }
@@ -105,7 +105,7 @@ class AudioOutputModeSettingsTest {
 
         val fromTvBackup = AppSettingsStore.decodeSettings(mapOf("audio_output_mode" to "iec61937"), strict = true)
         assertEquals("iec61937", fromTvBackup.audioOutputMode)
-        val expectedEffective = if (BuildConfig.IS_TV_FLAVOR) AudioOutputMode.IEC61937 else AudioOutputMode.SYSTEM
+        val expectedEffective = if (clientPlatform.isTv) AudioOutputMode.IEC61937 else AudioOutputMode.SYSTEM
         assertEquals(expectedEffective, fromTvBackup.audioOutputModeEnum)
 
         val forbidden = listOf("极光", "电视", "盒子", "IEC")
