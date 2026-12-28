@@ -38,7 +38,7 @@ java -version
 | TV 首页导航 | `feature/home/TvNavigation.kt`、`TvDashboardTopBar.kt` | `app-tv` | 遥控方向、顶部返回和焦点恢复。 |
 | 手机首页导航 | `feature/home/MobileNavigation.kt`、`DashboardMobileChrome.kt` | `app-mobile` | 手机横竖屏、平板、手势导航安全区。 |
 | 账号和线路 | `feature/account/AccountServerRouteOverlay.kt` 与两端 `AccountAddRouteOverlay.kt` | 业务在 `feature`，界面归各端 | 切换服务器时清除旧结果，编辑菜单只打开一次。 |
-| TV 专属设置 | `feature/settings/TvControls.kt`、`TvSettingsLayout.kt` | `app-tv` | 设置默认值、预览、按键、持久化、备份。 |
+| TV 专属设置 | `feature/settings/TvControls.kt`、`TvSettingsLayout.kt`、`TvSettingsStore.kt` | `app-tv` | 设置默认值、预览、按键、持久化、备份。 |
 | 手机备份 | `feature/settings/DocumentBackup.kt`、`core/data/backup/MobileBackupFiles.kt` | `app-mobile` | 取消、无权限、异常文件、跨端恢复。 |
 | 搜索、详情数据 | `CrossServerAndSearchCoordinator`、`DetailsNavigationCoordinator` | `feature` | 服务器切换、请求取消和过期响应。 |
 | 触屏手势 | `feature/player/PlayerTouchGestureLayer.kt`、`PlayerTouchGestureLogic.kt` | `app-mobile` | 锁屏、旋转、取消拖动、结束边界。 |
@@ -50,7 +50,7 @@ java -version
 
 ## 3　写代码前先确定职责
 
-每个应用有自己的 Manifest、资源、版本、`MainActivity` 和 `InstalledClient`。`core` 通过 `ServiceLoader` 读取 `ClientPlatform`，每个应用必须且只能在 `src/main/resources/META-INF/services/app.cineark.tv.core.ClientPlatform` 注册一个实现。它提供版本、设备身份、服务配置和音频工厂。修改实现时检查 R8 保留规则与 `DeviceIsolationTest`。
+每个应用有自己的 Manifest、资源、版本、`MainActivity` 和 `InstalledClient`。`core` 通过 `ServiceLoader` 读取 `ClientPlatform`，每个应用必须且只能在 `src/main/resources/META-INF/services/app.cineark.tv.core.ClientPlatform` 注册一个实现。它提供版本、设备身份、端专属设置契约（`DeviceSettingsSchema`）、服务配置和音频工厂。修改实现时检查 R8 保留规则与 `DeviceIsolationTest`。`MainViewModel.factory` 由各端 `MainActivity` 显式注入 `AppGraph` 与端侧播放回调。
 
 `app-tv` 与 `app-mobile` 各自负责界面和 Android 系统交互。`feature` 提供可观察的业务状态，接受用户意图。`core` 实现存储、网络、媒体处理和数据校验。两端共享静态颜色和排版时，保留原有无设备行为的设计定义。TV 焦点和手机手势分别留在应用内。
 
@@ -69,7 +69,7 @@ java -version
 
 ### 示例 A　调整 TV 遥控快进
 
-当前 `TvControls.kt` 写入步长和确认延迟，`PlayerOverlayState.kt` 计算预览位置，`PlayerScreenEffects.kt` 处理自动确认，`PlayerHudPromptHost.kt` 显示提示。写入函数在同模块的 `TvSettingsStore.kt`。新增字段要同步 `AppSettingsStore` 的类型校验和 `tvOnlyKeys`。
+当前 `TvControls.kt` 写入步长和确认延迟，`PlayerOverlayState.kt` 计算预览位置，`PlayerScreenEffects.kt` 处理自动确认，`PlayerHudPromptHost.kt` 显示提示。七个 TV 专属键的定义、状态流、类型校验和写入函数全部集中在同模块的 `TvSettingsStore.kt`，并通过 `InstalledClient.deviceSettingsSchema` 注册给公共 `BackupManager`；公共 `AppSettingsStore` 不再保存任何 TV 专属键。
 
 1. TV 设置层读取 `seek_step_ms` 和 `seek_delay_sec`，保留原有类型、单位、有效范围和默认值。遥控器连按、确定、返回及超时统一由 TV 控制层决策。
 2. 预览位置始终限制在媒体有效范围内。确认后只向公共播放器提交一次目标时间。用户取消、切集或会话结束时清理待提交任务。

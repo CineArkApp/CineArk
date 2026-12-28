@@ -10,14 +10,14 @@
 
 | 原位置 | 现位置 | 约定 |
 |---|---|---|
-| 主源集数据、网络、存储、播放、更新 | `core/src/main` | 可独立编译，不导入应用的 BuildConfig 或页面。共用 libdovi 放在此模块的 jniLibs。 |
-| MainViewModel、会话与业务协调器 | `feature/src/main` | 依赖 core，通过 AppGraphOwner 获取应用服务。 |
+| 主源集数据、网络、存储、播放、更新 | `core/src/main` | 可独立编译，不依赖 `compose-ui`、不导入应用的 `BuildConfig` 或页面；承载公共 `CrashHandler`/`StartupGuard`、`DeviceSettingsSchema` 与共用 `libdovi`。 |
+| MainViewModel、会话与业务协调器 | `feature/src/main` | 依赖 `core`，不依赖 `compose-ui` 与平台分支；`MainViewModel.factory` 由应用层显式注入 `AppGraph` 与端侧回调（已移除 `AppGraphOwner` 强转）。 |
 | TV 入口、页面、设置、扫码和直通 | `app-tv/src/main` | 仅此模块带 ZXing 与 SPDIF。TV 具备 Leanback 和普通桌面入口。 |
 | 手机、平板、文档选择及手势 | `app-mobile/src/main` | 触屏必需，独立桌面入口。 |
 | 原共用 Compose 界面、主题及资源 | 两个应用各自的 `src/main` | 各自演进，同名页面只编入所在应用。共同行为修复需分别验证。 |
 | 测试 | 各模块 `src/test`、应用 `src/androidTest` 及 `testing` | 跨端用例复用测试源码，库测试用替身。仅测试编译配置 Kotlin friend paths。 |
 
-`InstalledClient` 通过 `ClientPlatform` 提供构建信息、设备标识、第三方配置与音频输出工厂。保持原 Kotlin 包路径，以兼容 JNI 和现有组件。应用身份看 `applicationId`。按端运行 `:app-tv:assembleDebug --dry-run` 或 `:app-mobile:assembleDebug --dry-run` 核对依赖方向。
+`InstalledClient` 通过 `ClientPlatform` 提供构建信息、设备标识、端专属设置契约（`DeviceSettingsSchema`）、第三方配置与音频输出工厂；已彻底移除旧的 `BuildConfig.IS_TV_FLAVOR` / `FLAVOR_TAG` 常量。保持原 Kotlin 包路径，以兼容 JNI 和现有组件。应用身份看 `applicationId`。按端运行 `:app-tv:assembleDebug --dry-run` 或 `:app-mobile:assembleDebug --dry-run` 核对依赖方向。
 
 ## 3　设置、输入与备份
 
@@ -30,7 +30,7 @@
 | `audio_output_mode` | 公共键，按端限定可选值 | 手机过滤 IEC61937，使用原移动端支持的默认值。不得丢弃其他兼容设置。 |
 | 触屏手势、方向和本地文件入口 | 手机 | 保留现有行为，此次不新增未实现的设置项。 |
 
-两个包沿用各自的 `cineark_settings`。TV 的写入方法位于 `feature/settings/TvSettingsStore.kt`。公共 `AppSettingsStore` 仍保留旧键与默认值定义，便于读取旧数据。手机会过滤七个 TV 专属键及不支持的直通值。恢复 v1 备份时先排除不适用的键，再校验本端类型。公共项损坏时拒绝恢复。写入失败沿用数据库事务及偏好补偿。备份不迁移本机 `cineark_device_identity`。
+两个包沿用各自的 `cineark_settings`。公共 `AppSettingsStore` 仅保留公共设置键与状态流，七个 TV 专属键的定义、默认值、校验与读写全部收口在 `app-tv` 的 `feature/settings/TvSettingsStore.kt`，并通过 `ClientPlatform.deviceSettingsSchema` 注入公共 `BackupManager`。手机端不声明任何 TV 专属设置键，导出时仅输出公共键与端侧支持值；恢复 v1 备份时先按本端 schema 排除不适用的键并过滤不支持的 `audio_output_mode`，再严格校验本端类型。公共项损坏时拒绝恢复。写入失败沿用数据库事务及偏好补偿。备份不迁移本机 `cineark_device_identity`。
 
 保留 `auth.db` 版本 5、`playback_state.db` 版本 4 与原迁移路径。TV 账号线路用遥控短按、长按和菜单，退出页面释放扫码服务。手机使用点击、长按和普通文本框，外接键盘不改变应用形态。
 
@@ -53,22 +53,22 @@
 ### 构建与隔离核验
 
 - 依赖隔离：`:app-tv:assembleDebug --dry-run` 不含任何 `:app-mobile:` 任务；`:app-mobile:assembleDebug --dry-run` 不含任何 `:app-tv:` 任务；旧 `:app` 模块及构建目录已移除。
-- Release 分 ABI 产物与内容检查（`node .github/scripts/release.mjs tv tv-v0.1.11 --check`、`node .github/scripts/release.mjs mobile mobile-v0.1.11 --check`）：
-  - TV（`app.cineark.tv`，`versionCode=12`）：具备普通桌面 + Leanback 双入口与 `banner`、触屏非必需、深链接 `cineark-tv://` 与 `cineark://`、单次注册 `ServerDiscoveryInitializer`、含对应 ABI 的 `libcineark_spdif.so` 及公共 `.so`、R8 保留 `SpdifMuxer` 与 `InstalledClient`、无手机专属类。
-  - 手机和平板（`app.cineark.app`，`versionCode=12`）：仅普通桌面入口、无 Leanback 与 `banner`、触屏必需、深链接 `cineark-mobile://` 与 `cineark://`、单次注册 `ServerDiscoveryInitializer`、无 `libcineark_spdif.so`、含公共 `.so`、R8 保留 `InstalledClient`、无 TV/ZXing/SPDIF/刷新率专属类。
+- Release 分 ABI 产物与内容检查（`node .github/scripts/release.mjs tv tv-v0.1.11 --check`、`node .github/scripts/release.mjs mobile mobile-v0.1.11 --check`）及 `apkanalyzer dex packages --defined-only` 反向隔离审计：
+  - TV（`app.cineark.tv`，`versionCode=12`）：具备普通桌面 + Leanback 双入口与 `banner`、触屏非必需、深链接 `cineark-tv://` 与 `cineark://`、单次注册 `ServerDiscoveryInitializer`、含对应 ABI 的 `libcineark_spdif.so` 及公共 `.so`、R8 保留 `SpdifMuxer` 与 `InstalledClient`、无手机专属类（含 `ArkSurfaceTokensKt` / `ArkMobileControlsKt` / `ArkCardDecorationsKt` 等，`TV_DEX_LEAKS=0`）。
+  - 手机和平板（`app.cineark.app`，`versionCode=12`）：仅普通桌面入口、无 Leanback 与 `banner`、触屏必需、深链接 `cineark-mobile://` 与 `cineark://`、单次注册 `ServerDiscoveryInitializer`、无 `libcineark_spdif.so`、含公共 `.so`、R8 保留 `InstalledClient`、无 TV/ZXing/SPDIF/刷新率专属类（含 `TvFocusKt` / `TvButtonsAndCardsKt` / `TvScrollAndBadgesKt` / `TvSettingsStore` 等，`MOBILE_DEX_LEAKS=0`）。
 - 发布脚本单测：`node --test .github/scripts/release.test.mjs` **8 / 8 通过**（含错误包名/标签/ABI/降级版本、`previous.json` 跨端拒绝，以及 `--verify-release` 稳定版与预发布附件完整性校验）。
 
 ### 测试迁移对应表（全量 0 失败、0 跳过）
 
 | 维度 | 拆分前基线 | 拆分后结果 | 说明 |
 |---|---|---|---|
-| 公共单测（`:core` + `:feature`） | 并入两端重复执行 | `core` 31 类 332 项 + `feature` 12 类 83 项 = **415 项** | 含新增 `DeviceUpdateFeedTest`（8 项，含分页耗尽、他端发布隔离与 `UpdateCoordinator` 截断/超长/错摘要校验）。 |
-| TV 单测（合计） | 766 项 | 公共 415 + `app-tv` 43 类 360 项 = **775 项（+9）** | 含 `DeviceIsolationTest`、`TvPlayerKeyHandlingTest` 及全部 TV 专属遥控/扫码/刷新率/IEC61937 单测；基线文件零遗漏。 |
-| 手机单测（合计） | 690 项 | 公共 415 + `app-mobile` 34 类 272 项 = **687 项（-3）** | 原单 `:app` 阶段混跑的 TV 专属单测（`TvFocusTest`、扫码、刷新率、Bento OSD、IEC61937 等）已隔离至 `:app-tv`，新增 `DeviceIsolationTest`、`DeviceUpdateFeedTest`、`MobilePlayerKeyHandlingTest` 与跨端备份过滤测试；基线文件零遗漏。 |
-| TV 设备回归（`flow_tv_1080p`，API 36 x86_64，1920×1080，240 dpi） | 原 14 项设备测试类 | 14 类 **72 / 72 通过** | 报告：`app-tv/build/reports/androidTests/connected/debug/index.html`。 |
-| 手机设备回归（`cineark_phone_api36`，API 36 x86_64，1080×2400，420 dpi） | 原 14 项设备测试类 | 15 类 **71 / 71 通过** | 含 `TabletFormReviewTest`、`MobilePlayerInteractionTest`、`MobileSeekReviewTest`；报告：`app-mobile/build/reports/androidTests/connected/debug/index.html`。 |
-| 双端共存与深链接（T01 / T10，API 36 模拟器） | — | **通过** | `app.cineark.tv.debug` 与 `app.cineark.app.debug` 同机安装无冲突；`cineark-tv://` 仅唤起 TV、`cineark-mobile://` 仅唤起手机（冷/热启动均 0 崩溃）、旧 `cineark://` 匹配两端。 |
-| Lint（四模块 `lintDebug`） | — | **0 错误** | `:feature` 0 告警；`:app-tv` 1 条预期 `InsecureBaseConfiguration`；`:app-mobile` 2 条预期告警（`InsecureBaseConfiguration`、`touchscreen required=true`）；深链接 `IntentFilterUniqueDataAttributes` 已清零。 |
+| 公共单测（`:core` + `:feature`） | 并入两端重复执行 | `core` 32 类 329 项 + `feature` 12 类 83 项 = **412 项** | `StartupGuardTest` 随公共启动保护迁入 `:core`；移除已废弃的 `GithubReleaseUpdater` 网页 `releases/latest` 重定向解析用例 4 项；保留 `DeviceUpdateFeedTest`（8 项，含分页耗尽、他端发布隔离与 `UpdateCoordinator` 截断/超长/错摘要校验）。 |
+| TV 单测（合计） | 766 项 | 公共 412 + `app-tv` 45 类 361 项 = **773 项（+7）** | 新增 `TvSettingsStoreTest`、`TvFocusPaletteAliasesTest`，`TvViewportScaleTest` 归位至 `app-tv`，共享卡片图片 URL 用例拆分为 `CardImageUrlTest`；涵盖 `DeviceIsolationTest`、`TvPlayerKeyHandlingTest` 及全部 TV 专属遥控/扫码/刷新率/IEC61937 单测。 |
+| 手机单测（合计） | 690 项 | 公共 412 + `app-mobile` 34 类 263 项 = **675 项（-15）** | 彻底剥离原单 `:app` 阶段混跑的 TV 专属单测（`TvFocusTest`、`TvViewportScaleTest`、TV 焦点色板别名、扫码、刷新率、Bento OSD、IEC61937 等），新增 `DeviceIsolationTest`、`MobilePlayerKeyHandlingTest`、`MobilePlayerSeekOverlayTest` 与跨端备份过滤测试；基线文件零遗漏。 |
+| TV 设备回归（`flow_tv_1080p`，API 36 x86_64，1920×1080，240 dpi） | 原 14 项设备测试类 | 14 类 **72 / 72 通过** | `SettingsTvFocusRegressionTest` 与 `ServerDrawerTvFocusRegressionTest` 已归位至 `app-tv/src/androidTest`；报告：`app-tv/build/reports/androidTests/connected/debug/index.html`。 |
+| 手机设备回归（`cineark_phone_api36`，API 36 x86_64，1080×2400，420 dpi） | 原 14 项设备测试类 | 15 类 **70 / 70 通过** | 原共享 TV 焦点测试中手机端跳过的 1 条 TV 专属焦点用例已隔离至 `app-tv`，由 `MobileSettingsRegressionTest`、`MobileServerDrawerRegressionTest`、`TabletFormReviewTest`、`MobilePlayerInteractionTest`、`MobileSeekReviewTest` 完整覆盖；报告：`app-mobile/build/reports/androidTests/connected/debug/index.html`。 |
+| 双端共存与深链接（T01 / T10，API 36 模拟器） | — | **通过** | `app.cineark.tv.debug` 与 `app.cineark.app.debug` 同机安装无冲突；`cineark-tv://` 仅解析 TV、`cineark-mobile://` 仅解析手机（冷/热启动均 `Status: ok` 且 `FATAL_COUNT=0`）、旧 `cineark://` 匹配两端。 |
+| Lint（四模块 `lintDebug` + 双端 `lintVitalRelease`） | — | **0 错误** | `:feature` 0 告警；`:app-tv` 1 条预期 `InsecureBaseConfiguration`；`:app-mobile` 2 条预期告警（`InsecureBaseConfiguration`、`touchscreen required=true`）；深链接 `IntentFilterUniqueDataAttributes` 已清零。 |
 
 ### 明确标注：尚未验证项（需外部硬件 / 正式证书 / 发布授权）
 

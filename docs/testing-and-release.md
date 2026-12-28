@@ -36,7 +36,7 @@ adb devices
 
 **测试环境。** 沿用 CI 的 API 35 x86_64，TV 用 1920×1080、240 dpi，手机用 1080×2400、420 dpi。另覆盖最短边至少 600dp 的平板、手机横屏和最低支持的 API 24。正式包覆盖 `arm64-v8a` 与 `armeabi-v7a`。通过模拟器不能代替 TV 音频和刷新率实机结论。
 
-`SeekReviewTest` 和 `TvFormReviewTest` 在 TV 模块，`TabletFormReviewTest`、`MobilePlayerInteractionTest` 和 `MobileSeekReviewTest` 在手机模块。`SettingsTvFocusRegressionTest`、`ServerDrawerTvFocusRegressionTest` 等历史类名包含 TV 的跨端用例按当前应用执行对应断言。
+`SeekReviewTest`、`TvFormReviewTest`、`SettingsTvFocusRegressionTest` 和 `ServerDrawerTvFocusRegressionTest` 归属 TV 模块；`TabletFormReviewTest`、`MobilePlayerInteractionTest`、`MobileSeekReviewTest`、`MobileSettingsRegressionTest` 和 `MobileServerDrawerRegressionTest` 归属手机模块。`testing/src` 仅保留双端共享的回归用例。
 
 ## 3　检查最终 APK 是否混入对方能力
 
