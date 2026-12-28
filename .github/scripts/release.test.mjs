@@ -21,6 +21,8 @@ test('pin the initial signer and preserve it across releases and rollback', () =
   const output = 'Signer #1 certificate SHA-256 digest: ' + pin + '\r\n'
   const previous = { certificateSha256: pin }
   assert.equal(verifySigner(output, pin.toUpperCase()), pin)
+  assert.equal(verifySigner(output, pin.match(/../g).join(':')), pin)
+  assert.equal(verifySigner(output, pin.match(/../g).join(' ')), pin)
   assert.equal(verifySigner(output, pin, previous), pin)
   for (const invalid of [undefined, '', 'abcd', other]) {
     assert.throws(() => verifySigner(output, invalid))
