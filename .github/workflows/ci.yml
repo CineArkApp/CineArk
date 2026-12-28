@@ -16,7 +16,13 @@ concurrency:
 
 jobs:
   build-and-test:
-    name: Test & Build Debug APK
+    name: Test & Build ${{ matrix.variant }} Debug APK
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { variant: Tv, flavor: tv }
+          - { variant: Mobile, flavor: mobile }
     runs-on: ubuntu-latest
 
     steps:
@@ -35,29 +41,35 @@ jobs:
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
 
+      - name: Test release metadata checks
+        run: node --test .github/scripts/release.test.mjs
+
       - name: Run unit tests and assemble Debug APK
         run: |
           set -euo pipefail
-          ./gradlew :app:testTvDebugUnitTest :app:assembleTvDebug :app:lintTvDebug --max-workers=2 --no-daemon --stacktrace
-          ./gradlew :app:testMobileDebugUnitTest :app:assembleMobileDebug :app:lintMobileDebug --max-workers=2 --no-daemon --stacktrace
+          ./gradlew :core:testDebugUnitTest :feature:testDebugUnitTest :core:lintDebug :feature:lintDebug :app-${{ matrix.flavor }}:testDebugUnitTest :app-${{ matrix.flavor }}:assembleDebug :app-${{ matrix.flavor }}:lintDebug --max-workers=2 --no-daemon --stacktrace
 
       - name: Upload unit test reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: unit-test-reports
+          name: unit-test-reports-${{ matrix.flavor }}
           path: |
-            app/build/reports/tests/
-            app/build/reports/lint-results-*
-            app/build/test-results/
+            core/build/test-results/
+            feature/build/test-results/
+            core/build/reports/lint-results-*
+            feature/build/reports/lint-results-*
+            app-${{ matrix.flavor }}/build/reports/tests/
+            app-${{ matrix.flavor }}/build/reports/lint-results-*
+            app-${{ matrix.flavor }}/build/test-results/
           if-no-files-found: ignore
           retention-days: 14
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v7
         with:
-          name: CineArk-debug-apk
-          path: app/build/outputs/apk/*/debug/*.apk
+          name: CineArk-${{ matrix.flavor }}-debug-apk
+          path: app-${{ matrix.flavor }}/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -69,10 +81,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - flavor: Tv
+          - flavor: tv
             size: 1920x1080
             density: 240
-          - flavor: Mobile
+          - flavor: mobile
             size: 1080x2400
             density: 420
     steps:
@@ -95,10 +107,10 @@ jobs:
           script: |
             adb shell wm size ${{ matrix.size }}
             adb shell wm density ${{ matrix.density }}
-            ./gradlew :app:connected${{ matrix.flavor }}DebugAndroidTest --max-workers=2 --no-daemon --stacktrace
+            ./gradlew :app-${{ matrix.flavor }}:connectedDebugAndroidTest --max-workers=2 --no-daemon --stacktrace
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: device-test-reports-${{ matrix.flavor }}
-          path: app/build/reports/androidTests/
+          path: app-${{ matrix.flavor }}/build/reports/androidTests/
           retention-days: 14

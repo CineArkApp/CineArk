@@ -1,0 +1,15 @@
+name: Release tv
+
+on:
+  push:
+    tags: ['tv-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: ./.github/workflows/release.yml
+    with:
+      channel: tv
+    secrets: inherit

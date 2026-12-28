@@ -1,17 +1,25 @@
-name: Release
+name: Build and publish one client
 
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_call:
+    inputs:
+      channel:
+        required: true
+        type: string
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-${{ inputs.channel }}
+  cancel-in-progress: false
+
 jobs:
   release:
-    name: Build & Publish Release APK
+    name: Publish ${{ github.ref_name }}
     runs-on: ubuntu-latest
+    env:
+      CHANNEL: ${{ inputs.channel }}
 
     steps:
       - name: Checkout repository
@@ -28,6 +36,27 @@ jobs:
 
       - name: Ensure gradlew is executable
         run: chmod +x gradlew
+
+      - name: Check tag and load previous stable version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_TYPE" == tag && "$CHANNEL" =~ ^(tv|mobile)$ ]]
+          [[ "$GITHUB_REF_NAME" =~ ^(tv|mobile)-v[0-9]+[.][0-9]+[.][0-9]+(-[0-9A-Za-z.-]+)?$ ]]
+          [[ "$GITHUB_REF_NAME" == "$CHANNEL-v"* ]]
+          branch="updates-$CHANNEL"
+          if [[ "$GITHUB_REF_NAME" == *-v*-* ]]; then
+            echo 'PRERELEASE=true' >> "$GITHUB_ENV"
+          else
+            echo 'PRERELEASE=false' >> "$GITHUB_ENV"
+          fi
+          # Distinguish a missing branch on first release from a failed request.
+          ref=$(git ls-remote --heads origin "refs/heads/$branch")
+          if [[ -n "$ref" ]]; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            git show "FETCH_HEAD:updates/$CHANNEL.json" > "$RUNNER_TEMP/previous.json"
+            echo "PREVIOUS=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+          fi
 
       - name: Restore release keystore
         env:
@@ -55,52 +84,58 @@ jobs:
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
         run: |
           set -euo pipefail
-          ./gradlew :app:testTvDebugUnitTest --max-workers=2 --no-daemon --stacktrace
-          ./gradlew :app:testMobileDebugUnitTest --max-workers=2 --no-daemon --stacktrace
-          ./gradlew :app:assembleTvRelease -PsplitAbi=true -PrequireReleaseSigning=true --max-workers=2 --no-daemon --stacktrace
-          ./gradlew :app:assembleMobileRelease -PsplitAbi=true -PrequireReleaseSigning=true --max-workers=2 --no-daemon --stacktrace
+          ./gradlew :core:testDebugUnitTest :feature:testDebugUnitTest ":app-$CHANNEL:testDebugUnitTest" --max-workers=2 --no-daemon --stacktrace
+          ./gradlew ":app-$CHANNEL:assembleRelease" -PsplitAbi=true -PrequireReleaseSigning=true --max-workers=2 --no-daemon --stacktrace
 
-      - name: Stage release artifacts and SHA256SUMS
+      - name: Verify signed APKs and prepare manifest
+        env:
+          RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          FILES=()
-          for FLAVOR in tv mobile; do
-            for ABI in arm64-v8a armeabi-v7a; do
-              APK_SRC="app/build/outputs/apk/${FLAVOR}/release/app-${FLAVOR}-${ABI}-release.apk"
-              if [ ! -f "${APK_SRC}" ]; then
-                echo "::error::Release APK not found at ${APK_SRC}"
-                exit 1
-              fi
-              # v0.1.4 TV matches the first filename containing its full device ABI.
-              SUFFIX="$ABI"
-              if [ "$FLAVOR" = mobile ]; then
-                case "$ABI" in
-                  arm64-v8a) SUFFIX=aarch64 ;;
-                  armeabi-v7a) SUFFIX=armv7 ;;
-                  *) exit 1 ;;
-                esac
-              fi
-              DEST="CineArk-$GITHUB_REF_NAME-$FLAVOR-$SUFFIX.apk"
-              cp "${APK_SRC}" "dist/${DEST}"
-              FILES+=("${DEST}")
-            done
-          done
-          (cd dist && sha256sum "${FILES[@]}" > SHA256SUMS.txt)
-          cat dist/SHA256SUMS.txt
+          args=()
+          if [[ -n "${PREVIOUS:-}" ]]; then args+=("$RUNNER_TEMP/previous.json"); fi
+          node .github/scripts/release.mjs "$CHANNEL" "$GITHUB_REF_NAME" --stage "${args[@]}"
 
       - name: Clean up release keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/cineark-release.keystore"
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v3
-        with:
-          generate_release_notes: true
-          prerelease: ${{ contains(github.ref_name, '-') }}
-          files: |
-            dist/CineArk-${{ github.ref_name }}-tv-arm64-v8a.apk
-            dist/CineArk-${{ github.ref_name }}-tv-armeabi-v7a.apk
-            dist/CineArk-${{ github.ref_name }}-mobile-aarch64.apk
-            dist/CineArk-${{ github.ref_name }}-mobile-armv7.apk
-            dist/SHA256SUMS.txt
+      - name: Publish only this client
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          files=(dist/*.apk dist/SHA256SUMS.txt)
+          args=()
+          if [[ "$PRERELEASE" == true ]]; then
+            args+=(--prerelease)
+          else
+            files+=("dist/$CHANNEL.json")
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest=false --generate-notes "${args[@]}" "${files[@]}"
+
+      - name: Verify published release assets before advancing channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view "$GITHUB_REF_NAME" --json tagName,isDraft,isPrerelease,assets > "$RUNNER_TEMP/published.json"
+          node .github/scripts/release.mjs "$CHANNEL" "$GITHUB_REF_NAME" --verify-release "$RUNNER_TEMP/published.json"
+
+      - name: Advance the stable channel and download page
+        if: env.PRERELEASE == 'false'
+        run: |
+          set -euo pipefail
+          # Use a separate index so neither the checkout nor unrelated files enter the feed.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/$CHANNEL.index"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          parent=()
+          if [[ -n "${PREVIOUS:-}" ]]; then
+            git read-tree "$PREVIOUS"
+            parent=(-p "$PREVIOUS")
+          fi
+          git update-index --add --cacheinfo "100644,$(git hash-object -w "dist/$CHANNEL.json"),updates/$CHANNEL.json"
+          git update-index --add --cacheinfo "100644,$(git hash-object -w "dist/$CHANNEL.md"),downloads/$CHANNEL.md"
+          commit=$(git commit-tree "$(git write-tree)" "${parent[@]}" -m "Update $GITHUB_REF_NAME")
+          git push origin "$commit:refs/heads/updates-$CHANNEL"

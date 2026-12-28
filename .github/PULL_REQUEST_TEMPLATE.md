@@ -15,7 +15,7 @@
 
 ## 自检清单
 
-- [ ] 本地已运行或将在 CI 通过 `:app:testDebugUnitTest :app:assembleDebug`
+- [ ] 本地已运行或将在 CI 通过 `testDebugUnitTest :app-tv:assembleDebug :app-mobile:assembleDebug`
 - [ ] 涉及 UI 改动时已确认 Android TV 遥控器 D-Pad 导航与返回焦点恢复正常
 - [ ] 界面颜色统一复用 `CineArkTheme` / `SettingsDeckPalette` 语义色板（未新增硬编码 `Color(0x...)`）
 - [ ] 未提交 `local.properties`、`keystore.properties`、`*.jks`、`*.keystore`、`*.local.md` 或任何 API Key / Token
