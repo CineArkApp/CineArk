@@ -95,6 +95,10 @@ jobs:
           RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          echo 'Release certificate fingerprints from generated APKs:'
+          for apk in "app-$CHANNEL/build/outputs/apk/release/"*.apk; do
+            java -jar "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256 digest):'
+          done
           args=()
           if [[ -n "${PREVIOUS:-}" ]]; then args+=("$RUNNER_TEMP/previous.json"); fi
           node .github/scripts/release.mjs "$CHANNEL" "$GITHUB_REF_NAME" --stage "${args[@]}"

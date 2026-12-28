@@ -13,7 +13,7 @@ export function validateVersion(channel, packageName, versionCode, previous) {
 }
 
 export function verifySigner(output, configured, previous) {
-  const pin = configured?.replace(/[\s:]/g, '').toLowerCase()
+  const pin = configured?.replace(/[^a-f0-9]/gi, '').toLowerCase()
   assert(pin && /^[a-f0-9]{64}$/.test(pin), 'RELEASE_CERT_SHA256 must be a 64-character SHA-256 fingerprint')
   const matches = [...output.matchAll(/^Signer #([0-9]+) certificate SHA-256 digest: ([a-f0-9]{64})\r?$/gmi)]
   assert(matches.length === 1 && matches[0][1] === '1', 'Expected one verified signer')
