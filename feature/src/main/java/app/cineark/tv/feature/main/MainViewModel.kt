@@ -2,8 +2,10 @@ package app.cineark.tv.feature.main
 
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import app.cineark.tv.app.AppGraphOwner
+import app.cineark.tv.app.AppGraph
 import app.cineark.tv.core.auth.ActiveAccountStore
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -71,9 +73,12 @@ import app.cineark.tv.feature.state.commitHomeSnapshot
  * 编排 `accountEpoch`、跨域任务取消顺序、切号重置与生命周期收尾；
  * 领域状态与协程分别由 [MainStateStore]、[StartupSessionLoader]、[PersonalShelfCoordinator] 及各业务 Coordinator 维护。
  */
-class MainViewModel(app: Application) : AndroidViewModel(app) {
+class MainViewModel(
+    app: Application,
+    private val graph: AppGraph,
+    private val disableExoFrameRateSwitching: () -> Boolean = { false },
+) : AndroidViewModel(app) {
 
-    private val graph = (app as AppGraphOwner).graph
     val previewHttpClient: OkHttpClient get() = graph.previewHttpClient
     val settingsStore get() = graph.settingsStore
     val discovered = androidx.startup.AppInitializer.getInstance(app)
@@ -241,6 +246,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         playbackPositionDao = { graph.playbackPositionDao },
         introManualMarkDao = { graph.introManualMarkDao },
         settingsState = { settingsStore.state.value },
+        disableExoFrameRateSwitching = disableExoFrameRateSwitching,
         onEnableFfmpegAudioDecode = { settingsStore.setAudioOutputMode(AudioOutputMode.PCM) },
         scope = viewModelScope,
         readAccount = { stateStore.accountState.value },
@@ -569,5 +575,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { connectivity?.unregisterNetworkCallback(progressNetwork) }
         super.onCleared()
         stopPlayback()
+    }
+
+    companion object {
+        fun factory(
+            app: Application,
+            graph: AppGraph,
+            disableExoFrameRateSwitching: () -> Boolean = { false },
+        ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                require(modelClass.isAssignableFrom(MainViewModel::class.java)) {
+                    "Unsupported ViewModel class: ${modelClass.name}"
+                }
+                return MainViewModel(app, graph, disableExoFrameRateSwitching) as T
+            }
+        }
     }
 }

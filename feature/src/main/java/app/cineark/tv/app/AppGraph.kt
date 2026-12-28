@@ -229,7 +229,3 @@ class AppGraph(private val ctx: Context) {
         )
     }
 }
-
-interface AppGraphOwner {
-    val graph: AppGraph
-}

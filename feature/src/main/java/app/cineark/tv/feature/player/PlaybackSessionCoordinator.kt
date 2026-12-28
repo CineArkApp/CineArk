@@ -1,7 +1,6 @@
 package app.cineark.tv.feature.player
 
 import android.app.Application
-import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.player.db.IntroManualMarkDao
 import app.cineark.tv.core.player.db.PlaybackPositionDao
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -92,6 +91,7 @@ internal class PlaybackSessionCoordinator(
     private val playbackPositionDao: () -> PlaybackPositionDao,
     private val introManualMarkDao: () -> IntroManualMarkDao,
     private val settingsState: () -> AppSettingsStore.Settings,
+    private val disableExoFrameRateSwitching: () -> Boolean = { false },
     private val onEnableFfmpegAudioDecode: () -> Unit,
     private val scope: CoroutineScope,
     private val readAccount: () -> AccountUiState,
@@ -436,7 +436,7 @@ internal class PlaybackSessionCoordinator(
                 audioOutputMode = s.audioOutputModeEnum,
                 dvCompatMode = s.dvCompatModeEnum,
                 bufferConfig = bufferConfig,
-                disableExoFrameRateSwitching = clientPlatform.isTv && s.autoMatchFrameRate,
+                disableExoFrameRateSwitching = disableExoFrameRateSwitching(),
             )
             val title = readDetails().externalVideos.firstOrNull { it.url == url }?.title ?: "预告片"
             publishPlayback(ctrl, LibraryItem("ext", title, ItemType.OTHER))
@@ -613,7 +613,7 @@ internal class PlaybackSessionCoordinator(
                 dvCompatMode = s.dvCompatModeEnum,
                 sourceDvProfile = sourceDvProfile,
                 bufferConfig = bufferConfig,
-                disableExoFrameRateSwitching = clientPlatform.isTv && s.autoMatchFrameRate,
+                disableExoFrameRateSwitching = disableExoFrameRateSwitching(),
                 initialPlaybackSpeed = restoreSnapshot?.playbackSpeed ?: 1f,
                 prefetchedHead = prefetchedHead,
             )
