@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -77,6 +78,8 @@ internal fun LibraryHeaderRow(
     compact: Boolean = false,
     canFocus: Boolean = true,
     firstFocusRequester: FocusRequester? = null,
+    sortFocusRequester: FocusRequester? = null,
+    optionsFocusRequester: FocusRequester? = null,
     onBack: () -> Unit = {},
     onFilterClick: () -> Unit,
     onSortClick: () -> Unit,
@@ -186,6 +189,7 @@ internal fun LibraryHeaderRow(
             LibraryPillButton(
                 text = sortLabel,
                 canFocus = canFocus,
+                modifier = if (sortFocusRequester != null) Modifier.focusRequester(sortFocusRequester) else Modifier,
                 trailingIcon = { tint ->
                     Icon(
                         imageVector = if (descending) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
@@ -196,7 +200,11 @@ internal fun LibraryHeaderRow(
                 },
                 onClick = onSortClick,
             )
-            LibraryIconButton(canFocus = canFocus, onClick = onOptionsClick)
+            LibraryIconButton(
+                canFocus = canFocus,
+                modifier = if (optionsFocusRequester != null) Modifier.focusRequester(optionsFocusRequester) else Modifier,
+                onClick = onOptionsClick,
+            )
         }
     }
 }
@@ -284,6 +292,7 @@ internal fun LibraryPanelContent(
 }
 
 /** 右侧悬空面板（宽 280dp）。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun LibraryRightPanel(
     panel: LibrarySidePanel,
@@ -302,7 +311,12 @@ internal fun LibraryRightPanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(panel) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(panel) {
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+        }
+    }
     val title = when (panel) {
         LibrarySidePanel.FILTER -> "筛选"
         LibrarySidePanel.SORT -> "排序"
@@ -316,6 +330,8 @@ internal fun LibraryRightPanel(
             .clip(LibraryPanelShape)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, LibraryPanelShape)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .clickable(enabled = false) {}
             .padding(horizontal = 20.dp, vertical = 22.dp)
             .verticalScroll(rememberScrollState()),
@@ -356,8 +372,8 @@ internal fun LibraryPanelRow(
     val focusBrush = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF283552).copy(alpha = 0.96f),
-                Color(0xFF1D2740).copy(alpha = 0.92f),
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
             ),
         )
     }
@@ -396,7 +412,7 @@ internal fun LibraryPanelRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFFDDE5F4) else LibrarySubFg,
+                    color = if (focused) app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText else LibrarySubFg,
                     maxLines = 1,
                 )
             }
@@ -429,8 +445,8 @@ internal fun LibraryPanelToggleRow(
     val focusBrush = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF283552).copy(alpha = 0.96f),
-                Color(0xFF1D2740).copy(alpha = 0.92f),
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
             ),
         )
     }
@@ -467,7 +483,7 @@ internal fun LibraryPanelToggleRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFFDDE5F4) else LibrarySubFg,
+                    color = if (focused) app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText else LibrarySubFg,
                     maxLines = 1,
                 )
             }

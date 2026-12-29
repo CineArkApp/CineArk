@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -40,10 +41,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -98,6 +102,7 @@ private sealed interface BackupQrUiState {
  * - [BackupQrMode.RESTORE]：展示二维码，手机上传备份文件并在电视端弹出「备份已验证」，
  *   仅在用户按下「确认覆盖」后才实际写入数据库与设置存储。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun BackupQrOverlay(
     mode: BackupQrMode,
@@ -111,7 +116,10 @@ fun BackupQrOverlay(
     val scope = rememberCoroutineScope()
     var sessionTick by remember { mutableIntStateOf(0) }
     var uiState by remember { mutableStateOf<BackupQrUiState>(BackupQrUiState.Starting) }
-    ArkBackHandler(enabled = uiState !is BackupQrUiState.Restoring) { onDismiss() }
+    // 恢复期间保持拦截返回键并吞掉事件，防止落穿到外层退出当前页面中断恢复。
+    ArkBackHandler(enabled = true) {
+        if (uiState !is BackupQrUiState.Restoring) onDismiss()
+    }
     val server = remember { BackupTransferServer() }
 
     LaunchedEffect(mode, sessionTick) {
@@ -191,13 +199,19 @@ fun BackupQrOverlay(
     val profile = LocalArkUiProfile.current
     val primaryFocus = remember { FocusRequester() }
     LaunchedEffect(uiState::class, profile.isTv) {
-        if (profile.isTv) runCatching { primaryFocus.requestFocus() }
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { primaryFocus.requestFocus() }.isSuccess) break
+        }
     }
 
     Box(
         modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .displayCutoutPadding()
             .navigationBarsPadding()
             .padding(vertical = if (profile.isTv) 0.dp else 16.dp),

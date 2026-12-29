@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
@@ -284,6 +286,7 @@ internal fun OsdBottomBarActionPillsRow(
     isNonDefaultSpeed: Boolean,
     pillFocusMap: Map<OsdPillTarget, FocusRequester>,
     progressFocus: FocusRequester,
+    pillsListState: LazyListState = rememberLazyListState(),
     onPillFocused: (OsdPillTarget) -> Unit,
     onOpenEpisodes: () -> Unit,
     onOpenPanelTab: (OsdPanel, PlaybackSubPanel?, OsdPillTarget) -> Unit,
@@ -313,6 +316,7 @@ internal fun OsdBottomBarActionPillsRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         LazyRow(
+            state = pillsListState,
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),

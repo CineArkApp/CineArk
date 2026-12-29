@@ -34,6 +34,9 @@ internal data class SearchPosterCardModel(
     val searchHit: TmdbProvider.SearchHit? = null,
 )
 
+/** 搜索页顶栏按钮返回焦点分区键（用于从设置页或账号抽屉返回时精确归位）。 */
+internal const val SEARCH_RETURN_TOPBAR_ROW_KEY = "__topbar__"
+
 /** 搜索结果返回焦点目标：记录点击时所在分类行与卡片唯一键。 */
 data class SearchReturnFocus(
     val rowKey: String,
@@ -89,6 +92,7 @@ internal fun SearchPosterBookshelfRow(
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
     onCardFocused: ((String) -> Unit)? = null,
+    onCardFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     val dimens = LocalArkDimens.current
     val searchPivot = rememberArkPivotBringIntoViewSpec(
@@ -132,7 +136,9 @@ internal fun SearchPosterBookshelfRow(
             secondaryFocusRequester = returnReq,
             onClick = { onCardClick(idx, card) },
             modifier = Modifier.onFocusChanged {
-                if (it.isFocused || it.hasFocus) onCardFocused?.invoke(card.key)
+                val nowFocused = it.isFocused || it.hasFocus
+                if (nowFocused) onCardFocused?.invoke(card.key)
+                onCardFocusChanged?.invoke(card.key, nowFocused)
             },
             overlayContent = if (serverBadgeName != null) {
                 {

@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
 import app.cineark.tv.feature.home.TOPBAR_IDX_SEARCH
+import app.cineark.tv.feature.home.TOPBAR_IDX_SETTINGS
 import app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT
 import app.cineark.tv.feature.metadata.providers.TmdbProvider
 import app.cineark.tv.feature.server.LibraryItem
@@ -121,9 +123,14 @@ fun SearchScreen(
     val internalRowListStates = remember { mutableMapOf<String, LazyListState>() }
     val effectiveRowListStates = rowListStates ?: internalRowListStates
     val hasInitialResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
-    var resultReturnPending by remember { mutableStateOf(profile.isTv && returnFocus != null && hasInitialResults) }
+    val isTopBarReturn = returnFocus?.rowKey == SEARCH_RETURN_TOPBAR_ROW_KEY
+    var resultReturnPending by remember {
+        mutableStateOf(profile.isTv && returnFocus != null && !isTopBarReturn && hasInitialResults)
+    }
     LaunchedEffect(returnFocus, hasInitialResults) {
-        if (returnFocus == null || !hasInitialResults) resultReturnPending = false
+        if (returnFocus == null || returnFocus.rowKey == SEARCH_RETURN_TOPBAR_ROW_KEY || !hasInitialResults) {
+            resultReturnPending = false
+        }
     }
     val searchServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
         accountState.personalServers()
@@ -136,6 +143,9 @@ fun SearchScreen(
     val firstResultFocus = remember { FocusRequester() }
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
     var topBarFocused by remember { mutableStateOf(false) }
+    var focusedTopBarIndex by remember { mutableStateOf<Int?>(null) }
+    val latestTopBarFocused by rememberUpdatedState(topBarFocused)
+    val latestFocusedTopBarIndex by rememberUpdatedState(focusedTopBarIndex)
     var wasExternalOverlay by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -143,11 +153,25 @@ fun SearchScreen(
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) { keyboardController?.hide(); onSearch(trimmed) }
     }
-    LaunchedEffect(query.trim()) { onQueryEdited(query) }
+    // 从详情页返回已有结果的搜索页时，跳过首帧重复 scheduleSearch，防止取消过在途搜索或某离线服失败时 320ms 后重刷冲掉返回焦点。
+    val initialQueryWithResults = remember { if (hasInitialResults) query.trim() else null }
+    var skippedInitialRemountSearch by remember { mutableStateOf(false) }
+    LaunchedEffect(query.trim()) {
+        val trimmed = query.trim()
+        if (!skippedInitialRemountSearch && initialQueryWithResults != null && trimmed == initialQueryWithResults) {
+            skippedInitialRemountSearch = true
+            return@LaunchedEffect
+        }
+        skippedInitialRemountSearch = true
+        onQueryEdited(query)
+    }
     DisposableEffect(Unit) { onDispose { onCancelSearch() } }
     LaunchedEffect(profile.isTv) {
         if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
-        if (returnFocus != null && (searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty())) {
+        if (returnFocus != null &&
+            (returnFocus.rowKey == SEARCH_RETURN_TOPBAR_ROW_KEY ||
+                searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty())
+        ) {
             return@LaunchedEffect
         }
         withFrameNanos { }
@@ -160,14 +184,30 @@ fun SearchScreen(
             }
         }
     }
+    LaunchedEffect(returnFocus, hasExternalOverlay, profile.isTv) {
+        if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
+        val pending = returnFocus?.takeIf { it.rowKey == SEARCH_RETURN_TOPBAR_ROW_KEY } ?: return@LaunchedEffect
+        val idx = pending.cardKey.toIntOrNull()?.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
+            ?: pending.fallbackIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
+        for (attempt in 0 until 16) {
+            withFrameNanos { }
+            runCatching { topBarRequesters[idx].requestFocus() }
+            withFrameNanos { }
+            if (latestTopBarFocused && latestFocusedTopBarIndex == idx) break
+            delay(24)
+        }
+        onReturnFocusConsumed?.invoke()
+    }
     LaunchedEffect(hasExternalOverlay, profile.isTv) {
         if (hasExternalOverlay) { wasExternalOverlay = true; return@LaunchedEffect }
         if (wasExternalOverlay) {
             wasExternalOverlay = false
-            if (profile.isTv) {
+            if (profile.isTv && returnFocus?.rowKey != SEARCH_RETURN_TOPBAR_ROW_KEY) {
                 for (attempt in 0 until 10) {
-                    yield(); runCatching { topBarRequesters[TOPBAR_IDX_ACCOUNT].requestFocus() }; yield()
-                    if (topBarFocused) return@LaunchedEffect
+                    withFrameNanos { }
+                    runCatching { topBarRequesters[TOPBAR_IDX_ACCOUNT].requestFocus() }
+                    withFrameNanos { }
+                    if (latestTopBarFocused && latestFocusedTopBarIndex == TOPBAR_IDX_ACCOUNT) return@LaunchedEffect
                     delay(25)
                 }
                 runCatching { focusRequester.requestFocus() }
@@ -258,9 +298,28 @@ fun SearchScreen(
             )
         }
         SearchNavigation(
-            accountState, !hasExternalOverlay && !resultReturnPending, topBarRequesters,
-            { topBarFocused = it }, focusRequester, onTabSelected, onSettingsClick,
-            onAccountClick,
+            accountState = accountState,
+            canFocus = !hasExternalOverlay && !resultReturnPending,
+            topBarRequesters = topBarRequesters,
+            onItemFocused = { focusedTopBarIndex = it },
+            onFocusChanged = {
+                topBarFocused = it
+                if (!it) focusedTopBarIndex = null
+            },
+            focusRequester = focusRequester,
+            onTabSelected = onTabSelected,
+            onSettingsClick = {
+                onSaveReturnFocus?.invoke(
+                    SearchReturnFocus(SEARCH_RETURN_TOPBAR_ROW_KEY, TOPBAR_IDX_SETTINGS.toString(), TOPBAR_IDX_SETTINGS),
+                )
+                onSettingsClick()
+            },
+            onAccountClick = {
+                onSaveReturnFocus?.invoke(
+                    SearchReturnFocus(SEARCH_RETURN_TOPBAR_ROW_KEY, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT),
+                )
+                onAccountClick()
+            },
         )
     }
 }

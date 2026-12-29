@@ -4,6 +4,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,11 +36,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -314,6 +318,7 @@ internal fun SkipIntroFloatingPill(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun NextEpisodeCountdownCard(
     nextEpisode: LibraryItem,
@@ -325,9 +330,11 @@ internal fun NextEpisodeCountdownCard(
     val profile = LocalArkUiProfile.current
     val playNowFocus = remember { FocusRequester() }
     LaunchedEffect(profile.isTv) {
-        if (profile.isTv) {
-            delay(32)
-            runCatching { playNowFocus.requestFocus() }
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { playNowFocus.requestFocus() }.isSuccess) break
+            if (attempt >= 3) delay(16)
         }
     }
     Column(
@@ -342,6 +349,8 @@ internal fun NextEpisodeCountdownCard(
             .clip(PlayerCardShape16)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, PlayerCardShape16)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .padding(horizontal = 18.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {

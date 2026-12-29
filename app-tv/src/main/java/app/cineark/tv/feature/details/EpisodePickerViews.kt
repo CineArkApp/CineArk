@@ -99,21 +99,17 @@ internal fun EpisodeCardsStrip(
     returnFocusRequester: FocusRequester? = null,
     onSelect: (LibraryItem) -> Unit,
     onLongClick: ((LibraryItem) -> Unit)?,
+    onEpisodeFocusChanged: ((String, Boolean) -> Unit)? = null,
     onMoveUpToHeader: (() -> Unit)?,
 ) {
     val activeRelIdx = remember(slice, currentItemId) {
         slice.indexOfFirst { it.id == currentItemId }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState()
-    LaunchedEffect(slice.firstOrNull()?.id, currentItemId, unpinLeftFocus) {
-        val target = if (unpinLeftFocus) (activeRelIdx - 1).coerceAtLeast(0) else activeRelIdx
+    LaunchedEffect(slice.firstOrNull()?.id, currentItemId, returnFocusItemId, unpinLeftFocus) {
+        val rIdx = if (!returnFocusItemId.isNullOrBlank()) slice.indexOfFirst { it.id == returnFocusItemId } else -1
+        val target = if (rIdx >= 0) rIdx else if (unpinLeftFocus) (activeRelIdx - 1).coerceAtLeast(0) else activeRelIdx
         listState.scrollToItem(target)
-    }
-    LaunchedEffect(returnFocusItemId, slice) {
-        if (!returnFocusItemId.isNullOrBlank()) {
-            val rIdx = slice.indexOfFirst { it.id == returnFocusItemId }
-            if (rIdx >= 0) listState.scrollToItem(rIdx)
-        }
     }
     var rowFocused by remember { mutableStateOf(false) }
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
@@ -123,13 +119,7 @@ internal fun EpisodeCardsStrip(
     )
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = profile.isMobileLayout
-    val cardWidth = when {
-        compactDrawerStyle -> if (isCompactMobile && !profile.isLandscape) 176.dp else 208.dp
-        profile.isTv -> 276.dp
-        isCompactMobile -> 184.dp
-        else -> dimens.landscapeCardWidth
-    }
+    val cardWidth = if (compactDrawerStyle) 208.dp else 276.dp
     val hasAnyOverview = remember(slice) { slice.any { !it.overview.isNullOrBlank() } }
     val stripContent: @Composable () -> Unit = {
         LazyRow(
@@ -138,10 +128,10 @@ internal fun EpisodeCardsStrip(
                 start = horizontalPadding,
                 end = horizontalPadding,
                 top = if (compactDrawerStyle) 10.dp else 14.dp,
-                bottom = if (compactDrawerStyle) 8.dp else if (isCompactMobile) 12.dp else 24.dp,
+                bottom = if (compactDrawerStyle) 8.dp else 24.dp,
             ),
             horizontalArrangement = Arrangement.spacedBy(
-                if (compactDrawerStyle) (if (isCompactMobile) 12.dp else 16.dp) else dimens.episodeSpacing,
+                if (compactDrawerStyle) 16.dp else dimens.episodeSpacing,
             ),
             modifier = Modifier
                 .fillMaxWidth()
@@ -185,7 +175,11 @@ internal fun EpisodeCardsStrip(
                             .aspectRatio(16f / 9f)
                             .then(if (idx == activeRelIdx) Modifier.focusRequester(currentEpFocus) else Modifier)
                             .then(if (returnFocusRequester != null && ep.id == returnFocusItemId) Modifier.focusRequester(returnFocusRequester) else Modifier)
-                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                focused = nowFocused
+                                onEpisodeFocusChanged?.invoke(ep.id, nowFocused)
+                            }
                             .arkInteractive(
                                 onClick = { onSelect(ep) },
                                 onLongClick = onLongClick?.let { cb -> { cb(ep) } },
@@ -348,6 +342,7 @@ internal fun EpisodeNumberGrid(
     returnFocusRequester: FocusRequester? = null,
     onSelect: (LibraryItem) -> Unit,
     onLongClick: ((LibraryItem) -> Unit)?,
+    onEpisodeFocusChanged: ((String, Boolean) -> Unit)? = null,
     onMoveUpFromFirstRow: () -> Unit,
 ) {
     val profile = LocalArkUiProfile.current
@@ -418,6 +413,7 @@ internal fun EpisodeNumberGrid(
                                     val f = it.isFocused || it.hasFocus
                                     focused = f
                                     if (f) focusedEp = ep
+                                    onEpisodeFocusChanged?.invoke(ep.id, f)
                                 }
                                 .onPreviewKeyEvent { event ->
                                     if (rowIdx == 0 && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp) {

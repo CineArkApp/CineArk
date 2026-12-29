@@ -95,29 +95,16 @@ internal fun PersonalExpandedGridOverlay(
     ArkBackHandler(enabled = true, onBack = onBack)
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = profile.isMobileLayout
-    val topSafe = if (isCompactMobile) rememberCompactTopSafePadding(extra = 10.dp) else 24.dp
+    val isCompactMobile = false
+    val topSafe = 24.dp
     val isPortrait = target.feed == PersonalFeed.FAVORITES
-    val cols = if (isPortrait) {
-        when {
-            profile.isTv -> 5
-            profile.isCompact -> 3
-            profile.windowSize == ArkWindowSize.MEDIUM -> 4
-            else -> 6
-        }
-    } else {
-        when {
-            profile.isTv -> 4
-            profile.isCompact -> 2
-            profile.windowSize == ArkWindowSize.MEDIUM -> 3
-            else -> 4
-        }
-    }
+    val cols = if (isPortrait) 5 else 4
     val backFocus = remember { FocusRequester() }
     val firstCardFocus = remember { FocusRequester() }
     val returnCardFocus = remember { FocusRequester() }
     var gridFocused by remember { mutableStateOf(false) }
     var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    var lastFocusedCardIdx by remember(target) { androidx.compose.runtime.mutableIntStateOf(0) }
     val latestGridFocused by rememberUpdatedState(gridFocused)
     val latestFocusedCardKey by rememberUpdatedState(focusedCardKey)
     var gridFocusSettled by remember(target) { mutableStateOf(false) }
@@ -130,8 +117,14 @@ internal fun PersonalExpandedGridOverlay(
             gridFocusSettled = false
         }
     }
-    val returnTargetIdx = remember(cards, activeReturnKey) {
-        if (activeReturnKey.isNullOrBlank()) -1 else cards.indexOfFirst { it.key == activeReturnKey }
+    val returnTargetIdx = remember(cards, activeReturnKey, lastFocusedCardIdx) {
+        if (activeReturnKey.isNullOrBlank() || cards.isEmpty()) {
+            -1
+        } else {
+            cards.indexOfFirst { it.key == activeReturnKey }
+                .takeIf { it >= 0 }
+                ?: lastFocusedCardIdx.coerceIn(0, cards.lastIndex)
+        }
     }
     val needsReturnFocus = !activeReturnKey.isNullOrBlank() && !returnConsumedLocal
     val awaitingGridFocus = profile.isTv && !focusBlocked && cards.isNotEmpty() && (!gridFocusSettled || needsReturnFocus)
@@ -157,6 +150,10 @@ internal fun PersonalExpandedGridOverlay(
                     gridState.scrollToItem(restoreIdx)
                     awaitComposeFrameOrYield()
                     continue
+                }
+                if (attempt == 3 || attempt == 10) {
+                    gridState.scrollToItem(restoreIdx)
+                    awaitComposeFrameOrYield()
                 }
                 val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
                 awaitComposeFrameOrYield()
@@ -268,7 +265,10 @@ internal fun PersonalExpandedGridOverlay(
                 verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 14.dp else 22.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .onFocusChanged { gridFocused = it.hasFocus },
+                    .onFocusChanged {
+                        gridFocused = it.hasFocus
+                        if (!it.hasFocus) focusedCardKey = null
+                    },
             ) {
                 gridItemsIndexed(cards, key = { _, card -> card.key }) { idx, card ->
                     val isFirstInRow = idx % cols == 0
@@ -290,7 +290,15 @@ internal fun PersonalExpandedGridOverlay(
                     } else Modifier
                     val cardModifier = Modifier
                         .fillMaxWidth()
-                        .onFocusChanged { if (it.isFocused || it.hasFocus) focusedCardKey = card.key }
+                        .onFocusChanged {
+                            val nowFocused = it.isFocused || it.hasFocus
+                            if (nowFocused) {
+                                focusedCardKey = card.key
+                                lastFocusedCardIdx = idx
+                            } else if (focusedCardKey == card.key) {
+                                focusedCardKey = null
+                            }
+                        }
                         .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow)
                     if (isPortrait) {
                         PersonalFavoritePosterCard(

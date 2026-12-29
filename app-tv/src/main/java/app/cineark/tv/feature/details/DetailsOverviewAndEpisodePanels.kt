@@ -4,6 +4,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,16 +38,25 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -54,14 +64,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
@@ -72,9 +78,11 @@ import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
-/** 全屏完整简介阅读浮层。 */
+/** 全屏完整简介阅读浮层（支持 TV 遥控器上下键滚动并隔离底层焦点）。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun OverviewReaderOverlay(
     title: String,
@@ -82,54 +90,40 @@ internal fun OverviewReaderOverlay(
     posterUrl: String?,
     onDismiss: () -> Unit = {},
 ) {
-    val profile = LocalArkUiProfile.current
-    val isCompactMobile = profile.isMobileLayout
-    if (isCompactMobile) {
-        val compactTopSafe = rememberCompactTopSafePadding(extra = 8.dp)
-        Column(
-            Modifier
-                .fillMaxSize()
-                .background(CineArkScrimHeavy)
-                .pointerInput(Unit) { detectTapGestures {} }
-                .horizontalDisplayCutoutPadding()
-                .navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (resolveShouldShowPageBackButton(profile)) {
-                    ArkCompactBackButton(onClick = onDismiss)
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = ArkTextPrimary,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Text(
-                text = overview,
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
-                color = CineArkTextBody,
-                modifier = Modifier
-                    .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-            )
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val overlayFocus = remember { FocusRequester() }
+    LaunchedEffect(title, overview) {
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { overlayFocus.requestFocus() }.isSuccess) break
         }
-        return
     }
     Box(
         Modifier
             .fillMaxSize()
+            .zIndex(60f)
             .background(CineArkScrimHeavy)
             .pointerInput(Unit) { detectTapGestures {} }
-            .padding(horizontal = if (profile.isTv) 112.dp else 56.dp, vertical = if (profile.isTv) 76.dp else 48.dp),
+            .focusRequester(overlayFocus)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionDown -> {
+                        scope.launch { scrollState.animateScrollTo((scrollState.value + 240).coerceAtMost(scrollState.maxValue)) }
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        scope.launch { scrollState.animateScrollTo((scrollState.value - 240).coerceAtLeast(0)) }
+                        true
+                    }
+                    else -> false
+                }
+            }
+            .padding(horizontal = 112.dp, vertical = 76.dp),
     ) {
         Row(
             Modifier.fillMaxSize(),
@@ -140,16 +134,13 @@ internal fun OverviewReaderOverlay(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(scrollState),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    if (!profile.isTv) {
-                        ArkCompactBackButton(onClick = onDismiss)
-                    }
                     Text(
                         text = title,
                         style = MaterialTheme.typography.headlineLarge,

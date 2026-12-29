@@ -29,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
@@ -99,56 +98,34 @@ internal fun BoxScope.MediaDetailsPanelHost(
         )
         val versionYear = item?.year ?: md?.year
 
-        // 右侧「选择视频版本」预选面板（手机竖屏切换为底部弹窗）
+        // 右侧「选择视频版本」预选面板
         if (showVersionPanel) {
             val dismissVersion: () -> Unit = {
                 onSetShowVersionPanel(false)
                 restoreFocusTo(versionCapsuleFocus, playFocus)
             }
-            if (profile.useBottomSheetForPanels) {
-                ArkAdaptiveSheet(visible = true, onDismiss = dismissVersion, title = "选择视频版本") {
-                    DetailsVersionListContent(
-                        subtitle = displayTitle,
-                        versions = availableVersions,
-                        selectedVersionId = activeVersion?.id,
-                        firstFocus = null,
-                        onPick = { ver ->
-                            onSelectVersionId(ver.id)
-                            dismissVersion()
-                        },
-                        onPlayDefault = {
-                            onSetShowVersionPanel(false)
-                            onPlay(activeVersion, activeAudio)
-                        },
-                        titleHints = versionTitleHints,
-                        itemYear = versionYear,
-                    )
-                }
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissVersion) else Modifier),
-                ) {
-                    DetailsVersionSidePanel(
-                        header = "选择视频版本",
-                        subtitle = displayTitle,
-                        versions = availableVersions,
-                        selectedVersionId = activeVersion?.id,
-                        onPick = { ver ->
-                            onSelectVersionId(ver.id)
-                            dismissVersion()
-                        },
-                        onPlayDefault = {
-                            onSetShowVersionPanel(false)
-                            onPlay(activeVersion, activeAudio)
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                        titleHints = versionTitleHints,
-                        itemYear = versionYear,
-                    )
-                }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(CineArkScrimMedium),
+            ) {
+                DetailsVersionSidePanel(
+                    header = "选择视频版本",
+                    subtitle = displayTitle,
+                    versions = availableVersions,
+                    selectedVersionId = activeVersion?.id,
+                    onPick = { ver ->
+                        onSelectVersionId(ver.id)
+                        dismissVersion()
+                    },
+                    onPlayDefault = {
+                        onSetShowVersionPanel(false)
+                        onPlay(activeVersion, activeAudio)
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    titleHints = versionTitleHints,
+                    itemYear = versionYear,
+                )
             }
         }
 
@@ -159,37 +136,21 @@ internal fun BoxScope.MediaDetailsPanelHost(
                 restoreFocusTo(audioCapsuleFocus, playFocus)
             }
             val audioSub = activeVersion?.let { formatVersionCapsuleLabel(it, versionTitleHints, versionYear) } ?: displayTitle
-            if (profile.useBottomSheetForPanels) {
-                ArkAdaptiveSheet(visible = true, onDismiss = dismissAudio, title = "选择音轨") {
-                    DetailsAudioListContent(
-                        subtitle = audioSub,
-                        tracks = availableAudioTracks,
-                        selectedAudioOrder = activeAudio?.audioOrderIndex,
-                        firstFocus = null,
-                        onPick = { track ->
-                            onSelectAudioOrder(track.audioOrderIndex)
-                            dismissAudio()
-                        },
-                    )
-                }
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissAudio) else Modifier),
-                ) {
-                    DetailsAudioSidePanel(
-                        subtitle = audioSub,
-                        tracks = availableAudioTracks,
-                        selectedAudioOrder = activeAudio?.audioOrderIndex,
-                        onPick = { track ->
-                            onSelectAudioOrder(track.audioOrderIndex)
-                            dismissAudio()
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
-                }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(CineArkScrimMedium),
+            ) {
+                DetailsAudioSidePanel(
+                    subtitle = audioSub,
+                    tracks = availableAudioTracks,
+                    selectedAudioOrder = activeAudio?.audioOrderIndex,
+                    onPick = { track ->
+                        onSelectAudioOrder(track.audioOrderIndex)
+                        dismissAudio()
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
             }
         }
 
@@ -199,39 +160,22 @@ internal fun BoxScope.MediaDetailsPanelHost(
                 onSetShowCrossServerPanel(false)
                 restoreFocusTo(crossServerButtonFocus, playFocus)
             }
-            if (profile.useBottomSheetForPanels) {
-                ArkAdaptiveSheet(visible = true, onDismiss = dismissCrossServer, title = "搜索其它版本") {
-                    DetailsCrossServerListContent(
-                        candidates = detailsState.crossServerVersions,
-                        isSearching = detailsState.crossServerSearching,
-                        serverCount = detailsState.crossServerServerCount,
-                        warning = formatSearchWarning(servers, detailsState.failedVersionServers),
-                        firstFocus = null,
-                        onSelect = { cand ->
-                            onSetShowCrossServerPanel(false)
-                            onPlayCrossServerCandidate(cand)
-                        },
-                    )
-                }
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissCrossServer) else Modifier),
-                ) {
-                    DetailsCrossServerVersionPanel(
-                        candidates = detailsState.crossServerVersions,
-                        isSearching = detailsState.crossServerSearching,
-                        serverCount = detailsState.crossServerServerCount,
-                        warning = formatSearchWarning(servers, detailsState.failedVersionServers),
-                        onSelect = { cand ->
-                            onSetShowCrossServerPanel(false)
-                            onPlayCrossServerCandidate(cand)
-                        },
-                        modifier = Modifier.align(Alignment.CenterEnd),
-                    )
-                }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(CineArkScrimMedium),
+            ) {
+                DetailsCrossServerVersionPanel(
+                    candidates = detailsState.crossServerVersions,
+                    isSearching = detailsState.crossServerSearching,
+                    serverCount = detailsState.crossServerServerCount,
+                    warning = formatSearchWarning(servers, detailsState.failedVersionServers),
+                    onSelect = { cand ->
+                        onSetShowCrossServerPanel(false)
+                        onPlayCrossServerCandidate(cand)
+                    },
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                )
             }
         }
 
@@ -243,128 +187,57 @@ internal fun BoxScope.MediaDetailsPanelHost(
                 onSetMenuEpisodeSubVersions(false)
                 onSetMenuEpisode(null)
             }
-            if (profile.useBottomSheetForPanels) {
-                // 手机底部面板后注册返回处理器，优先关闭其上层的简介或版本列表。
-                ArkAdaptiveSheet(visible = true, title = epLabel, onDismiss = {
-                    when {
-                        overviewOverride != null -> onSetOverviewOverride(null)
-                        menuEpisodeSubVersions -> onSetMenuEpisodeSubVersions(false)
-                        else -> dismissEpMenu()
-                    }
-                }) {
-                    if (menuEpisodeSubVersions) {
-                        val epHints = listOfNotNull(
-                            activeMenuEpisode.seriesName,
-                            activeMenuEpisode.name,
-                            displayTitle,
-                            item?.name,
-                            item?.originalTitle,
-                            md?.title,
-                            md?.originalTitle,
-                        )
-                        DetailsVersionListContent(
-                            subtitle = null,
-                            versions = activeMenuEpisode.mediaVersions,
-                            selectedVersionId = null,
-                            firstFocus = null,
-                            onPick = { ver ->
-                                dismissEpMenu()
-                                onPlayEpisodeVersion(activeMenuEpisode, ver)
-                            },
-                            onPlayDefault = {
-                                dismissEpMenu()
-                                onPlayEpisode(activeMenuEpisode)
-                            },
-                            titleHints = epHints,
-                            itemYear = activeMenuEpisode.year ?: versionYear,
-                        )
-                    } else {
-                        EpisodeMenuRow(
-                            icon = Icons.Filled.Layers,
-                            label = "选择版本",
-                            trailingChevron = true,
-                            onClick = { onSetMenuEpisodeSubVersions(true) },
-                        )
-                        EpisodeMenuRow(
-                            icon = if (isEpFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            label = if (isEpFavorite) "取消收藏" else "加入收藏",
-                            onClick = { onToggleEpisodeFavorite(activeMenuEpisode) },
-                        )
-                        EpisodeMenuRow(
-                            icon = Icons.Filled.CheckCircle,
-                            label = if (activeMenuEpisode.userDataPlayed) "标为未看" else "标为已看",
-                            onClick = { onToggleEpisodePlayed(activeMenuEpisode) },
-                        )
-                        EpisodeMenuRow(
-                            icon = Icons.Filled.Info,
-                            label = "查看简介",
-                            onClick = {
-                                val epOverview = activeMenuEpisode.overview?.takeIf { it.isNotBlank() }
-                                    ?: overview
-                                    ?: "暂无简介"
-                                onSetOverviewOverride(Triple(
-                                    "$epLabel · ${activeMenuEpisode.name}",
-                                    epOverview,
-                                    activeMenuEpisode.imageTag ?: md?.posterUrl ?: item?.imageTag,
-                                ))
-                            },
-                        )
-                    }
-                }
-            } else {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(CineArkScrimMedium)
-                        .then(if (!profile.isTv) Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = dismissEpMenu) else Modifier),
-                ) {
-                    if (menuEpisodeSubVersions) {
-                        val epHints = listOfNotNull(
-                            activeMenuEpisode.seriesName,
-                            activeMenuEpisode.name,
-                            displayTitle,
-                            item?.name,
-                            item?.originalTitle,
-                            md?.title,
-                            md?.originalTitle,
-                        )
-                        DetailsVersionSidePanel(
-                            header = epLabel,
-                            subtitle = null,
-                            versions = activeMenuEpisode.mediaVersions,
-                            onPick = { ver ->
-                                dismissEpMenu()
-                                onPlayEpisodeVersion(activeMenuEpisode, ver)
-                            },
-                            onPlayDefault = {
-                                dismissEpMenu()
-                                onPlayEpisode(activeMenuEpisode)
-                            },
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                            titleHints = epHints,
-                            itemYear = activeMenuEpisode.year ?: versionYear,
-                        )
-                    } else {
-                        DetailsEpisodeMenuSidePanel(
-                            epTitle = epLabel,
-                            isFavorite = isEpFavorite,
-                            isPlayed = activeMenuEpisode.userDataPlayed,
-                            onSelectVersion = { onSetMenuEpisodeSubVersions(true) },
-                            onToggleFavorite = { onToggleEpisodeFavorite(activeMenuEpisode) },
-                            onTogglePlayed = { onToggleEpisodePlayed(activeMenuEpisode) },
-                            onShowOverview = {
-                                val epOverview = activeMenuEpisode.overview?.takeIf { it.isNotBlank() }
-                                    ?: overview
-                                    ?: "暂无简介"
-                                onSetOverviewOverride(Triple(
-                                    "$epLabel · ${activeMenuEpisode.name}",
-                                    epOverview,
-                                    activeMenuEpisode.imageTag ?: md?.posterUrl ?: item?.imageTag,
-                                ))
-                            },
-                            modifier = Modifier.align(Alignment.CenterEnd),
-                        )
-                    }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(CineArkScrimMedium),
+            ) {
+                if (menuEpisodeSubVersions) {
+                    val epHints = listOfNotNull(
+                        activeMenuEpisode.seriesName,
+                        activeMenuEpisode.name,
+                        displayTitle,
+                        item?.name,
+                        item?.originalTitle,
+                        md?.title,
+                        md?.originalTitle,
+                    )
+                    DetailsVersionSidePanel(
+                        header = epLabel,
+                        subtitle = null,
+                        versions = activeMenuEpisode.mediaVersions,
+                        onPick = { ver ->
+                            dismissEpMenu()
+                            onPlayEpisodeVersion(activeMenuEpisode, ver)
+                        },
+                        onPlayDefault = {
+                            dismissEpMenu()
+                            onPlayEpisode(activeMenuEpisode)
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                        titleHints = epHints,
+                        itemYear = activeMenuEpisode.year ?: versionYear,
+                    )
+                } else if (overviewOverride == null) {
+                    DetailsEpisodeMenuSidePanel(
+                        epTitle = epLabel,
+                        isFavorite = isEpFavorite,
+                        isPlayed = activeMenuEpisode.userDataPlayed,
+                        onSelectVersion = { onSetMenuEpisodeSubVersions(true) },
+                        onToggleFavorite = { onToggleEpisodeFavorite(activeMenuEpisode) },
+                        onTogglePlayed = { onToggleEpisodePlayed(activeMenuEpisode) },
+                        onShowOverview = {
+                            val epOverview = activeMenuEpisode.overview?.takeIf { it.isNotBlank() }
+                                ?: overview
+                                ?: "暂无简介"
+                            onSetOverviewOverride(Triple(
+                                "$epLabel · ${activeMenuEpisode.name}",
+                                epOverview,
+                                activeMenuEpisode.imageTag ?: md?.posterUrl ?: item?.imageTag,
+                            ))
+                        },
+                        modifier = Modifier.align(Alignment.CenterEnd),
+                    )
                 }
             }
         }

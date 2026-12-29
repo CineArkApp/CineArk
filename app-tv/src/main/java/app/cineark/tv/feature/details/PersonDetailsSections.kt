@@ -3,6 +3,7 @@ package app.cineark.tv.feature.details
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -32,17 +33,27 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,6 +74,7 @@ import app.cineark.tv.core.ui.theme.CardIdleBg
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import kotlinx.coroutines.launch
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
@@ -204,6 +216,7 @@ internal fun PersonFilmographySection(
     unpinLeftFocus: Boolean,
     onFocusedImage: (String?) -> Unit,
     onFocusedWork: (PersonReturnSection, String) -> Unit = { _, _ -> },
+    onFocusedWorkChange: (PersonReturnSection, String, Boolean) -> Unit = { _, _, _ -> },
     onWorkClick: (Int, LibraryItem) -> Unit,
     onChartWorkClick: (Int, ChartWork) -> Unit,
     onEpisodeClick: (Int, LibraryItem) -> Unit,
@@ -249,7 +262,11 @@ internal fun PersonFilmographySection(
                         modifier = Modifier
                             .then(if (idx == 0) Modifier.focusRequester(firstWorkFocus) else Modifier)
                             .then(if (returnWorkFocus != null && idx == workReturnIdx) Modifier.focusRequester(returnWorkFocus) else Modifier)
-                            .onFocusChanged { if (it.isFocused || it.hasFocus) onFocusedWork(PersonReturnSection.WORK, work.id) },
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                if (nowFocused) onFocusedWork(PersonReturnSection.WORK, work.id)
+                                onFocusedWorkChange(PersonReturnSection.WORK, work.id, nowFocused)
+                            },
                         onFocused = { onFocusedImage(work.backdropUrl ?: work.imageTag) },
                         onClick = { onWorkClick(idx, work) },
                     )
@@ -276,7 +293,11 @@ internal fun PersonFilmographySection(
                         modifier = Modifier
                             .then(if (idx == 0) Modifier.focusRequester(firstWorkFocus) else Modifier)
                             .then(if (returnWorkFocus != null && idx == tmdbReturnIdx) Modifier.focusRequester(returnWorkFocus) else Modifier)
-                            .onFocusChanged { if (it.isFocused || it.hasFocus) onFocusedWork(PersonReturnSection.TMDB_CREDIT, credit.id) },
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                if (nowFocused) onFocusedWork(PersonReturnSection.TMDB_CREDIT, credit.id)
+                                onFocusedWorkChange(PersonReturnSection.TMDB_CREDIT, credit.id, nowFocused)
+                            },
                         onFocused = { onFocusedImage(credit.backdropUrl ?: credit.posterUrl) },
                         onClick = { onChartWorkClick(idx, credit) },
                     )
@@ -319,7 +340,11 @@ internal fun PersonFilmographySection(
                         modifier = Modifier
                             .then(if (!hasServerWorks && !hasTmdbCredits && idx == 0) Modifier.focusRequester(firstWorkFocus) else Modifier)
                             .then(if (returnWorkFocus != null && idx == episodeReturnIdx) Modifier.focusRequester(returnWorkFocus) else Modifier)
-                            .onFocusChanged { if (it.isFocused || it.hasFocus) onFocusedWork(PersonReturnSection.EPISODE, ep.id) },
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                if (nowFocused) onFocusedWork(PersonReturnSection.EPISODE, ep.id)
+                                onFocusedWorkChange(PersonReturnSection.EPISODE, ep.id, nowFocused)
+                            },
                         onFocused = { onFocusedImage(ep.backdropUrl ?: ep.imageTag) },
                         onClick = { onEpisodeClick(idx, ep) },
                     )
@@ -330,6 +355,7 @@ internal fun PersonFilmographySection(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun PersonBioOverlay(
     profile: ArkUiProfile,
@@ -364,15 +390,42 @@ internal fun PersonBioOverlay(
         }
         return
     }
+    val bioScrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val overlayFocus = remember { FocusRequester() }
+    LaunchedEffect(name, bio) {
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { overlayFocus.requestFocus() }.isSuccess) break
+        }
+    }
     Box(
         Modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
+            .focusRequester(overlayFocus)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
+            .focusable()
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionDown -> {
+                        scope.launch { bioScrollState.animateScrollTo((bioScrollState.value + 240).coerceAtMost(bioScrollState.maxValue)) }
+                        true
+                    }
+                    Key.DirectionUp -> {
+                        scope.launch { bioScrollState.animateScrollTo((bioScrollState.value - 240).coerceAtLeast(0)) }
+                        true
+                    }
+                    else -> false
+                }
+            }
             .padding(horizontal = if (profile.isTv) 120.dp else 56.dp, vertical = if (profile.isTv) 84.dp else 48.dp),
     ) {
         Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(56.dp), verticalAlignment = Alignment.Top) {
             Column(
-                Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+                Modifier.weight(1f).fillMaxHeight().verticalScroll(bioScrollState),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Text(text = name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = ArkTextPrimary)

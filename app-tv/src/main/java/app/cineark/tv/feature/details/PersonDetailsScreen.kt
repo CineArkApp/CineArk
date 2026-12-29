@@ -3,6 +3,7 @@ package app.cineark.tv.feature.details
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,9 +23,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -51,6 +54,7 @@ import java.time.temporal.ChronoUnit
  * 演职员详情页：
  * 顶部左大名/出生与简介 + 右 136dp 圆形头像；中部 16:9 影视作品横栏；下方「单集」横栏。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun PersonDetailsScreen(
     personState: PersonDetailsState?,
@@ -74,7 +78,7 @@ fun PersonDetailsScreen(
 
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = profile.isMobileLayout
+    val isCompactMobile = false
     val sideMargin = dimens.pageMarginHorizontal
     val member = personState?.member
     val scrollState = rememberScrollState()
@@ -88,7 +92,7 @@ fun PersonDetailsScreen(
     LaunchedEffect(returnFocus) {
         if (returnFocus != null) activeReturnFocus = returnFocus
     }
-    var focusedWorkTarget by remember { mutableStateOf<Pair<PersonReturnSection, String>?>(null) }
+    var focusedWorkTarget by remember(member?.name) { mutableStateOf<Pair<PersonReturnSection, String>?>(null) }
     val latestFocusedWorkTarget by rememberUpdatedState(focusedWorkTarget)
     val hasAnyWork = !personState?.works.isNullOrEmpty() ||
         !personState?.tmdbCredits.isNullOrEmpty() ||
@@ -203,6 +207,10 @@ fun PersonDetailsScreen(
                     withFrameNanos { }
                     continue
                 }
+                if (attempt == 3 || attempt == 10) {
+                    targetListState.scrollToItem(targetIdx)
+                    withFrameNanos { }
+                }
                 val ok = runCatching { returnWorkFocus.requestFocus() }.isSuccess
                 withFrameNanos { }
                 if (ok && latestFocusedWorkTarget == (pending.section to desiredKey)) {
@@ -263,6 +271,10 @@ fun PersonDetailsScreen(
         Column(
             Modifier
                 .fillMaxSize()
+                .focusProperties {
+                    enter = { if (showBioOverlay) FocusRequester.Cancel else FocusRequester.Default }
+                }
+                .focusGroup()
                 .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
                 .verticalScroll(scrollState)
                 .padding(bottom = 48.dp),
@@ -282,7 +294,11 @@ fun PersonDetailsScreen(
                 cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 unpinLeftFocus = unpinLeftFocus,
                 onFocusedImage = { focusedWorkImage = it },
-                onFocusedWork = { sec, key -> focusedWorkTarget = sec to key },
+                onFocusedWorkChange = { sec, key, nowFocused ->
+                    val pair = sec to key
+                    if (nowFocused) focusedWorkTarget = pair
+                    else if (focusedWorkTarget == pair) focusedWorkTarget = null
+                },
                 onWorkClick = { idx, work ->
                     onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.WORK, work.id, idx, scrollState.value))
                     onItemClick(work)

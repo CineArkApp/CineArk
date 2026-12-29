@@ -64,7 +64,6 @@ import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveLibraryDirectoryColumns
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -181,6 +180,7 @@ internal fun DashboardLibraryViewCard(
     entryFocusRequester: FocusRequester? = null,
     returnFocusRequester: FocusRequester? = null,
     onNavigateUpToTopBar: (() -> Unit)? = null,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     val interactionSource = remember { MutableInteractionSource() }
@@ -193,7 +193,9 @@ internal fun DashboardLibraryViewCard(
     val clickableModifier = Modifier
         .optionalFocusRequesters(entryFocusRequester, returnFocusRequester)
         .onFocusChanged {
-            focused = it.isFocused || it.hasFocus
+            val nowFocused = it.isFocused || it.hasFocus
+            focused = nowFocused
+            onFocusStateChanged?.invoke(nowFocused)
             if (it.isFocused) onCardFocused(optimizedUrl)
         }
         .then(
@@ -350,7 +352,9 @@ internal fun DashboardLibraryDirectoriesGrid(
     val gridState = rememberLazyGridState()
     val returnCardFocus = remember { FocusRequester() }
     var gridFocused by remember { mutableStateOf(false) }
+    var focusedViewId by remember { mutableStateOf<String?>(null) }
     val latestGridFocused by rememberUpdatedState(gridFocused)
+    val latestFocusedViewId by rememberUpdatedState(focusedViewId)
     var activeReturn by remember { mutableStateOf(returnFocus) }
     LaunchedEffect(returnFocus) {
         if (returnFocus != null) activeReturn = returnFocus
@@ -365,6 +369,7 @@ internal fun DashboardLibraryDirectoriesGrid(
         val idx = views.indexOfFirst { it.id == pending.itemKey }
             .takeIf { it >= 0 }
             ?: pending.fallbackIndex.coerceIn(0, views.lastIndex)
+        val desiredViewId = views[idx].id
         awaitComposeFrameOrYield()
         for (attempt in 0 until 32) {
             if (gridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
@@ -372,11 +377,15 @@ internal fun DashboardLibraryDirectoriesGrid(
                 awaitComposeFrameOrYield()
                 continue
             }
+            if (attempt == 3 || attempt == 10) {
+                gridState.scrollToItem(idx)
+                awaitComposeFrameOrYield()
+            }
             val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
             awaitComposeFrameOrYield()
-            if (requested && latestGridFocused) {
+            if (requested && latestGridFocused && latestFocusedViewId == desiredViewId) {
                 awaitComposeFrameOrYield()
-                if (latestGridFocused) break
+                if (latestGridFocused && latestFocusedViewId == desiredViewId) break
             }
             if (attempt >= 12) delay(16)
         }
@@ -384,9 +393,9 @@ internal fun DashboardLibraryDirectoriesGrid(
     }
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = profile.isMobileLayout
-    val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val isCompactMobile = false
+    val compactTopSafe = 0.dp
+    val navBarBottom = 0.dp
     val dirCols = resolveLibraryDirectoryColumns(profile)
     val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
     val gridContent: @Composable () -> Unit = {
@@ -420,6 +429,10 @@ internal fun DashboardLibraryDirectoriesGrid(
                     entryFocusRequester = if (idx == 0) entryFocusRequester else null,
                     returnFocusRequester = if (idx == targetIdx) returnCardFocus else null,
                     onNavigateUpToTopBar = if (idx < dirCols) onNavigateUpToTopBar else null,
+                    onFocusStateChanged = { nowFocused ->
+                        if (nowFocused) focusedViewId = view.id
+                        else if (focusedViewId == view.id) focusedViewId = null
+                    },
                     onCardFocused = onCardFocused,
                     onClick = { onViewClick(idx, view) },
                     modifier = Modifier
@@ -468,6 +481,7 @@ internal fun DashboardLibrariesRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     val dimens = LocalArkDimens.current
     ArkMediaBookshelfRow(
@@ -489,6 +503,7 @@ internal fun DashboardLibrariesRow(
             showFocusedBottomAccent = true,
             entryFocusRequester = entryReq,
             returnFocusRequester = returnReq,
+            onFocusStateChanged = onItemFocusChanged?.let { cb -> { focused -> cb(view.id, focused) } },
             onCardFocused = onCardFocused,
             onClick = { onViewClick(idx, view) },
             modifier = Modifier.width(dimens.landscapeCardWidth),

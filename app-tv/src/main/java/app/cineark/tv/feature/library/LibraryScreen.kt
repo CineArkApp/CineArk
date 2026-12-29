@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.library
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,8 +26,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -55,11 +58,14 @@ import app.cineark.tv.feature.state.LibraryUiState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 
+private enum class LibraryPanelTrigger { FILTER, SORT, OPTIONS, GRID_CARD }
+
 /**
  * 媒体库网格页。
  * - 6 列 2:3 竖版海报网格 + Coil 封面加载 + 无图渐变首字兜底。
  * - 顶栏「筛选 / 排序 / 媒体库选项」均接入右侧 280dp 悬空面板，支持真实重排与多维过滤。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun LibraryScreen(
     libraryState: LibraryUiState,
@@ -116,6 +122,8 @@ fun LibraryScreen(
     }
     var openPanel by remember { mutableStateOf<LibrarySidePanel?>(null) }
     var panelCameFromOptions by remember { mutableStateOf(false) }
+    var panelTrigger by remember { mutableStateOf<LibraryPanelTrigger?>(null) }
+    var panelReturnCardId by remember { mutableStateOf<String?>(null) }
 
     ArkBackHandler(enabled = openPanel != null) {
         if (panelCameFromOptions && openPanel != LibrarySidePanel.OPTIONS) openPanel = LibrarySidePanel.OPTIONS
@@ -150,8 +158,8 @@ fun LibraryScreen(
 
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = profile.isMobileLayout
-    val navBarBottom = if (!profile.isTv) WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() else 0.dp
+    val isCompactMobile = false
+    val navBarBottom = 0.dp
     val headerTitle = titleOverride ?: activeServer?.name ?: "媒体库"
     val filterSummary = remember(statusFilter, typeFilter) {
         val parts = buildList {
@@ -167,11 +175,14 @@ fun LibraryScreen(
     var screenHasFocus by remember { mutableStateOf(false) }
     val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
     var gridFocusSettled by remember(scopeKey) { mutableStateOf(false) }
-    LaunchedEffect(returnFocusItemId) {
-        if (returnFocusItemId != null) gridFocusSettled = false
+    val effectiveReturnItemId = returnFocusItemId ?: if (openPanel == null) panelReturnCardId else null
+    LaunchedEffect(effectiveReturnItemId) {
+        if (effectiveReturnItemId != null) gridFocusSettled = false
     }
-    val awaitingGridFocus = profile.isTv && openPanel == null && displayed.isNotEmpty() && (!gridFocusSettled || returnFocusItemId != null)
+    val awaitingGridFocus = profile.isTv && openPanel == null && displayed.isNotEmpty() && (!gridFocusSettled || effectiveReturnItemId != null)
     val headerFirstFocus = remember { FocusRequester() }
+    val headerSortFocus = remember { FocusRequester() }
+    val headerOptionsFocus = remember { FocusRequester() }
     LaunchedEffect(displayed.isEmpty(), loading, openPanel, profile.isTv) {
         if (profile.isTv && !loading && displayed.isEmpty() && openPanel == null && !latestScreenHasFocus) {
             for (attempt in 0 until 8) {
@@ -189,20 +200,60 @@ fun LibraryScreen(
             hadOpenPanel = true
         } else if (hadOpenPanel && profile.isTv) {
             hadOpenPanel = false
-            withFrameNanos { }
-            if (!latestScreenHasFocus) runCatching { headerFirstFocus.requestFocus() }
+            val trigger = panelTrigger
+            panelTrigger = null
+            if (trigger != LibraryPanelTrigger.GRID_CARD) {
+                panelReturnCardId = null
+                val targetHeader = when (trigger) {
+                    LibraryPanelTrigger.SORT -> headerSortFocus
+                    LibraryPanelTrigger.OPTIONS -> headerOptionsFocus
+                    else -> headerFirstFocus
+                }
+                for (attempt in 0 until 8) {
+                    withFrameNanos { }
+                    if (runCatching { targetHeader.requestFocus() }.isSuccess && latestScreenHasFocus) break
+                    delay(20)
+                }
+                if (!latestScreenHasFocus) runCatching { headerFirstFocus.requestFocus() }
+            }
         }
     }
 
     Box(modifier.fillMaxSize().background(LibraryBg).onFocusChanged { screenHasFocus = it.hasFocus }) {
-        Column(modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    enter = { if (openPanel != null) FocusRequester.Cancel else FocusRequester.Default }
+                }
+                .focusGroup(),
+        ) {
             LibraryHeaderRow(
                 libraryName = headerTitle, filterLabel = filterSummary, sortLabel = "排序：${sortBy.label}",
                 descending = descending, showBackButton = resolveShouldShowPageBackButton(profile),
-                compact = isCompactMobile, canFocus = !awaitingGridFocus, firstFocusRequester = headerFirstFocus, onBack = onBack,
-                onFilterClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.FILTER },
-                onSortClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.SORT },
-                onOptionsClick = { panelCameFromOptions = false; openPanel = LibrarySidePanel.OPTIONS },
+                compact = isCompactMobile, canFocus = !awaitingGridFocus,
+                firstFocusRequester = headerFirstFocus,
+                sortFocusRequester = headerSortFocus,
+                optionsFocusRequester = headerOptionsFocus,
+                onBack = onBack,
+                onFilterClick = {
+                    panelTrigger = LibraryPanelTrigger.FILTER
+                    panelReturnCardId = null
+                    panelCameFromOptions = false
+                    openPanel = LibrarySidePanel.FILTER
+                },
+                onSortClick = {
+                    panelTrigger = LibraryPanelTrigger.SORT
+                    panelReturnCardId = null
+                    panelCameFromOptions = false
+                    openPanel = LibrarySidePanel.SORT
+                },
+                onOptionsClick = {
+                    panelTrigger = LibraryPanelTrigger.OPTIONS
+                    panelReturnCardId = null
+                    panelCameFromOptions = false
+                    openPanel = LibrarySidePanel.OPTIONS
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
@@ -226,14 +277,24 @@ fun LibraryScreen(
                     displayed = displayed, gridState = gridState, fixedCols = resolveLibraryGridColumns(profile),
                     profile = profile, isCompactMobile = isCompactMobile, navBarBottom = navBarBottom,
                     openPanel = openPanel, screenHasFocus = screenHasFocus, headerFirstFocus = headerFirstFocus,
-                    returnFocusItemId = returnFocusItemId,
+                    returnFocusItemId = effectiveReturnItemId,
+                    loading = loading,
                     scopeKey = scopeKey,
                     loadingMore = libraryState.libraryLoadingMore,
                     showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     onGridFocusSettled = { gridFocusSettled = true },
-                    onReturnFocusConsumed = onReturnFocusConsumed, onItemClicked = onItemClicked,
-                    onOpenOptionsPanel = { openPanel = LibrarySidePanel.OPTIONS },
+                    onReturnFocusConsumed = {
+                        panelReturnCardId = null
+                        onReturnFocusConsumed?.invoke()
+                    },
+                    onItemClicked = onItemClicked,
+                    onOpenOptionsPanel = { itemId ->
+                        panelTrigger = LibraryPanelTrigger.GRID_CARD
+                        panelReturnCardId = itemId
+                        panelCameFromOptions = false
+                        openPanel = LibrarySidePanel.OPTIONS
+                    },
                 )
             }
         }

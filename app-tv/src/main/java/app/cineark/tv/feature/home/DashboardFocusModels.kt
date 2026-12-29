@@ -144,6 +144,19 @@ internal fun resolveDashboardReturnTarget(
     )
 }
 
+internal fun resolveDashboardReturnItemKey(
+    target: ResolvedDashboardReturnTarget,
+    entries: List<DashboardSectionEntry>,
+): String? {
+    val entry = entries.firstOrNull { it.sectionKey == target.sectionKey } ?: return null
+    return entry.itemKeys.getOrNull(target.itemIndex)
+        ?: if (entry.hasViewAllTail && target.itemIndex == entry.itemKeys.size) {
+            DASHBOARD_RETURN_VIEW_ALL_KEY
+        } else {
+            null
+        }
+}
+
 /** 首页二段式返回键判断：不在第一屏每日推荐（或未聚焦 Hero）时第 1 次返回先回 Hero，第 2 次才退桌面。 */
 internal fun shouldDashboardBackReturnToHero(
     selectedTab: DashboardTab,
@@ -319,6 +332,12 @@ internal suspend fun restoreDashboardSectionReturnFocus(
             horizontalListState.scrollToItem(target.itemIndex)
             awaitComposeFrameOrYield()
             continue
+        }
+        if (attempt == 3 || attempt == 10) {
+            // 若目标行或目标卡虽在 visibleItemsInfo 内但贴边被裁剪导致焦点未落准，主动对齐到视口内再重试。
+            verticalListState.scrollToItem(target.columnIndex, 0)
+            horizontalListState.scrollToItem(target.itemIndex)
+            awaitComposeFrameOrYield()
         }
         val requested = runCatching { returnCardFocusRequester.requestFocus() }.isSuccess
         awaitComposeFrameOrYield()

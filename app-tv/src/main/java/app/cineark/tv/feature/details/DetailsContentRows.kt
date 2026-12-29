@@ -197,6 +197,7 @@ internal fun DetailsCastRow(
     returnFocusTargetIndex: Int? = null,
     returnFocusRequester: FocusRequester? = null,
     onCardFocused: ((String) -> Unit)? = null,
+    onCardFocusChanged: ((String, Boolean) -> Unit)? = null,
     sideMargin: Dp = DetailsSideMargin,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
@@ -243,8 +244,10 @@ internal fun DetailsCastRow(
                                 } else Modifier,
                             )
                             .onFocusChanged {
-                                focused = it.isFocused || it.hasFocus
-                                if (focused) onCardFocused?.invoke(memberKey)
+                                val nowFocused = it.isFocused || it.hasFocus
+                                focused = nowFocused
+                                if (nowFocused) onCardFocused?.invoke(memberKey)
+                                onCardFocusChanged?.invoke(memberKey, nowFocused)
                             }
                             .onPreviewKeyEvent { ev ->
                                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -327,6 +330,7 @@ internal fun DetailsTrailerRow(
     returnFocusTargetIndex: Int? = null,
     returnFocusRequester: FocusRequester? = null,
     onCardFocused: ((String) -> Unit)? = null,
+    onCardFocusChanged: ((String, Boolean) -> Unit)? = null,
     sideMargin: Dp = DetailsSideMargin,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
@@ -383,7 +387,11 @@ internal fun DetailsTrailerRow(
                                     Modifier.focusRequester(returnFocusRequester)
                                 } else Modifier,
                             )
-                            .onFocusChanged { if (it.isFocused || it.hasFocus) onCardFocused?.invoke(item.key) }
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                if (nowFocused) onCardFocused?.invoke(item.key)
+                                onCardFocusChanged?.invoke(item.key, nowFocused)
+                            }
                             .arkHorizontalRowBoundaryTrap(
                                 isFirst = idx == 0,
                                 isLast = idx == items.lastIndex,
@@ -518,6 +526,7 @@ internal fun DetailsSimilarRow(
     returnFocusTargetIndex: Int? = null,
     returnFocusRequester: FocusRequester? = null,
     onCardFocused: ((String) -> Unit)? = null,
+    onCardFocusChanged: ((String, Boolean) -> Unit)? = null,
     sideMargin: Dp = DetailsSideMargin,
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -566,7 +575,11 @@ internal fun DetailsSimilarRow(
             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
             secondaryFocusRequester = returnReq,
             onClick = { onClick(idx, sim) },
-            modifier = Modifier.onFocusChanged { if (it.isFocused || it.hasFocus) onCardFocused?.invoke(sim.id) },
+            modifier = Modifier.onFocusChanged {
+                val nowFocused = it.isFocused || it.hasFocus
+                if (nowFocused) onCardFocused?.invoke(sim.id)
+                onCardFocusChanged?.invoke(sim.id, nowFocused)
+            },
         )
     }
 }

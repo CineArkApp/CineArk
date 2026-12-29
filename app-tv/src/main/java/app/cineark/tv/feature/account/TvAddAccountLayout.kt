@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.account
 
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,10 +21,20 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -36,8 +47,9 @@ import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.feature.settings.BackupQrMode
 import app.cineark.tv.feature.settings.BackupQrOverlay
-import androidx.compose.runtime.*
+import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun BoxScope.DeviceAddAccountLayout(
     baseUrl: String,
@@ -63,6 +75,24 @@ internal fun BoxScope.DeviceAddAccountLayout(
     onBack: (() -> Unit)?,
 ) {
     var showBackupRestoreQr by remember { mutableStateOf(false) }
+    var hadBackupRestoreQr by remember { mutableStateOf(false) }
+    val restoreFocus = remember { FocusRequester() }
+    var restoreFocused by remember { mutableStateOf(false) }
+    val latestRestoreFocused by rememberUpdatedState(restoreFocused)
+    LaunchedEffect(showBackupRestoreQr) {
+        if (showBackupRestoreQr) {
+            hadBackupRestoreQr = true
+        } else if (hadBackupRestoreQr) {
+            hadBackupRestoreQr = false
+            for (attempt in 0 until 12) {
+                withFrameNanos { }
+                val ok = runCatching { restoreFocus.requestFocus() }.isSuccess
+                withFrameNanos { }
+                if (ok && latestRestoreFocused) break
+                if (attempt >= 4) delay(20)
+            }
+        }
+    }
     val restoreAction: () -> Unit = {
         if (onConfirmRestoreData != null) showBackupRestoreQr = true else onRestoreBackup()
     }
@@ -71,6 +101,10 @@ internal fun BoxScope.DeviceAddAccountLayout(
     Row(
         Modifier
             .fillMaxSize()
+            .focusProperties {
+                enter = { if (showBackupRestoreQr) FocusRequester.Cancel else FocusRequester.Default }
+            }
+            .focusGroup()
             .padding(
                 horizontal = if (profile.isTv) 72.dp else dimens.pageMarginHorizontal,
                 vertical = if (profile.isTv) 44.dp else 32.dp,
@@ -141,6 +175,9 @@ internal fun BoxScope.DeviceAddAccountLayout(
                 AddAccountGhostPill(
                     text = "恢复备份",
                     onClick = restoreAction,
+                    modifier = Modifier
+                        .focusRequester(restoreFocus)
+                        .onFocusChanged { restoreFocused = it.isFocused || it.hasFocus },
                 )
             }
             Box(

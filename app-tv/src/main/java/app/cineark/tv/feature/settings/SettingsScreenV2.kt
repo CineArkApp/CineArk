@@ -119,6 +119,29 @@ fun SettingsScreenV2(
             lastSubPage = null
         }
     }
+    // 关闭扫码备份弹窗后，将焦点精确恢复到触发弹窗的备份项（期间锁定左栏防止首帧自动落焦到第 0 分类切走页面）。
+    var hadBackupModal by remember { mutableStateOf(false) }
+    var restoringBackupModalFocus by remember { mutableStateOf(false) }
+    if (backup.modalOpen && !restoringBackupModalFocus) {
+        restoringBackupModalFocus = true
+    }
+    LaunchedEffect(backup.modalOpen) {
+        if (backup.modalOpen) {
+            hadBackupModal = true
+        } else if (hadBackupModal) {
+            hadBackupModal = false
+            try {
+                val restored = backup.restoreFocusAfterModal?.invoke() == true
+                if (!restored && !latestMiddlePaneFocused) {
+                    restoringBackupModalFocus = false
+                    withFrameNanos { }
+                    runCatching { railFocusRequesters[selected]?.requestFocus() }
+                }
+            } finally {
+                restoringBackupModalFocus = false
+            }
+        }
+    }
 
     val backAction = resolveSettingsBackAction(
         mode = layoutMode,
@@ -158,7 +181,7 @@ fun SettingsScreenV2(
         label = "settingsAmbientTint",
     )
     val subPage = activeSubPage
-    val railFocusEnabled = activeSubPage == null && lastSubPage == null
+    val railFocusEnabled = activeSubPage == null && lastSubPage == null && !backup.modalOpen && !restoringBackupModalFocus
 
     Box(modifier = modifier.fillMaxSize().background(SettingsDeckPalette.CanvasBg)) {
         Box(
@@ -195,13 +218,13 @@ fun SettingsScreenV2(
                 tmdbStatus = tmdbStatus, cacheStatus = cacheStatus, backupStatus = backupStatus,
                 updateStatus = updateStatus, localBackupExists = localBackupExists, onBack = onBack,
                 onRailFocus = { category ->
-                    if (activeSubPage == null && lastSubPage == null) {
+                    if (railFocusEnabled) {
                         if (selected != category) selected = category
                         inspector = defaultInspectorFor(category, profile)
                     }
                 },
                 onRailClick = { category ->
-                    if (activeSubPage == null && lastSubPage == null) {
+                    if (railFocusEnabled) {
                         selected = category; inspector = defaultInspectorFor(category, profile)
                     }
                 },

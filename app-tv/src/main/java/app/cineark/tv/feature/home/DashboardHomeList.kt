@@ -113,7 +113,7 @@ internal fun DashboardHomeList(
     onChartWorkClick: (ChartWork) -> Unit,
     onOpenLibrary: (ItemType?, String?) -> Unit,
     onLibraryViewClick: (MediaLibraryView) -> Unit,
-    onResumeLongPress: (LibraryItem) -> Unit,
+    onResumeLongPress: (Int, LibraryItem) -> Unit,
     onBodyCardFocused: (String?) -> Unit,
     onNavigateUpToTopBar: () -> Unit,
 ) {
@@ -263,11 +263,13 @@ internal fun DashboardHomeList(
     }
     val firstRowRequester: FocusRequester = firstSectionKey?.let(::bodyRowFocusRequester) ?: contentFocusRequester
     var homeListFocused by remember { mutableStateOf(false) }
+    var focusedHomeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val latestHomeListFocused by rememberUpdatedState(homeListFocused)
+    val latestFocusedHomeTarget by rememberUpdatedState(focusedHomeTarget)
     val resolvedHomeReturn = remember(activeReturnFocus, homeSectionEntries) {
         activeReturnFocus?.let { resolveDashboardReturnTarget(it, homeSectionEntries) }
     }
-    LaunchedEffect(returnFocus, data.loading, homeSectionEntries.size) {
+    LaunchedEffect(returnFocus, data.loading, homeSectionEntries) {
         val pending = returnFocus ?: return@LaunchedEffect
         if (homeSectionEntries.isEmpty()) {
             if (!data.loading) {
@@ -276,12 +278,16 @@ internal fun DashboardHomeList(
             }
             return@LaunchedEffect
         }
+        if (data.loading && homeSectionEntries.none { it.sectionKey == pending.sectionKey || pending.itemKey in it.itemKeys }) {
+            return@LaunchedEffect
+        }
         val target = resolveDashboardReturnTarget(pending, homeSectionEntries)
         if (target == null) {
             onClearActiveReturnFocus()
             onReturnFocusConsumed?.invoke()
             return@LaunchedEffect
         }
+        val desiredItemKey = resolveDashboardReturnItemKey(target, homeSectionEntries)
         if (target.isHero) {
             if (data.heroIndex != target.itemIndex) onHeroIndexChange(target.itemIndex)
             if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0, 0)
@@ -291,7 +297,10 @@ internal fun DashboardHomeList(
             horizontalListState = rowListState(target.sectionKey),
             target = target,
             returnCardFocusRequester = returnCardFocusRequester,
-            isTargetFocused = { latestHomeListFocused },
+            isTargetFocused = {
+                latestHomeListFocused &&
+                    (desiredItemKey == null || latestFocusedHomeTarget == (target.sectionKey to desiredItemKey))
+            },
         )
         if (focusedOk) {
             onMarkInitialHeroLanded()
@@ -308,7 +317,10 @@ internal fun DashboardHomeList(
     CompositionLocalProvider(LocalBringIntoViewSpec provides verticalPivotSpec) {
         LazyColumn(
             state = listState,
-            modifier = modifier.onFocusChanged { homeListFocused = it.hasFocus },
+            modifier = modifier.onFocusChanged {
+                homeListFocused = it.hasFocus
+                if (!it.hasFocus) focusedHomeTarget = null
+            },
             contentPadding = PaddingValues(
                 top = if (data.showHero) 0.dp else if (display.isCompactChrome) compactTopSafe + 56.dp else 92.dp,
                 bottom = 0.dp,
@@ -342,6 +354,11 @@ internal fun DashboardHomeList(
                 onLibraryViewClick = onLibraryViewClick,
                 onResumeLongPress = onResumeLongPress,
                 onBodyCardFocused = onBodyCardFocused,
+                onCardTargetFocusChanged = { secKey, itemKey, nowFocused ->
+                    val pair = secKey to itemKey
+                    if (nowFocused) focusedHomeTarget = pair
+                    else if (focusedHomeTarget == pair) focusedHomeTarget = null
+                },
                 onNavigateUpToTopBar = onNavigateUpToTopBar,
                 navigateDownFromHero = navigateDownFromHero,
             )

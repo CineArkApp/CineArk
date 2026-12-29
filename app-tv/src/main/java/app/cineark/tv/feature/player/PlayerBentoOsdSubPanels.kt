@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
@@ -82,6 +83,7 @@ internal fun BentoDanmakuPickerSubPanel(
                 var pickedAnime by remember(session.item.id, subRoute) {
                     mutableStateOf<DanmakuCandidateAnime?>(null)
                 }
+                ArkBackHandler(enabled = pickedAnime != null) { pickedAnime = null }
                 var prevPickedAnime by remember(session.item.id, subRoute) {
                     mutableStateOf<DanmakuCandidateAnime?>(null)
                 }

@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -20,10 +22,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +94,7 @@ internal fun MinimalPauseBar(
 }
 
 /** 底部播控栏 V2（紧凑提亮版）。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun OsdBottomBarV2(
     session: PlayerSession,
@@ -152,11 +158,41 @@ internal fun OsdBottomBarV2(
         )
     }
     val pillFocusMap = remember { OsdPillTarget.entries.associateWith { FocusRequester() } }
+    val pillsListState = rememberLazyListState()
+    val visiblePillOrder = remember(capabilities) {
+        buildList {
+            if (capabilities.showEpisodes) add(OsdPillTarget.EPISODES)
+            if (capabilities.showSubtitle) add(OsdPillTarget.SUBTITLE)
+            if (capabilities.showAudio) add(OsdPillTarget.AUDIO)
+            if (capabilities.showDanmaku) add(OsdPillTarget.DANMAKU)
+            if (capabilities.showVersion) add(OsdPillTarget.VERSION)
+            add(OsdPillTarget.SPEED)
+            add(OsdPillTarget.SETTINGS)
+        }
+    }
     val progressFocus = remember { FocusRequester() }
     var lastFocusedPill by remember(resolvedInitialTarget) { mutableStateOf(resolvedInitialTarget) }
     var barFocused by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { runCatching { pillFocusMap.getValue(resolvedInitialTarget).requestFocus() } }
+    LaunchedEffect(Unit) {
+        val pillIdx = visiblePillOrder.indexOf(resolvedInitialTarget)
+        if (pillIdx >= 0) {
+            withFrameNanos { }
+            runCatching { pillsListState.scrollToItem(pillIdx) }
+        }
+        var landed = false
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { pillFocusMap.getValue(resolvedInitialTarget).requestFocus() }.isSuccess) {
+                landed = true
+                break
+            }
+            if (attempt >= 3) delay(16)
+        }
+        if (!landed) {
+            runCatching { progressFocus.requestFocus() }
+        }
+    }
     val activeIntroKey = activeIntroPrompt?.let { "${it.kind}:${it.startMs}:${it.endMs}" }
     LaunchedEffect(activeIntroKey) {
         if (activeIntroKey != null && initialFocusTarget == null) {
@@ -207,6 +243,8 @@ internal fun OsdBottomBarV2(
         modifier
             .fillMaxWidth()
             .background(PlayerOsdScrimBrush)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .padding(top = 24.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -249,6 +287,7 @@ internal fun OsdBottomBarV2(
             capabilities = capabilities, hasActiveSub = hasActiveSub, danmakuActive = danmakuActive,
             activeVersion = activeVersion, speed = speed, isNonDefaultSpeed = isNonDefaultSpeed,
             pillFocusMap = pillFocusMap, progressFocus = progressFocus,
+            pillsListState = pillsListState,
             onPillFocused = { lastFocusedPill = it; onUserInteraction() },
             onOpenEpisodes = onOpenEpisodes, onOpenPanelTab = onOpenPanelTab, onUserInteraction = onUserInteraction,
         )

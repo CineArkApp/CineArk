@@ -333,6 +333,7 @@ internal fun DashboardHeroThumbStrip(
     firstCardFocusRequester: FocusRequester?,
     returnFocusTargetIndex: Int?,
     returnCardFocusRequester: FocusRequester?,
+    onHeroCardFocusChanged: ((String, Boolean) -> Unit)? = null,
     hasBodyRows: Boolean,
     showCardRatings: Boolean,
     cardGlowEnabled: Boolean,
@@ -395,7 +396,9 @@ internal fun DashboardHeroThumbStrip(
                             if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,
                         )
                         .onFocusChanged {
-                            focused = it.isFocused || it.hasFocus
+                            val nowFocused = it.isFocused || it.hasFocus
+                            focused = nowFocused
+                            onHeroCardFocusChanged?.invoke(it2.id, nowFocused)
                             if (it.isFocused && (profile.isTv || profile.inputMode == ArkInputMode.DPAD)) {
                                 onHeroSelected(idx)
                             }
@@ -403,7 +406,6 @@ internal fun DashboardHeroThumbStrip(
                         .arkInteractive(
                             onClick = {
                                 when (resolveHeroThumbClickAction(profile, tappedIndex = idx, activeIndex = heroIndex)) {
-                                    HeroThumbClickAction.SELECT_HERO -> onHeroSelected(idx)
                                     HeroThumbClickAction.OPEN_DETAILS -> onHeroItemClick(idx, it2)
                                 }
                             },

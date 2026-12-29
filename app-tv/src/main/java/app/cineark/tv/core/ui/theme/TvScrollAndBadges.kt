@@ -431,7 +431,6 @@ fun ArkCardCaption(
     subtitleMaxLines: Int = 1,
 ) {
     val profile = LocalArkUiProfile.current
-    val isCompactMobile = profile.isCompact && !profile.isTv
     val density = LocalDensity.current
     val captionAlphaState = animateFloatAsState(
         targetValue = if (rowFocused) 1f else if (alwaysShow) 0.86f else 0f,
@@ -451,15 +450,9 @@ fun ArkCardCaption(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1100f),
         label = "arkCardCaptionShift",
     )
-    val minHeight = if (isCompactMobile) {
-        if (twoLines) {
-            if (subtitleMaxLines > 1) 58.dp else 44.dp
-        } else 28.dp
-    } else {
-        if (twoLines) {
-            if (subtitleMaxLines > 1) 74.dp else 62.dp
-        } else 40.dp
-    }
+    val minHeight = if (twoLines) {
+        if (subtitleMaxLines > 1) 74.dp else 62.dp
+    } else 40.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -468,7 +461,7 @@ fun ArkCardCaption(
                 alpha = captionAlphaState.value
                 translationY = shiftPxState.value
             }
-            .padding(top = if (isCompactMobile) 6.dp else 10.dp),
+            .padding(top = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(

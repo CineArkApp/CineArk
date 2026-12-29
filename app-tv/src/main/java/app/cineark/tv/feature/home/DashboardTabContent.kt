@@ -88,7 +88,7 @@ internal fun DashboardContent(
     ratingSources: String = app.cineark.tv.core.settings.AppSettingsStore.DEFAULT_RATING_SOURCES,
     unpinLeftFocus: Boolean = false,
     onLibraryViewClick: (MediaLibraryView) -> Unit = {},
-    onHomeResumeLongPress: (LibraryItem) -> Unit = {},
+    onHomeResumeLongPress: (Int, LibraryItem) -> Unit = { _, _ -> },
     historyShelf: PersonalHistoryShelf,
     favoritesShelf: PersonalFavoritesShelf,
     onPersonalClick: (PersonalCard) -> Unit,
@@ -111,6 +111,7 @@ internal fun DashboardContent(
     initialHeroLandedExternal: Boolean? = null,
     onInitialHeroLanded: (() -> Unit)? = null,
     hasModal: Boolean = false,
+    suppressInitialHeroFocus: Boolean = false,
     returnFocus: DashboardReturnFocus? = null,
     onSaveReturnFocus: ((DashboardReturnFocus) -> Unit)? = null,
     onReturnFocusConsumed: (() -> Unit)? = null,
@@ -137,9 +138,10 @@ internal fun DashboardContent(
             showHero && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 260
         }
     }
-    LaunchedEffect(heroFocused) {
+    val restoringNonHeroReturn = returnFocus != null && returnFocus.sectionKey != DASHBOARD_RETURN_HERO_SECTION
+    LaunchedEffect(heroFocused, restoringNonHeroReturn) {
         onHeroFocusStateChanged(heroFocused)
-        if (heroFocused) {
+        if (heroFocused && !restoringNonHeroReturn) {
             if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset > 0) {
                 listState.animateScrollBy(-listState.firstVisibleItemScrollOffset.toFloat(), ArkPivotScrollAnimationSpec)
             } else if (listState.firstVisibleItemIndex > 0) {
@@ -155,11 +157,11 @@ internal fun DashboardContent(
         }
     }
     val uiProfile = LocalArkUiProfile.current
-    val isCompactChrome = resolveDashboardNavChrome(uiProfile) == ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM
+    val isCompactChrome = false
     var localInitialHeroLanded by remember(tab, hideHomeRecommendations) { mutableStateOf(false) }
     val initialHeroLanded = initialHeroLandedExternal ?: localInitialHeroLanded
-    LaunchedEffect(tab, showHero, hideHomeRecommendations, isCompactChrome, hasModal) {
-        if (isCompactChrome || hasModal) return@LaunchedEffect
+    LaunchedEffect(tab, showHero, hideHomeRecommendations, isCompactChrome, hasModal, suppressInitialHeroFocus) {
+        if (isCompactChrome || hasModal || suppressInitialHeroFocus) return@LaunchedEffect
         if (tab == DashboardTab.HOME && showHero && !initialHeroLanded && returnFocus == null) {
             listState.scrollToItem(0, 0)
             val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))

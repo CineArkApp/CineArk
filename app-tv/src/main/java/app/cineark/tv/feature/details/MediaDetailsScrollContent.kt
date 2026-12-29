@@ -108,12 +108,13 @@ internal data class DetailsScrollActions(
     val onPlayEpisode: (LibraryItem) -> Unit,
     val onLongClickEpisode: (LibraryItem) -> Unit,
     val onEpisodeRowFocusChanged: (Boolean) -> Unit,
+    val onEpisodeFocusChanged: (String, Boolean) -> Unit = { _, _ -> },
     val onEpisodeSectionPositioned: (Int) -> Unit,
     val onPersonClick: (Int, CastMember) -> Unit,
     val onTrailerClick: (Int, DetailsTrailerItem.Metadata) -> Unit,
     val onPlayExternal: (Int, DetailsTrailerItem.External) -> Unit,
     val onSimilarClick: (Int, LibraryItem) -> Unit,
-    val onRowCardFocused: (DetailsReturnSection, String) -> Unit,
+    val onRowCardFocusChanged: (DetailsReturnSection, String, Boolean) -> Unit,
 )
 
 /**
@@ -203,6 +204,7 @@ internal fun MediaDetailsScrollContent(
                     returnFocusRequester = focus.menuReturnEpisodeFocus,
                     onMoveUpOut = actions.onJumpUpToHeroPlay,
                     onUserFocusChanged = actions.onEpisodeRowFocusChanged,
+                    onEpisodeFocusChanged = actions.onEpisodeFocusChanged,
                     modifier = Modifier
                         .padding(top = 6.dp)
                         .onGloballyPositioned { actions.onEpisodeSectionPositioned(it.positionInParent().y.toInt()) },
@@ -219,7 +221,9 @@ internal fun MediaDetailsScrollContent(
                     listState = focus.castListState,
                     returnFocusTargetIndex = focus.castReturnTargetIdx,
                     returnFocusRequester = focus.returnRowFocusRequester,
-                    onCardFocused = { key -> actions.onRowCardFocused(DetailsReturnSection.CAST, key) },
+                    onCardFocusChanged = { key, nowFocused ->
+                        actions.onRowCardFocusChanged(DetailsReturnSection.CAST, key, nowFocused)
+                    },
                     sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
@@ -241,7 +245,9 @@ internal fun MediaDetailsScrollContent(
                     listState = focus.trailerListState,
                     returnFocusTargetIndex = focus.trailerReturnTargetIdx,
                     returnFocusRequester = focus.returnRowFocusRequester,
-                    onCardFocused = { key -> actions.onRowCardFocused(DetailsReturnSection.TRAILER, key) },
+                    onCardFocusChanged = { key, nowFocused ->
+                        actions.onRowCardFocusChanged(DetailsReturnSection.TRAILER, key, nowFocused)
+                    },
                     sideMargin = sideMargin, cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
@@ -255,7 +261,9 @@ internal fun MediaDetailsScrollContent(
                     listState = focus.similarListState,
                     returnFocusTargetIndex = focus.similarReturnTargetIdx,
                     returnFocusRequester = focus.returnRowFocusRequester,
-                    onCardFocused = { key -> actions.onRowCardFocused(DetailsReturnSection.SIMILAR, key) },
+                    onCardFocusChanged = { key, nowFocused ->
+                        actions.onRowCardFocusChanged(DetailsReturnSection.SIMILAR, key, nowFocused)
+                    },
                     sideMargin = sideMargin,
                     showCardWatchIndicators = data.showCardWatchIndicators, showCardRatings = data.showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,

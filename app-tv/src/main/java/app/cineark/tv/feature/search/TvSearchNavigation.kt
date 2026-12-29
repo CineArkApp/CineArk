@@ -25,6 +25,7 @@ internal fun BoxScope.SearchNavigation(
     accountState: AccountUiState,
     canFocus: Boolean,
     topBarRequesters: List<FocusRequester>,
+    onItemFocused: (Int) -> Unit = {},
     onFocusChanged: (Boolean) -> Unit,
     focusRequester: FocusRequester,
     onTabSelected: (DashboardTab) -> Unit,
@@ -39,7 +40,9 @@ internal fun BoxScope.SearchNavigation(
         canFocus = canFocus, onTabSelected = onTabSelected,
         onSearchClick = { runCatching { focusRequester.requestFocus() } },
         onSettingsClick = onSettingsClick, onAccountClick = onAccountClick,
-        itemFocusRequesters = topBarRequesters, onFocusChanged = onFocusChanged,
+        itemFocusRequesters = topBarRequesters,
+        onItemFocused = onItemFocused,
+        onFocusChanged = onFocusChanged,
         modifier = Modifier.align(Alignment.TopStart).fillMaxWidth()
             .padding(horizontal = dimens.pageMarginHorizontal, vertical = 18.dp)
             .onPreviewKeyEvent { ev ->

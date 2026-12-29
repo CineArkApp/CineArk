@@ -89,6 +89,7 @@ internal fun DashboardChartRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     val dimens = LocalArkDimens.current
     val cardWidth = if (effectiveIsLandscape) dimens.landscapeCardWidth else dimens.portraitCardWidth
@@ -135,6 +136,9 @@ internal fun DashboardChartRow(
             secondaryFocusRequester = returnReq,
             onFocused = onCardFocused,
             onClick = { onWorkClick(idx, work) },
+            modifier = if (onItemFocusChanged != null) {
+                Modifier.onFocusChanged { onItemFocusChanged(work.id, it.isFocused || it.hasFocus) }
+            } else Modifier,
         )
     }
 }
@@ -160,6 +164,7 @@ internal fun DashboardLibraryBookshelfRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     val dimens = LocalArkDimens.current
     val cardWidth = if (isPortrait) dimens.portraitCardWidth else dimens.landscapeCardWidth
@@ -189,6 +194,9 @@ internal fun DashboardLibraryBookshelfRow(
                 cardGlowEnabled = cardGlowEnabled,
                 cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 cardFocusRequester = returnReq,
+                onFocusStateChanged = onItemFocusChanged?.let { cb ->
+                    { focused -> cb(DASHBOARD_RETURN_VIEW_ALL_KEY, focused) }
+                },
                 onClick = onViewAll,
             )
         },
@@ -213,6 +221,9 @@ internal fun DashboardLibraryBookshelfRow(
             secondaryFocusRequester = returnReq,
             onFocused = onCardFocused,
             onClick = { onItemClick(idx, item) },
+            modifier = if (onItemFocusChanged != null) {
+                Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
+            } else Modifier,
         )
     }
 }
@@ -227,6 +238,7 @@ internal fun DashboardViewAllCard(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     cardFocusRequester: FocusRequester? = null,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     val dimens = LocalArkDimens.current
@@ -247,7 +259,11 @@ internal fun DashboardViewAllCard(
                 .fillMaxWidth()
                 .aspectRatio(ratio)
                 .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                .onFocusChanged {
+                    val nowFocused = it.isFocused || it.hasFocus
+                    focused = nowFocused
+                    onFocusStateChanged?.invoke(nowFocused)
+                }
                 .arkInteractive(
                     onClick = onClick,
                     interactionSource = interactionSource,
@@ -330,7 +346,7 @@ internal fun DashboardResumeRow(
     items: List<LibraryItem>,
     onItemClick: (Int, LibraryItem) -> Unit,
     modifier: Modifier = Modifier,
-    onItemLongPress: (LibraryItem) -> Unit = {},
+    onItemLongPress: (Int, LibraryItem) -> Unit = { _, _ -> },
     onCardFocused: (String?) -> Unit = {},
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -340,6 +356,7 @@ internal fun DashboardResumeRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     ArkMediaBookshelfRow(
         title = "继续观看",
@@ -360,10 +377,13 @@ internal fun DashboardResumeRow(
             cardGlowEnabled = cardGlowEnabled,
             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
             onClick = { onItemClick(idx, item) },
-            onLongClick = { onItemLongPress(item) },
+            onLongClick = { onItemLongPress(idx, item) },
             onCardFocused = onCardFocused,
             cardFocusRequester = entryReq,
             secondaryFocusRequester = returnReq,
+            modifier = if (onItemFocusChanged != null) {
+                Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
+            } else Modifier,
         )
     }
 }

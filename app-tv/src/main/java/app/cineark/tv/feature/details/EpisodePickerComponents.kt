@@ -128,21 +128,31 @@ fun SegmentedEpisodePicker(
     returnFocusRequester: FocusRequester? = null,
     onMoveUpOut: (() -> Unit)? = null,
     onUserFocusChanged: ((Boolean) -> Unit)? = null,
+    onEpisodeFocusChanged: ((String, Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val buckets = remember(episodes) { buildEpisodeRangeBuckets(episodes) }
     val currentBucketIdx = remember(buckets, episodes, currentItemId) {
         findEpisodeBucketIndex(buckets, episodes, currentItemId)
     }
-    var selectedBucketIdx by remember(episodes) { mutableIntStateOf(currentBucketIdx) }
+    val initialBucketIdx = remember(buckets, episodes, currentItemId, returnFocusItemId) {
+        if (!returnFocusItemId.isNullOrBlank()) {
+            findEpisodeBucketIndex(buckets, episodes, returnFocusItemId)
+        } else {
+            currentBucketIdx
+        }
+    }
+    var selectedBucketIdx by remember(episodes) { mutableIntStateOf(initialBucketIdx) }
     LaunchedEffect(currentBucketIdx, episodes.size) {
         if (selectedBucketIdx !in buckets.indices) {
             selectedBucketIdx = currentBucketIdx.coerceIn(0, (buckets.size - 1).coerceAtLeast(0))
         }
     }
-    // 切换季/剧集或首次打开抽屉时自动对齐到当前播放集所在分段。
+    // 切换季/剧集或首次打开抽屉时自动对齐到当前播放集所在分段（若正恢复指定返焦集则不抢覆盖）。
     LaunchedEffect(currentItemId, episodes.firstOrNull()?.id) {
-        selectedBucketIdx = currentBucketIdx
+        if (returnFocusItemId.isNullOrBlank()) {
+            selectedBucketIdx = currentBucketIdx
+        }
     }
     LaunchedEffect(returnFocusItemId, episodes.size) {
         if (!returnFocusItemId.isNullOrBlank()) {
@@ -171,7 +181,7 @@ fun SegmentedEpisodePicker(
     }
 
     val profile = LocalArkUiProfile.current
-    val isCompactMobile = profile.isMobileLayout
+    val isCompactMobile = false
     LaunchedEffect(initialFocusOnCurrent, initialFocusTrigger, episodes.size, profile.isTv) {
         if (profile.isTv && initialFocusOnCurrent && episodes.isNotEmpty()) {
             kotlinx.coroutines.delay(56)
@@ -419,6 +429,7 @@ fun SegmentedEpisodePicker(
                 returnFocusRequester = returnFocusRequester,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
+                onEpisodeFocusChanged = onEpisodeFocusChanged,
                 onMoveUpFromFirstRow = moveUpToHeader,
             )
         } else {
@@ -436,6 +447,7 @@ fun SegmentedEpisodePicker(
                 returnFocusRequester = returnFocusRequester,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
+                onEpisodeFocusChanged = onEpisodeFocusChanged,
                 onMoveUpToHeader = if (hasFocusableHeader || onMoveUpOut != null) moveUpToHeader else null,
             )
         }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,10 +37,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,8 +61,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.PanelBg
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.theme.GlobalHintText
 
 /**
@@ -68,7 +69,7 @@ import app.cineark.tv.core.ui.theme.GlobalHintText
  * - 右栏：默认线路 ✓ + 自定义线路胶囊列表（右侧带 ✓，长按编辑或删除）+ 「+ 添加线路」入口。
  * - 点击「+ 添加线路」或编辑线路进入与 `AddAccountScreen` 同构的双栏扫码添加/编辑页（支持手机扫码填写 + 电视端手动填写）。
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun AccountServerRouteOverlay(
     account: WatchAccount,
@@ -116,8 +117,37 @@ fun AccountServerRouteOverlay(
 
     val profile = LocalArkUiProfile.current
     val firstFocus = remember { FocusRequester() }
+    val routeReturnFocus = remember { FocusRequester() }
+    var lastActionRouteId by remember { mutableStateOf<String?>(null) }
+    var hadActionDialog by remember { mutableStateOf(false) }
     LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { firstFocus.requestFocus() }
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+        }
+    }
+    LaunchedEffect(actionRouteTarget, account.routes.size) {
+        if (actionRouteTarget != null) {
+            hadActionDialog = true
+            lastActionRouteId = actionRouteTarget?.id
+        } else if (hadActionDialog) {
+            hadActionDialog = false
+            val targetId = lastActionRouteId
+            val useRouteReq = targetId != null && account.routes.any { it.id == targetId }
+            val req = if (useRouteReq) routeReturnFocus else firstFocus
+            var restored = false
+            for (attempt in 0 until 10) {
+                withFrameNanos { }
+                if (runCatching { req.requestFocus() }.isSuccess) {
+                    restored = true
+                    break
+                }
+            }
+            if (!restored && useRouteReq) {
+                runCatching { firstFocus.requestFocus() }
+            }
+        }
     }
     val activeDefault = account.selectedRouteUrl.isNullOrBlank()
     val defaultUrlDisplay = account.defaultBaseUrl.ifBlank { account.baseUrl }
@@ -133,15 +163,23 @@ fun AccountServerRouteOverlay(
                 .fillMaxSize()
                 .background(RouteOverlayGlowBrush),
         )
-        if (profile.isMobileLayout) {
-            val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .focusProperties {
+                    enter = { if (actionRouteTarget != null) FocusRequester.Cancel else FocusRequester.Default }
+                    exit = { if (actionRouteTarget != null) FocusRequester.Default else FocusRequester.Cancel }
+                }
+                .focusGroup()
+                .padding(horizontal = 80.dp, vertical = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AccountAvatarStage(account = account)
+            Spacer(Modifier.width(96.dp))
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .horizontalDisplayCutoutPadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 24.dp),
+                    .width(340.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
@@ -171,13 +209,13 @@ fun AccountServerRouteOverlay(
                         )
                     }
                 }
-                Spacer(Modifier.height(2.dp))
+                Spacer(Modifier.height(4.dp))
                 AccountMenuCapsule(
                     text = "默认线路",
                     subtitle = defaultUrlDisplay,
                     trailing = if (activeDefault) "✓" else null,
+                    focusRequester = firstFocus,
                     onClick = { onSelectRoute(null) },
-                    modifier = Modifier.fillMaxWidth(),
                 )
                 account.routes.forEach { route ->
                     val isSelected = !activeDefault &&
@@ -186,10 +224,10 @@ fun AccountServerRouteOverlay(
                         text = route.name,
                         subtitle = route.url,
                         trailing = if (isSelected) "✓" else null,
+                        focusRequester = if (route.id == lastActionRouteId) routeReturnFocus else null,
                         onClick = { onSelectRoute(route.url) },
                         onLongClick = { actionRouteTarget = route },
                         onLongClickLabel = "线路操作",
-                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -197,78 +235,7 @@ fun AccountServerRouteOverlay(
                     text = "添加线路",
                     leadingIcon = Icons.Filled.Add,
                     onClick = { showAddRoute = true },
-                    modifier = Modifier.fillMaxWidth(),
                 )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 80.dp, vertical = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AccountAvatarStage(account = account)
-                Spacer(Modifier.width(96.dp))
-                Column(
-                    modifier = Modifier
-                        .width(340.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "服务器线路",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = ArkTextPrimary,
-                    )
-                    Text(
-                        text = "点击切换线路，长按可编辑或删除。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = ArkTextSecondary,
-                    )
-                    if (!routeError.isNullOrBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CineArkError.copy(alpha = 0.14f))
-                                .border(1.dp, CineArkError.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                        ) {
-                            Text(
-                                text = routeError,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = CineArkError,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    AccountMenuCapsule(
-                        text = "默认线路",
-                        subtitle = defaultUrlDisplay,
-                        trailing = if (activeDefault) "✓" else null,
-                        focusRequester = firstFocus,
-                        onClick = { onSelectRoute(null) },
-                    )
-                    account.routes.forEach { route ->
-                        val isSelected = !activeDefault &&
-                            account.selectedRouteUrl.equals(route.url, ignoreCase = true)
-                        AccountMenuCapsule(
-                            text = route.name,
-                            subtitle = route.url,
-                            trailing = if (isSelected) "✓" else null,
-                            onClick = { onSelectRoute(route.url) },
-                            onLongClick = { actionRouteTarget = route },
-                            onLongClickLabel = "线路操作",
-                        )
-                    }
-                    Spacer(Modifier.height(4.dp))
-                    AccountMenuCapsule(
-                        text = "添加线路",
-                        leadingIcon = Icons.Filled.Add,
-                        onClick = { showAddRoute = true },
-                    )
-                }
             }
         }
         GlobalHintText(
@@ -282,12 +249,18 @@ fun AccountServerRouteOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(CineArkScrimMedium),
+                    .background(CineArkScrimMedium)
+                    .focusProperties { exit = { FocusRequester.Cancel } }
+                    .focusGroup(),
                 contentAlignment = Alignment.Center,
             ) {
                 val editFocus = remember { FocusRequester() }
                 LaunchedEffect(targetRoute.id, profile.isTv) {
-                    if (profile.isTv) runCatching { editFocus.requestFocus() }
+                    if (!profile.isTv) return@LaunchedEffect
+                    for (attempt in 0 until 8) {
+                        withFrameNanos { }
+                        if (runCatching { editFocus.requestFocus() }.isSuccess) break
+                    }
                 }
                 Column(
                     Modifier

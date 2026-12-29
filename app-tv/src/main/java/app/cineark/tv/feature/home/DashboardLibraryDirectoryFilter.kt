@@ -375,11 +375,7 @@ internal fun FullScreenLibraryCoverCard(
 
         Text(
             text = view.name,
-            style = if (profile.isMobileLayout) {
-                MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp)
-            } else {
-                MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp)
-            },
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp),
             fontWeight = FontWeight.SemiBold,
             color = if (highlighted) CineArkGoldLight else ArkTextPrimary,
             maxLines = 1,

@@ -118,6 +118,7 @@ fun DashboardScreen(
     personalExpandedGridState: LazyGridState? = null,
     personalExpandedReturnCardKey: String? = null,
     onPersonalExpandedItemClick: ((PersonalCard) -> Unit)? = null,
+    onSavePersonalExpandedReturnCardKey: ((String) -> Unit)? = null,
     onPersonalExpandedReturnFocusConsumed: (() -> Unit)? = null,
     onOpenPersonalExpandedGrid: (server: MediaServer, feed: PersonalFeed, itemType: ItemType?, title: String) -> Unit = { _, _, _, _ -> },
     onClosePersonalExpandedGrid: () -> Unit = {},
@@ -153,6 +154,7 @@ fun DashboardScreen(
         )
     }
     var topBarFocused by remember { mutableStateOf(false) }
+    var focusedTopBarIndex by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(selectedTab) {
         if (!topBarFocused) {
             lastTopBarIndex = when (selectedTab) {
@@ -165,7 +167,7 @@ fun DashboardScreen(
     }
 
     val uiProfile = LocalArkUiProfile.current
-    val isCompactChrome = resolveDashboardNavChrome(uiProfile) == ArkDashboardNavChrome.COMPACT_TOP_AND_BOTTOM
+    val isCompactChrome = false
     val scope = rememberCoroutineScope()
     val contentItems = remember(selectedTab, items, librarySections) {
         dashboardItems(selectedTab, items, librarySections)
@@ -221,6 +223,7 @@ fun DashboardScreen(
         effectiveListState = effectiveListState,
         topBarRequesters = topBarRequesters,
         topBarFocused = topBarFocused,
+        focusedTopBarIndex = focusedTopBarIndex,
         onSetRequestingTopBarFocus = { requestingTopBarFocus = it },
         onSetLastTopBarIndex = { lastTopBarIndex = it },
         onReturnFocusConsumed = onReturnFocusConsumed,
@@ -275,14 +278,35 @@ fun DashboardScreen(
                     topBarFocused && !hasModal && hasFocusableContent
                 ) {
                     scope.launch {
-                        if (showHero && selectedTab == DashboardTab.HOME) {
-                            val stripState = effectiveRowListStates.getOrPut(DASHBOARD_RETURN_HERO_SECTION) {
-                                LazyListState()
+                        when (selectedTab) {
+                            DashboardTab.HOME -> {
+                                if (showHero) {
+                                    val stripState = effectiveRowListStates.getOrPut(DASHBOARD_RETURN_HERO_SECTION) {
+                                        LazyListState()
+                                    }
+                                    val targetIdx = (externalHeroIndex ?: 0).coerceIn(0, (effectiveHeroItems.size - 1).coerceAtLeast(0))
+                                    if (stripState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                                        stripState.scrollToItem(targetIdx)
+                                    }
+                                } else if (effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 0) {
+                                    effectiveListState.scrollToItem(0, 0)
+                                }
                             }
-                            val targetIdx = (externalHeroIndex ?: 0).coerceIn(0, (effectiveHeroItems.size - 1).coerceAtLeast(0))
-                            if (stripState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                                stripState.scrollToItem(targetIdx)
+                            DashboardTab.HISTORY -> {
+                                if (effectiveHistoryShelf.isMultiServer) {
+                                    if (effectiveHistoryListState.firstVisibleItemIndex > 0 || effectiveHistoryListState.firstVisibleItemScrollOffset > 0) {
+                                        effectiveHistoryListState.scrollToItem(0, 0)
+                                    }
+                                } else if (effectiveHistoryGridState.firstVisibleItemIndex > 0 || effectiveHistoryGridState.firstVisibleItemScrollOffset > 0) {
+                                    effectiveHistoryGridState.scrollToItem(0, 0)
+                                }
                             }
+                            DashboardTab.FAVORITES -> {
+                                if (effectiveFavListState.firstVisibleItemIndex > 0 || effectiveFavListState.firstVisibleItemScrollOffset > 0) {
+                                    effectiveFavListState.scrollToItem(0, 0)
+                                }
+                            }
+                            DashboardTab.LIBRARY -> Unit
                         }
                         for (attempt in 0 until 6) {
                             yield()
@@ -336,7 +360,12 @@ fun DashboardScreen(
                 ratingSources = ratingSources,
                 unpinLeftFocus = unpinLeftFocus,
                 onLibraryViewClick = onLibraryViewClick,
-                onHomeResumeLongPress = { homeResumeMenuTarget = it },
+                onHomeResumeLongPress = { idx, item ->
+                    onSaveReturnFocus?.invoke(
+                        DashboardReturnFocus(DASHBOARD_RESUME_SECTION_KEY, item.id, idx),
+                    )
+                    homeResumeMenuTarget = item
+                },
                 historyShelf = effectiveHistoryShelf,
                 favoritesShelf = effectiveFavoritesShelf,
                 onPersonalClick = onPersonalClick,
@@ -359,6 +388,7 @@ fun DashboardScreen(
                 initialHeroLandedExternal = initialHeroLandedExternal,
                 onInitialHeroLanded = onInitialHeroLanded,
                 hasModal = hasModal,
+                suppressInitialHeroFocus = returnFocus?.sectionKey == DASHBOARD_RETURN_TOPBAR_SECTION || requestingTopBarFocus,
                 returnFocus = if (hasModal) null else returnFocus?.takeUnless { it.sectionKey == DASHBOARD_RETURN_TOPBAR_SECTION },
                 onSaveReturnFocus = onSaveReturnFocus,
                 onReturnFocusConsumed = onReturnFocusConsumed,
@@ -389,8 +419,14 @@ fun DashboardScreen(
                 onAccountClick = onAccountClick,
                 onSaveTopBarFocus = saveTopBarFocus,
                 onReturnFocusConsumed = onReturnFocusConsumed,
-                onTopBarItemFocused = { lastTopBarIndex = it },
-                onTopBarFocusChanged = { topBarFocused = it },
+                onTopBarItemFocused = {
+                    lastTopBarIndex = it
+                    focusedTopBarIndex = it
+                },
+                onTopBarFocusChanged = {
+                    topBarFocused = it
+                    if (!it) focusedTopBarIndex = null
+                },
             )
         }
 
@@ -414,6 +450,7 @@ fun DashboardScreen(
             onSetHomeResumeMenuTarget = { homeResumeMenuTarget = it },
             onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
             onClosePersonalExpandedGrid = onClosePersonalExpandedGrid,
+            onSavePersonalExpandedReturnCardKey = onSavePersonalExpandedReturnCardKey,
             onPersonalExpandedReturnFocusConsumed = onPersonalExpandedReturnFocusConsumed,
         )
     }

@@ -9,8 +9,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import app.cineark.tv.core.data.backup.BackupManager
+import kotlinx.coroutines.delay
 
 @Composable
 internal fun rememberDeviceBackup(
@@ -21,6 +28,12 @@ internal fun rememberDeviceBackup(
     localBackupExists: Boolean,
 ): DeviceBackup {
     var activeBackupQrMode by remember { mutableStateOf<BackupQrMode?>(null) }
+    var lastBackupQrMode by remember { mutableStateOf<BackupQrMode?>(null) }
+    val exportQrFocus = remember { FocusRequester() }
+    val restoreQrFocus = remember { FocusRequester() }
+    var focusedQrMode by remember { mutableStateOf<BackupQrMode?>(null) }
+    val latestFocusedQrMode by rememberUpdatedState(focusedQrMode)
+    val latestLastQrMode by rememberUpdatedState(lastBackupQrMode)
     return DeviceBackup(
         modalOpen = activeBackupQrMode != null,
         overlay = {
@@ -36,15 +49,46 @@ internal fun rememberDeviceBackup(
                 )
             }
         },
+        restoreFocusAfterModal = {
+            val targetMode = latestLastQrMode
+            val targetReq = when (targetMode) {
+                BackupQrMode.EXPORT -> exportQrFocus
+                BackupQrMode.RESTORE -> restoreQrFocus
+                null -> null
+            }
+            if (targetReq == null) {
+                false
+            } else {
+                var landed = false
+                for (attempt in 0 until 12) {
+                    withFrameNanos { }
+                    val ok = runCatching { targetReq.requestFocus() }.isSuccess
+                    withFrameNanos { }
+                    if (ok && latestFocusedQrMode == targetMode) {
+                        landed = true
+                        break
+                    }
+                    if (attempt >= 4) delay(16)
+                }
+                landed
+            }
+        },
     ) {
         Action(
             label = "扫码导出备份",
             subtitle = "局域网扫码下载到手机",
             icon = Icons.Rounded.QrCode2,
             description = "同一局域网下扫码下载备份文件。",
+            modifier = Modifier
+                .focusRequester(exportQrFocus)
+                .onFocusChanged {
+                    if (it.isFocused || it.hasFocus) focusedQrMode = BackupQrMode.EXPORT
+                    else if (focusedQrMode == BackupQrMode.EXPORT) focusedQrMode = null
+                },
             hint = "展开二维码",
             onClick = {
                 if (onProvideExportSnapshot != null && onConfirmRestoreData != null) {
+                    lastBackupQrMode = BackupQrMode.EXPORT
                     activeBackupQrMode = BackupQrMode.EXPORT
                 } else onExportBackup()
             },
@@ -54,9 +98,18 @@ internal fun rememberDeviceBackup(
             subtitle = "局域网扫码上传，电视确认后生效",
             icon = Icons.Rounded.UploadFile,
             description = "上传后需在电视上确认才会覆盖。",
+            modifier = Modifier
+                .focusRequester(restoreQrFocus)
+                .onFocusChanged {
+                    if (it.isFocused || it.hasFocus) focusedQrMode = BackupQrMode.RESTORE
+                    else if (focusedQrMode == BackupQrMode.RESTORE) focusedQrMode = null
+                },
             hint = "展开二维码",
             onClick = {
-                if (onConfirmRestoreData != null) activeBackupQrMode = BackupQrMode.RESTORE else onRestoreBackup()
+                if (onConfirmRestoreData != null) {
+                    lastBackupQrMode = BackupQrMode.RESTORE
+                    activeBackupQrMode = BackupQrMode.RESTORE
+                } else onRestoreBackup()
             },
         )
         Action(

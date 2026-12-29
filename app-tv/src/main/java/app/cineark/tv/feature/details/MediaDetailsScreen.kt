@@ -116,22 +116,30 @@ fun MediaDetailsScreen(
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val sideMargin = if (profile.isTv) DetailsSideMargin else dimens.pageMarginHorizontal
-    val isCompactMobile = profile.isMobileLayout
+    val sideMargin = DetailsSideMargin
+    val isCompactMobile = false
     val item = detailsState.currentItem
     val md = detailsState.metadata
+    val pageKey = item?.id ?: md?.externalIds?.imdb ?: md?.externalIds?.douban ?: md?.title
     val scrollState = rememberScrollState()
 
     var showVersionPanel by remember { mutableStateOf(false) }
     var showAudioPanel by remember { mutableStateOf(false) }
     var showCrossServerPanel by remember { mutableStateOf(false) }
     var menuEpisode by remember { mutableStateOf<LibraryItem?>(null) }
-    var lastMenuEpisodeId by remember { mutableStateOf<String?>(null) }
+    var lastMenuEpisodeId by remember(pageKey) {
+        mutableStateOf(
+            returnFocus?.takeIf { it.section == DetailsReturnSection.EPISODE }?.itemKey?.takeIf { it.isNotBlank() },
+        )
+    }
     var menuEpisodeSubVersions by remember { mutableStateOf(false) }
     var showOverviewReader by remember { mutableStateOf(false) }
     var overviewOverride by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
-    var episodeViewMode by remember { mutableStateOf(EpisodeViewMode.CARDS) }
+    var episodeViewMode by remember(pageKey) {
+        mutableStateOf(if (returnFocus?.episodeViewModeGrid == true) EpisodeViewMode.GRID else EpisodeViewMode.CARDS)
+    }
     var episodeRowFocused by remember { mutableStateOf(false) }
+    var focusedEpisodeId by remember(pageKey) { mutableStateOf<String?>(null) }
     var backdropGlowColor by remember { mutableStateOf<Color?>(null) }
     var visibleNotice by remember { mutableStateOf<String?>(null) }
     var visibleNoticeTick by remember { mutableIntStateOf(0) }
@@ -140,7 +148,7 @@ fun MediaDetailsScreen(
     val activeMenuEpisode = menuEpisode?.let { ep -> detailsState.episodes.firstOrNull { it.id == ep.id } ?: ep }
     val hasSideOverlay = showVersionPanel || showAudioPanel || showCrossServerPanel ||
         activeMenuEpisode != null || overviewOverride != null || showOverviewReader
-    var restoringReturnFocus by remember { mutableStateOf(returnFocus != null) }
+    var restoringReturnFocus by remember(pageKey, returnFocus) { mutableStateOf(returnFocus != null) }
     val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
         pivotOffsetDp = 96.dp, keepWithinBounds = true, boundsPaddingDp = 96.dp, endBoundsPaddingDp = 112.dp,
         enabled = { !heroHasFocus && !hasSideOverlay && !restoringReturnFocus },
@@ -190,13 +198,14 @@ fun MediaDetailsScreen(
     val castListState = rememberLazyListState()
     val trailerListState = rememberLazyListState()
     val similarListState = rememberLazyListState()
-    var activeReturnFocus by remember(item?.id, md?.title) { mutableStateOf(returnFocus) }
+    var activeReturnFocus by remember(pageKey) { mutableStateOf(returnFocus) }
     LaunchedEffect(returnFocus) {
         if (returnFocus != null) activeReturnFocus = returnFocus
     }
-    var focusedRowTarget by remember { mutableStateOf<Pair<DetailsReturnSection, String>?>(null) }
+    var focusedRowTarget by remember(pageKey) { mutableStateOf<Pair<DetailsReturnSection, String>?>(null) }
     val latestFocusedRowTarget by rememberUpdatedState(focusedRowTarget)
     val latestEpisodeRowFocused by rememberUpdatedState(episodeRowFocused)
+    val latestFocusedEpisodeId by rememberUpdatedState(focusedEpisodeId)
     val latestHeroHasFocus by rememberUpdatedState(heroHasFocus)
     var pendingOverlayReturnFocus by remember { mutableStateOf<FocusRequester?>(null) }
     var pendingEpisodeMenuRestore by remember { mutableStateOf(false) }
@@ -204,10 +213,10 @@ fun MediaDetailsScreen(
     val restoreFocusTo: (FocusRequester, FocusRequester?) -> Unit = { target, fallback ->
         pendingOverlayReturnFocus = target
         coroutineScope.launch {
-            yield()
-            for (attempt in 0 until 6) {
+            withFrameNanos { }
+            for (attempt in 0 until 8) {
                 if (runCatching { target.requestFocus() }.isSuccess) { pendingOverlayReturnFocus = null; return@launch }
-                delay(16)
+                if (attempt >= 3) delay(16) else withFrameNanos { }
             }
             pendingOverlayReturnFocus = null
             if (fallback != null) runCatching { fallback.requestFocus() }
@@ -282,9 +291,17 @@ fun MediaDetailsScreen(
 
     var episodeSectionTopPx by remember { mutableIntStateOf(0) }
     val episodeTopPadPx = with(LocalDensity.current) { 34.dp.toPx().roundToInt() }
-    val pageKey = item?.id ?: md?.externalIds?.imdb ?: md?.externalIds?.douban ?: md?.title
     var initialFocusHandled by remember(pageKey) { mutableStateOf(false) }
-    LaunchedEffect(pageKey, returnFocus, profile.isTv) {
+    LaunchedEffect(
+        pageKey,
+        returnFocus,
+        profile.isTv,
+        loading,
+        detailsState.episodes.size,
+        castList.size,
+        trailerList.size,
+        detailsState.similarItems.size,
+    ) {
         if (pageKey == null) return@LaunchedEffect
         val pending = returnFocus
         if (pending == null) {
@@ -292,6 +309,15 @@ fun MediaDetailsScreen(
             initialFocusHandled = true
             restoringReturnFocus = false
             scrollState.scrollTo(0)
+            if (castList.isNotEmpty() && (castListState.firstVisibleItemIndex > 0 || castListState.firstVisibleItemScrollOffset > 0)) {
+                castListState.scrollToItem(0)
+            }
+            if (trailerList.isNotEmpty() && (trailerListState.firstVisibleItemIndex > 0 || trailerListState.firstVisibleItemScrollOffset > 0)) {
+                trailerListState.scrollToItem(0)
+            }
+            if (detailsState.similarItems.isNotEmpty() && (similarListState.firstVisibleItemIndex > 0 || similarListState.firstVisibleItemScrollOffset > 0)) {
+                similarListState.scrollToItem(0)
+            }
             if (profile.isTv) {
                 withFrameNanos { }
                 for (attempt in 0 until 8) {
@@ -301,6 +327,14 @@ fun MediaDetailsScreen(
             }
             return@LaunchedEffect
         }
+        val waitingForTargetList = loading && when (pending.section) {
+            DetailsReturnSection.EPISODE -> detailsState.episodes.isEmpty()
+            DetailsReturnSection.CAST -> castList.isEmpty()
+            DetailsReturnSection.TRAILER -> trailerList.isEmpty()
+            DetailsReturnSection.SIMILAR -> detailsState.similarItems.isEmpty()
+            DetailsReturnSection.PLAY, DetailsReturnSection.CROSS_SERVER -> false
+        }
+        if (waitingForTargetList) return@LaunchedEffect
         initialFocusHandled = true
         restoringReturnFocus = true
         try {
@@ -313,8 +347,9 @@ fun MediaDetailsScreen(
                 return@LaunchedEffect
             }
             withFrameNanos { }
-            if (pending.section == DetailsReturnSection.EPISODE && pending.itemKey.isNotBlank()) {
-                lastMenuEpisodeId = pending.itemKey
+            if (pending.section == DetailsReturnSection.EPISODE) {
+                if (pending.itemKey.isNotBlank()) lastMenuEpisodeId = pending.itemKey
+                episodeViewMode = if (pending.episodeViewModeGrid) EpisodeViewMode.GRID else EpisodeViewMode.CARDS
             }
             if (pending.scrollY > 0) {
                 // 等待底部行（演职员/预告片/更多类似的）完成测量撑开 scrollState.maxValue，避免沿用上一级短详情页的旧高度被截断。
@@ -335,8 +370,17 @@ fun MediaDetailsScreen(
                         if (ok && latestHeroHasFocus) { landed = true; break }
                     }
                 }
+                DetailsReturnSection.CROSS_SERVER -> {
+                    scrollState.scrollTo(0)
+                    for (attempt in 0 until 12) {
+                        val ok = runCatching { crossServerButtonFocus.requestFocus() }.isSuccess
+                        withFrameNanos { }
+                        if (ok && latestHeroHasFocus) { landed = true; break }
+                    }
+                }
                 DetailsReturnSection.EPISODE -> {
                     if (detailsState.episodes.isNotEmpty()) {
+                        val desiredEpId = pending.itemKey
                         for (attempt in 0 until 32) {
                             if (pending.scrollY > 0) {
                                 val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
@@ -347,9 +391,16 @@ fun MediaDetailsScreen(
                             }
                             val ok = runCatching { menuReturnEpisodeFocus.requestFocus() }.isSuccess
                             withFrameNanos { }
-                            if (ok && latestEpisodeRowFocused) {
+                            val epHit = latestEpisodeRowFocused &&
+                                (desiredEpId.isBlank() || latestFocusedEpisodeId == desiredEpId)
+                            if (ok && epHit) {
                                 withFrameNanos { }
-                                if (latestEpisodeRowFocused) { landed = true; break }
+                                if (latestEpisodeRowFocused &&
+                                    (desiredEpId.isBlank() || latestFocusedEpisodeId == desiredEpId)
+                                ) {
+                                    landed = true
+                                    break
+                                }
                             }
                             if (attempt >= 12) delay(16)
                         }
@@ -371,6 +422,10 @@ fun MediaDetailsScreen(
                                 castListState.scrollToItem(idx)
                                 withFrameNanos { }
                                 continue
+                            }
+                            if (attempt == 3 || attempt == 10) {
+                                castListState.scrollToItem(idx)
+                                withFrameNanos { }
                             }
                             val ok = runCatching { returnRowFocusRequester.requestFocus() }.isSuccess
                             withFrameNanos { }
@@ -400,6 +455,10 @@ fun MediaDetailsScreen(
                                 withFrameNanos { }
                                 continue
                             }
+                            if (attempt == 3 || attempt == 10) {
+                                trailerListState.scrollToItem(idx)
+                                withFrameNanos { }
+                            }
                             val ok = runCatching { returnRowFocusRequester.requestFocus() }.isSuccess
                             withFrameNanos { }
                             val hit = latestFocusedRowTarget == (DetailsReturnSection.TRAILER to desiredKey)
@@ -427,6 +486,10 @@ fun MediaDetailsScreen(
                                 similarListState.scrollToItem(idx)
                                 withFrameNanos { }
                                 continue
+                            }
+                            if (attempt == 3 || attempt == 10) {
+                                similarListState.scrollToItem(idx)
+                                withFrameNanos { }
                             }
                             val ok = runCatching { returnRowFocusRequester.requestFocus() }.isSuccess
                             withFrameNanos { }
@@ -689,11 +752,26 @@ fun MediaDetailsScreen(
                 onSelectSeason = onSelectSeason,
                 onEpisodeViewModeChange = { episodeViewMode = it },
                 onPlayEpisode = { ep ->
-                    onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.EPISODE, ep.id, 0, scrollState.value))
+                    onSaveReturnFocus?.invoke(
+                        DetailsReturnFocus(
+                            section = DetailsReturnSection.EPISODE,
+                            itemKey = ep.id,
+                            fallbackIndex = 0,
+                            scrollY = scrollState.value,
+                            episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                        ),
+                    )
                     onPlayEpisode(ep)
                 },
                 onLongClickEpisode = { ep -> lastMenuEpisodeId = ep.id; menuEpisodeSubVersions = false; menuEpisode = ep },
-                onEpisodeRowFocusChanged = { episodeRowFocused = it },
+                onEpisodeRowFocusChanged = {
+                    episodeRowFocused = it
+                    if (!it) focusedEpisodeId = null
+                },
+                onEpisodeFocusChanged = { epId, nowFocused ->
+                    if (nowFocused) focusedEpisodeId = epId
+                    else if (focusedEpisodeId == epId) focusedEpisodeId = null
+                },
                 onEpisodeSectionPositioned = { episodeSectionTopPx = it },
                 onPersonClick = { idx, member ->
                     onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.CAST, castMemberReturnKey(member), idx, scrollState.value))
@@ -711,7 +789,11 @@ fun MediaDetailsScreen(
                     onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.SIMILAR, sim.id, idx, scrollState.value))
                     onSimilarClick(sim)
                 },
-                onRowCardFocused = { sec, key -> focusedRowTarget = sec to key },
+                onRowCardFocusChanged = { sec, key, nowFocused ->
+                    val pair = sec to key
+                    if (nowFocused) focusedRowTarget = pair
+                    else if (focusedRowTarget == pair) focusedRowTarget = null
+                },
             ),
         )
         if (resolveShouldShowPageBackButton(profile) && !hasSideOverlay) {
@@ -743,14 +825,33 @@ fun MediaDetailsScreen(
                 onPlay(ver, audio)
             },
             onPlayEpisode = { ep ->
-                onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.EPISODE, ep.id, 0, scrollState.value))
+                onSaveReturnFocus?.invoke(
+                    DetailsReturnFocus(
+                        section = DetailsReturnSection.EPISODE,
+                        itemKey = ep.id,
+                        fallbackIndex = 0,
+                        scrollY = scrollState.value,
+                        episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                    ),
+                )
                 onPlayEpisode(ep)
             },
             onPlayEpisodeVersion = { ep, ver ->
-                onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.EPISODE, ep.id, 0, scrollState.value))
+                onSaveReturnFocus?.invoke(
+                    DetailsReturnFocus(
+                        section = DetailsReturnSection.EPISODE,
+                        itemKey = ep.id,
+                        fallbackIndex = 0,
+                        scrollY = scrollState.value,
+                        episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                    ),
+                )
                 onPlayEpisodeVersion(ep, ver)
             },
-            onPlayCrossServerCandidate = onPlayCrossServerCandidate,
+            onPlayCrossServerCandidate = { cand ->
+                onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.CROSS_SERVER, "", 0, 0))
+                onPlayCrossServerCandidate(cand)
+            },
             onToggleEpisodeFavorite = onToggleEpisodeFavorite, onToggleEpisodePlayed = onToggleEpisodePlayed,
         )
     }

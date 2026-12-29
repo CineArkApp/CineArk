@@ -7,29 +7,56 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CardIdleBg
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTheme
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * 崩溃详情展示页（独立 `:crash` 进程）：
- * 读取崩溃日志文件路径并展示可读的 Compose 崩溃卡片。
+ * TV 崩溃详情展示页（独立 `:crash` 进程）：
+ * 支持遥控器左右切换操作胶囊、上下方向键与翻页键平滑滚动完整崩溃堆栈。
  */
 class CrashReportActivity : ComponentActivity() {
 
@@ -56,29 +83,166 @@ class CrashReportActivity : ComponentActivity() {
     }
 }
 
+private val CrashActionPillShape = RoundedCornerShape(12.dp)
+private val CrashReaderShape = RoundedCornerShape(16.dp)
+
 @Composable
 private fun CrashReportScreen(
     content: String,
     onCopy: () -> Unit,
     onClose: () -> Unit,
 ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+    val scope = rememberCoroutineScope()
+    val scrollState = rememberScrollState()
+    val copyFocus = remember { FocusRequester() }
+    val readerFocus = remember { FocusRequester() }
+    var readerFocused by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        runCatching { copyFocus.requestFocus() }
+    }
+
+    Surface(modifier = Modifier.fillMaxSize(), color = ArkBgDeep) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .displayCutoutPadding()
-                .navigationBarsPadding()
-                .padding(24.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 40.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Text("CineArk 发生崩溃", style = MaterialTheme.typography.headlineSmall)
-            Text("崩溃日志已保存，可复制用于排查。", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(onClick = onCopy) { Text("复制日志") }
-                OutlinedButton(onClick = onClose) { Text("关闭") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "CineArk 发生崩溃",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ArkTextPrimary,
+                    )
+                    Text(
+                        text = "已脱敏保存崩溃摘要。按 ↓ 进入正文并用 ↑↓ 翻阅堆栈，按返回键关闭。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ArkTextSecondary,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    TvCrashActionPill(
+                        text = "复制日志",
+                        primary = true,
+                        onClick = onCopy,
+                        modifier = Modifier.focusRequester(copyFocus),
+                    )
+                    TvCrashActionPill(
+                        text = "关闭",
+                        primary = false,
+                        onClick = onClose,
+                    )
+                }
             }
-            Text(content, style = MaterialTheme.typography.bodySmall)
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(CrashReaderShape)
+                    .background(CardIdleBg)
+                    .border(
+                        width = if (readerFocused) 1.5.dp else 1.dp,
+                        color = if (readerFocused) CineArkGoldLight.copy(alpha = 0.88f) else ArkTextSecondary.copy(alpha = 0.22f),
+                        shape = CrashReaderShape,
+                    )
+                    .focusRequester(readerFocus)
+                    .onFocusChanged { readerFocused = it.isFocused }
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                        when (ev.key) {
+                            Key.DirectionDown -> {
+                                if (scrollState.value < scrollState.maxValue) {
+                                    scope.launch {
+                                        scrollState.animateScrollTo((scrollState.value + 220).coerceAtMost(scrollState.maxValue))
+                                    }
+                                }
+                                true
+                            }
+                            Key.DirectionUp -> {
+                                if (scrollState.value > 0) {
+                                    scope.launch {
+                                        scrollState.animateScrollTo((scrollState.value - 220).coerceAtLeast(0))
+                                    }
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            Key.PageDown -> {
+                                scope.launch {
+                                    scrollState.animateScrollTo((scrollState.value + 480).coerceAtMost(scrollState.maxValue))
+                                }
+                                true
+                            }
+                            Key.PageUp -> {
+                                scope.launch {
+                                    scrollState.animateScrollTo((scrollState.value - 480).coerceAtLeast(0))
+                                }
+                                true
+                            }
+                            else -> false
+                        }
+                    }
+                    .focusable()
+                    .verticalScroll(scrollState)
+                    .padding(18.dp),
+            ) {
+                Text(
+                    text = content,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                    color = ArkTextPrimary,
+                )
+            }
         }
+    }
+}
+
+@Composable
+private fun TvCrashActionPill(
+    text: String,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val bg = when {
+        focused -> CineArkGoldLight
+        primary -> CineArkGoldLight.copy(alpha = 0.18f)
+        else -> CardIdleBg
+    }
+    val fg = when {
+        focused -> ArkBgDeep
+        primary -> CineArkGoldLight
+        else -> ArkTextPrimary
+    }
+    val borderColor = when {
+        focused -> CineArkGoldLight
+        primary -> CineArkGoldLight.copy(alpha = 0.55f)
+        else -> ArkTextSecondary.copy(alpha = 0.35f)
+    }
+    Box(
+        modifier = modifier
+            .clip(CrashActionPillShape)
+            .background(bg)
+            .border(1.5.dp, borderColor, CrashActionPillShape)
+            .onFocusChanged { focused = it.isFocused }
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+        )
     }
 }

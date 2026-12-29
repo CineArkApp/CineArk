@@ -226,7 +226,7 @@ fun PlayerScreen(
         PlayerVideoSurfaceHost(
             controller = controller, player = player, settings = settings, aspectMode = ui.aspectMode,
             displayRateController = displayRateController, episodeDrawerVisible = ui.episodeDrawerVisible,
-            osdVisible = ui.osdVisible, hasModalOverlay = hasModalOverlay, isPaused = isPaused,
+            osdVisible = ui.osdVisible, hasModalOverlay = hasModalOverlay || showAutoNextCard, isPaused = isPaused,
             seekPreviewMs = activeSeekPreviewMs, videoFocusRequester = videoFocusRequester,
             onTryCommitSeekPreview = {
                 val liveIdentity = resolvePlaybackSeekIdentity(latestSession, latestController)

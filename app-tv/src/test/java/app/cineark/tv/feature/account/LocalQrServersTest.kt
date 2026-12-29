@@ -163,7 +163,11 @@ class LocalQrServersTest {
 
     @Test
     fun qrAddRouteServerServesFormAndDispatchesSubmittedRoute() {
-        val server = QrAddRouteServer(callbackDispatcher = Dispatchers.Unconfined)
+        var nowMs = 1_000_000L
+        val server = QrAddRouteServer(
+            callbackDispatcher = Dispatchers.Unconfined,
+            clockMs = { nowMs },
+        )
         try {
             val latch = CountDownLatch(1)
             var captured: QrAddRouteServer.QrRouteResult? = null
@@ -171,18 +175,40 @@ class LocalQrServersTest {
                 captured = res
                 latch.countDown()
             }
-            assertTrue(url.startsWith("http://"))
-            val localUrl = "http://127.0.0.1:${server.port}/"
+            assertTrue(url.startsWith("http://") && url.contains("/route/"))
+            val token = url.substringAfterLast('/')
+            assertEquals(16, token.length)
+            val base = "http://127.0.0.1:${server.port}"
 
-            val getConn = (URL(localUrl).openConnection() as HttpURLConnection)
+            // 无 Token 根路径与错误 Token 不得暴露预填线路或接受跨站盲交
+            assertEquals(404, (URL("$base/").openConnection() as HttpURLConnection).responseCode)
+            val unauthPost = (URL("$base/submit").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                outputStream.use { it.write("url=https://evil.example.com&name=Evil".toByteArray()) }
+            }
+            assertEquals(404, unauthPost.responseCode)
+
+            val getConn = (URL("$base/route/$token").openConnection() as HttpURLConnection)
             assertEquals(200, getConn.responseCode)
             val getHtml = getConn.inputStream.bufferedReader().readText()
             assertTrue(getHtml.contains("编辑线路"))
             assertTrue(getHtml.contains("https://old.example.com"))
+            assertTrue(getHtml.contains("/submit/$token"))
             assertTrue(getHtml.contains("#F5A623"))
             assertTrue(getHtml.contains("#0B0D12"))
 
-            val badConn = (URL("${localUrl}submit").openConnection() as HttpURLConnection).apply {
+            // 超出 64 KiB Content-Length 必须返回 413
+            java.net.Socket("127.0.0.1", server.port).use { sock ->
+                sock.soTimeout = 3000
+                val req = "POST /submit/$token HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: ${QrAddRouteServer.MAX_BODY_BYTES + 1}\r\nConnection: close\r\n\r\n"
+                sock.getOutputStream().write(req.toByteArray(Charsets.US_ASCII))
+                sock.getOutputStream().flush()
+                val statusLine = sock.getInputStream().bufferedReader(Charsets.UTF_8).readLine().orEmpty()
+                assertTrue("超限请求应返回 413：$statusLine", statusLine.contains("413"))
+            }
+
+            val badConn = (URL("$base/submit/$token").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 outputStream.use { it.write("url=&name=Test".toByteArray()) }
@@ -190,7 +216,7 @@ class LocalQrServersTest {
             assertEquals(200, badConn.responseCode)
             assertTrue(badConn.inputStream.bufferedReader().readText().contains("请填写线路地址"))
 
-            val postConn = (URL("${localUrl}submit").openConnection() as HttpURLConnection).apply {
+            val postConn = (URL("$base/submit/$token").openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 doOutput = true
                 outputStream.use {
@@ -203,6 +229,10 @@ class LocalQrServersTest {
             assertTrue(latch.await(3, TimeUnit.SECONDS))
             assertEquals("https://media.example.com:8443", captured?.url)
             assertEquals("公网线路", captured?.name)
+
+            // 过期后返回 410 Gone 且不再触发回调
+            nowMs += QrAddRouteServer.TTL_MS + 1L
+            assertEquals(410, (URL("$base/route/$token").openConnection() as HttpURLConnection).responseCode)
         } finally {
             server.shutdown()
         }

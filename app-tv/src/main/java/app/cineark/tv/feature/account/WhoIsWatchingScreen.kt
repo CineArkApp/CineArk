@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -20,7 +21,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,12 +41,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -70,8 +74,6 @@ import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvHints
 import app.cineark.tv.core.ui.adaptive.resolveWhoIsWatchingColumns
 import app.cineark.tv.core.ui.theme.ArkBgDeep
@@ -91,6 +93,9 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.GlobalHintText
+import app.cineark.tv.core.ui.theme.optionalFocusRequesters
+
+internal const val WHO_IS_WATCHING_ADD_ACCOUNT_KEY = "__add_account__"
 
 /** 账号选择页色板（映射至 CineArkTheme 语义色板）。 */
 private val WhoBg = ArkBgDeep
@@ -120,6 +125,7 @@ data class WatchAccount(
 
 
 /** 账号选择页：居中大标题 + 账号卡行 + 添加账号 + 全局提示。 */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun WhoIsWatchingScreen(
     accounts: List<WatchAccount>,
@@ -127,21 +133,70 @@ fun WhoIsWatchingScreen(
     onAddAccount: () -> Unit,
     modifier: Modifier = Modifier,
     onAccountLongPress: (WatchAccount) -> Unit = {},
+    hasOverlay: Boolean = false,
+    returnFocusKey: String? = null,
+    onSaveReturnFocusKey: ((String) -> Unit)? = null,
+    onReturnFocusConsumed: (() -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     val gridCols = resolveWhoIsWatchingColumns(profile)
     val firstFocus = remember { FocusRequester() }
+    val returnFocus = remember { FocusRequester() }
     var screenHasFocus by remember { mutableStateOf(false) }
-    LaunchedEffect(accounts.size, profile.isTv) {
-        if (!profile.isTv) return@LaunchedEffect
-        for (attempt in 0 until 10) {
-            yield()
-            runCatching { firstFocus.requestFocus() }
-            yield()
-            if (screenHasFocus) break
-            delay(25)
+    var focusedCardKey by remember { mutableStateOf<String?>(null) }
+    val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
+    val latestFocusedCardKey by rememberUpdatedState(focusedCardKey)
+    var activeReturnKey by remember { mutableStateOf(returnFocusKey) }
+    LaunchedEffect(returnFocusKey) {
+        if (returnFocusKey != null) activeReturnKey = returnFocusKey
+    }
+    var hadOverlay by remember { mutableStateOf(false) }
+    val resolvedReturnKey = remember(activeReturnKey, accounts) {
+        val target = activeReturnKey ?: return@remember null
+        when {
+            target == WHO_IS_WATCHING_ADD_ACCOUNT_KEY -> WHO_IS_WATCHING_ADD_ACCOUNT_KEY
+            accounts.any { it.id == target } -> target
+            else -> null
         }
+    }
+    LaunchedEffect(accounts.size, profile.isTv, hasOverlay, returnFocusKey) {
+        if (!profile.isTv) return@LaunchedEffect
+        if (hasOverlay) {
+            hadOverlay = true
+            return@LaunchedEffect
+        }
+        val returningFromOverlay = hadOverlay
+        hadOverlay = false
+        val desiredKey = when {
+            returnFocusKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY -> WHO_IS_WATCHING_ADD_ACCOUNT_KEY
+            returnFocusKey != null && accounts.any { it.id == returnFocusKey } -> returnFocusKey
+            returningFromOverlay && resolvedReturnKey != null -> resolvedReturnKey
+            else -> null
+        }
+        val useReturnReq = desiredKey != null
+        val targetReq = if (useReturnReq) returnFocus else firstFocus
+        if (!useReturnReq && !returningFromOverlay && latestScreenHasFocus) return@LaunchedEffect
+        var landed = false
+        for (attempt in 0 until 16) {
+            withFrameNanos { }
+            val ok = runCatching { targetReq.requestFocus() }.isSuccess
+            withFrameNanos { }
+            val hit = if (desiredKey != null) {
+                latestScreenHasFocus && latestFocusedCardKey == desiredKey
+            } else {
+                latestScreenHasFocus
+            }
+            if (ok && hit) {
+                landed = true
+                break
+            }
+            if (attempt >= 6) delay(20)
+        }
+        if (!landed && useReturnReq) {
+            runCatching { firstFocus.requestFocus() }
+        }
+        if (returnFocusKey != null) onReturnFocusConsumed?.invoke()
     }
     var focusedAccount by remember(accounts) { mutableStateOf(accounts.firstOrNull()) }
     val context = LocalContext.current
@@ -164,7 +219,14 @@ fun WhoIsWatchingScreen(
         modifier
             .fillMaxSize()
             .background(WhoBgBrush)
-            .onFocusChanged { screenHasFocus = it.hasFocus },
+            .onFocusChanged {
+                screenHasFocus = it.hasFocus
+                if (!it.hasFocus) focusedCardKey = null
+            }
+            .focusProperties {
+                enter = { if (hasOverlay) FocusRequester.Cancel else FocusRequester.Default }
+            }
+            .focusGroup(),
     ) {
         // 跟随聚焦账号头像主色的顶部柔和环境光晕。
         Box(
@@ -182,12 +244,11 @@ fun WhoIsWatchingScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
                 .padding(
                     start = if (gridCols != null) dimens.pageMarginHorizontal else 48.dp,
                     end = if (gridCols != null) dimens.pageMarginHorizontal else 48.dp,
-                    top = if (gridCols != null || profile.isPhone) rememberCompactTopSafePadding(extra = 12.dp) else 32.dp,
-                    bottom = if (gridCols != null || profile.isPhone) 20.dp else 32.dp,
+                    top = 32.dp,
+                    bottom = 32.dp,
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -224,6 +285,16 @@ fun WhoIsWatchingScreen(
             )
             Spacer(Modifier.height(if (gridCols != null) 24.dp else 52.dp))
             var anyCardFocused by remember { mutableStateOf(false) }
+            val handleAccountLongPress: (WatchAccount) -> Unit = { account ->
+                activeReturnKey = account.id
+                onSaveReturnFocusKey?.invoke(account.id)
+                onAccountLongPress(account)
+            }
+            val handleAddAccount: () -> Unit = {
+                activeReturnKey = WHO_IS_WATCHING_ADD_ACCOUNT_KEY
+                onSaveReturnFocusKey?.invoke(WHO_IS_WATCHING_ADD_ACCOUNT_KEY)
+                onAddAccount()
+            }
             if (gridCols != null) {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(gridCols),
@@ -243,9 +314,16 @@ fun WhoIsWatchingScreen(
                                 outerSize = 112.dp,
                                 avatarSize = 84.dp,
                                 onClick = { onAccountChosen(account) },
-                                onLongClick = { onAccountLongPress(account) },
+                                onLongClick = { handleAccountLongPress(account) },
                                 onFocused = { focusedAccount = account },
-                                focusModifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                                onFocusStateChanged = { nowFocused ->
+                                    if (nowFocused) focusedCardKey = account.id
+                                    else if (focusedCardKey == account.id) focusedCardKey = null
+                                },
+                                focusModifier = Modifier.optionalFocusRequesters(
+                                    if (idx == 0) firstFocus else null,
+                                    if (resolvedReturnKey == account.id) returnFocus else null,
+                                ),
                             )
                         }
                     }
@@ -255,9 +333,16 @@ fun WhoIsWatchingScreen(
                                 rowFocused = anyCardFocused,
                                 outerSize = 112.dp,
                                 avatarSize = 84.dp,
-                                onClick = onAddAccount,
+                                onClick = handleAddAccount,
                                 onFocused = { focusedAccount = null },
-                                focusModifier = if (accounts.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                                onFocusStateChanged = { nowFocused ->
+                                    if (nowFocused) focusedCardKey = WHO_IS_WATCHING_ADD_ACCOUNT_KEY
+                                    else if (focusedCardKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) focusedCardKey = null
+                                },
+                                focusModifier = Modifier.optionalFocusRequesters(
+                                    if (accounts.isEmpty()) firstFocus else null,
+                                    if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) returnFocus else null,
+                                ),
                             )
                         }
                     }
@@ -276,17 +361,31 @@ fun WhoIsWatchingScreen(
                             account = account,
                             rowFocused = anyCardFocused,
                             onClick = { onAccountChosen(account) },
-                            onLongClick = { onAccountLongPress(account) },
+                            onLongClick = { handleAccountLongPress(account) },
                             onFocused = { focusedAccount = account },
-                            focusModifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            onFocusStateChanged = { nowFocused ->
+                                if (nowFocused) focusedCardKey = account.id
+                                else if (focusedCardKey == account.id) focusedCardKey = null
+                            },
+                            focusModifier = Modifier.optionalFocusRequesters(
+                                if (idx == 0) firstFocus else null,
+                                if (resolvedReturnKey == account.id) returnFocus else null,
+                            ),
                         )
                         Spacer(Modifier.width(36.dp))
                     }
                     AddAccountCard(
                         rowFocused = anyCardFocused,
-                        onClick = onAddAccount,
+                        onClick = handleAddAccount,
                         onFocused = { focusedAccount = null },
-                        focusModifier = if (accounts.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier,
+                        onFocusStateChanged = { nowFocused ->
+                            if (nowFocused) focusedCardKey = WHO_IS_WATCHING_ADD_ACCOUNT_KEY
+                            else if (focusedCardKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) focusedCardKey = null
+                        },
+                        focusModifier = Modifier.optionalFocusRequesters(
+                            if (accounts.isEmpty()) firstFocus else null,
+                            if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) returnFocus else null,
+                        ),
                     )
                 }
             }
@@ -310,6 +409,7 @@ private fun AccountCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onFocused: () -> Unit = {},
+    onFocusStateChanged: (Boolean) -> Unit = {},
     focusModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -333,8 +433,10 @@ private fun AccountCard(
                     .size(avatarSize)
                     .then(focusModifier)
                     .onFocusChanged {
-                        focused = it.isFocused || it.hasFocus
-                        if (focused) onFocused()
+                        val nowFocused = it.isFocused || it.hasFocus
+                        focused = nowFocused
+                        onFocusStateChanged(nowFocused)
+                        if (nowFocused) onFocused()
                     }
                     .arkInteractive(
                         onClick = onClick,
@@ -417,6 +519,7 @@ private fun AddAccountCard(
     avatarSize: Dp = 128.dp,
     onClick: () -> Unit,
     onFocused: () -> Unit = {},
+    onFocusStateChanged: (Boolean) -> Unit = {},
     focusModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
@@ -440,8 +543,10 @@ private fun AddAccountCard(
                     .size(avatarSize)
                     .then(focusModifier)
                     .onFocusChanged {
-                        focused = it.isFocused || it.hasFocus
-                        if (focused) onFocused()
+                        val nowFocused = it.isFocused || it.hasFocus
+                        focused = nowFocused
+                        onFocusStateChanged(nowFocused)
+                        if (nowFocused) onFocused()
                     }
                     .arkInteractive(
                         onClick = onClick,

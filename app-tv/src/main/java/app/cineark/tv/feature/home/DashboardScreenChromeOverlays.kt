@@ -21,7 +21,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
-import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
@@ -118,11 +117,13 @@ internal fun DashboardTopBarReturnFocusEffect(
     effectiveListState: LazyListState,
     topBarRequesters: List<FocusRequester>,
     topBarFocused: Boolean,
+    focusedTopBarIndex: Int? = null,
     onSetRequestingTopBarFocus: (Boolean) -> Unit,
     onSetLastTopBarIndex: (Int) -> Unit,
     onReturnFocusConsumed: (() -> Unit)?,
 ) {
     val latestTopBarFocused by rememberUpdatedState(topBarFocused)
+    val latestFocusedTopBarIndex by rememberUpdatedState(focusedTopBarIndex)
     val latestOnSetRequestingTopBarFocus by rememberUpdatedState(onSetRequestingTopBarFocus)
     val latestOnSetLastTopBarIndex by rememberUpdatedState(onSetLastTopBarIndex)
     val latestOnReturnFocusConsumed by rememberUpdatedState(onReturnFocusConsumed)
@@ -142,7 +143,7 @@ internal fun DashboardTopBarReturnFocusEffect(
         }
         retryTopBarReturnFocus(
             onRequestFocus = { topBarRequesters[idx].requestFocus() },
-            isTopBarFocused = { latestTopBarFocused },
+            isTopBarFocused = { latestTopBarFocused && latestFocusedTopBarIndex == idx },
             onFocused = { latestOnSetLastTopBarIndex(idx) },
             onSetRequesting = { latestOnSetRequestingTopBarFocus(it) },
         )
@@ -200,6 +201,7 @@ internal fun DashboardScreenOverlays(
     onSetHomeResumeMenuTarget: (LibraryItem?) -> Unit,
     onBodyCardFocused: (String?) -> Unit,
     onClosePersonalExpandedGrid: () -> Unit,
+    onSavePersonalExpandedReturnCardKey: ((String) -> Unit)? = null,
     onPersonalExpandedReturnFocusConsumed: (() -> Unit)?,
 ) {
     // 行末「全部」全屏多列网格浮层（返回键关闭并回到原标签页）。
@@ -244,8 +246,20 @@ internal fun DashboardScreenOverlays(
             card = personalActionTarget.first,
             feed = personalActionTarget.second,
             onDismiss = { onSetPersonalActionTarget(null) },
-            onPlay = onPersonalPlay,
-            onOpenDetails = onPersonalClick,
+            onPlay = { card ->
+                if (personalExpandedGrid != null) {
+                    localExpandedReturnKey = card.key
+                    onSavePersonalExpandedReturnCardKey?.invoke(card.key)
+                }
+                onPersonalPlay(card)
+            },
+            onOpenDetails = { card ->
+                if (personalExpandedGrid != null) {
+                    localExpandedReturnKey = card.key
+                    onSavePersonalExpandedReturnCardKey?.invoke(card.key)
+                }
+                onPersonalClick(card)
+            },
             onRemove = { card ->
                 if (personalActionTarget.second == PersonalFeed.RESUME) {
                     onRemovePersonalResume(card)
@@ -256,47 +270,22 @@ internal fun DashboardScreenOverlays(
         )
     }
 
-    // 首页当前服「继续观看」长按右侧面板（手机竖屏切换为底部弹窗）。
+    // 首页当前服「继续观看」长按右侧面板。
     if (homeResumeMenuTarget != null) {
         val menuTitle = homeResumeMenuTarget.seriesName?.takeIf { it.isNotBlank() } ?: homeResumeMenuTarget.name
-        if (uiProfile.useBottomSheetForPanels) {
-            ArkAdaptiveSheet(
-                visible = true,
-                onDismiss = { onSetHomeResumeMenuTarget(null) },
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(CineArkScrimMedium),
+        ) {
+            ResumeActionSidePanel(
                 title = menuTitle,
-            ) {
-                ResumeDeleteActionRow(
-                    autoFocus = false,
-                    onRemove = {
-                        onSetHomeResumeMenuTarget(null)
-                        onRemoveResume(homeResumeMenuTarget)
-                    },
-                )
-            }
-        } else {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .background(CineArkScrimMedium)
-                    .then(
-                        if (!uiProfile.isTv) {
-                            Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { onSetHomeResumeMenuTarget(null) },
-                            )
-                        } else Modifier,
-                    ),
-            ) {
-                ResumeActionSidePanel(
-                    title = menuTitle,
-                    onRemove = {
-                        onSetHomeResumeMenuTarget(null)
-                        onRemoveResume(homeResumeMenuTarget)
-                    },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                )
-            }
+                onRemove = {
+                    onSetHomeResumeMenuTarget(null)
+                    onRemoveResume(homeResumeMenuTarget)
+                },
+                modifier = Modifier.align(Alignment.CenterEnd),
+            )
         }
     }
 }

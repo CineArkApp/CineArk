@@ -143,8 +143,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        @JvmField val K: Int = 0
-
         internal fun postLoginRoute(): Route = app.cineark.tv.app.postLoginRoute()
         internal fun startupRoute(startupPage: String): Route = app.cineark.tv.app.startupRoute(startupPage)
         internal fun startupDashboardTab(startupPage: String): DashboardTab = app.cineark.tv.app.startupDashboardTab(startupPage)

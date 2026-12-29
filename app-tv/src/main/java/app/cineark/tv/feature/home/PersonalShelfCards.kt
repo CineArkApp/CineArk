@@ -36,6 +36,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,6 +59,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalFeed
@@ -91,7 +93,7 @@ internal fun PersonalServerHeaderRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = margin)
-                    .padding(top = if (isCompactChrome) 6.dp else 10.dp, bottom = if (isCompactChrome) 10.dp else 14.dp)
+                    .padding(top = 6.dp, bottom = 10.dp)
                     .height(0.8.dp)
                     .background(CineArkGlassBorder.copy(alpha = 0.42f)),
             )
@@ -103,7 +105,7 @@ internal fun PersonalServerHeaderRow(
                     start = margin,
                     end = margin,
                     top = if (!showDivider) (if (isCompactChrome) 4.dp else 6.dp) else 0.dp,
-                    bottom = if (isError) (if (isCompactChrome) 10.dp else 14.dp) else (if (isCompactChrome) 4.dp else 6.dp),
+                    bottom = if (isError) (if (isCompactChrome) 10.dp else 12.dp) else 4.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -172,6 +174,8 @@ internal fun PersonalFrostedRetryButton(
         modifier = modifier
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .arkHorizontalRowBoundaryTrap(isFirst = true, isLast = true)
+            .graphicsLayer { alpha = if (retrying) 0.72f else 1f }
             .clip(PersonalRetryPillShape)
             .background(bg, PersonalRetryPillShape)
             .border(
@@ -179,7 +183,7 @@ internal fun PersonalFrostedRetryButton(
                 color = if (focused) CineArkGoldLight else CineArkGlassBorder,
                 shape = PersonalRetryPillShape,
             )
-            .arkInteractive(enabled = !retrying, onClick = onClick)
+            .arkInteractive(enabled = true, onClick = { if (!retrying) onClick() })
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -293,8 +297,7 @@ internal fun PersonalCardActionSheet(
     onRemove: (PersonalCard) -> Unit,
 ) {
     if (card == null) return
-    val profile = LocalArkUiProfile.current
-    val autoFocusFirst = !profile.useBottomSheetForPanels && profile.isTv
+    val autoFocusFirst = true
     val serverName = card.serverLabel.trim().ifBlank { card.server.name.ifBlank { card.server.baseUrl } }
     val canDirectPlay = card.item.type != ItemType.SERIES && card.item.type != ItemType.SEASON
     val primaryLabel = if (feed == PersonalFeed.RESUME) "继续播放" else "立即观看"

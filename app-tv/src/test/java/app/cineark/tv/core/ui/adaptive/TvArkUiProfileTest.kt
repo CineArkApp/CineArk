@@ -3,6 +3,7 @@ package app.cineark.tv.core.ui.adaptive
 import app.cineark.tv.core.ui.theme.computeTvNormalizedDensity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -23,7 +24,6 @@ class TvArkUiProfileTest {
         assertTrue(tv1080.useFocusZoom)
         assertTrue(tv1080.usePivotScroll)
         assertTrue(tv1080.useDeferredTextInput)
-        assertFalse(tv1080.useBottomSheetForPanels)
         assertFalse(tv1080.useTouchRipple)
         assertFalse(tv1080.useHoverEffects)
 
@@ -38,7 +38,17 @@ class TvArkUiProfileTest {
     }
 
     @Test
-    fun effectiveDensityNormalizesOnlyOnTv() {
+    fun tvModuleRejectsNonTvProfiles() {
+        assertThrows(IllegalArgumentException::class.java) {
+            resolveArkUiProfile(isTvDevice = false, windowWidthDp = 390, windowHeightDp = 844)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            resolveArkUiProfile(isTvDevice = true, isDesktopDevice = true, windowWidthDp = 1440, windowHeightDp = 900)
+        }
+    }
+
+    @Test
+    fun effectiveDensityNormalizesOnTv() {
         val tvDensity = resolveEffectiveDensity(
             formFactor = ArkFormFactor.TV,
             widthPx = 1920,
@@ -47,29 +57,10 @@ class TvArkUiProfileTest {
             tvNormalizer = ::computeTvNormalizedDensity,
         )
         assertEquals(2.0f, tvDensity, 0.001f)
-
-        val phoneLandscapeDensity = resolveEffectiveDensity(
-            formFactor = ArkFormFactor.PHONE,
-            widthPx = 2400,
-            heightPx = 1080,
-            systemDensity = 2.75f,
-            tvNormalizer = ::computeTvNormalizedDensity,
-        )
-        assertEquals(2.75f, phoneLandscapeDensity, 0.001f)
-
-        val desktopDensity = resolveEffectiveDensity(
-            formFactor = ArkFormFactor.DESKTOP,
-            widthPx = 1920,
-            heightPx = 1080,
-            systemDensity = 1.25f,
-            tvNormalizer = ::computeTvNormalizedDensity,
-        )
-        assertEquals(1.25f, desktopDensity, 0.001f)
     }
 
     @Test
-    fun inputModeTransitionsRespectFormFactor() {
-        // TV: DPAD stays DPAD on keyboard/dpad keys, switches on touch/mouse
+    fun inputModeTransitionsRespectTvFormFactor() {
         assertEquals(
             ArkInputMode.DPAD,
             resolveInputModeTransition(ArkFormFactor.TV, ArkInputMode.DPAD, ArkRawInputEvent.KEYBOARD_KEY),
@@ -82,6 +73,5 @@ class TvArkUiProfileTest {
             ArkInputMode.TOUCH,
             resolveInputModeTransition(ArkFormFactor.TV, ArkInputMode.DPAD, ArkRawInputEvent.TOUCH),
         )
-
     }
 }

@@ -81,13 +81,16 @@ internal fun DeviceHistoryCards(
         val exact = cards.indexOfFirst { it.key == pending.itemKey }
         if (exact >= 0) exact else pending.fallbackIndex.coerceIn(0, (cards.size - 1).coerceAtLeast(0))
     }
-    LaunchedEffect(returnFocus, loading, cards.size) {
+    LaunchedEffect(returnFocus, loading, cards) {
         val pending = returnFocus ?: return@LaunchedEffect
         if (cards.isEmpty()) {
             if (!loading) {
                 onClearActiveReturnFocus()
                 onReturnFocusConsumed?.invoke()
             }
+            return@LaunchedEffect
+        }
+        if (loading && cards.none { it.key == pending.itemKey }) {
             return@LaunchedEffect
         }
         val idx = cards.indexOfFirst { it.key == pending.itemKey }
@@ -101,6 +104,10 @@ internal fun DeviceHistoryCards(
                 gridState.scrollToItem(idx)
                 awaitComposeFrameOrYield()
                 continue
+            }
+            if (attempt == 3 || attempt == 10) {
+                gridState.scrollToItem(idx)
+                awaitComposeFrameOrYield()
             }
             val requested = runCatching { returnCardFocusRequester.requestFocus() }.isSuccess
             awaitComposeFrameOrYield()
@@ -142,7 +149,10 @@ internal fun DeviceHistoryCards(
                 verticalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier
                     .fillMaxSize()
-                    .onFocusChanged { gridFocused = it.hasFocus },
+                    .onFocusChanged {
+                        gridFocused = it.hasFocus
+                        if (!it.hasFocus) focusedCardKey = null
+                    },
             ) {
                 gridItemsIndexed(cards, key = { _, card -> card.key }) { idx, card ->
                     val isFirstInRow = idx % gridCols == 0
@@ -174,7 +184,11 @@ internal fun DeviceHistoryCards(
                         onCardFocused = onBodyCardFocused,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .onFocusChanged { if (it.isFocused || it.hasFocus) focusedCardKey = card.key }
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                if (nowFocused) focusedCardKey = card.key
+                                else if (focusedCardKey == card.key) focusedCardKey = null
+                            }
                             .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow),
                     )
                 }

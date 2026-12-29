@@ -67,6 +67,7 @@ internal fun DashboardHero(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    onHeroCardFocusChanged: ((String, Boolean) -> Unit)? = null,
     onNavigateUpToTopBar: () -> Unit = {},
     hasBodyRows: Boolean = false,
     onNavigateDownFromHero: () -> Unit = {},
@@ -90,7 +91,7 @@ internal fun DashboardHero(
         }
     }
     val profile = LocalArkUiProfile.current
-    val isCompactMobile = profile.isMobileLayout
+    val isCompactMobile = false
     val allowAutoTrailer = resolveShouldAutoPlayHeroTrailer(profile)
     val showHeroThumbStrip = resolveShouldShowHeroThumbStrip(profile)
     val safeHeroIndex = if (items.isNotEmpty()) heroIndex.coerceIn(0, items.lastIndex) else 0
@@ -196,6 +197,7 @@ internal fun DashboardHero(
                     firstCardFocusRequester = firstCardFocusRequester,
                     returnFocusTargetIndex = returnFocusTargetIndex,
                     returnCardFocusRequester = returnCardFocusRequester,
+                    onHeroCardFocusChanged = onHeroCardFocusChanged,
                     hasBodyRows = hasBodyRows,
                     showCardRatings = showCardRatings,
                     cardGlowEnabled = cardGlowEnabled,

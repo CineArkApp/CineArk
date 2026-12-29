@@ -121,7 +121,11 @@ internal fun rememberHeroTrailerPlayer(
                                 trailerReady = true
                             }
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                android.util.Log.w("CineArkHeroTrailer", "Trailer playback failed: ${error.errorCodeName}", error)
+                                app.cineark.tv.feature.player.PlayerDiagnosticLogger.w(
+                                    app.cineark.tv.feature.player.PlayerDiagnosticLogger.TAG_PLAYER,
+                                    "hero_trailer_error code=${error.errorCodeName} (${error.errorCode})",
+                                    error,
+                                )
                                 trailerReady = false
                                 latestOnTrailerError(collectedTrailer)
                             }

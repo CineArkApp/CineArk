@@ -2,6 +2,7 @@ package app.cineark.tv.feature.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -15,7 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
@@ -27,6 +31,7 @@ import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.delay
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun BoxScope.PlayerEpisodeDrawerOverlay(
     session: PlayerSession,
@@ -50,6 +55,8 @@ internal fun BoxScope.PlayerEpisodeDrawerOverlay(
             .align(Alignment.BottomCenter)
             .fillMaxWidth()
             .background(PlayerDrawerScrimBrush)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
             .padding(top = 52.dp, bottom = 22.dp),
     ) {
         SegmentedEpisodePicker(

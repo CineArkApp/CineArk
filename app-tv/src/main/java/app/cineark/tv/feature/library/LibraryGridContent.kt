@@ -34,7 +34,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
@@ -59,6 +58,7 @@ internal fun LibraryPosterGridSection(
     screenHasFocus: Boolean,
     headerFirstFocus: FocusRequester,
     returnFocusItemId: String?,
+    loading: Boolean = false,
     scopeKey: Triple<String?, String?, String?>,
     loadingMore: Boolean,
     showCardWatchIndicators: Boolean,
@@ -68,11 +68,12 @@ internal fun LibraryPosterGridSection(
     onGridFocusSettled: () -> Unit,
     onReturnFocusConsumed: (() -> Unit)?,
     onItemClicked: (LibraryItem) -> Unit,
-    onOpenOptionsPanel: () -> Unit,
+    onOpenOptionsPanel: (String) -> Unit,
 ) {
     val dimens = LocalArkDimens.current
     var gridFocused by remember { mutableStateOf(false) }
     var focusedItemId by remember { mutableStateOf<String?>(null) }
+    var lastFocusedIdx by remember(scopeKey) { androidx.compose.runtime.mutableIntStateOf(0) }
     val latestGridFocused by rememberUpdatedState(gridFocused)
     val latestFocusedItemId by rememberUpdatedState(focusedItemId)
     val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
@@ -96,8 +97,9 @@ internal fun LibraryPosterGridSection(
     val entryFallbackIdx = remember(gridState, displayed.size) {
         derivedStateOf { gridState.firstVisibleItemIndex.coerceIn(0, (displayed.size - 1).coerceAtLeast(0)) }
     }.value
-    LaunchedEffect(displayed.firstOrNull()?.id, displayed.size, openPanel, targetFocusIdx, needsReturnFocus, profile.isTv) {
+    LaunchedEffect(displayed.firstOrNull()?.id, displayed.size, loading, openPanel, targetFocusIdx, needsReturnFocus, profile.isTv) {
         if (!profile.isTv || displayed.isEmpty() || openPanel != null) return@LaunchedEffect
+        if (needsReturnFocus && targetFocusIdx < 0 && loading) return@LaunchedEffect
         if (initialGridFocused && !needsReturnFocus) return@LaunchedEffect
         val desiredTargetIdx = if (needsReturnFocus && targetFocusIdx >= 0) targetFocusIdx else -1
         val desiredTargetId = if (desiredTargetIdx >= 0) displayed[desiredTargetIdx].id else null
@@ -112,6 +114,10 @@ internal fun LibraryPosterGridSection(
                     gridState.scrollToItem(desiredTargetIdx)
                     withFrameNanos { }
                     continue
+                }
+                if (attempt == 3 || attempt == 10) {
+                    gridState.scrollToItem(desiredTargetIdx)
+                    withFrameNanos { }
                 }
             }
             val requested = runCatching { req.requestFocus() }.isSuccess
@@ -147,6 +153,22 @@ internal fun LibraryPosterGridSection(
             runCatching { headerFirstFocus.requestFocus() }
         }
     }
+    // 后台修订刷新（例如从详情页标记已看后返回触发重拉）移除了原聚焦项时，自动兜底归位至当前可见首卡。
+    LaunchedEffect(displayed, loading, openPanel, profile.isTv) {
+        if (!profile.isTv || loading || openPanel != null || displayed.isEmpty() || !initialGridFocused || needsReturnFocus) {
+            return@LaunchedEffect
+        }
+        withFrameNanos { }
+        withFrameNanos { }
+        if (!latestGridFocused && !latestScreenHasFocus) {
+            val fallbackIdx = lastFocusedIdx.coerceIn(0, displayed.lastIndex)
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == fallbackIdx }) {
+                gridState.scrollToItem(fallbackIdx)
+                withFrameNanos { }
+            }
+            runCatching { firstGridCardFocus.requestFocus() }
+        }
+    }
     val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
     val gridContent: @Composable () -> Unit = {
         LazyVerticalGrid(
@@ -156,7 +178,10 @@ internal fun LibraryPosterGridSection(
                 .fillMaxSize()
                 .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
                 .arkHorizontalKeyThrottle()
-                .onFocusChanged { gridFocused = it.hasFocus },
+                .onFocusChanged {
+                    gridFocused = it.hasFocus
+                    if (!it.hasFocus) focusedItemId = null
+                },
             contentPadding = PaddingValues(
                 start = dimens.pageMarginHorizontal,
                 end = dimens.pageMarginHorizontal,
@@ -176,9 +201,15 @@ internal fun LibraryPosterGridSection(
                     cardFocusRequester = if (idx == entryFallbackIdx) firstGridCardFocus else null,
                     secondaryFocusRequester = if (targetFocusIdx == idx) returnCardFocus else null,
                     onClick = { onItemClicked(item) },
-                    onLongClick = onOpenOptionsPanel,
+                    onLongClick = { onOpenOptionsPanel(item.id) },
                     modifier = Modifier.onFocusChanged {
-                        if (it.isFocused || it.hasFocus) focusedItemId = item.id
+                        val nowFocused = it.isFocused || it.hasFocus
+                        if (nowFocused) {
+                            focusedItemId = item.id
+                            lastFocusedIdx = idx
+                        } else if (focusedItemId == item.id) {
+                            focusedItemId = null
+                        }
                     },
                 )
             }
@@ -222,33 +253,10 @@ internal fun LibrarySidePanelOverlay(
         LibrarySidePanel.OPTIONS -> "媒体库选项"
     }
     val filterSummaryLabel = if (filterSummary == "筛选") "未筛选" else filterSummary.removePrefix("筛选：")
-    if (profile.useBottomSheetForPanels) {
-        ArkAdaptiveSheet(visible = true, onDismiss = onDismiss, title = panelTitle) {
-            LibraryPanelContent(
-                panel = panel, sortBy = sortBy, descending = descending,
-                statusFilter = statusFilter, typeFilter = typeFilter,
-                collapseCollections = collapseCollections, filterSummaryText = filterSummaryLabel,
-                firstFocus = null,
-                onSelectSort = onSelectSort, onToggleDirection = onToggleDirection,
-                onSelectStatus = onSelectStatus, onSelectType = onSelectType,
-                onToggleCollapseCollections = onToggleCollapseCollections, onSwitchPanel = onSwitchPanel,
-            )
-        }
-        return
-    }
     Box(
         Modifier
             .fillMaxSize()
-            .background(CineArkScrimMedium)
-            .then(
-                if (!profile.isTv) {
-                    Modifier.clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onDismiss,
-                    )
-                } else Modifier,
-            ),
+            .background(CineArkScrimMedium),
     ) {
         LibraryRightPanel(
             panel = panel, sortBy = sortBy, descending = descending,

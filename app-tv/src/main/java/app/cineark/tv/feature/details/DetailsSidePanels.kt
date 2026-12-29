@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -86,12 +87,12 @@ internal val DetailsPosterShape14 = RoundedCornerShape(14.dp)
 internal val DetailsSidePanelShape = RoundedCornerShape(18.dp)
 internal val DetailsSidePanelFocusBrush = Brush.linearGradient(
     colors = listOf(
-        Color(0xFF283552).copy(alpha = 0.96f),
-        Color(0xFF1D2740).copy(alpha = 0.92f),
+        app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
+        app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
     ),
 )
 internal val DetailsSidePanelFocusBorder = CineArkGoldLight.copy(alpha = 0.90f)
-internal val DetailsSidePanelFocusSubText = Color(0xFFDDE5F4)
+internal val DetailsSidePanelFocusSubText = app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText
 
 
 /** 详情页右侧毛玻璃侧栏共用壳。 */
@@ -368,7 +369,12 @@ internal fun DetailsCrossServerVersionPanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(candidates.isEmpty()) { runCatching { firstFocus.requestFocus() } }
+    LaunchedEffect(candidates.isEmpty(), candidates.size) {
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+        }
+    }
     DetailsSidePanelShell(width = 356.dp, modifier = modifier) {
         Text("搜索其它版本", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsCrossServerListContent(

@@ -55,8 +55,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
     onChartWorkClick: (ChartWork) -> Unit,
     onOpenLibrary: (ItemType?, String?) -> Unit,
     onLibraryViewClick: (MediaLibraryView) -> Unit,
-    onResumeLongPress: (LibraryItem) -> Unit,
+    onResumeLongPress: (Int, LibraryItem) -> Unit,
     onBodyCardFocused: (String?) -> Unit,
+    onCardTargetFocusChanged: (String, String, Boolean) -> Unit,
     onNavigateUpToTopBar: () -> Unit,
     navigateDownFromHero: () -> Unit,
 ) {
@@ -99,6 +100,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                     firstCardFocusRequester = contentFocusRequester,
                     returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.isHero }?.itemIndex,
                     returnCardFocusRequester = returnCardFocusRequester,
+                    onHeroCardFocusChanged = { id, focused ->
+                        onCardTargetFocusChanged(DASHBOARD_RETURN_HERO_SECTION, id, focused)
+                    },
                     onNavigateUpToTopBar = onNavigateUpToTopBar,
                     hasBodyRows = hasBodyRows,
                     onNavigateDownFromHero = navigateDownFromHero,
@@ -131,6 +135,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                     },
                     onItemLongPress = onResumeLongPress,
                     onCardFocused = onBodyCardFocused,
+                    onItemFocusChanged = { id, focused ->
+                        onCardTargetFocusChanged(DASHBOARD_RESUME_SECTION_KEY, id, focused)
+                    },
                 )
             }
         }
@@ -152,6 +159,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onLibraryViewClick(view)
                     },
                     onCardFocused = onBodyCardFocused,
+                    onItemFocusChanged = { id, focused ->
+                        onCardTargetFocusChanged(DASHBOARD_VIEWS_SECTION_KEY, id, focused)
+                    },
                 )
             }
         }
@@ -181,6 +191,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onChartWorkClick(work)
                     },
                     onCardFocused = onBodyCardFocused,
+                    onItemFocusChanged = { id, focused ->
+                        onCardTargetFocusChanged(sectionKey, id, focused)
+                    },
                 )
             }
         }
@@ -213,6 +226,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onLibraryViewClick(sec.view)
                     },
                     onCardFocused = onBodyCardFocused,
+                    onItemFocusChanged = { id, focused ->
+                        onCardTargetFocusChanged(sectionKey, id, focused)
+                    },
                 )
             }
         }
@@ -246,6 +262,9 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onOpenLibrary(type, label)
                     },
                     onCardFocused = onBodyCardFocused,
+                    onItemFocusChanged = { id, focused ->
+                        onCardTargetFocusChanged(sectionKey, id, focused)
+                    },
                 )
             }
         }

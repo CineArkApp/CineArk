@@ -142,6 +142,7 @@ internal fun FavoriteTypeRowItem(
     onItemMoreClick: (PersonalCard) -> Unit,
     onOpenExpandedGrid: (server: MediaServer, feed: PersonalFeed, itemType: ItemType?, title: String) -> Unit,
     onBodyCardFocused: (String?) -> Unit,
+    onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
     val dimens = LocalArkDimens.current
     val profile = LocalArkUiProfile.current
@@ -214,8 +215,8 @@ internal fun FavoriteTypeRowItem(
                 contentPadding = PaddingValues(
                     start = dimens.pageMarginHorizontal,
                     end = dimens.pageMarginHorizontal,
-                    top = if (isCompactChrome) 6.dp else dimens.rowTopPadding * 0.72f,
-                    bottom = if (isCompactChrome) 8.dp else dimens.rowBottomPadding * 0.78f,
+                    top = if (isCompactChrome) 6.dp else dimens.rowTopPadding,
+                    bottom = if (isCompactChrome) 8.dp else dimens.rowBottomPadding,
                 ),
                 modifier = Modifier.arkHorizontalKeyThrottle().onFocusChanged { rowFocused = it.hasFocus },
             ) {
@@ -224,7 +225,11 @@ internal fun FavoriteTypeRowItem(
                     Box(
                         modifier = Modifier
                             .zIndex(if (itemFocused) 1f else 0f)
-                            .onFocusChanged { itemFocused = it.hasFocus }
+                            .onFocusChanged {
+                                val nowFocused = it.hasFocus
+                                itemFocused = nowFocused
+                                onItemFocusChanged?.invoke(card.key, nowFocused)
+                            }
                             .arkHorizontalRowBoundaryTrap(isFirst = cardIdx == 0, isLast = !hasOverflow && cardIdx == visibleCards.lastIndex),
                     ) {
                         PersonalFavoritePosterCard(
@@ -252,7 +257,11 @@ internal fun FavoriteTypeRowItem(
                         Box(
                             modifier = Modifier
                                 .zIndex(if (tailFocused) 1f else 0f)
-                                .onFocusChanged { tailFocused = it.hasFocus }
+                                .onFocusChanged {
+                                    val nowFocused = it.hasFocus
+                                    tailFocused = nowFocused
+                                    onItemFocusChanged?.invoke(DASHBOARD_RETURN_VIEW_ALL_KEY, nowFocused)
+                                }
                                 .arkHorizontalRowBoundaryTrap(isFirst = visibleCards.isEmpty(), isLast = true),
                         ) {
                             PersonalViewAllCard(
@@ -289,7 +298,7 @@ internal fun FavoriteTypeSubHeader(
             .padding(
                 start = margin,
                 end = margin,
-                top = if (isCompactChrome) 4.dp else 6.dp,
+                top = 4.dp,
                 bottom = 2.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,

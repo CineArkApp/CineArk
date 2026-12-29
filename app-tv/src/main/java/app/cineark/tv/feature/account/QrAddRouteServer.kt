@@ -12,17 +12,20 @@ import java.io.OutputStream
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URLDecoder
+import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 服务器「添加线路 / 编辑线路」手机扫码填表服务。
  *
- * - 电视端启动随机端口本地 HTTP 服务，生成 `http://<电视局域网IP>:<端口>/` 二维码；
- * - 手机扫码打开填表页（线路地址 + 名称），提交 `POST /submit` 后电视自动保存并回调 [onResult]；
+ * - 电视端启动随机端口本地 HTTP 服务（一次性会话 Token + 10 分钟有效期），生成 `http://<电视局域网IP>:<端口>/route/<token>` 二维码；
+ * - 手机扫码打开填表页（线路地址 + 名称），提交 `POST /submit/<token>` 后电视自动保存并回调 [onResult]；
  * - 支持预填初始地址与名称（编辑线路场景），无新增第三方依赖。
  */
 class QrAddRouteServer(
     private val callbackDispatcher: CoroutineDispatcher = Dispatchers.Main,
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
 ) {
     data class QrRouteResult(val url: String, val name: String)
 
@@ -32,6 +35,9 @@ class QrAddRouteServer(
     private var isShutdown = false
     private val pool = Executors.newCachedThreadPool { r -> Thread(r, "qr-route").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val generation = AtomicLong(0L)
+    @Volatile
+    private var startedAtMs: Long = 0L
 
     @Volatile
     private var initialUrl: String = ""
@@ -57,6 +63,8 @@ class QrAddRouteServer(
             val socket = ServerSocket(0)
             newSocket = socket
             val prevSocket: ServerSocket?
+            val token: String
+            val gen: Long
             synchronized(stateLock) {
                 if (isShutdown) {
                     runCatching { socket.close() }
@@ -65,18 +73,27 @@ class QrAddRouteServer(
                 this.initialUrl = initialUrl
                 this.initialName = initialName
                 this.isEditMode = isEdit
+                token = UUID.randomUUID().toString().replace("-", "").take(16)
+                gen = generation.incrementAndGet()
+                startedAtMs = clockMs()
                 prevSocket = serverSocket
                 serverSocket = socket
             }
             runCatching { prevSocket?.close() }
-            val url = "http://$ip:${socket.localPort}/"
+            val url = "http://$ip:${socket.localPort}/route/$token"
             try {
                 pool.execute {
                     try {
                         socket.use { ss ->
-                            while (!ss.isClosed) {
+                            while (!ss.isClosed && generation.get() == gen) {
                                 val client = ss.accept() ?: continue
-                                pool.execute { runCatching { handleClient(client, onResult) } }
+                                try {
+                                    pool.execute {
+                                        runCatching { handleClient(client, token, gen, onResult) }
+                                    }
+                                } catch (_: Exception) {
+                                    runCatching { client.close() }
+                                }
                             }
                         }
                     } catch (_: Exception) {
@@ -84,7 +101,10 @@ class QrAddRouteServer(
                 }
             } catch (_: Exception) {
                 synchronized(stateLock) {
-                    if (serverSocket === socket) serverSocket = null
+                    if (serverSocket === socket) {
+                        generation.incrementAndGet()
+                        serverSocket = null
+                    }
                 }
                 runCatching { socket.close() }
                 return ""
@@ -93,7 +113,10 @@ class QrAddRouteServer(
         } catch (_: Exception) {
             newSocket?.let { s ->
                 synchronized(stateLock) {
-                    if (serverSocket === s) serverSocket = null
+                    if (serverSocket === s) {
+                        generation.incrementAndGet()
+                        serverSocket = null
+                    }
                 }
                 runCatching { s.close() }
             }
@@ -103,6 +126,7 @@ class QrAddRouteServer(
 
     fun stop() {
         val toClose = synchronized(stateLock) {
+            generation.incrementAndGet()
             val prev = serverSocket
             serverSocket = null
             prev
@@ -113,6 +137,7 @@ class QrAddRouteServer(
     fun shutdown() {
         val toClose = synchronized(stateLock) {
             isShutdown = true
+            generation.incrementAndGet()
             val prev = serverSocket
             serverSocket = null
             prev
@@ -122,12 +147,21 @@ class QrAddRouteServer(
         scope.cancel()
     }
 
-    private fun handleClient(socket: Socket, onResult: (QrRouteResult) -> Unit) {
+    private fun isExpired(): Boolean = clockMs() - startedAtMs > TTL_MS
+
+    private fun handleClient(
+        socket: Socket,
+        token: String,
+        gen: Long,
+        onResult: (QrRouteResult) -> Unit,
+    ) {
         socket.use { s ->
+            if (generation.get() != gen) return
             runCatching { s.soTimeout = SOCKET_TIMEOUT_MS }
             val input = s.getInputStream()
             val out = s.getOutputStream()
             val headBytes = readHeaderBlock(input) ?: return
+            if (generation.get() != gen) return
             val headText = headBytes.toString(Charsets.UTF_8)
             val lines = headText.split("\r\n")
             val reqLine = lines.firstOrNull() ?: return
@@ -145,28 +179,52 @@ class QrAddRouteServer(
                     headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
                 }
             }
-            if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
-                out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
-                out.flush()
+            if (isExpired()) {
+                respondHtml(out, 410, "Gone", "<h1>二维码已过期，请在电视刷新重试</h1>")
+                return
             }
 
             when {
-                method == "GET" && path == "/" -> {
-                    respondHtml(out, 200, "OK", formPage(initialName, initialUrl, null))
+                method == "GET" && path == "/route/$token" -> {
+                    respondHtml(out, 200, "OK", formPage(token, initialName, initialUrl, null))
                 }
-                method == "POST" && path == "/submit" -> {
-                    val len = headers["content-length"]?.toIntOrNull()?.coerceIn(0, 64 * 1024) ?: 0
+                method == "POST" && path == "/submit/$token" -> {
+                    val rawLenHeader = headers["content-length"]
+                    val len = if (rawLenHeader != null) {
+                        val parsed = rawLenHeader.trim().toLongOrNull()
+                        if (parsed == null || parsed < 0L) {
+                            respondHtml(out, 400, "Bad Request", "<h1>Bad Request</h1>")
+                            runCatching { s.shutdownOutput() }
+                            return
+                        }
+                        if (parsed > MAX_BODY_BYTES.toLong()) {
+                            respondHtml(out, 413, "Payload Too Large", "<h1>Payload Too Large</h1>")
+                            runCatching { s.shutdownOutput() }
+                            return
+                        }
+                        parsed.toInt()
+                    } else {
+                        0
+                    }
+                    if (headers["expect"]?.equals("100-continue", ignoreCase = true) == true) {
+                        out.write("HTTP/1.1 100 Continue\r\n\r\n".toByteArray(Charsets.US_ASCII))
+                        out.flush()
+                    }
                     val bodyBytes = readFixedBytes(input, len)
+                    if (generation.get() != gen || isExpired()) return
                     val form = parseForm(bodyBytes.toString(Charsets.UTF_8))
                     val rawUrl = form["url"].orEmpty().trim()
                     val rawName = form["name"].orEmpty().trim()
                     when {
-                        rawUrl.isEmpty() -> respondHtml(out, 200, "OK", formPage(rawName, rawUrl, "请填写线路地址。"))
-                        rawName.isEmpty() -> respondHtml(out, 200, "OK", formPage(rawName, rawUrl, "请填写名称。"))
+                        rawUrl.isEmpty() -> respondHtml(out, 200, "OK", formPage(token, rawName, rawUrl, "请填写线路地址。"))
+                        rawName.isEmpty() -> respondHtml(out, 200, "OK", formPage(token, rawName, rawUrl, "请填写名称。"))
                         else -> {
+                            if (generation.get() != gen) return
                             respondHtml(out, 200, "OK", savedPage(rawName, rawUrl))
                             scope.launch(callbackDispatcher) {
-                                onResult(QrRouteResult(rawUrl, rawName))
+                                if (generation.get() == gen && !isExpired()) {
+                                    onResult(QrRouteResult(rawUrl, rawName))
+                                }
                             }
                         }
                     }
@@ -179,7 +237,7 @@ class QrAddRouteServer(
     private fun readHeaderBlock(input: InputStream): ByteArray? {
         val buf = ByteArrayOutputStream(512)
         var state = 0
-        while (buf.size() < 32 * 1024) {
+        while (buf.size() < MAX_HEADER_BYTES) {
             val b = input.read()
             if (b < 0) return if (buf.size() == 0) null else buf.toByteArray()
             buf.write(b)
@@ -219,13 +277,13 @@ class QrAddRouteServer(
 
     private fun respondHtml(out: OutputStream, code: Int, reason: String, html: String) {
         val bytes = html.toByteArray(Charsets.UTF_8)
-        val head = "HTTP/1.1 $code $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+        val head = "HTTP/1.1 $code $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${bytes.size}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
         out.write(head.toByteArray(Charsets.US_ASCII))
         out.write(bytes)
         out.flush()
     }
 
-    private fun formPage(name: String, url: String, error: String?): String {
+    private fun formPage(token: String, name: String, url: String, error: String?): String {
         val titleText = if (isEditMode) "编辑线路" else "添加线路"
         val errHtml = if (error != null) "<p class=\"err\">${esc(error)}</p>" else ""
         return """
@@ -257,7 +315,7 @@ class QrAddRouteServer(
               <div class="card">
                 <h1>$titleText</h1>
                 <p class="sub">填写后提交，电视将自动保存。</p>
-                <form method="post" action="/submit">
+                <form method="post" action="/submit/$token">
                   <label>线路地址</label>
                   <input name="url" type="text" inputmode="url" placeholder="https://example.com:8096"
                          value="${esc(url)}" autocomplete="off" autocorrect="off"
@@ -311,6 +369,9 @@ class QrAddRouteServer(
         .replace("\"", "&quot;")
 
     companion object {
+        const val TTL_MS = 10 * 60 * 1000L
+        const val MAX_BODY_BYTES = 64 * 1024
+        private const val MAX_HEADER_BYTES = 32 * 1024
         private const val SOCKET_TIMEOUT_MS = 10_000
     }
 }

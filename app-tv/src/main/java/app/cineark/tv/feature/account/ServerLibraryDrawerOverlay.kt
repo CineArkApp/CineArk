@@ -19,14 +19,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -77,7 +73,6 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import kotlinx.coroutines.delay
@@ -87,7 +82,6 @@ import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 // —— 统一左侧滑出「服务器与媒体库」抽屉（TV 与手机统一从屏幕左侧滑入）——
 
 internal val DrawerTvPanelShape = RoundedCornerShape(20.dp)
-internal val DrawerMobilePanelShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
 internal val DrawerServerCardShape = RoundedCornerShape(14.dp)
 internal val DrawerServerHeaderShape = RoundedCornerShape(10.dp)
 internal val DrawerTogglePillShape = RoundedCornerShape(9.dp)
@@ -243,7 +237,6 @@ internal fun ServerLibraryDrawerPanel(
     onDismiss: () -> Unit,
 ) {
     val profile = LocalArkUiProfile.current
-    val isMobile = profile.isMobileLayout
     var expandedServerIds by remember { mutableStateOf(emptySet<String>()) }
     var panelHasFocus by remember { mutableStateOf(false) }
     val firstServerFocus = remember { FocusRequester() }
@@ -285,28 +278,14 @@ internal fun ServerLibraryDrawerPanel(
         }
     }
 
-    val panelShape = if (isMobile) DrawerMobilePanelShape else DrawerTvPanelShape
-    val compactTopSafe = rememberCompactTopSafePadding(extra = 6.dp)
-    val panelModifier = if (isMobile) {
-        Modifier
-            .fillMaxHeight()
-            .fillMaxWidth(0.84f)
-            .widthIn(min = 290.dp, max = 380.dp)
-            .clip(panelShape)
-            .background(CineArkGlassFillStrong, panelShape)
-            .border(1.dp, CineArkGlassBorder, panelShape)
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
-            .navigationBarsPadding()
-            .padding(top = compactTopSafe)
-    } else {
-        Modifier
-            .fillMaxHeight()
-            .padding(start = 18.dp, top = 18.dp, bottom = 18.dp)
-            .width(384.dp)
-            .clip(panelShape)
-            .background(CineArkGlassFillStrong, panelShape)
-            .border(1.dp, CineArkGlassBorder, panelShape)
-    }
+    val panelShape = DrawerTvPanelShape
+    val panelModifier = Modifier
+        .fillMaxHeight()
+        .padding(start = 18.dp, top = 18.dp, bottom = 18.dp)
+        .width(384.dp)
+        .clip(panelShape)
+        .background(CineArkGlassFillStrong, panelShape)
+        .border(1.dp, CineArkGlassBorder, panelShape)
 
     Column(
         modifier = panelModifier

@@ -83,7 +83,7 @@ internal fun DashboardFavoritesList(
     val favScope = rememberCoroutineScope()
     var favNavJob by remember { mutableStateOf<Job?>(null) }
     var pendingFavSectionIdx by remember { mutableStateOf<Int?>(null) }
-    val top = if (isCompactChrome) rememberCompactTopSafePadding(extra = 10.dp) + 56.dp else 94.dp
+    val top = if (isCompactChrome) rememberCompactTopSafePadding(extra = 10.dp) + 56.dp else 86.dp
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPad = if (isCompactChrome) 104.dp + navBarBottom else 56.dp
     val rowLimit = if (isCompactChrome) PERSONAL_FAVORITES_MOBILE_ROW_LIMIT else PERSONAL_FAVORITES_TV_ROW_LIMIT
@@ -181,7 +181,9 @@ internal fun DashboardFavoritesList(
     }
 
     var listFocused by remember { mutableStateOf(false) }
+    var focusedCardTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val latestListFocused by rememberUpdatedState(listFocused)
+    val latestFocusedCardTarget by rememberUpdatedState(focusedCardTarget)
     val resolvedFavReturn = remember(activeReturnFocus, favSectionEntries) {
         activeReturnFocus?.let { resolveDashboardReturnTarget(it, favSectionEntries) }
     }
@@ -198,12 +200,16 @@ internal fun DashboardFavoritesList(
             }
             return@LaunchedEffect
         }
+        val desiredItemKey = resolveDashboardReturnItemKey(target, favSectionEntries)
         val focusedOk = restoreDashboardSectionReturnFocus(
             verticalListState = favoritesListState,
             horizontalListState = rowListState(target.sectionKey),
             target = target,
             returnCardFocusRequester = returnCardFocusRequester,
-            isTargetFocused = { latestListFocused },
+            isTargetFocused = {
+                latestListFocused &&
+                    (desiredItemKey == null || latestFocusedCardTarget == (target.sectionKey to desiredItemKey))
+            },
         )
         if (!focusedOk) {
             onClearActiveReturnFocus()
@@ -212,11 +218,15 @@ internal fun DashboardFavoritesList(
         onReturnFocusConsumed?.invoke()
     }
 
-    val favPivotSpec = rememberArkPivotBringIntoViewSpec(38.dp)
+    // 多服收藏卡片上方有分割线(16.8dp)+服务器标题(30dp)+子类型标题(28dp)+行顶留白(24dp)≈98.8dp；单服有标题+留白≈62dp。
+    val favPivotSpec = rememberArkPivotBringIntoViewSpec(if (shelf.isMultiServer) 108.dp else 72.dp)
     CompositionLocalProvider(LocalBringIntoViewSpec provides favPivotSpec) {
         LazyColumn(
             state = favoritesListState,
-            modifier = modifier.fillMaxSize().padding(top = top).onFocusChanged { listFocused = it.hasFocus },
+            modifier = modifier.fillMaxSize().padding(top = top).onFocusChanged {
+                listFocused = it.hasFocus
+                if (!it.hasFocus) focusedCardTarget = null
+            },
             contentPadding = PaddingValues(bottom = bottomPad),
         ) {
             itemsIndexed(flatEntries, key = { _, entry -> entry.layoutKey }) { entryPos, entry ->
@@ -259,6 +269,11 @@ internal fun DashboardFavoritesList(
                         onItemMoreClick = onItemMoreClick,
                         onOpenExpandedGrid = onOpenExpandedGrid,
                         onBodyCardFocused = onBodyCardFocused,
+                        onItemFocusChanged = { itemKey, nowFocused ->
+                            val pair = sectionKey to itemKey
+                            if (nowFocused) focusedCardTarget = pair
+                            else if (focusedCardTarget == pair) focusedCardTarget = null
+                        },
                     )
                 }
             }

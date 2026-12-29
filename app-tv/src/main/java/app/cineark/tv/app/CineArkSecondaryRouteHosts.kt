@@ -200,6 +200,9 @@ internal fun ServerPickerRouteHost(
         onDiscoveredPicked = { server -> nav.pendingLogin = server; nav.navigateTo(Route.Login, hasServers) },
         onAddServer = { nav.addAccountRoute(hasServers) },
         onOpenSettings = { nav.navigateTo(Route.Settings, hasServers) },
+        returnFocusKey = nav.serverPickerReturnKey,
+        onSaveReturnFocusKey = { nav.serverPickerReturnKey = it },
+        onReturnFocusConsumed = { nav.serverPickerReturnKey = null },
     )
 }
 
@@ -255,6 +258,7 @@ internal fun WhoIsWatchingRouteHost(
             routes = srv.routes, selectedRouteUrl = srv.selectedRouteUrl,
         )
     }
+    val hasAccountOverlay = nav.menuAccount != null || nav.editingProfileAccount != null || nav.editingRouteAccount != null
     WhoIsWatchingScreen(
         accounts = accounts,
         onAccountChosen = { account ->
@@ -272,6 +276,10 @@ internal fun WhoIsWatchingRouteHost(
         },
         onAddAccount = { nav.addAccountRoute(hasServers) },
         onAccountLongPress = { account -> nav.menuAccount = account },
+        hasOverlay = hasAccountOverlay,
+        returnFocusKey = nav.whoIsWatchingReturnKey,
+        onSaveReturnFocusKey = { nav.whoIsWatchingReturnKey = it },
+        onReturnFocusConsumed = { nav.whoIsWatchingReturnKey = null },
     )
     CineArkAccountOverlaysHost(accounts, accountState, vm, nav, hasServers)
 }

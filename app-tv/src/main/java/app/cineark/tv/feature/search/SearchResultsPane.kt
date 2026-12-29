@@ -147,10 +147,11 @@ internal fun SearchResultsContentBody(
             val allRows = remember(searchState.crossServerSearchGroups, searchState.serverSearchResults, searchState.searchResults) {
                 buildSearchPosterRows(searchState)
             }
+            val resultReturnFocus = returnFocus?.takeUnless { it.rowKey == SEARCH_RETURN_TOPBAR_ROW_KEY }
             val returnCardFocus = remember { FocusRequester() }
-            var activeReturn by remember { mutableStateOf(returnFocus) }
-            LaunchedEffect(returnFocus) {
-                if (returnFocus != null) activeReturn = returnFocus
+            var activeReturn by remember { mutableStateOf(resultReturnFocus) }
+            LaunchedEffect(resultReturnFocus) {
+                if (resultReturnFocus != null) activeReturn = resultReturnFocus
             }
             var resultsFocused by remember { mutableStateOf(false) }
             var focusedCardKey by remember { mutableStateOf<String?>(null) }
@@ -167,8 +168,8 @@ internal fun SearchResultsContentBody(
                     ?: target.fallbackIndex.coerceIn(0, row.cards.lastIndex)
                 Triple(rowIdx, row.key, cardIdx)
             }
-            LaunchedEffect(returnFocus, allRows.size, isTv) {
-                val pending = returnFocus ?: return@LaunchedEffect
+            LaunchedEffect(resultReturnFocus, allRows.size, isTv) {
+                val pending = resultReturnFocus ?: return@LaunchedEffect
                 if (!isTv) {
                     onResultsFocusSettled()
                     onReturnFocusConsumed?.invoke()
@@ -199,6 +200,11 @@ internal fun SearchResultsContentBody(
                         withFrameNanos { }
                         continue
                     }
+                    if (attempt == 3 || attempt == 10) {
+                        resultsListState.scrollToItem(rowIdx)
+                        hState.scrollToItem(cardIdx)
+                        withFrameNanos { }
+                    }
                     val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
                     withFrameNanos { }
                     if (requested && latestResultsFocused && latestFocusedCardKey == desiredKey) {
@@ -220,7 +226,10 @@ internal fun SearchResultsContentBody(
                 state = resultsListState,
                 modifier = Modifier
                     .fillMaxSize()
-                    .onFocusChanged { resultsFocused = it.hasFocus },
+                    .onFocusChanged {
+                        resultsFocused = it.hasFocus
+                        if (!it.hasFocus) focusedCardKey = null
+                    },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 contentPadding = PaddingValues(bottom = 32.dp),
             ) {
@@ -249,7 +258,10 @@ internal fun SearchResultsContentBody(
                         firstCardFocus = if (rowIdx == 0) firstResultFocus else null,
                         returnFocusTargetIndex = resolvedReturn?.takeIf { it.second == row.key }?.third,
                         returnCardFocusRequester = returnCardFocus,
-                        onCardFocused = { key -> focusedCardKey = key },
+                        onCardFocusChanged = { key, nowFocused ->
+                            if (nowFocused) focusedCardKey = key
+                            else if (focusedCardKey == key) focusedCardKey = null
+                        },
                     )
                 }
             }

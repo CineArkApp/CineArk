@@ -180,7 +180,7 @@ internal fun DashboardHistoryList(
     onBodyCardFocused: (String?) -> Unit,
     onNavigateUpToTopBar: () -> Unit,
 ) {
-    val top = if (isCompactChrome) rememberCompactTopSafePadding(extra = 10.dp) + 56.dp else 94.dp
+    val top = if (isCompactChrome) rememberCompactTopSafePadding(extra = 10.dp) + 56.dp else 86.dp
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val bottomPad = if (isCompactChrome) 104.dp + navBarBottom else 56.dp
 

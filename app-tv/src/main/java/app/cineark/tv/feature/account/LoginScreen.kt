@@ -5,8 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -33,8 +31,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.TvActionPill
@@ -70,17 +66,14 @@ fun LoginScreen(
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     val initialFocus = remember { FocusRequester() }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { initialFocus.requestFocus() }
+    LaunchedEffect(Unit) {
+        runCatching { initialFocus.requestFocus() }
     }
-    val hPad = if (profile.isMobileLayout) 20.dp else 28.dp
-    val topPad = if (!profile.isTv) rememberCompactTopSafePadding(extra = 10.dp) else 28.dp
     Column(
         modifier
             .fillMaxSize()
-            .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().imePadding().navigationBarsPadding() else Modifier)
             .verticalScroll(rememberScrollState())
-            .padding(start = hPad, end = hPad, top = topPad, bottom = 24.dp),
+            .padding(start = 28.dp, end = 28.dp, top = 28.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(

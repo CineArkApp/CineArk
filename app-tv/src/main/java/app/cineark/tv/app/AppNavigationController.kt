@@ -68,6 +68,8 @@ internal class AppNavigationController(
     var detailsReturnFocus by mutableStateOf<DetailsReturnFocus?>(null)
     private val personReturnStack = ArrayDeque<PersonReturnFocus?>()
     var personReturnFocus by mutableStateOf<PersonReturnFocus?>(null)
+    var whoIsWatchingReturnKey by mutableStateOf<String?>(null)
+    var serverPickerReturnKey by mutableStateOf<String?>(null)
 
     fun isCurrentlyOnPlayerRoute(): Boolean =
         navState.active(vm.accountState.value.servers.isNotEmpty()) == Route.Player
@@ -83,6 +85,8 @@ internal class AppNavigationController(
         dashboardHeroIndex = 0
         dashboardInitialHeroLanded = false
         dashboardReturnFocus = null
+        whoIsWatchingReturnKey = null
+        serverPickerReturnKey = null
         serverDrawerVisible = false
         vm.closePersonalExpandedGrid()
         vm.closeAllLibrariesGrid()
@@ -147,6 +151,13 @@ internal class AppNavigationController(
             )
             navState = NavState(current = Route.Library, backStack = listOf(Route.Dashboard))
         } else {
+            if (!switchingServer) {
+                dashboardReturnFocus = DashboardReturnFocus(
+                    DASHBOARD_RETURN_TOPBAR_SECTION,
+                    TOPBAR_IDX_ACCOUNT.toString(),
+                    TOPBAR_IDX_ACCOUNT,
+                )
+            }
             navigateTo(Route.Library, hasServers)
         }
     }
@@ -163,6 +174,7 @@ internal class AppNavigationController(
         openBlock: () -> Unit,
     ) {
         val cur = navState.active(hasServers)
+        if (cur == Route.Details && !allowSameRoute) return
         if (cur == Route.Details || Route.Details in navState.backStack) {
             vm.pushDetailSnapshot()
             detailsReturnStack.addLast(detailsReturnFocus)
@@ -174,7 +186,8 @@ internal class AppNavigationController(
 
     fun openPerson(hasServers: Boolean, member: CastMember) {
         val cur = navState.active(hasServers)
-        if (cur == Route.PersonDetails || Route.PersonDetails in navState.backStack) {
+        if (cur == Route.PersonDetails) return
+        if (Route.PersonDetails in navState.backStack) {
             vm.pushPersonSnapshot()
             personReturnStack.addLast(personReturnFocus)
         }

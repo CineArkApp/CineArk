@@ -88,6 +88,7 @@ internal fun DashboardRouteHost(
                 vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != accountState.activeServer?.id)
             }
         },
+        onSavePersonalExpandedReturnCardKey = { nav.personalExpandedReturnCardKey = it },
         onPersonalExpandedReturnFocusConsumed = { nav.personalExpandedReturnCardKey = null },
         onOpenPersonalExpandedGrid = { server, feed, itemType, title ->
             nav.personalExpandedGridState = LazyGridState()

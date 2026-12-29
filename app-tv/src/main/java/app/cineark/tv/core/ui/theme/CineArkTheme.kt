@@ -150,6 +150,12 @@ object CineArkPalette {
         val DefaultGlow = Color(0xFFD99B3C)
         val PersonDefault = Color(0xFF4A3528)
     }
+
+    object SidePanelFocus {
+        val GradientStart = Color(0xFF283552).copy(alpha = 0.96f)
+        val GradientEnd = Color(0xFF1D2740).copy(alpha = 0.92f)
+        val SubtitleText = Color(0xFFDDE5F4)
+    }
 }
 
 private val CineArkTypography = Typography(

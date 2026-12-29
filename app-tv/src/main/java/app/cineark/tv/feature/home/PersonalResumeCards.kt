@@ -101,6 +101,8 @@ internal fun PersonalResumeCard(
         cardWidth = cardWidth,
         placeholderText = mainTitle.take(1),
         optimizeMaxWidth = ArkCardMetrics.LandscapeImageMaxWidth,
+        enablePortraitInLandscapeFallback = true,
+        initialPortraitInLandscape = item.backdropUrl.isNullOrBlank(),
         played = false,
         unplayedCount = null,
         rating = item.communityRating,
@@ -192,6 +194,7 @@ internal fun PersonalViewAllCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     cardFocusRequester: FocusRequester? = null,
+    onFocusStateChanged: ((Boolean) -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
@@ -201,7 +204,7 @@ internal fun PersonalViewAllCard(
     var focused by remember { mutableStateOf(false) }
     val cardWidth = if (isPortrait) dimens.portraitCardWidth else dimens.landscapeCardWidth
     val ratio = if (isPortrait) 2f / 3f else 16f / 9f
-    val captionReserve = if (profile.isCompact && !profile.isTv) 44.dp else 62.dp
+    val captionReserve = 62.dp
 
     Column(
         modifier = modifier
@@ -214,7 +217,11 @@ internal fun PersonalViewAllCard(
                 .fillMaxWidth()
                 .aspectRatio(ratio)
                 .then(if (cardFocusRequester != null) Modifier.focusRequester(cardFocusRequester) else Modifier)
-                .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                .onFocusChanged {
+                    val nowFocused = it.isFocused || it.hasFocus
+                    focused = nowFocused
+                    onFocusStateChanged?.invoke(nowFocused)
+                }
                 .arkInteractive(onClick = onClick, interactionSource = interactionSource)
                 .arkCardHighlight(
                     focused = focused,

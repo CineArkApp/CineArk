@@ -115,7 +115,9 @@ internal fun MultiServerHistoryContent(
     }
 
     var listFocused by remember { mutableStateOf(false) }
+    var focusedCardTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     val latestListFocused by rememberUpdatedState(listFocused)
+    val latestFocusedCardTarget by rememberUpdatedState(focusedCardTarget)
     val resolvedReturn = remember(activeReturnFocus, sectionEntries) {
         activeReturnFocus?.let { resolveDashboardReturnTarget(it, sectionEntries) }
     }
@@ -132,12 +134,16 @@ internal fun MultiServerHistoryContent(
             }
             return@LaunchedEffect
         }
+        val desiredItemKey = resolveDashboardReturnItemKey(target, sectionEntries)
         val focusedOk = restoreDashboardSectionReturnFocus(
             verticalListState = historyListState,
             horizontalListState = rowListState(target.sectionKey),
             target = target,
             returnCardFocusRequester = returnCardFocusRequester,
-            isTargetFocused = { latestListFocused },
+            isTargetFocused = {
+                latestListFocused &&
+                    (desiredItemKey == null || latestFocusedCardTarget == (target.sectionKey to desiredItemKey))
+            },
         )
         if (!focusedOk) {
             onClearActiveReturnFocus()
@@ -146,11 +152,15 @@ internal fun MultiServerHistoryContent(
         onReturnFocusConsumed?.invoke()
     }
 
-    val pivotSpec = rememberArkPivotBringIntoViewSpec(38.dp)
+    // 卡片上方有分割线(16.8dp) + 服务器标题(30dp) + 行顶留白(24dp) ≈ 70.8dp，枢轴需高于该值以防切行时标题被顶部裁切。
+    val pivotSpec = rememberArkPivotBringIntoViewSpec(80.dp)
     CompositionLocalProvider(LocalBringIntoViewSpec provides pivotSpec) {
         LazyColumn(
             state = historyListState,
-            modifier = modifier.fillMaxSize().padding(top = topPadding).onFocusChanged { listFocused = it.hasFocus },
+            modifier = modifier.fillMaxSize().padding(top = topPadding).onFocusChanged {
+                listFocused = it.hasFocus
+                if (!it.hasFocus) focusedCardTarget = null
+            },
             contentPadding = PaddingValues(bottom = bottomPadding),
         ) {
             itemsIndexed(sections, key = { _, sec -> "history_srv_${sec.server.id}" }) { idx, sec ->
@@ -202,8 +212,8 @@ internal fun MultiServerHistoryContent(
                                 contentPadding = PaddingValues(
                                     start = dimens.pageMarginHorizontal,
                                     end = dimens.pageMarginHorizontal,
-                                    top = if (isCompactChrome) 6.dp else dimens.rowTopPadding * 0.65f,
-                                    bottom = if (isCompactChrome) 8.dp else dimens.rowBottomPadding * 0.75f,
+                                    top = if (isCompactChrome) 6.dp else dimens.rowTopPadding,
+                                    bottom = if (isCompactChrome) 8.dp else dimens.rowBottomPadding,
                                 ),
                                 modifier = Modifier
                                     .arkHorizontalKeyThrottle()
@@ -218,7 +228,13 @@ internal fun MultiServerHistoryContent(
                                     Box(
                                         modifier = Modifier
                                             .zIndex(if (itemFocused) 1f else 0f)
-                                            .onFocusChanged { itemFocused = it.hasFocus }
+                                            .onFocusChanged {
+                                                val nowFocused = it.hasFocus
+                                                itemFocused = nowFocused
+                                                val pair = sectionKey to card.key
+                                                if (nowFocused) focusedCardTarget = pair
+                                                else if (focusedCardTarget == pair) focusedCardTarget = null
+                                            }
                                             .arkHorizontalRowBoundaryTrap(isFirst = isFirst, isLast = isLast),
                                     ) {
                                         PersonalResumeCard(
@@ -253,7 +269,13 @@ internal fun MultiServerHistoryContent(
                                         Box(
                                             modifier = Modifier
                                                 .zIndex(if (tailFocused) 1f else 0f)
-                                                .onFocusChanged { tailFocused = it.hasFocus }
+                                                .onFocusChanged {
+                                                    val nowFocused = it.hasFocus
+                                                    tailFocused = nowFocused
+                                                    val pair = sectionKey to DASHBOARD_RETURN_VIEW_ALL_KEY
+                                                    if (nowFocused) focusedCardTarget = pair
+                                                    else if (focusedCardTarget == pair) focusedCardTarget = null
+                                                }
                                                 .arkHorizontalRowBoundaryTrap(isFirst = visibleCards.isEmpty(), isLast = true),
                                         ) {
                                             PersonalViewAllCard(

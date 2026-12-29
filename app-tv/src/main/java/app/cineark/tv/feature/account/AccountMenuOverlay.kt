@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,10 +37,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
@@ -59,6 +62,7 @@ import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
@@ -70,8 +74,6 @@ import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
-import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.core.ui.theme.tvClickable
 
@@ -226,6 +228,7 @@ internal fun AccountAvatarStage(
 /**
  * 全屏账号操作菜单。
  */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AccountMenuOverlay(
     account: WatchAccount,
@@ -235,79 +238,54 @@ fun AccountMenuOverlay(
 ) {
     val profile = LocalArkUiProfile.current
     var confirmRemoval by remember(account.id) { mutableStateOf(false) }
+    ArkBackHandler(enabled = confirmRemoval) { confirmRemoval = false }
     val firstCapsuleFocus = remember { FocusRequester() }
+    val removeCapsuleFocus = remember { FocusRequester() }
+    var returningFromConfirm by remember(account.id) { mutableStateOf(false) }
     if (confirmRemoval) {
-        Box(modifier.fillMaxSize().background(AccountOverlayBgBrush), contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 340.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("移除 ${account.userName}？", color = ArkTextPrimary, style = MaterialTheme.typography.titleLarge)
-                Text("同时清除此账号在本机的播放记录和手动片头片尾标记。服务器上的记录会保留。", color = ArkTextPrimary)
-                AccountMenuCapsule("取消", onClick = { confirmRemoval = false }, focusRequester = firstCapsuleFocus)
-                AccountMenuCapsule("确认移除", onClick = { onAction(AccountMenuAction.REMOVE) })
-            }
-        }
-        LaunchedEffect(Unit) {
-            if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
-        }
-        return
-    }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { firstCapsuleFocus.requestFocus() }
-    }
-    if (profile.isMobileLayout) {
-        val compactTopSafe = rememberCompactTopSafePadding(extra = 12.dp)
         Box(
             modifier
                 .fillMaxSize()
                 .background(AccountOverlayBgBrush)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
+                .focusProperties { exit = { FocusRequester.Cancel } }
+                .focusGroup(),
             contentAlignment = Alignment.Center,
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalDisplayCutoutPadding()
-                    .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = 24.dp, end = 24.dp, top = compactTopSafe, bottom = 24.dp)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                AccountAvatarStage(
-                    account = account,
-                    modifier = Modifier.widthIn(max = 260.dp),
+            Column(Modifier.widthIn(max = 340.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("移除 ${account.userName}？", color = ArkTextPrimary, style = MaterialTheme.typography.titleLarge)
+                Text("同时清除此账号在本机的播放记录和手动片头片尾标记。服务器上的记录会保留。", color = ArkTextPrimary)
+                AccountMenuCapsule(
+                    "取消",
+                    onClick = { returningFromConfirm = true; confirmRemoval = false },
+                    focusRequester = firstCapsuleFocus,
                 )
-                Spacer(Modifier.height(4.dp))
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .widthIn(max = 360.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AccountMenuActions.forEach { (label, action) ->
-                        AccountMenuCapsule(
-                            text = label,
-                            onClick = { if (action == AccountMenuAction.REMOVE) confirmRemoval = true else onAction(action) },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
+                AccountMenuCapsule("确认移除", onClick = { onAction(AccountMenuAction.REMOVE) })
+            }
+        }
+        LaunchedEffect(Unit) {
+            if (!profile.isTv) return@LaunchedEffect
+            for (attempt in 0 until 8) {
+                withFrameNanos { }
+                if (runCatching { firstCapsuleFocus.requestFocus() }.isSuccess) break
             }
         }
         return
     }
+    LaunchedEffect(profile.isTv, confirmRemoval) {
+        if (!profile.isTv) return@LaunchedEffect
+        val targetReq = if (returningFromConfirm) removeCapsuleFocus else firstCapsuleFocus
+        returningFromConfirm = false
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { targetReq.requestFocus() }.isSuccess) break
+        }
+    }
     Box(
         modifier
             .fillMaxSize()
-            .background(AccountOverlayBgBrush),
+            .background(AccountOverlayBgBrush)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup(),
     ) {
         AccountAvatarStage(
             account = account,
@@ -325,8 +303,19 @@ fun AccountMenuOverlay(
             AccountMenuActions.forEachIndexed { index, (label, action) ->
                 AccountMenuCapsule(
                     text = label,
-                    onClick = { if (action == AccountMenuAction.REMOVE) confirmRemoval = true else onAction(action) },
-                    focusRequester = if (index == 0) firstCapsuleFocus else null,
+                    onClick = {
+                        if (action == AccountMenuAction.REMOVE) {
+                            returningFromConfirm = true
+                            confirmRemoval = true
+                        } else {
+                            onAction(action)
+                        }
+                    },
+                    focusRequester = when {
+                        action == AccountMenuAction.REMOVE -> removeCapsuleFocus
+                        index == 0 -> firstCapsuleFocus
+                        else -> null
+                    },
                 )
             }
         }

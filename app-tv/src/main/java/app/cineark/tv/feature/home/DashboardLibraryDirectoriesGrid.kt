@@ -112,14 +112,10 @@ fun DashboardLibraryDirectoriesGrid(
 
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
-    val isCompactMobile = profile.isMobileLayout
-    val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
-    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val cols = when {
-        profile.isTv -> 4
-        profile.isMobileLayout -> 2
-        else -> resolveLibraryDirectoryColumns(profile)
-    }
+    val isCompactMobile = false
+    val compactTopSafe = 0.dp
+    val navBarBottom = 0.dp
+    val cols = 4
 
     val filterOptions = remember(views) { resolveLibraryDirectoryFilters(views) }
     var selectedFilter by remember(server.id) { mutableStateOf(LibraryDirectoryFilter.ALL) }
