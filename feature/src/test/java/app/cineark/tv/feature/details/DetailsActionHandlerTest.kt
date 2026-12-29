@@ -717,7 +717,16 @@ class DetailsActionHandlerTest {
 
     @Test
     fun removeFromResumeRollsBackOptimisticRemovalWhenServerCallFails() {
-        val http = mockHttp { 503 to "{}" }
+        val releaseRemote = CountDownLatch(1)
+        val releaseLocal = CountDownLatch(1)
+        val http = mockHttp { req ->
+            if (req.url.host == "b.test") {
+                releaseRemote.await(5, TimeUnit.SECONDS)
+            } else {
+                releaseLocal.await(5, TimeUnit.SECONDS)
+            }
+            503 to "{}"
+        }
         val repo = ServerRepository(FakeServerAccountDao(), http)
         val dao = FakePlaybackPositionDao(
             initial = listOf(
@@ -766,6 +775,7 @@ class DetailsActionHandlerTest {
             // 非当前服移除失败：乐观移除后自动回滚，且不清本地进度
             val remoteJob = scope.captureLaunch { handler.removeFromResume(remoteItem, serverB) }
             assertTrue(store.value.personal.historyByServer[serverB.id]?.items.orEmpty().isEmpty())
+            releaseRemote.countDown()
             runBlocking { withTimeout(5_000) { remoteJob.join() } }
             assertEquals(
                 listOf("r-remote"),
@@ -776,6 +786,7 @@ class DetailsActionHandlerTest {
             // 当前服移除失败：同样回滚 resumeItems 与 historyByServer
             val localJob = scope.captureLaunch { handler.removeFromResume(localItem, serverA) }
             assertTrue(store.value.resumeItems.isEmpty())
+            releaseLocal.countDown()
             runBlocking { withTimeout(5_000) { localJob.join() } }
             assertEquals(listOf("r-local"), store.value.resumeItems.map { it.id })
             assertEquals(
@@ -784,6 +795,8 @@ class DetailsActionHandlerTest {
             )
             assertEquals(30_000L, dao.rows[serverA.id to "r-local"]?.positionMs)
         } finally {
+            releaseRemote.countDown()
+            releaseLocal.countDown()
             scope.cancel()
         }
     }
