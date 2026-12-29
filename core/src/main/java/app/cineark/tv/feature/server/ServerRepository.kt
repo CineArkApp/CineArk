@@ -103,6 +103,12 @@ class ServerRepository(
         accountStore.updateServerRoute(serverId, routeId, routeName, routeUrl)
     suspend fun verifyRouteIdentity(serverId: String, candidateUrl: String): RouteProbeResult =
         accountStore.verifyRouteIdentity(serverId, candidateUrl)
+    suspend fun probeSavedRouteHealth(server: MediaServer, routeUrl: String = server.baseUrl): RouteProbeResult =
+        accountStore.probeSavedRouteHealth(server, routeUrl)
+    suspend fun testServerRoutes(serverId: String): Map<String, RouteProbeResult> =
+        accountStore.testServerRoutes(serverId)
+    suspend fun setAllowInsecureHttp(serverId: String, enabled: Boolean): MediaServer? =
+        accountStore.setAllowInsecureHttp(serverId, enabled)
     suspend fun tryFailoverRoute(server: MediaServer, failedUrl: String = server.baseUrl): MediaServer? =
         accountStore.tryFailoverRoute(server, failedUrl)
     suspend fun deleteServerRoute(serverId: String, routeId: String): MediaServer? =
@@ -114,13 +120,19 @@ class ServerRepository(
         username: String,
         password: String,
         allowTypeFallback: Boolean = false,
-    ): MediaServer = authService.login(server, username, password, allowTypeFallback)
+    ): MediaServer = authService.login(server, username, password, allowTypeFallback).also {
+        accountStore.refreshCleartextPolicy()
+    }
 
     suspend fun detectServerType(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerType =
         authService.detectServerType(baseUrl, fallback)
 
-    suspend fun resolveServerEndpoint(baseUrl: String, fallback: ServerType = ServerType.JELLYFIN): ServerEndpointProbe =
-        authService.resolveServerEndpoint(baseUrl, fallback)
+    suspend fun resolveServerEndpoint(
+        baseUrl: String,
+        fallback: ServerType = ServerType.JELLYFIN,
+        allowInsecureHttp: Boolean = false,
+    ): ServerEndpointProbe =
+        authService.resolveServerEndpoint(baseUrl, fallback, allowInsecureHttp)
 
     private fun client(server: MediaServer): MediaBrowserApiClient {
         val deviceId = deviceIdProvider()
@@ -292,6 +304,29 @@ class ServerRepository(
         cacheStore.listLoads.getOrLoad("${serverScopeKey(server)}|resume|$limit") {
             client(server).resumeItems(limit)
         }
+
+    /** 接下来观看列表（/Shows/NextUp，返回已追剧集的下一待看单集）。 */
+    suspend fun nextUpItems(server: MediaServer, limit: Int = 20, seriesId: String? = null): List<LibraryItem> =
+        cacheStore.listLoads.getOrLoad("${serverScopeKey(server)}|nextup|$limit|${seriesId.orEmpty()}") {
+            client(server).nextUpItems(limit, seriesId)
+        }
+
+    /** 播放列表子条目（优先 /Playlists/{id}/Items，回退 ParentId 直属子项）。 */
+    suspend fun playlistItems(server: MediaServer, playlistId: String, start: Int = 0, limit: Int = 100): LibraryPage {
+        val key = "${serverScopeKey(server)}|playlist|$playlistId|$start|$limit"
+        return cacheStore.pageLoads.getOrLoad(key) {
+            val direct = runCatching { client(server).playlistItems(playlistId, start, limit) }.getOrNull()
+            if (direct != null && direct.items.isNotEmpty()) {
+                direct
+            } else {
+                client(server).browseLibraryPage(parentId = playlistId, types = emptyList(), startIndex = start, limit = limit)
+            }
+        }
+    }
+
+    /** 查询该账号在服务端最近一次观看时间戳（毫秒）。 */
+    suspend fun latestRemoteWatchedAtMs(server: MediaServer): Long? =
+        client(server).latestRemoteWatchedAtMs()
 
     /** 用户媒体库分类视图（/Users/{uid}/Views；短周期缓存 + 并发合并）。 */
     suspend fun userViews(server: MediaServer, forceRefresh: Boolean = false): List<MediaLibraryView> =

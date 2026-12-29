@@ -24,7 +24,11 @@ class DeviceIsolationTest {
                 "refresh_rate_switch_delay_ms",
             )
         } else {
-            emptySet()
+            setOf(
+                "mobile_auto_enter_pip",
+                "mobile_background_audio",
+                "mobile_server_library_layouts",
+            )
         }
         assertEquals(expectedDeviceKeys, clientPlatform.deviceSettingsSchema.keys)
 
@@ -46,6 +50,7 @@ class DeviceIsolationTest {
             "feature.account.MobileAddAccountLayoutKt", "feature.settings.MobileBackupFlowKt",
             "core.data.backup.MobileBackupFiles", "feature.player.MobilePlayerOsdOverlayKt",
             "feature.player.MobilePlayerSheetPanelKt", "feature.player.PlayerTouchGestureLayerKt",
+            "feature.settings.MobileSettingsStore",
         )
         for (name in tvClasses + mobileClasses) {
             val present = try {

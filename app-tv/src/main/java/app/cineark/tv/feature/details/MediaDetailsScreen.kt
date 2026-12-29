@@ -138,6 +138,9 @@ fun MediaDetailsScreen(
     var episodeViewMode by remember(pageKey) {
         mutableStateOf(if (returnFocus?.episodeViewModeGrid == true) EpisodeViewMode.GRID else EpisodeViewMode.CARDS)
     }
+    var episodeDescending by remember(pageKey, detailsState.selectedSeasonId) {
+        mutableStateOf(returnFocus?.episodeDescending == true)
+    }
     var episodeRowFocused by remember { mutableStateOf(false) }
     var focusedEpisodeId by remember(pageKey) { mutableStateOf<String?>(null) }
     var backdropGlowColor by remember { mutableStateOf<Color?>(null) }
@@ -531,11 +534,7 @@ fun MediaDetailsScreen(
     val eyebrowText = remember(item, detailsState.seasons.size, detailsState.episodes.size) {
         when {
             item == null -> null
-            item.type == ItemType.EPISODE -> buildList {
-                item.parentIndexNumber?.let { add("第 $it 季") }
-                item.indexNumber?.let { add("第 $it 集") }
-                item.name.takeIf { it.isNotBlank() }?.let(::add)
-            }.joinToString(" · ").takeIf { it.isNotBlank() }
+            item.type == ItemType.EPISODE -> item.formatEpisodeEyebrowText()
             item.type == ItemType.SERIES && (detailsState.seasons.isNotEmpty() || detailsState.episodes.isNotEmpty()) -> buildList {
                 if (detailsState.seasons.isNotEmpty()) add("共 ${detailsState.seasons.size} 季")
                 if (detailsState.episodes.isNotEmpty()) add("${detailsState.episodes.size} 集")
@@ -695,6 +694,7 @@ fun MediaDetailsScreen(
                 isCompactMobile = isCompactMobile,
                 sideMargin = sideMargin,
                 episodeViewMode = episodeViewMode,
+                episodeDescending = episodeDescending,
                 showCardWatchIndicators = showCardWatchIndicators,
                 showCardRatings = showCardRatings,
                 cardGlowEnabled = cardGlowEnabled,
@@ -751,6 +751,7 @@ fun MediaDetailsScreen(
                 },
                 onSelectSeason = onSelectSeason,
                 onEpisodeViewModeChange = { episodeViewMode = it },
+                onEpisodeDescendingChange = { episodeDescending = it },
                 onPlayEpisode = { ep ->
                     onSaveReturnFocus?.invoke(
                         DetailsReturnFocus(
@@ -759,6 +760,7 @@ fun MediaDetailsScreen(
                             fallbackIndex = 0,
                             scrollY = scrollState.value,
                             episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                            episodeDescending = episodeDescending,
                         ),
                     )
                     onPlayEpisode(ep)

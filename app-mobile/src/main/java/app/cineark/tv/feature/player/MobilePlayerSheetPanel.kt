@@ -90,6 +90,8 @@ internal fun MobilePlayerSheetPanel(
     onMarkIntroEnd: (Long, Long) -> Unit,
     onMarkOutroStart: (Long, Long) -> Unit,
     onClearIntroMark: (Long) -> Unit,
+    onSeekChapter: (DisplayChapter) -> Unit = {},
+    onShowToast: (String) -> Unit = {},
     onClosePanel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -100,7 +102,11 @@ internal fun MobilePlayerSheetPanel(
     val danmakuOn = controller.isDanmakuEnabled()
     val scrollState = rememberScrollState()
 
-    LaunchedEffect(selectedTab, subRoute) { scrollState.scrollTo(0) }
+    LaunchedEffect(selectedTab, subRoute) {
+        if (subRoute != PlaybackSubPanel.CHAPTERS) {
+            scrollState.scrollTo(0)
+        }
+    }
 
     val selectedSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() }
     val selectedAud = remember(tracksRev, controller) { controller.selectedAudioTrackIndex() }
@@ -202,6 +208,15 @@ internal fun MobilePlayerSheetPanel(
                 selectedTab == MobileSheetTab.AUDIO -> MobileSheetAudioTab(audioTracks, selectedAud, controller, settings, settingsStore, onClosePanel)
                 selectedTab == MobileSheetTab.SPEED -> MobileSheetSpeedTab(currentSpeed, controller, onSpeedChanged, onClosePanel)
                 selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.VERSION -> MobileSheetVersionSubTab(session, onSwitchVersion) { onSubRouteChange(null) }
+                selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.CHAPTERS -> MobileSheetChaptersSubTab(
+                    session = session,
+                    controller = controller,
+                    livePosMs = livePosMs,
+                    liveDurMs = liveDurMs,
+                    scrollState = scrollState,
+                    onSeekChapter = onSeekChapter,
+                    onBack = onClosePanel,
+                )
                 selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.INTRO_MARKS -> MobileSheetIntroMarksSubTab(
                     session, controller, livePosMs, liveDurMs,
                     onMarkIntroStart, onMarkIntroEnd, onMarkOutroStart, onClearIntroMark,
@@ -212,7 +227,9 @@ internal fun MobilePlayerSheetPanel(
                     MobileSheetDanmakuRootTab(dmState, danmakuOn, controller, settings, settingsStore, onTabChange, onSubRouteChange)
                 else -> MobileSheetMoreRootTab(
                     session, controller, settings, settingsStore, dmState, aspectMode, showInfoHud,
+                    livePosMs, liveDurMs,
                     onAspectModeChange, onToggleInfoHud, onOpenItemDetails, onTabChange, onSubRouteChange, onClosePanel,
+                    onShowToast,
                 )
             }
         }

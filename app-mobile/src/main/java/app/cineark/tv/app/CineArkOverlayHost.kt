@@ -4,7 +4,10 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -94,6 +97,10 @@ internal fun CineArkAccountOverlaysHost(
                 nav.editingRouteAccount = null
             },
             routeError = accountState.routeError,
+            routeTesting = accountState.routeTesting,
+            routeProbeResults = accountState.routeProbeResults,
+            onTestRoutes = { vm.testServerRoutes(editRoute.id) },
+            onToggleAllowInsecureHttp = { enabled -> vm.setServerAllowInsecureHttp(editRoute.id, enabled) },
         )
     }
 }
@@ -112,9 +119,18 @@ internal fun CineArkDrawerAndLibraryGridHost(
     nav: AppNavigationController,
 ) {
     if (activeRoute != Route.Dashboard && activeRoute != Route.Search) return
+    val mobileSettings = app.cineark.tv.feature.settings.rememberMobileSettings(vm.settingsStore)
+    var managingLayoutServer by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf<app.cineark.tv.feature.server.MediaServer?>(null)
+    }
     val allLibServer = personalState.allLibrariesGridServer
     if (allLibServer != null) {
         val rawLibs = rawServerLibraries(allLibServer.id, accountState, personalState, homeLibraryViews)
+        val gridLayoutCfg = app.cineark.tv.feature.home.resolveServerLibraryLayout(
+            mobileSettings.serverLibraryLayouts,
+            allLibServer.id,
+        )
+        val visibleGridViews = app.cineark.tv.feature.home.applyServerLibraryLayout(rawLibs.views, gridLayoutCfg)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -125,7 +141,7 @@ internal fun CineArkDrawerAndLibraryGridHost(
         ) {
             DashboardLibraryDirectoriesGrid(
                 server = allLibServer,
-                views = rawLibs.views,
+                views = visibleGridViews,
                 onOpenLibraryView = { srv, view ->
                     vm.closeAllLibrariesGrid()
                     nav.openLibraryFromDrawerOrGrid(srv, view, hasServers, accountState.activeServer, activeRoute)
@@ -134,6 +150,9 @@ internal fun CineArkDrawerAndLibraryGridHost(
                 loading = rawLibs.loading,
                 error = rawLibs.error,
                 onRetry = { vm.retryServerLibraries(allLibServer.id) },
+                onManageLibraries = if (rawLibs.views.isNotEmpty()) {
+                    { managingLayoutServer = allLibServer }
+                } else null,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -146,8 +165,24 @@ internal fun CineArkDrawerAndLibraryGridHost(
         servers = drawerServers,
         activeServerId = accountState.activeServer?.id,
         librariesForServer = { serverId ->
-            val lib = orderedServerLibraries(serverId, accountState, personalState, homeLibraryViews)
-            DrawerServerLibraries(views = lib.views, loading = lib.loading, error = lib.error)
+            val rawLib = rawServerLibraries(serverId, accountState, personalState, homeLibraryViews)
+            val cfg = app.cineark.tv.feature.home.resolveServerLibraryLayout(
+                mobileSettings.serverLibraryLayouts,
+                serverId,
+            )
+            val projectedViews = if (cfg.orderedIds.isNotEmpty()) {
+                app.cineark.tv.feature.home.applyServerLibraryLayout(rawLib.views, cfg)
+            } else {
+                val orderedLib = orderedServerLibraries(serverId, accountState, personalState, homeLibraryViews)
+                if (cfg.hiddenIds.isEmpty()) orderedLib.views
+                else orderedLib.views.filterNot { it.id in cfg.hiddenIds }
+            }
+            DrawerServerLibraries(
+                views = projectedViews,
+                loading = rawLib.loading,
+                error = rawLib.error,
+                rawTotalCount = rawLib.views.size,
+            )
         },
         onSelectServer = { srv ->
             nav.serverDrawerVisible = false
@@ -200,7 +235,25 @@ internal fun CineArkDrawerAndLibraryGridHost(
             nav.serverDrawerVisible = false
             nav.navigateTo(Route.WhoIsWatching, hasServers)
         },
+        onManageServerLibraries = { srv -> managingLayoutServer = srv },
         onDismiss = { nav.serverDrawerVisible = false },
         modifier = Modifier.fillMaxSize(),
     )
+    val targetLayoutServer = managingLayoutServer
+    if (targetLayoutServer != null) {
+        val targetRawViews = rawServerLibraries(
+            targetLayoutServer.id,
+            accountState,
+            personalState,
+            homeLibraryViews,
+        ).views
+        app.cineark.tv.feature.home.MobileServerLibraryLayoutSheet(
+            serverId = targetLayoutServer.id,
+            serverName = targetLayoutServer.name.ifBlank { displayUserName(targetLayoutServer) },
+            rawViews = targetRawViews,
+            rawLayoutsJson = mobileSettings.serverLibraryLayouts,
+            settingsStore = vm.settingsStore,
+            onDismiss = { managingLayoutServer = null },
+        )
+    }
 }

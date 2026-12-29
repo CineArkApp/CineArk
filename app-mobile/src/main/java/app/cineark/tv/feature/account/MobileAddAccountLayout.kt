@@ -64,6 +64,8 @@ internal fun BoxScope.DeviceAddAccountLayout(
     onConfirmRestoreData: (suspend (app.cineark.tv.core.data.backup.BackupManager.RestoreData) -> Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult>)?,
     onRestoreBackup: () -> Unit,
     onBack: (() -> Unit)?,
+    cleartextLabel: String = "明文 HTTP: 仅限内网直连",
+    onToggleCleartext: () -> Unit = {},
 ) {
     val mobileBackup = rememberMobileBackupActions(onConfirmRestoreData)
     val restoreAction = mobileBackup.open
@@ -151,6 +153,11 @@ internal fun BoxScope.DeviceAddAccountLayout(
             AddAccountGhostPill(
                 text = serverTypeLabel,
                 onClick = onCycleServerType,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            AddAccountGhostPill(
+                text = cleartextLabel,
+                onClick = onToggleCleartext,
                 modifier = Modifier.fillMaxWidth(),
             )
             Row(

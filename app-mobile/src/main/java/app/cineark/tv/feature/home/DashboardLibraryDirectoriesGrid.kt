@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -51,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
 import app.cineark.tv.core.ui.adaptive.resolveLibraryDirectoryColumns
@@ -96,6 +99,7 @@ fun DashboardLibraryDirectoriesGrid(
     loading: Boolean = false,
     error: String? = null,
     onRetry: (() -> Unit)? = null,
+    onManageLibraries: (() -> Unit)? = null,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
 ) {
@@ -187,6 +191,24 @@ fun DashboardLibraryDirectoriesGrid(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                if (!profile.isTv && onManageLibraries != null) {
+                    Box(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(LibraryGridFilterPillShape)
+                            .background(Color.White.copy(alpha = 0.08f))
+                            .arkInteractive(onClick = onManageLibraries)
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "栏目管理",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = ArkTextPrimary,
+                        )
+                    }
+                }
             }
 
             // 当 views.size > 8 且存在多类目时展示紧凑磨砂分类筛选胶囊

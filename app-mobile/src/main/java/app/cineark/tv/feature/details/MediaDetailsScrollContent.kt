@@ -100,6 +100,7 @@ internal data class DetailsScrollActions(
     val onToggleFavorite: () -> Unit,
     val onTogglePlayed: () -> Unit,
     val onOpenCrossServer: () -> Unit,
+    val onOpenExternalPlayer: ((MediaVersion?) -> Unit)? = null,
     val onJumpDownToEpisodes: () -> Unit,
     val onJumpUpToHeroPlay: () -> Unit,
     val onSelectSeason: (String) -> Unit,
@@ -174,7 +175,8 @@ internal fun MediaDetailsScrollContent(
                 onOpenVersionPanel = actions.onOpenVersionPanel,
                 onOpenAudioPanel = actions.onOpenAudioPanel,
                 onPlay = actions.onPlay, onToggleFavorite = actions.onToggleFavorite, onTogglePlayed = actions.onTogglePlayed,
-                onOpenCrossServer = actions.onOpenCrossServer, onJumpDownToEpisodes = actions.onJumpDownToEpisodes,
+                onOpenCrossServer = actions.onOpenCrossServer, onOpenExternalPlayer = actions.onOpenExternalPlayer,
+                onJumpDownToEpisodes = actions.onJumpDownToEpisodes,
                 crossServerOriginLabel = formatDetailsCrossServerOriginLabel(detailsState.detailServer, data.activeServer),
             )
 

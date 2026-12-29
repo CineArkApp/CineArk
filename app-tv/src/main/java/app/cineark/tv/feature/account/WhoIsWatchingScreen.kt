@@ -90,10 +90,12 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.GlobalHintText
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
+import app.cineark.tv.feature.server.formatKeepAliveWatchStatus
 
 internal const val WHO_IS_WATCHING_ADD_ACCOUNT_KEY = "__add_account__"
 
@@ -121,6 +123,8 @@ data class WatchAccount(
     val defaultBaseUrl: String = baseUrl,
     val routes: List<ServerRoute> = emptyList(),
     val selectedRouteUrl: String? = null,
+    val allowInsecureHttp: Boolean = false,
+    val lastWatchedAtMs: Long? = null,
 )
 
 
@@ -508,6 +512,27 @@ private fun AccountCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        val keepAlive = remember(account.lastWatchedAtMs) {
+            formatKeepAliveWatchStatus(account.lastWatchedAtMs)
+        }
+        if (keepAlive != null) {
+            val (badgeLabel, severity) = keepAlive
+            val badgeColor = when (severity) {
+                2 -> CineArkError
+                1 -> CineArkGoldLight
+                else -> WhoTextSecondary
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (severity > 0) FontWeight.SemiBold else FontWeight.Normal,
+                color = badgeColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

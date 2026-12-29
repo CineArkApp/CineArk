@@ -4,12 +4,17 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import androidx.core.net.toUri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
+import androidx.media3.exoplayer.metadata.MetadataOutput
+import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -50,6 +55,22 @@ internal data class DvMediaItemTag(
 )
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class SubtitleOffsetRendererWrapper(
+    private val delegate: Renderer,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : Renderer by delegate {
+    override fun render(positionUs: Long, elapsedRealtimeUs: Long) {
+        val shiftedPosUs = computeSubtitleEffectiveRendererPositionUs(positionUs, subtitleOffsetMsProvider())
+        delegate.render(shiftedPosUs, elapsedRealtimeUs)
+    }
+
+    override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long): Long {
+        val shiftedPosUs = computeSubtitleEffectiveRendererPositionUs(positionUs, subtitleOffsetMsProvider())
+        return delegate.getDurationToProgressUs(shiftedPosUs, elapsedRealtimeUs)
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun buildCineArkRenderersFactory(
     context: Context,
     audioOutputMode: AudioOutputMode,
@@ -64,7 +85,8 @@ internal fun buildCineArkRenderersFactory(
     onAudioOutputRuntimeEvent: ((outputToken: Long, sourceEncoding: Int, state: AudioOutputRuntimeState) -> Unit)? = null,
     dvFallbackReason: String? = null,
     activeAudioDecoderNameProvider: () -> String? = { null },
-): AssRenderersFactory {
+    subtitleOffsetMsProvider: () -> Long = { 0L },
+): RenderersFactory {
     val effectiveAudioOutputMode = AudioOutputMode.effectiveForPlatform(audioOutputMode, clientPlatform.isTv)
     val rpuConverter = LibDoviRpuConverter()
     val extMode = if (effectiveAudioOutputMode == AudioOutputMode.PCM) {
@@ -140,7 +162,56 @@ internal fun buildCineArkRenderersFactory(
         .setEnableDecoderFallback(true)
         .setExtensionRendererMode(extMode)
         .setMediaCodecSelector(codecSelector)
-    return AssRenderersFactory(assHandler, baseRenderersFactory)
+    val assFactory = AssRenderersFactory(assHandler, baseRenderersFactory)
+    return object : RenderersFactory {
+        override fun createRenderers(
+            eventHandler: Handler,
+            videoRendererEventListener: VideoRendererEventListener,
+            audioRendererEventListener: AudioRendererEventListener,
+            textRendererOutput: TextOutput,
+            metadataRendererOutput: MetadataOutput,
+        ): Array<Renderer> {
+            val raw = assFactory.createRenderers(
+                eventHandler,
+                videoRendererEventListener,
+                audioRendererEventListener,
+                textRendererOutput,
+                metadataRendererOutput,
+            )
+            return Array(raw.size) { idx ->
+                val r = raw[idx]
+                if (r.trackType == C.TRACK_TYPE_TEXT || r.name == "AssRenderer") {
+                    SubtitleOffsetRendererWrapper(r, subtitleOffsetMsProvider)
+                } else {
+                    r
+                }
+            }
+        }
+
+        @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+        override fun createSecondaryRenderer(
+            renderer: Renderer,
+            eventHandler: Handler,
+            videoRendererEventListener: VideoRendererEventListener,
+            audioRendererEventListener: AudioRendererEventListener,
+            textRendererOutput: TextOutput,
+            metadataRendererOutput: MetadataOutput,
+        ): Renderer? {
+            val secondary = assFactory.createSecondaryRenderer(
+                renderer,
+                eventHandler,
+                videoRendererEventListener,
+                audioRendererEventListener,
+                textRendererOutput,
+                metadataRendererOutput,
+            ) ?: return null
+            return if (secondary.trackType == C.TRACK_TYPE_TEXT || secondary.name == "AssRenderer") {
+                SubtitleOffsetRendererWrapper(secondary, subtitleOffsetMsProvider)
+            } else {
+                secondary
+            }
+        }
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

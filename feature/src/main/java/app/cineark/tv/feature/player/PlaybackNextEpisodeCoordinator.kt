@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import app.cineark.tv.core.player.db.PlaybackPositionDao
+import app.cineark.tv.core.player.db.SeriesPlaybackPrefDao
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -36,6 +37,7 @@ internal data class PreloadedNextEpisodeContext(
 internal class PlaybackNextEpisodeCoordinator(
     private val serverRepository: () -> ServerRepository,
     private val playbackPositionDao: () -> PlaybackPositionDao,
+    private val seriesPlaybackPrefDao: () -> SeriesPlaybackPrefDao? = { null },
     private val settingsState: () -> AppSettingsStore.Settings,
     private val sourceResolver: PlaybackSourceResolver,
     private val mediaPrefetcher: () -> MediaPrefetcher,
@@ -222,6 +224,9 @@ internal class PlaybackNextEpisodeCoordinator(
         val s = settingsState()
         val durationMs = (item.runTicks ?: 0L) / 10_000L
         val localPos = runCatching { playbackPositionDao().get(server.id, item.id) }.getOrNull()
+        val savedSeriesPref = runCatching {
+            seriesPlaybackPrefDao()?.get(server.id, resolveSeriesPreferenceKey(item))
+        }.getOrNull()
         currentCoroutineContext().ensureActive()
         val latestSettings = settingsState()
         val serverResumeMs = (item.playbackPositionTicks ?: 0L) / 10_000L
@@ -278,7 +283,27 @@ internal class PlaybackNextEpisodeCoordinator(
         val autoSkip = latestSettings.introSkipBehavior == "自动跳过"
         ctrl.applyUserPrefs(latestSettings.skipIntro && autoSkip, latestSettings.skipOutro && autoSkip, latestSettings.danmakuOpacity)
         ctrl.applyDanmakuStyle(latestSettings.danmakuOpacity, latestSettings.danmakuFontSize, latestSettings.danmakuSpeed, latestSettings.danmakuArea)
-        ctrl.setSubtitlePolicy(latestSettings.subtitleEnabled, latestSettings.preferredSubtitleVersion)
+        savedSeriesPref?.playbackSpeed?.takeIf { it in 0.25f..4f }?.let { rememberedSpeed ->
+            if (kotlin.math.abs(ctrl.playbackSpeed - rememberedSpeed) > 0.01f) {
+                ctrl.setPlaybackSpeed(rememberedSpeed, persistPreference = false)
+            }
+        }
+        savedSeriesPref?.aspectMode?.let { name ->
+            PlayerAspectMode.entries.firstOrNull { it.name == name }
+        }?.let { rememberedAspect ->
+            ctrl.setAspectMode(rememberedAspect, persistPreference = false)
+        }
+        savedSeriesPref?.toPreferredAudioSpec()?.let(ctrl::setPreferredAudio)
+        val savedSubtitleSpec = savedSeriesPref?.toPreferredSubtitleSpec()
+        if (savedSubtitleSpec != null) {
+            ctrl.setPreferredSubtitle(
+                spec = savedSubtitleSpec,
+                fallbackEnabled = latestSettings.subtitleEnabled,
+                fallbackPreferredVersion = latestSettings.preferredSubtitleVersion,
+            )
+        } else {
+            ctrl.setSubtitlePolicy(latestSettings.subtitleEnabled, latestSettings.preferredSubtitleVersion)
+        }
         attachNextEpisodePreloadTrigger(ctrl, server, item, playbackEpoch)
         onResetWindowFocus()
         updateDetails { it.copy(loading = false) }

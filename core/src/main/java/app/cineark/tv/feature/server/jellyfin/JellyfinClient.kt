@@ -4,6 +4,7 @@ import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.data.net.BackgroundPlaybackLookupRequest
 import app.cineark.tv.core.data.net.PlaybackSetupRequest
 import app.cineark.tv.core.data.net.RequestBackoffException
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.IntroSegment
@@ -56,7 +57,7 @@ class JellyfinClient(
     }
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url).applyMediaBrowserHeaders(
+        Request.Builder().url(url).allowServerCleartextIf(server.allowInsecureHttp).applyMediaBrowserHeaders(
             deviceId = deviceId,
             token = token,
             includeStandardAuthorization = true,
@@ -73,6 +74,7 @@ class JellyfinClient(
         val resp = executeAuthPostFollowingRedirects(http, "$base/Users/AuthenticateByName") { url ->
             Request.Builder()
                 .url(url)
+                .allowServerCleartextIf(server.allowInsecureHttp)
                 .header("Content-Type", "application/json")
                 .applyMediaBrowserHeaders(
                     deviceId = deviceId,
@@ -152,6 +154,9 @@ class JellyfinClient(
                 mediaSourceId = mediaSourceId,
                 externalSubtitles = externalSubtitles,
                 requestHeaders = streamAuthHeaders,
+                serverOriginUrl = base,
+                serverAuthHeaders = streamAuthHeaders,
+                allowInsecureHttp = server.allowInsecureHttp,
             )
         }
         val uid = userIdOrNull()
@@ -193,6 +198,7 @@ class JellyfinClient(
                         mediaSourceId = mediaSourceId,
                         externalSubtitles = externalSubtitles,
                         serverAuthHeaders = streamAuthHeaders,
+                        allowInsecureHttp = server.allowInsecureHttp,
                     )
                 }
                 if (parsed != null) {
@@ -222,6 +228,9 @@ class JellyfinClient(
             mediaSourceId = mediaSourceId,
             externalSubtitles = externalSubtitles,
             requestHeaders = streamAuthHeaders,
+            serverOriginUrl = base,
+            serverAuthHeaders = streamAuthHeaders,
+            allowInsecureHttp = server.allowInsecureHttp,
         )
     }
 

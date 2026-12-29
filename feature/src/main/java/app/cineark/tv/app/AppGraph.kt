@@ -131,6 +131,7 @@ class AppGraph(private val ctx: Context) {
     val metadataCacheDao: MetadataCacheDao by lazy { cacheDb.metadataCacheDao() }
     val playbackPositionDao: PlaybackPositionDao by lazy { playbackDb.playbackPositionDao() }
     val introManualMarkDao: IntroManualMarkDao by lazy { playbackDb.introManualMarkDao() }
+    val seriesPlaybackPrefDao by lazy { playbackDb.seriesPlaybackPrefDao() }
 
     val danmakuDiskCache: DiskLruFileCache by lazy {
         DiskLruFileCache(

@@ -40,6 +40,7 @@ data class ServerAccount(
     @ColumnInfo(name = "selected_url") val selectedUrl: String? = null, // 当前选中的自定义线路（null=默认线路）
     @ColumnInfo(name = "default_base_url") val defaultBaseUrl: String = "", // 账号最初的默认线路地址
     @ColumnInfo(name = "physical_server_id", defaultValue = "''") val physicalServerId: String = "",
+    @ColumnInfo(name = "allow_insecure_http", defaultValue = "0") val allowInsecureHttp: Boolean = false,
 )
 
 /** 没有远端实例 ID 的旧记录只在地址也一致时合并。路径可能区分大小写。 */
@@ -146,7 +147,7 @@ interface RemovedAccountDao {
     suspend fun finish(id: String)
 }
 
-@Database(entities = [ServerAccount::class, RemovedAccount::class], version = 5, exportSchema = false)
+@Database(entities = [ServerAccount::class, RemovedAccount::class], version = 6, exportSchema = false)
 abstract class AuthDatabase : androidx.room.RoomDatabase() {
     abstract fun serverAccountDao(): ServerAccountDao
     abstract fun removedAccountDao(): RemovedAccountDao
@@ -187,6 +188,12 @@ abstract class AuthDatabase : androidx.room.RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE server_account ADD COLUMN allow_insecure_http INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun get(context: Context): AuthDatabase =
             INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -194,7 +201,7 @@ abstract class AuthDatabase : androidx.room.RoomDatabase() {
                     AuthDatabase::class.java,
                     "auth.db",
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .build()
                     .also { INSTANCE = it }
             }

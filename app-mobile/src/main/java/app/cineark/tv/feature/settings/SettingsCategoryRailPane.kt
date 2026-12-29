@@ -38,6 +38,8 @@ internal fun SettingsCategoryMiddleContent(
     settings: AppSettingsStore.Settings,
     store: AppSettingsStore?,
     libraryViews: List<MediaLibraryView>,
+    activeServerId: String? = null,
+    onOpenServerLibraryLayout: () -> Unit = {},
     middleScrollState: ScrollState,
     railTarget: FocusRequester,
     subParentFocusRequesters: Map<SettingsSubPage, FocusRequester>,
@@ -80,9 +82,12 @@ internal fun SettingsCategoryMiddleContent(
             s = settings, store = store, accent = selected.accent, railFocus = railTarget,
             recFilterFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_REC_FILTER),
             ratingSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.RATING_SOURCES),
+            activeServerId = activeServerId,
+            libraryViewsCount = libraryViews.size,
             onInspect = onInspect,
             onOpenRecFilter = { onOpenSubPage(SettingsSubPage.HOME_REC_FILTER) },
             onOpenRatingSources = { onOpenSubPage(SettingsSubPage.RATING_SOURCES) },
+            onOpenServerLibraryLayout = onOpenServerLibraryLayout,
         )
         SettingsCategory.PlaybackDecode -> PlaybackDecodeContent(
             s = settings, store = store, accent = selected.accent, railFocus = railTarget,

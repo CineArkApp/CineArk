@@ -79,6 +79,9 @@ class DetailsEpisodeRegressionTest {
             return itemIds.mapNotNull { rows[serverId to it] }
         }
 
+        override suspend fun latestPlayedByServer(): List<app.cineark.tv.core.player.db.ServerLastPlayedSummary> =
+            emptyList()
+
         override suspend fun upsert(pos: PlaybackPosition) {
             rows[pos.serverId to pos.itemId] = pos
         }

@@ -68,14 +68,14 @@ internal fun BoxScope.PlaybackInteraction(
                 val cur = controller.playbackSpeed
                 onSetPreBoostSpeed(cur)
                 val boost = resolveTouchLongPressBoostSpeed(cur)
-                controller.setPlaybackSpeed(boost)
+                controller.setPlaybackSpeed(boost, persistPreference = false)
                 boost
             },
             onEndSpeedBoost = {
                 val prev = preBoostSpeed
                 onSetPreBoostSpeed(null)
                 if (prev != null) {
-                    controller.setPlaybackSpeed(prev)
+                    controller.setPlaybackSpeed(prev, persistPreference = false)
                 }
             },
             onTouchSeekPreview = onTouchSeekPreview,

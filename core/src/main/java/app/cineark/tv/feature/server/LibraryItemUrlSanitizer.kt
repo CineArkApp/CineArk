@@ -48,6 +48,7 @@ internal fun LibraryItem.hydratedForServer(
 internal fun CachedHome.sanitizedForDisk(): CachedHome = copy(
     items = items.map { it.sanitizedForDisk() },
     resumeItems = resumeItems.map { it.sanitizedForDisk() },
+    nextUpItems = nextUpItems.map { it.sanitizedForDisk() },
     libraryViews = libraryViews.map { view ->
         view.copy(imageUrl = MediaUrlCredentialSanitizer.stripSensitiveQueryParams(view.imageUrl))
     },
@@ -68,6 +69,7 @@ internal fun CachedHome.hydratedForServer(
     return copy(
         items = items.map { it.hydratedForServer(baseUrl, accessToken, true) },
         resumeItems = resumeItems.map { it.hydratedForServer(baseUrl, accessToken, true) },
+        nextUpItems = nextUpItems.map { it.hydratedForServer(baseUrl, accessToken, true) },
         libraryViews = libraryViews.map { view ->
             view.copy(imageUrl = MediaUrlCredentialSanitizer.attachEmbyApiKey(view.imageUrl, baseUrl, accessToken, true))
         },

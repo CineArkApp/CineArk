@@ -12,6 +12,7 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldAutoPlayHeroTrailer
 import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
+import app.cineark.tv.feature.home.formatServerLibraryLayoutSummary
 import kotlin.math.abs
 
 // —— 6 大分类内容区（全部仅展示真实已接线的设置项）——
@@ -24,11 +25,15 @@ internal fun DisplayVisualContent(
     railFocus: FocusRequester,
     recFilterFocus: FocusRequester,
     ratingSourcesFocus: FocusRequester,
+    activeServerId: String? = null,
+    libraryViewsCount: Int = 0,
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenRecFilter: () -> Unit,
     onOpenRatingSources: () -> Unit,
+    onOpenServerLibraryLayout: () -> Unit = {},
 ) {
     val profile = LocalArkUiProfile.current
+    val mobileSettings = rememberMobileSettings(store)
     SettingsSectionCard("启动与首页", accent, onInspect, railFocus) {
         Stepper(
             label = "启动页面",
@@ -66,6 +71,20 @@ internal fun DisplayVisualContent(
             modifier = Modifier.focusRequester(recFilterFocus),
             onClick = onOpenRecFilter,
         )
+        if (!activeServerId.isNullOrBlank()) {
+            Drill(
+                label = "媒体库隐藏与栏目排序",
+                summary = formatServerLibraryLayoutSummary(
+                    raw = mobileSettings.serverLibraryLayouts,
+                    serverId = activeServerId,
+                    totalViewsCount = libraryViewsCount,
+                ),
+                badgeText = "按服务器",
+                description = "按服务器单独隐藏指定媒体库，并自定义首页栏目与媒体库目录排列顺序。",
+                hint = "管理栏目",
+                onClick = onOpenServerLibraryLayout,
+            )
+        }
     }
 
     SettingsSectionCard("海报与角标", accent, onInspect, railFocus) {
@@ -266,6 +285,28 @@ internal fun ControlsSkipContent(
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenIntroSources: () -> Unit,
 ) {
+    val mobileSettings = rememberMobileSettings(store)
+    SettingsSectionCard("画中画与后台播放", accent, onInspect, railFocus) {
+        Toggle(
+            label = "切后台自动画中画",
+            subtitle = "播放视频时返回桌面自动切换小窗播放",
+            checked = mobileSettings.autoEnterPip,
+            description = "播放中按 Home 键或上滑回桌面时自动进入系统画中画（PiP）悬浮窗。",
+            onBadge = "自动小窗",
+            offBadge = "仅手动",
+            onChange = { store?.setAutoEnterPip(it) },
+        )
+        Toggle(
+            label = "后台听剧（息屏继续播放）",
+             subtitle = "锁屏或切至后台未开小窗时保留音频播放",
+            checked = mobileSettings.backgroundAudioPlayback,
+            description = "开启后息屏或切出应用不会自动暂停播放器，适合当广播听剧；若需切桌面纯后台听剧可关闭自动画中画。",
+            onBadge = "已开启",
+            offBadge = "切出暂停",
+            onChange = { store?.setBackgroundAudioPlayback(it) },
+        )
+    }
+
     SettingsSectionCard("进度与退出", accent, onInspect, railFocus) {
         Toggle(
             label = "进度条标记片头尾",

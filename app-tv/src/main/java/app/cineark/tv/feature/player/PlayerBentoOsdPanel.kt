@@ -90,6 +90,7 @@ internal fun PlayerBentoOsdPanel(
     onMarkIntroEnd: (Long, Long) -> Unit = { _, _ -> },
     onMarkOutroStart: (Long, Long) -> Unit = { _, _ -> },
     onClearIntroMark: (Long) -> Unit = {},
+    onSeekChapter: (DisplayChapter) -> Unit = {},
     onClosePanel: () -> Unit,
 ) {
     val profile = LocalArkUiProfile.current
@@ -101,6 +102,7 @@ internal fun PlayerBentoOsdPanel(
     val tabFocusMap = remember { OsdPanel.entries.associateWith { FocusRequester() } }
     val firstContentFocus = remember { FocusRequester() }
     val versionRowFocus = remember { FocusRequester() }
+    val chaptersRowFocus = remember { FocusRequester() }
     val introMarksRowFocus = remember { FocusRequester() }
     val danmakuPickerFocus = remember { FocusRequester() }
     val listScrollState = rememberScrollState()
@@ -119,6 +121,7 @@ internal fun PlayerBentoOsdPanel(
             activeTab = activeTab,
             subRoute = subRoute,
             hasMultipleVersions = session.item.mediaVersions.size > 1,
+            hasChapters = hasNavigableChapters(session.item.chapters),
         )
         prevActiveTab = activeTab
         prevSubRoute = subRoute
@@ -127,6 +130,7 @@ internal fun PlayerBentoOsdPanel(
             val requester = when (focusTarget) {
                 BentoRouteFocusTarget.FIRST_CONTENT -> firstContentFocus
                 BentoRouteFocusTarget.VERSION_ROW -> versionRowFocus
+                BentoRouteFocusTarget.CHAPTERS_ROW -> chaptersRowFocus
                 BentoRouteFocusTarget.INTRO_MARKS_ROW -> introMarksRowFocus
                 BentoRouteFocusTarget.DANMAKU_PICKER_TILE -> danmakuPickerFocus
                 BentoRouteFocusTarget.NONE -> null
@@ -343,6 +347,7 @@ internal fun PlayerBentoOsdPanel(
                     onMarkIntroEnd = onMarkIntroEnd,
                     onMarkOutroStart = onMarkOutroStart,
                     onClearIntroMark = onClearIntroMark,
+                    onSeekChapter = onSeekChapter,
                     onSubRouteChange = onSubRouteChange,
                     onClosePanel = onClosePanel,
                 )
@@ -354,8 +359,11 @@ internal fun PlayerBentoOsdPanel(
                     currentSpeed = currentSpeed,
                     aspectMode = aspectMode,
                     showInfoHud = showInfoHud,
+                    livePosMs = livePosMs,
+                    liveDurMs = liveDurMs,
                     firstContentFocus = firstContentFocus,
                     versionRowFocus = versionRowFocus,
+                    chaptersRowFocus = chaptersRowFocus,
                     introMarksRowFocus = introMarksRowFocus,
                     focusTab = focusTab,
                     onAspectModeChange = onAspectModeChange,

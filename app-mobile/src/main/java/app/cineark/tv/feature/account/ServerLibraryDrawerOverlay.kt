@@ -109,6 +109,7 @@ data class DrawerServerLibraries(
     val views: List<MediaLibraryView> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null,
+    val rawTotalCount: Int = views.size,
 )
 
 internal data class DrawerRouteChoice(
@@ -177,6 +178,7 @@ fun ServerLibraryDrawerOverlay(
     onManageAccounts: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onManageServerLibraries: ((MediaServer) -> Unit)? = null,
 ) {
     ArkBackHandler(enabled = visible, onBack = onDismiss)
 
@@ -218,6 +220,7 @@ fun ServerLibraryDrawerOverlay(
                 onRetryServerLibraries = onRetryServerLibraries,
                 onAddServer = onAddServer,
                 onManageAccounts = onManageAccounts,
+                onManageServerLibraries = onManageServerLibraries,
                 onDismiss = onDismiss,
             )
         }
@@ -239,6 +242,7 @@ internal fun ServerLibraryDrawerPanel(
     onAddServer: () -> Unit,
     onManageAccounts: () -> Unit,
     onDismiss: () -> Unit,
+    onManageServerLibraries: ((MediaServer) -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     val isMobile = profile.isMobileLayout
@@ -373,6 +377,7 @@ internal fun ServerLibraryDrawerPanel(
                         onOpenLibraryView = { view -> onOpenLibraryView(server, view) },
                         onOpenAllLibraries = { onOpenAllLibraries(server) },
                         onRetryLibraries = { onRetryServerLibraries(server.id) },
+                        onManageLibraries = onManageServerLibraries?.let { cb -> { cb(server) } },
                     )
                 }
             }

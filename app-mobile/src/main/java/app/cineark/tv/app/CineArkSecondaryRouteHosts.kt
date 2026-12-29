@@ -2,12 +2,14 @@ package app.cineark.tv.app
 
 import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -22,6 +24,8 @@ import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.details.PersonDetailsScreen
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.player.PlayerScreen
+import app.cineark.tv.feature.player.buildExternalPlayerLaunchSpec
+import app.cineark.tv.feature.player.launchExternalVideoPlayer
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.settings.SettingsScreenV2
 import app.cineark.tv.feature.settings.BACKUP_RESTORE_SOURCE
@@ -38,6 +42,7 @@ internal fun DetailsRouteHost(
 ) {
     val detailsState by vm.detailsState.collectAsStateWithLifecycle()
     val personalState by vm.personalState.collectAsStateWithLifecycle()
+    val localContext = LocalContext.current
     MediaDetailsScreen(
         detailsState = detailsState,
         servers = accountState.servers,
@@ -45,6 +50,26 @@ internal fun DetailsRouteHost(
         favorites = personalState.favorites,
         loading = detailsState.loading,
         onPlay = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio); nav.navigateTo(Route.Player, hasServers) },
+        onOpenExternalPlayer = { ver ->
+            val curItem = detailsState.currentItem ?: return@MediaDetailsScreen
+            vm.resolveExternalPlayback(
+                item = curItem,
+                version = ver,
+                onResolved = { target ->
+                    val spec = buildExternalPlayerLaunchSpec(
+                        source = target.source,
+                        title = target.title,
+                        positionMs = target.resumePositionMs,
+                    )
+                    if (spec == null || !launchExternalVideoPlayer(localContext, spec, onStartExternalIntent)) {
+                        Toast.makeText(localContext, "未找到可用的外部视频播放器", Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onError = { msg ->
+                    Toast.makeText(localContext, msg, Toast.LENGTH_SHORT).show()
+                },
+            )
+        },
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         onLoadExternal = { vm.loadExternalVideos() },
         onPlayExternal = { url -> vm.playExternal(url); nav.navigateTo(Route.Player, hasServers) },
@@ -150,7 +175,10 @@ internal fun SettingsRouteHost(
     val maintenanceState by vm.maintenanceState.collectAsStateWithLifecycle()
     val homeState by vm.homeState.collectAsStateWithLifecycle()
     val localBackupExists = remember(activeRoute) { BackupManager.defaultBackupFile(context).exists() }
-    LaunchedEffect(Unit) { vm.refreshCacheStatus() }
+    LaunchedEffect(accountState.activeServer?.id) {
+        vm.refreshCacheStatus()
+        vm.refreshLibraryViewsIfNeeded()
+    }
     SettingsScreenV2(
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         store = vm.settingsStore,
@@ -169,6 +197,7 @@ internal fun SettingsRouteHost(
         },
         localBackupExists = localBackupExists,
         libraryViews = homeState.libraryViews,
+        activeServerId = accountState.activeServer?.id,
         activeAccountLabel = accountState.activeServer?.let { displayUserName(it) },
         activeServerLabel = accountState.activeServer?.name,
     )
@@ -221,6 +250,13 @@ internal fun LoginRouteHost(
                     nav.resetTo(postLoginRoute())
                 }
             },
+            onLoginWithCleartext = { u, p, allowHttp ->
+                vm.loginServer(srv.copy(allowInsecureHttp = allowHttp), u, p) { logged ->
+                    nav.pendingLogin = null
+                    vm.openServer(logged)
+                    nav.resetTo(postLoginRoute())
+                }
+            },
             onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         )
     }
@@ -242,6 +278,8 @@ internal fun WhoIsWatchingRouteHost(
             avatarOverride = srv.avatarOverride, serverType = srv.type,
             baseUrl = srv.baseUrl, defaultBaseUrl = srv.defaultBaseUrl,
             routes = srv.routes, selectedRouteUrl = srv.selectedRouteUrl,
+            allowInsecureHttp = srv.allowInsecureHttp,
+            lastWatchedAtMs = accountState.serverLastWatchedMs[srv.id],
         )
     }
     WhoIsWatchingScreen(
@@ -291,6 +329,17 @@ internal fun AddAccountRouteHost(
         onLoginWithTypeMode = { name, base, explicitType, user, pass ->
             val cleanBase = base.trim().trimEnd('/')
             val srv = MediaServer("srv-${System.currentTimeMillis()}", name.ifBlank { cleanBase }, cleanBase, type = explicitType ?: ServerType.JELLYFIN)
+            vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
+        },
+        onLoginWithOptions = { name, base, explicitType, allowHttp, user, pass ->
+            val cleanBase = base.trim().trimEnd('/')
+            val srv = MediaServer(
+                id = "srv-${System.currentTimeMillis()}",
+                name = name.ifBlank { cleanBase },
+                baseUrl = cleanBase,
+                type = explicitType ?: ServerType.JELLYFIN,
+                allowInsecureHttp = allowHttp,
+            )
             vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
         },
         onRestoreBackup = {

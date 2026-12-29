@@ -52,10 +52,11 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
                     logger(object : Logger {
                         override var minLevel: Logger.Level = Logger.Level.Warn
                         override fun log(tag: String, level: Logger.Level, message: String?, throwable: Throwable?) {
+                            val text = formatSanitizedCoilLog(tag, message, throwable)
                             if (level == Logger.Level.Error) {
-                                Log.e("CineArkCoil", "$tag: $message", throwable)
+                                Log.e("CineArkCoil", text)
                             } else if (level == Logger.Level.Warn) {
-                                Log.w("CineArkCoil", "$tag: $message", throwable)
+                                Log.w("CineArkCoil", text)
                             }
                         }
                     })
@@ -97,4 +98,10 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
         }.getOrNull()
         return name != null && name.endsWith(":crash")
     }
+}
+
+internal fun formatSanitizedCoilLog(tag: String, message: String?, throwable: Throwable?): String {
+    val safeMessage = message?.let(CrashHandler::sanitizeCrashText)
+    val safeStack = throwable?.let { CrashHandler.sanitizeCrashText(it.stackTraceToString()).trimEnd() }
+    return if (safeStack.isNullOrEmpty()) "$tag: $safeMessage" else "$tag: $safeMessage\n$safeStack"
 }

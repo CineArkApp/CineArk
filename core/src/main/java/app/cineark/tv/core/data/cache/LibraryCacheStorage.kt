@@ -75,8 +75,23 @@ object LibraryCacheStorage {
         }.getOrNull()
     }
 
-    suspend fun recordProfileSync(ctx: Context, id: String, scope: String, time: Long) = withContext(Dispatchers.IO) {
-        runCatching { writeAccountFile(id, profileFile(ctx, id), "$scope\n$time") }
+    /** 读取落盘的远端最近观看毫秒时间戳：`> 0` 为真实时间，`-1` 表示已探测且远端无观看记录，`null` 表示旧版缓存尚未探测。 */
+    suspend fun profileLastWatchedAt(ctx: Context, id: String, scope: String): Long? = withContext(Dispatchers.IO) {
+        runCatching {
+            val lines = profileFile(ctx, id).readLines()
+            lines.getOrNull(2)?.toLongOrNull()?.takeIf { lines.firstOrNull() == scope }
+        }.getOrNull()
+    }
+
+    suspend fun recordProfileSync(
+        ctx: Context,
+        id: String,
+        scope: String,
+        time: Long,
+        lastWatchedMs: Long? = null,
+    ) = withContext(Dispatchers.IO) {
+        val payload = if (lastWatchedMs != null) "$scope\n$time\n$lastWatchedMs" else "$scope\n$time"
+        runCatching { writeAccountFile(id, profileFile(ctx, id), payload) }
         Unit
     }
 

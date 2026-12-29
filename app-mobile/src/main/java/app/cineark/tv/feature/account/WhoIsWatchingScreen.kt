@@ -81,8 +81,10 @@ import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.feature.server.formatKeepAliveWatchStatus
 
 /** 账号选择页色板（映射至 CineArkTheme 语义色板）。 */
 private val WhoBg = ArkBgDeep
@@ -108,6 +110,8 @@ data class WatchAccount(
     val defaultBaseUrl: String = baseUrl,
     val routes: List<ServerRoute> = emptyList(),
     val selectedRouteUrl: String? = null,
+    val allowInsecureHttp: Boolean = false,
+    val lastWatchedAtMs: Long? = null,
 )
 
 /** 账号选择页：居中大标题 + 账号卡行 + 添加账号 + 全局提示。 */
@@ -383,6 +387,27 @@ private fun AccountCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        val keepAlive = remember(account.lastWatchedAtMs) {
+            formatKeepAliveWatchStatus(account.lastWatchedAtMs)
+        }
+        if (keepAlive != null) {
+            val (badgeLabel, severity) = keepAlive
+            val badgeColor = when (severity) {
+                2 -> CineArkError
+                1 -> CineArkGoldLight
+                else -> WhoTextSecondary
+            }
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = badgeLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (severity > 0) FontWeight.SemiBold else FontWeight.Normal,
+                color = badgeColor,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

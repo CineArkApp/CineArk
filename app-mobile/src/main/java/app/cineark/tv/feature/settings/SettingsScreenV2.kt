@@ -55,11 +55,14 @@ fun SettingsScreenV2(
     onConfirmRestoreData: (suspend (BackupManager.RestoreData) -> Result<BackupManager.BackupResult>)? = null,
     localBackupExists: Boolean = false,
     libraryViews: List<MediaLibraryView> = emptyList(),
+    activeServerId: String? = null,
     activeAccountLabel: String? = null,
     activeServerLabel: String? = null,
 ) {
     val profile = LocalArkUiProfile.current
     val layoutMode = resolveSettingsLayoutMode(profile)
+    val mobileSettings = rememberMobileSettings(store)
+    var showLibraryLayoutSheet by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf(SettingsCategory.DisplayVisual) }
     var activeSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
     var lastSubPage by remember { mutableStateOf<SettingsSubPage?>(null) }
@@ -101,7 +104,7 @@ fun SettingsScreenV2(
         compactDetailOpen = compactDetailOpen,
         middlePaneFocused = middlePaneFocused && profile.inputMode != ArkInputMode.TOUCH,
     )
-    ArkBackHandler(enabled = !backup.modalOpen && backAction != SettingsBackAction.EXIT_SCREEN) {
+    ArkBackHandler(enabled = !backup.modalOpen && !showLibraryLayoutSheet && backAction != SettingsBackAction.EXIT_SCREEN) {
         when (backAction) {
             SettingsBackAction.CLOSE_SUB_PAGE -> activeSubPage = null
             SettingsBackAction.BACK_TO_CATEGORY_LIST -> compactDetailOpen = false
@@ -145,7 +148,9 @@ fun SettingsScreenV2(
         val middlePaneBody: @Composable () -> Unit = {
             SettingsCategoryMiddleContent(
                 selected = selected, subPage = subPage, settings = settings, store = store,
-                libraryViews = libraryViews, middleScrollState = middleScrollState,
+                libraryViews = libraryViews, activeServerId = activeServerId,
+                onOpenServerLibraryLayout = { showLibraryLayoutSheet = true },
+                middleScrollState = middleScrollState,
                 railTarget = railFocusRequesters.getValue(selected),
                 subParentFocusRequesters = subParentFocusRequesters,
                 backup = backup, tmdbStatus = tmdbStatus, backupStatus = backupStatus,
@@ -192,5 +197,15 @@ fun SettingsScreenV2(
             )
         }
         backup.overlay()
+        if (showLibraryLayoutSheet && !activeServerId.isNullOrBlank()) {
+            app.cineark.tv.feature.home.MobileServerLibraryLayoutSheet(
+                serverId = activeServerId,
+                serverName = activeServerLabel ?: activeAccountLabel ?: "当前服务器",
+                rawViews = libraryViews,
+                rawLayoutsJson = mobileSettings.serverLibraryLayouts,
+                settingsStore = store,
+                onDismiss = { showLibraryLayoutSheet = false },
+            )
+        }
     }
 }

@@ -133,6 +133,9 @@ class MediaPrefetcher(
             primaryHostHeaders = source.requestHeaders,
             requiredHttpHeaders = requiredHeaders,
             activePlayback = true,
+            serverOriginUrl = source.serverOriginUrl,
+            serverAuthHeaders = source.serverAuthHeaders,
+            allowInsecureHttp = source.allowInsecureHttp,
         )
 
         return try {

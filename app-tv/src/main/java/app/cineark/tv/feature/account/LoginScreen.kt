@@ -61,10 +61,14 @@ fun LoginScreen(
     onLogin: (username: String, password: String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    onLoginWithCleartext: ((username: String, password: String, allowInsecureHttp: Boolean) -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
+    var allowInsecureHttp by remember(server.id, server.allowInsecureHttp) {
+        mutableStateOf(server.allowInsecureHttp)
+    }
     val initialFocus = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         runCatching { initialFocus.requestFocus() }
@@ -97,9 +101,19 @@ fun LoginScreen(
             modifier = Modifier.fillMaxWidth().focusRequester(initialFocus),
         )
         AccountPasswordField(value = pass, onValueChange = { pass = it })
+        TvActionPill(
+            text = if (allowInsecureHttp) "明文 HTTP 与跨协议直链：已允许" else "明文 HTTP：仅限局域网直连（点击放行公网 HTTP）",
+            onClick = { allowInsecureHttp = !allowInsecureHttp },
+        )
         TvButton(
             text = "登录",
-            onClick = { onLogin(user.trim(), pass) },
+            onClick = {
+                if (onLoginWithCleartext != null) {
+                    onLoginWithCleartext(user.trim(), pass, allowInsecureHttp)
+                } else {
+                    onLogin(user.trim(), pass)
+                }
+            },
             enabled = user.isNotBlank() && !loginLoading,
             modifier = Modifier.fillMaxWidth(),
         )

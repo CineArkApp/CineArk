@@ -389,6 +389,57 @@ internal fun DashboardResumeRow(
 }
 
 /**
+ * 「接下来观看 (Next Up)」追番横栏（严格当前服务器）：16:9 剧集卡 + 聚焦左下「下一集」播放胶囊。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun DashboardNextUpRow(
+    items: List<LibraryItem>,
+    onItemClick: (Int, LibraryItem) -> Unit,
+    modifier: Modifier = Modifier,
+    onCardFocused: (String?) -> Unit = {},
+    showCardWatchIndicators: Boolean = true,
+    showCardRatings: Boolean = true,
+    cardGlowEnabled: Boolean = true,
+    cardBorderBreathingEnabled: Boolean = true,
+    listState: LazyListState = rememberLazyListState(),
+    firstCardFocusRequester: FocusRequester? = null,
+    returnFocusTargetIndex: Int? = null,
+    returnCardFocusRequester: FocusRequester? = null,
+    onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
+) {
+    ArkMediaBookshelfRow(
+        title = "接下来观看",
+        items = items,
+        itemKey = { it.id },
+        modifier = modifier,
+        spacing = LocalArkDimens.current.landscapeSpacing,
+        listState = listState,
+        firstCardFocusRequester = firstCardFocusRequester,
+        returnFocusTargetIndex = returnFocusTargetIndex,
+        returnCardFocusRequester = returnCardFocusRequester,
+    ) { idx, item, rowFocused, entryReq, returnReq ->
+        DashboardResumeCard(
+            item = item,
+            actionPillText = "下一集",
+            rowFocused = rowFocused,
+            showCardWatchIndicators = showCardWatchIndicators,
+            showCardRatings = showCardRatings,
+            cardGlowEnabled = cardGlowEnabled,
+            cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            onClick = { onItemClick(idx, item) },
+            onLongClick = null,
+            onCardFocused = onCardFocused,
+            cardFocusRequester = entryReq,
+            secondaryFocusRequester = returnReq,
+            modifier = if (onItemFocusChanged != null) {
+                Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
+            } else Modifier,
+        )
+    }
+}
+
+/**
  * 「继续观看」卡片（16:9 392×220px，底缘 3.5dp 进度条，聚焦平滑放大+外描边+光晕）。
  */
 @OptIn(ExperimentalFoundationApi::class)
@@ -396,13 +447,14 @@ internal fun DashboardResumeRow(
 internal fun DashboardResumeCard(
     item: LibraryItem,
     modifier: Modifier = Modifier,
+    actionPillText: String = "继续播放",
     rowFocused: Boolean = false,
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
+    onLongClick: (() -> Unit)? = {},
     onCardFocused: (String?) -> Unit = {},
     cardFocusRequester: FocusRequester? = null,
     secondaryFocusRequester: FocusRequester? = null,
@@ -435,7 +487,7 @@ internal fun DashboardResumeCard(
         secondaryFocusRequester = secondaryFocusRequester,
         onClick = onClick,
         onLongClick = onLongClick,
-        onLongClickLabel = "继续观看选项",
+        onLongClickLabel = if (onLongClick != null) "继续观看选项" else null,
         onFocused = onCardFocused,
         modifier = modifier,
     ) { focused ->
@@ -481,7 +533,7 @@ internal fun DashboardResumeCard(
                 modifier = Modifier.size(13.dp),
             )
             Text(
-                text = "继续播放",
+                text = actionPillText,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = ArkTextPrimary,

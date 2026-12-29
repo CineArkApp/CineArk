@@ -33,6 +33,7 @@ internal class PlayerTrackManager(
 
     private var pendingSubtitlePolicy: Boolean? = null
     private var preferredSubtitleVersion: String = "自动"
+    private var pendingPreferredSubtitle: PreferredSubtitleSpec? = null
     private var pendingPreferredAudio: PreferredAudioSpec? = null
     private var pendingRestoreSubtitleTrackIndex: Int? = null
     private var pendingRestoreSubtitlesDisabled: Boolean = false
@@ -43,6 +44,7 @@ internal class PlayerTrackManager(
 
     fun hasPendingPolicies(): Boolean =
         pendingSubtitlePolicy != null ||
+            pendingPreferredSubtitle != null ||
             pendingPreferredAudio != null ||
             pendingRestoreSubtitlesDisabled ||
             pendingRestoreSubtitleTrackIndex != null ||
@@ -56,6 +58,7 @@ internal class PlayerTrackManager(
         lastRequestedSubtitlesDisabled = false
         lastRequestedAudioTrackIndex = null
         pendingSubtitlePolicy = null
+        pendingPreferredSubtitle = null
         pendingPreferredAudio = null
     }
 
@@ -87,7 +90,7 @@ internal class PlayerTrackManager(
         if (pendingPreferredAudio == null && pendingRestoreAudioTrackIndex == null) {
             (lastRequestedAudioTrackIndex ?: selectedAudioTrackIndex())?.let { pendingRestoreAudioTrackIndex = it }
         }
-        if (pendingSubtitlePolicy == null && !pendingRestoreSubtitlesDisabled && pendingRestoreSubtitleTrackIndex == null) {
+        if (pendingPreferredSubtitle == null && pendingSubtitlePolicy == null && !pendingRestoreSubtitlesDisabled && pendingRestoreSubtitleTrackIndex == null) {
             val subDisabled = lastRequestedSubtitlesDisabled ||
                 playerProvider()?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
             if (subDisabled) {
@@ -100,6 +103,7 @@ internal class PlayerTrackManager(
 
     fun setPendingTrackRestore(snapshot: PlaybackRestoreSnapshot) {
         pendingSubtitlePolicy = null
+        pendingPreferredSubtitle = null
         pendingPreferredAudio = null
         stageTrackRestore(snapshot.subtitlesDisabled, snapshot.subtitleTrackIndex, snapshot.audioTrackIndex)
         applyPendingTrackRestores()
@@ -166,6 +170,7 @@ internal class PlayerTrackManager(
     fun setSubtitleEnabled(enabled: Boolean) {
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
+        pendingPreferredSubtitle = null
         pendingSubtitlePolicy = enabled
         applySubtitlePolicy()
     }
@@ -173,9 +178,51 @@ internal class PlayerTrackManager(
     fun setSubtitlePolicy(enabled: Boolean, preferredVersion: String) {
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
+        pendingPreferredSubtitle = null
         preferredSubtitleVersion = preferredVersion
         pendingSubtitlePolicy = enabled && preferredVersion.trim() != "关闭"
         applySubtitlePolicy()
+    }
+
+    fun setPreferredSubtitle(
+        spec: PreferredSubtitleSpec?,
+        fallbackEnabled: Boolean = true,
+        fallbackPreferredVersion: String = "自动",
+    ) {
+        pendingRestoreSubtitleTrackIndex = null
+        pendingRestoreSubtitlesDisabled = false
+        preferredSubtitleVersion = fallbackPreferredVersion
+        pendingPreferredSubtitle = spec
+        pendingSubtitlePolicy = if (spec == null) {
+            fallbackEnabled && fallbackPreferredVersion.trim() != "关闭"
+        } else {
+            fallbackEnabled && !spec.disabled && fallbackPreferredVersion.trim() != "关闭"
+        }
+        if (spec != null) {
+            applyPreferredSubtitlePolicy()
+        } else {
+            applySubtitlePolicy()
+        }
+    }
+
+    fun describeSubtitlePreferenceAt(index: Int): PreferredSubtitleSpec? {
+        val target = flattenedTextTracks().getOrNull(index) ?: return null
+        return PreferredSubtitleSpec(
+            disabled = false,
+            language = target.format.language,
+            label = target.format.label,
+            isExternal = target.isExternal,
+        )
+    }
+
+    fun describeAudioPreferenceAt(index: Int): PreferredAudioSpec? {
+        val target = flattenedAudioTracks().getOrNull(index) ?: return null
+        return PreferredAudioSpec(
+            audioOrderIndex = target.flatIndex,
+            language = target.format.language,
+            channels = target.format.channelCount.takeIf { it > 0 },
+            codec = formatAudioCodecLabel(target.format.sampleMimeType, target.format.codecs),
+        )
     }
 
     fun subtitleTracks(): List<Pair<Int, String>> {
@@ -222,6 +269,7 @@ internal class PlayerTrackManager(
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = null
+        pendingPreferredSubtitle = null
         lastRequestedSubtitleTrackIndex = index
         lastRequestedSubtitlesDisabled = false
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -237,6 +285,7 @@ internal class PlayerTrackManager(
         pendingRestoreSubtitleTrackIndex = null
         pendingRestoreSubtitlesDisabled = false
         pendingSubtitlePolicy = null
+        pendingPreferredSubtitle = null
         lastRequestedSubtitleTrackIndex = null
         lastRequestedSubtitlesDisabled = true
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
@@ -285,7 +334,11 @@ internal class PlayerTrackManager(
 
     fun applyPendingPolicies() {
         applyPendingTrackRestores()
-        if (pendingSubtitlePolicy != null) applySubtitlePolicy()
+        if (pendingPreferredSubtitle != null) {
+            applyPreferredSubtitlePolicy()
+        } else if (pendingSubtitlePolicy != null) {
+            applySubtitlePolicy()
+        }
         if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
     }
 
@@ -331,6 +384,35 @@ internal class PlayerTrackManager(
             selectAudioTrack(chosen)
         }
         pendingPreferredAudio = null
+    }
+
+    private fun applyPreferredSubtitlePolicy() {
+        val spec = pendingPreferredSubtitle ?: return
+        if (playerProvider() == null) return
+        if (spec.disabled) {
+            disableSubtitles()
+            pendingPreferredSubtitle = null
+            pendingSubtitlePolicy = null
+            return
+        }
+        val tracks = flattenedTextTracks()
+        if (tracks.isEmpty()) return
+        val candidates = tracks.map { t ->
+            SubtitleTrackCandidate(
+                index = t.flatIndex,
+                language = t.format.language,
+                label = t.format.label,
+                isExternal = t.isExternal,
+                isDefault = (t.format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0,
+            )
+        }
+        val matched = matchPreferredSubtitleTrackIndex(candidates, spec)
+        pendingPreferredSubtitle = null
+        if (matched != null) {
+            selectSubtitleTrack(matched)
+        } else if (pendingSubtitlePolicy != null) {
+            applySubtitlePolicy()
+        }
     }
 
     private fun applySubtitlePolicy() {

@@ -235,6 +235,13 @@ internal fun LoginRouteHost(
                     nav.resetTo(postLoginRoute())
                 }
             },
+            onLoginWithCleartext = { u, p, allowHttp ->
+                vm.loginServer(srv.copy(allowInsecureHttp = allowHttp), u, p) { logged ->
+                    nav.pendingLogin = null
+                    vm.openServer(logged)
+                    nav.resetTo(postLoginRoute())
+                }
+            },
             onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         )
     }
@@ -256,6 +263,8 @@ internal fun WhoIsWatchingRouteHost(
             avatarOverride = srv.avatarOverride, serverType = srv.type,
             baseUrl = srv.baseUrl, defaultBaseUrl = srv.defaultBaseUrl,
             routes = srv.routes, selectedRouteUrl = srv.selectedRouteUrl,
+            allowInsecureHttp = srv.allowInsecureHttp,
+            lastWatchedAtMs = accountState.serverLastWatchedMs[srv.id],
         )
     }
     val hasAccountOverlay = nav.menuAccount != null || nav.editingProfileAccount != null || nav.editingRouteAccount != null
@@ -312,6 +321,17 @@ internal fun AddAccountRouteHost(
         onLoginWithTypeMode = { name, base, explicitType, user, pass ->
             val cleanBase = base.trim().trimEnd('/')
             val srv = MediaServer("srv-${System.currentTimeMillis()}", name.ifBlank { cleanBase }, cleanBase, type = explicitType ?: ServerType.JELLYFIN)
+            vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
+        },
+        onLoginWithOptions = { name, base, explicitType, allowHttp, user, pass ->
+            val cleanBase = base.trim().trimEnd('/')
+            val srv = MediaServer(
+                id = "srv-${System.currentTimeMillis()}",
+                name = name.ifBlank { cleanBase },
+                baseUrl = cleanBase,
+                type = explicitType ?: ServerType.JELLYFIN,
+                allowInsecureHttp = allowHttp,
+            )
             vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
         },
         onRestoreBackup = {

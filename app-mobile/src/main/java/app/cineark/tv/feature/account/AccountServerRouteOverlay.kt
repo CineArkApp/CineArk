@@ -46,6 +46,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.auth.model.ServerRoute
+import app.cineark.tv.feature.server.RouteProbeResult
+import app.cineark.tv.feature.server.ServerRepository
+import app.cineark.tv.feature.server.formatRouteProbeTrailing
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
@@ -75,6 +78,10 @@ fun AccountServerRouteOverlay(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     routeError: String? = null,
+    routeTesting: Boolean = false,
+    routeProbeResults: Map<String, RouteProbeResult> = emptyMap(),
+    onTestRoutes: () -> Unit = {},
+    onToggleAllowInsecureHttp: (Boolean) -> Unit = {},
 ) {
     var editingRoute by remember { mutableStateOf<ServerRoute?>(null) }
     var showAddRoute by remember { mutableStateOf(false) }
@@ -164,20 +171,22 @@ fun AccountServerRouteOverlay(
                     }
                 }
                 Spacer(Modifier.height(2.dp))
+                val defNormKey = ServerRepository.normalizeRouteUrl(defaultUrlDisplay).lowercase()
                 AccountMenuCapsule(
                     text = "默认线路",
                     subtitle = defaultUrlDisplay,
-                    trailing = if (activeDefault) "✓" else null,
+                    trailing = formatRouteProbeTrailing(activeDefault, routeProbeResults[defNormKey], routeTesting),
                     onClick = { onSelectRoute(null) },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 account.routes.forEach { route ->
                     val isSelected = !activeDefault &&
                         account.selectedRouteUrl.equals(route.url, ignoreCase = true)
+                    val routeKey = ServerRepository.normalizeRouteUrl(route.url).lowercase()
                     AccountMenuCapsule(
                         text = route.name,
                         subtitle = route.url,
-                        trailing = if (isSelected) "✓" else null,
+                        trailing = formatRouteProbeTrailing(isSelected, routeProbeResults[routeKey], routeTesting),
                         onClick = { onSelectRoute(route.url) },
                         onLongClick = { actionRouteTarget = route },
                         onLongClickLabel = "线路操作",
@@ -186,9 +195,22 @@ fun AccountServerRouteOverlay(
                 }
                 Spacer(Modifier.height(4.dp))
                 AccountMenuCapsule(
+                    text = if (routeTesting) "正在测速全部线路…" else "一键测速",
+                    subtitle = "并发检测各线路 HTTP 响应延迟",
+                    onClick = { if (!routeTesting) onTestRoutes() },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AccountMenuCapsule(
                     text = "添加线路",
                     leadingIcon = Icons.Filled.Add,
                     onClick = { showAddRoute = true },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                AccountMenuCapsule(
+                    text = "明文 HTTP 与跨协议直链",
+                    subtitle = "放行公网 HTTP 线路、HTTPS→HTTP 302 与代理",
+                    trailing = if (account.allowInsecureHttp) "已开启" else "已关闭",
+                    onClick = { onToggleAllowInsecureHttp(!account.allowInsecureHttp) },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -241,19 +263,21 @@ fun AccountServerRouteOverlay(
                         }
                     }
                     Spacer(Modifier.height(4.dp))
+                    val defNormKey = ServerRepository.normalizeRouteUrl(defaultUrlDisplay).lowercase()
                     AccountMenuCapsule(
                         text = "默认线路",
                         subtitle = defaultUrlDisplay,
-                        trailing = if (activeDefault) "✓" else null,
+                        trailing = formatRouteProbeTrailing(activeDefault, routeProbeResults[defNormKey], routeTesting),
                         onClick = { onSelectRoute(null) },
                     )
                     account.routes.forEach { route ->
                         val isSelected = !activeDefault &&
                             account.selectedRouteUrl.equals(route.url, ignoreCase = true)
+                        val routeKey = ServerRepository.normalizeRouteUrl(route.url).lowercase()
                         AccountMenuCapsule(
                             text = route.name,
                             subtitle = route.url,
-                            trailing = if (isSelected) "✓" else null,
+                            trailing = formatRouteProbeTrailing(isSelected, routeProbeResults[routeKey], routeTesting),
                             onClick = { onSelectRoute(route.url) },
                             onLongClick = { actionRouteTarget = route },
                             onLongClickLabel = "线路操作",
@@ -261,9 +285,20 @@ fun AccountServerRouteOverlay(
                     }
                     Spacer(Modifier.height(4.dp))
                     AccountMenuCapsule(
+                        text = if (routeTesting) "正在测速全部线路…" else "一键测速",
+                        subtitle = "并发检测各线路 HTTP 响应延迟",
+                        onClick = { if (!routeTesting) onTestRoutes() },
+                    )
+                    AccountMenuCapsule(
                         text = "添加线路",
                         leadingIcon = Icons.Filled.Add,
                         onClick = { showAddRoute = true },
+                    )
+                    AccountMenuCapsule(
+                        text = "明文 HTTP 与跨协议直链",
+                        subtitle = "放行公网 HTTP 线路、HTTPS→HTTP 302 与代理",
+                        trailing = if (account.allowInsecureHttp) "已开启" else "已关闭",
+                        onClick = { onToggleAllowInsecureHttp(!account.allowInsecureHttp) },
                     )
                 }
             }

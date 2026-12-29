@@ -17,6 +17,7 @@ internal data class StartupSessionSnapshot(
     val items: List<LibraryItem> = emptyList(),
     val heroItems: List<LibraryItem> = emptyList(),
     val resumeItems: List<LibraryItem> = emptyList(),
+    val nextUpItems: List<LibraryItem> = emptyList(),
     val libraryViews: List<MediaLibraryView> = emptyList(),
     val librarySections: List<HomeLibrarySection> = emptyList(),
     val recentLibraryViewIds: Map<String, List<String>> = emptyMap(),
@@ -33,6 +34,7 @@ internal fun MainStateStore.applyStartupSnapshot(snapshot: StartupSessionSnapsho
         items = if (snapshot.items.isNotEmpty() || snapshot.activeServer == null) snapshot.items else cur.items,
         heroItems = if (snapshot.heroItems.isNotEmpty() || snapshot.activeServer == null) snapshot.heroItems else cur.heroItems,
         resumeItems = if (snapshot.resumeItems.isNotEmpty() || snapshot.activeServer == null) snapshot.resumeItems else cur.resumeItems,
+        nextUpItems = if (snapshot.nextUpItems.isNotEmpty() || snapshot.activeServer == null) snapshot.nextUpItems else cur.nextUpItems,
         libraryViews = if (snapshot.libraryViews.isNotEmpty() || snapshot.activeServer == null) snapshot.libraryViews else cur.libraryViews,
         librarySections = if (snapshot.librarySections.isNotEmpty() || snapshot.activeServer == null) snapshot.librarySections else cur.librarySections,
         recentLibraryViewIds = snapshot.recentLibraryViewIds,
@@ -98,12 +100,14 @@ internal fun MainStateStore.commitHomeSnapshot(
     clearLibraryViewItems: Boolean,
     loading: Boolean? = null,
     error: String? = null,
+    nextUpItems: List<LibraryItem>? = null,
 ) = update { cur ->
     cur.copy(
         activeServer = activeServer ?: cur.activeServer,
         items = items,
         heroItems = heroItems,
         resumeItems = resumeItems,
+        nextUpItems = nextUpItems ?: cur.nextUpItems,
         libraryViews = libraryViews,
         librarySections = librarySections,
         loading = if (silentLoading) cur.loading else (loading ?: cur.loading),
@@ -144,11 +148,18 @@ internal fun MainStateStore.applyItemFavoriteLocally(
     } else {
         cur.favorites
     }
+    val nextHistoryByServer = cur.personal.historyByServer[serverId]?.let { existing ->
+        cur.personal.historyByServer + (serverId to existing.copy(
+            items = existing.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it },
+            nextUpItems = existing.nextUpItems.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it },
+        ))
+    } ?: cur.personal.historyByServer
     cur.copy(
         favorites = nextTopFavorites,
         currentItem = if (sameItem) cur.currentItem?.copy(userDataFavorite = nextFav) else cur.currentItem,
         items = if (isActiveServer) cur.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.items,
         resumeItems = if (isActiveServer) cur.resumeItems.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.resumeItems,
+        nextUpItems = if (isActiveServer) cur.nextUpItems.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it } else cur.nextUpItems,
         librarySections = if (isActiveServer) cur.librarySections.map { sec ->
             sec.copy(items = sec.items.map { if (it.id == item.id) it.copy(userDataFavorite = nextFav) else it })
         } else cur.librarySections,
@@ -163,7 +174,7 @@ internal fun MainStateStore.applyItemFavoriteLocally(
                 if (sameDetailServer && prev.id == item.id) prev.copy(userDataFavorite = nextFav) else prev
             }
         } else cur.detailsPreviewEpisode,
-        personal = cur.personal.copy(favoritesByServer = nextFavoritesByServer),
+        personal = cur.personal.copy(favoritesByServer = nextFavoritesByServer, historyByServer = nextHistoryByServer),
         itemFavoriteOverrides = nextMap,
         currentItemFavoriteOverride = if (sameItem) nextFav else cur.currentItemFavoriteOverride,
     )
@@ -186,6 +197,7 @@ internal fun MainStateStore.applyItemPlayedLocally(
         cur.personal.historyByServer[serverId]?.let { existing ->
             cur.personal.historyByServer + (serverId to existing.copy(
                 items = existing.items.filterNot { it.id == item.id || (isSeries && it.seriesId == item.id) },
+                nextUpItems = existing.nextUpItems.filterNot { it.id == item.id || (isSeries && it.seriesId == item.id) },
             ))
         } ?: cur.personal.historyByServer
     } else {
@@ -199,11 +211,17 @@ internal fun MainStateStore.applyItemPlayedLocally(
         items = if (isActive) {
             cur.items.map { if (it.id == item.id) updated else it }
         } else cur.items,
+        nextUpItems = if (isActive && nextPlayed) {
+            cur.nextUpItems.filterNot { it.id == item.id || (isSeries && it.seriesId == item.id) }
+        } else cur.nextUpItems,
         librarySections = if (isActive) cur.librarySections.map { sec ->
             sec.copy(items = sec.items.map { if (it.id == item.id) updated else it })
         } else cur.librarySections,
         favorites = if (isActive) cur.favorites.map { if (it.id == item.id) updated else it } else cur.favorites,
         personal = cur.personal.copy(historyByServer = nextHistoryByServer),
+        serverLastWatchedMs = if (nextPlayed && serverId.isNotBlank()) {
+            cur.serverLastWatchedMs + (serverId to System.currentTimeMillis())
+        } else cur.serverLastWatchedMs,
         episodes = when {
             !sameDetailServer || (isSeries && !sameSeries) -> cur.episodes
             sameSeries -> cur.episodes.map {
@@ -302,7 +320,14 @@ internal fun MainStateStore.applyItemProgressLocally(
     }
     update { cur ->
         val nextEpisodes = cur.episodes.map(mark)
-        val nextResume = if (watched) cur.resumeItems.filterNot { it.id == item.id } else cur.resumeItems.map(mark)
+        val promotedFromNextUp = !watched && (nextTicks ?: 0L) > 0L &&
+            cur.resumeItems.none { it.id == item.id } &&
+            cur.nextUpItems.any { it.id == item.id }
+        val nextResume = when {
+            watched -> cur.resumeItems.filterNot { it.id == item.id }
+            promotedFromNextUp -> listOf(mark(item).copy(lastPlayedMs = System.currentTimeMillis())) + cur.resumeItems
+            else -> cur.resumeItems.map(mark)
+        }
         val epSeriesId = item.seriesId?.takeIf { it.isNotBlank() }
         val matchesCurrentSeries = item.type == ItemType.EPISODE && (
             (epSeriesId != null && (cur.currentItem?.id == epSeriesId || cur.currentItem?.seriesId == epSeriesId)) ||
@@ -332,6 +357,9 @@ internal fun MainStateStore.applyItemProgressLocally(
             lastPlayedEpisodeId = nextLastPlayedId,
             detailsPreviewEpisode = nextPreview,
             resumeItems = if (updateHome) nextResume else cur.resumeItems,
+            nextUpItems = if (updateHome && (watched || (nextTicks ?: 0L) > 0L)) {
+                cur.nextUpItems.filterNot { it.id == item.id }
+            } else cur.nextUpItems,
         )
     }
 }

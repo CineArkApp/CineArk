@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
 import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.filterNextUpItems
 import app.cineark.tv.feature.home.isFreshFor
 import app.cineark.tv.feature.state.StartupSessionSnapshot
 
@@ -88,6 +89,7 @@ internal class StartupSessionLoader(
                         items = cached.items,
                         heroItems = cachedHero,
                         resumeItems = cached.resumeItems,
+                        nextUpItems = filterNextUpItems(cached.nextUpItems, cached.resumeItems),
                         libraryViews = cached.libraryViews,
                         librarySections = cached.librarySections,
                         recentLibraryViewIds = recentViews,

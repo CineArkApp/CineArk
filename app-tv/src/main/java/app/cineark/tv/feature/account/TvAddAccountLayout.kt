@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -49,7 +51,7 @@ import app.cineark.tv.feature.settings.BackupQrMode
 import app.cineark.tv.feature.settings.BackupQrOverlay
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun BoxScope.DeviceAddAccountLayout(
     baseUrl: String,
@@ -73,9 +75,12 @@ internal fun BoxScope.DeviceAddAccountLayout(
     onRestoreBackup: () -> Unit,
     qrUrl: String?,
     onBack: (() -> Unit)?,
+    cleartextLabel: String = "明文HTTP: 仅内网",
+    onToggleCleartext: () -> Unit = {},
 ) {
     var showBackupRestoreQr by remember { mutableStateOf(false) }
     var hadBackupRestoreQr by remember { mutableStateOf(false) }
+    val cleartextFocus = remember { FocusRequester() }
     val restoreFocus = remember { FocusRequester() }
     var restoreFocused by remember { mutableStateOf(false) }
     val latestRestoreFocused by rememberUpdatedState(restoreFocused)
@@ -159,9 +164,9 @@ internal fun BoxScope.DeviceAddAccountLayout(
                 focusRequester = passFocus,
                 nextFocusRequester = submitFocus,
             )
-            Row(
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 AddAccountSubmitButton(
                     text = "连接并登录",
@@ -173,10 +178,18 @@ internal fun BoxScope.DeviceAddAccountLayout(
                 )
                 AddAccountGhostPill(text = serverTypeLabel, onClick = onCycleServerType)
                 AddAccountGhostPill(
+                    text = cleartextLabel,
+                    onClick = onToggleCleartext,
+                    modifier = Modifier
+                        .focusRequester(cleartextFocus)
+                        .focusProperties { right = restoreFocus },
+                )
+                AddAccountGhostPill(
                     text = "恢复备份",
                     onClick = restoreAction,
                     modifier = Modifier
                         .focusRequester(restoreFocus)
+                        .focusProperties { left = cleartextFocus }
                         .onFocusChanged { restoreFocused = it.isFocused || it.hasFocus },
                 )
             }

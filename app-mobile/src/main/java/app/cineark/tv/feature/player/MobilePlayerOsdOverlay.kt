@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SpeakerNotesOff
@@ -84,12 +85,14 @@ internal fun MobilePlayerOsdOverlay(
     val audioTrackCount = remember(tracksRev, controller) { controller.audioTracks().size }
     val hasActiveSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() != null }
     val danmakuActive = controller.isDanmakuEnabled() && dmState.count > 0
-    val capabilities = remember(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size) {
-        resolvePlayerOsdCapabilities(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size)
+    val hasChapters = remember(session.item.chapters) { hasNavigableChapters(session.item.chapters) }
+    val capabilities = remember(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size, hasChapters) {
+        resolvePlayerOsdCapabilities(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size, hasChapters)
     }
     val visibleFeatures = remember(capabilities, speed, isNonDefaultSpeed, hasActiveSub, danmakuActive) {
         buildList {
             if (capabilities.showEpisodes) add(MobileOsdFeature("episodes", "选集", Icons.AutoMirrored.Rounded.PlaylistPlay, onClick = onOpenEpisodes))
+            if (capabilities.showChapters) add(MobileOsdFeature("chapters", "章节", Icons.Rounded.Bookmarks, onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.CHAPTERS) }))
             add(MobileOsdFeature("speed", formatSpeedLabel(speed), Icons.Rounded.Speed, speedHint = isNonDefaultSpeed, onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED) }))
             if (capabilities.showSubtitle) add(MobileOsdFeature("subtitle", "字幕", if (hasActiveSub) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff, offState = !hasActiveSub, onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null) }))
             if (capabilities.showAudio) add(MobileOsdFeature("audio", "音轨", Icons.Rounded.Audiotrack, onClick = { onOpenPanelTab(OsdPanel.AUDIO, null) }))

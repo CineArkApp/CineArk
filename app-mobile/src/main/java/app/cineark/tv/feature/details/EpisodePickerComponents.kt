@@ -24,6 +24,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
@@ -70,17 +72,19 @@ import app.cineark.tv.feature.server.LibraryItem
 enum class EpisodeViewMode { CARDS, GRID }
 
 /** 选集卡片行按 ↑ 时优先落焦的顶栏目标。 */
-internal enum class EpisodeHeaderFocusTarget { BUCKET, SEASON, VIEW_MODE, MOVE_UP_OUT }
+internal enum class EpisodeHeaderFocusTarget { BUCKET, SEASON, VIEW_MODE, SORT_ORDER, MOVE_UP_OUT }
 
-/** 纯函数：按分段胶囊 > 多季胶囊 > 视图切换按钮 > 向上跳出 的优先级决定选集顶栏落焦目标。 */
+/** 纯函数：按分段胶囊 > 多季胶囊 > 视图切换按钮 > 正倒序按钮 > 向上跳出 的优先级决定选集顶栏落焦目标。 */
 internal fun resolveEpisodeHeaderUpTarget(
     bucketCount: Int,
     seasonCount: Int,
     episodeCount: Int,
+    hasSortToggle: Boolean = false,
 ): EpisodeHeaderFocusTarget = when {
     bucketCount > 1 -> EpisodeHeaderFocusTarget.BUCKET
     seasonCount > 1 -> EpisodeHeaderFocusTarget.SEASON
     episodeCount > 12 -> EpisodeHeaderFocusTarget.VIEW_MODE
+    hasSortToggle && episodeCount > 1 -> EpisodeHeaderFocusTarget.SORT_ORDER
     else -> EpisodeHeaderFocusTarget.MOVE_UP_OUT
 }
 
@@ -126,12 +130,14 @@ fun SegmentedEpisodePicker(
     onUserFocusChanged: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val buckets = remember(episodes) { buildEpisodeRangeBuckets(episodes) }
-    val currentBucketIdx = remember(buckets, episodes, currentItemId) {
-        findEpisodeBucketIndex(buckets, episodes, currentItemId)
+    var descending by remember(selectedSeasonId) { mutableStateOf(false) }
+    val orderedEpisodes = remember(episodes, descending) { orderEpisodesForDisplay(episodes, descending) }
+    val buckets = remember(orderedEpisodes) { buildEpisodeRangeBuckets(orderedEpisodes) }
+    val currentBucketIdx = remember(buckets, orderedEpisodes, currentItemId) {
+        findEpisodeBucketIndex(buckets, orderedEpisodes, currentItemId)
     }
     var selectedBucketIdx by remember(episodes) { mutableIntStateOf(currentBucketIdx) }
-    LaunchedEffect(currentBucketIdx, episodes.size) {
+    LaunchedEffect(currentBucketIdx, orderedEpisodes.size) {
         if (selectedBucketIdx !in buckets.indices) {
             selectedBucketIdx = currentBucketIdx.coerceIn(0, (buckets.size - 1).coerceAtLeast(0))
         }
@@ -140,21 +146,22 @@ fun SegmentedEpisodePicker(
     LaunchedEffect(currentItemId, episodes.firstOrNull()?.id) {
         selectedBucketIdx = currentBucketIdx
     }
-    LaunchedEffect(returnFocusItemId, episodes.size) {
+    LaunchedEffect(returnFocusItemId, orderedEpisodes.size) {
         if (!returnFocusItemId.isNullOrBlank()) {
-            val returnBucketIdx = findEpisodeBucketIndex(buckets, episodes, returnFocusItemId)
+            val returnBucketIdx = findEpisodeBucketIndex(buckets, orderedEpisodes, returnFocusItemId)
             if (returnBucketIdx in buckets.indices) selectedBucketIdx = returnBucketIdx
         }
     }
 
     val activeBucket = buckets.getOrNull(selectedBucketIdx) ?: return
-    val slice = remember(episodes, activeBucket) {
-        episodes.subList(activeBucket.startIndex, activeBucket.endIndexExclusive)
+    val slice = remember(orderedEpisodes, activeBucket) {
+        orderedEpisodes.subList(activeBucket.startIndex, activeBucket.endIndexExclusive)
     }
 
     val activeBucketFocus = remember { FocusRequester() }
     val activeSeasonFocus = remember { FocusRequester() }
     val modeToggleFocus = remember { FocusRequester() }
+    val sortToggleFocus = remember { FocusRequester() }
     val currentEpFocus = remember { FocusRequester() }
     val focusTargetForContent = externalEntryFocusRequester ?: currentEpFocus
     var headerRowFocused by remember { mutableStateOf(false) }
@@ -194,7 +201,7 @@ fun SegmentedEpisodePicker(
         verticalArrangement = Arrangement.spacedBy(if (compactDrawerStyle) 12.dp else 14.dp),
     ) {
         // 顶部控制栏：播放页单季抽屉去掉多余「选集（60）」标题，直接从分段胶囊起头；短剧无分季/分段/切换时整栏隐藏。
-        val showHeaderRow = !compactDrawerStyle || seasons.size > 1 || buckets.size > 1 || episodes.size > 12
+        val showHeaderRow = !compactDrawerStyle || seasons.size > 1 || buckets.size > 1 || episodes.size > 1
         if (showHeaderRow && isCompactMobile) Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -240,6 +247,16 @@ fun SegmentedEpisodePicker(
                     )
                 } else {
                     Spacer(Modifier.weight(1f))
+                }
+                if (episodes.size > 1) {
+                    EpisodeSortOrderToggle(
+                        descending = descending,
+                        focusRequester = sortToggleFocus,
+                        onToggle = {
+                            descending = !descending
+                            selectedBucketIdx = 0
+                        },
+                    )
                 }
                 if (episodes.size > 12) {
                     EpisodeViewModeToggle(
@@ -363,6 +380,17 @@ fun SegmentedEpisodePicker(
                 Spacer(Modifier.weight(1f))
             }
 
+            if (episodes.size > 1) {
+                EpisodeSortOrderToggle(
+                    descending = descending,
+                    focusRequester = sortToggleFocus,
+                    onToggle = {
+                        descending = !descending
+                        selectedBucketIdx = 0
+                    },
+                )
+            }
+
             if (episodes.size > 12) {
                 EpisodeViewModeToggle(
                     mode = viewMode,
@@ -374,13 +402,19 @@ fun SegmentedEpisodePicker(
         }
 
         // 内容区：默认分段剧照模式 / 一键切换 10 列数字网格模式
-        val headerTarget = resolveEpisodeHeaderUpTarget(buckets.size, seasons.size, episodes.size)
+        val headerTarget = resolveEpisodeHeaderUpTarget(
+            bucketCount = buckets.size,
+            seasonCount = seasons.size,
+            episodeCount = episodes.size,
+            hasSortToggle = episodes.size > 1,
+        )
         val hasFocusableHeader = headerTarget != EpisodeHeaderFocusTarget.MOVE_UP_OUT
         val moveUpToHeader: () -> Unit = {
             val focusedHeader = when (headerTarget) {
                 EpisodeHeaderFocusTarget.BUCKET -> runCatching { activeBucketFocus.requestFocus() }.isSuccess
                 EpisodeHeaderFocusTarget.SEASON -> runCatching { activeSeasonFocus.requestFocus() }.isSuccess
                 EpisodeHeaderFocusTarget.VIEW_MODE -> runCatching { modeToggleFocus.requestFocus() }.isSuccess
+                EpisodeHeaderFocusTarget.SORT_ORDER -> runCatching { sortToggleFocus.requestFocus() }.isSuccess
                 EpisodeHeaderFocusTarget.MOVE_UP_OUT -> false
             }
             if (!focusedHeader) {
@@ -482,6 +516,30 @@ internal fun PickerMiniPill(
                     .background(if (focused) ArkFocusText else EpAccentGold),
             )
         }
+    }
+}
+
+@Composable
+internal fun EpisodeSortOrderToggle(
+    descending: Boolean,
+    focusRequester: FocusRequester? = null,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(EpPillShape)
+            .background(CineArkGlassHighlight)
+            .border(1.dp, EpGlassBorder, EpPillShape)
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ModeSegmentButton(
+            label = if (descending) "倒序" else "正序",
+            icon = if (descending) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
+            selected = descending,
+            focusRequester = focusRequester,
+            onClick = onToggle,
+        )
     }
 }
 

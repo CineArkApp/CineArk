@@ -618,6 +618,74 @@ internal fun MobileDanmakuOffsetRow(
 }
 
 @Composable
+internal fun MobileSubtitleOffsetRow(
+    offsetMs: Long,
+    onAdjust: (Long) -> Unit,
+    onReset: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MobileSheetRowShape)
+            .background(Color.Black.copy(alpha = 0.24f))
+            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "字幕偏移",
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.5.sp),
+                fontWeight = FontWeight.Medium,
+                color = CineArkOnDark.copy(alpha = 0.88f),
+            )
+            Text(
+                text = formatSubtitleOffsetLabel(offsetMs),
+                style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                fontWeight = FontWeight.SemiBold,
+                color = if (offsetMs == 0L) ArkTextSecondary else CineArkGoldLight,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val steps = listOf(
+                "-0.5s" to { onAdjust(-SUBTITLE_OFFSET_COARSE_STEP_MS) },
+                "-0.1s" to { onAdjust(-SUBTITLE_OFFSET_MICRO_STEP_MS) },
+                "归零" to onReset,
+                "+0.1s" to { onAdjust(+SUBTITLE_OFFSET_MICRO_STEP_MS) },
+                "+0.5s" to { onAdjust(+SUBTITLE_OFFSET_COARSE_STEP_MS) },
+            )
+            steps.forEach { (label, action) ->
+                val isResetActive = label == "归零" && offsetMs != 0L
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(36.dp)
+                        .clip(MobileSheetTabShape)
+                        .background(if (isResetActive) ArkFocusBg else Color.White.copy(alpha = 0.08f))
+                        .arkInteractive(onClick = action),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 12.sp,
+                        fontWeight = if (isResetActive) FontWeight.Bold else FontWeight.Medium,
+                        color = if (isResetActive) ArkFocusText else Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun MobileSheetBackRow(onClick: () -> Unit) {
     Box(
         modifier = Modifier

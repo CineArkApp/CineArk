@@ -7,7 +7,9 @@ import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
+import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.MediaVersion
+import java.util.Locale
 
 /** 进度条片头/片尾高亮区间（归一化比例 0f..1f）。 */
 data class SegmentMarkerRange(
@@ -168,6 +170,76 @@ class DoubleBackExitGuard(private val windowMs: Long = 2_000L) {
         lastPressAtMs = -1L
     }
 }
+
+/** 播放器可视化章节列表展示项。 */
+data class DisplayChapter(
+    val index: Int,
+    val title: String,
+    val startMs: Long,
+    val endMs: Long?,
+    val markerBadge: String? = null,
+)
+
+/** 是否存在可供快跳的章节（>= 2 个章节，或单个非 0 起点标记章节）。 */
+fun hasNavigableChapters(chapters: List<MediaChapter>): Boolean =
+    chapters.size > 1 || (chapters.size == 1 && chapters[0].startMs > 0L)
+
+/** 格式化章节时间戳（< 1 小时显示 MM:SS，>= 1 小时显示 H:MM:SS）。 */
+fun formatChapterTimestamp(ms: Long): String {
+    val safeSec = ms.coerceAtLeast(0L) / 1000L
+    val h = safeSec / 3600L
+    val m = (safeSec % 3600L) / 60L
+    val s = safeSec % 60L
+    return if (h > 0L) {
+        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}
+
+private fun resolveChapterMarkerBadge(markerType: String?): String? = when (markerType?.trim()?.lowercase(Locale.US)) {
+    "introstart", "intro" -> "片头"
+    "creditsstart", "credits", "outro", "outrostart" -> "片尾"
+    "recapstart", "recap" -> "前情"
+    else -> null
+}
+
+/** 将原始 MediaChapter 列表规范化为按起点升序排列、带区间终点的可视化章节项。 */
+fun buildDisplayChapters(
+    chapters: List<MediaChapter>,
+    durationMs: Long = 0L,
+): List<DisplayChapter> {
+    if (chapters.isEmpty()) return emptyList()
+    val sorted = chapters.sortedBy { it.startMs.coerceAtLeast(0L) }
+    return sorted.mapIndexed { idx, ch ->
+        val start = ch.startMs.coerceAtLeast(0L)
+        val nextStart = sorted.getOrNull(idx + 1)?.startMs?.coerceAtLeast(0L)
+        val end = when {
+            nextStart != null && nextStart > start -> nextStart
+            durationMs > start -> durationMs
+            else -> null
+        }
+        val title = ch.name.trim().ifBlank { "章节 ${idx + 1}" }
+        DisplayChapter(
+            index = idx,
+            title = title,
+            startMs = start,
+            endMs = end,
+            markerBadge = resolveChapterMarkerBadge(ch.markerType),
+        )
+    }
+}
+
+/** 根据实时播放进度（毫秒）命中当前所处章节下标；未进入首个章节或无章节时返回 -1。 */
+fun resolveActiveChapterIndex(
+    chapters: List<DisplayChapter>,
+    positionMs: Long,
+): Int {
+    if (chapters.isEmpty()) return -1
+    val pos = positionMs.coerceAtLeast(0L)
+    return chapters.indexOfLast { pos >= it.startMs }
+}
+
 
 
 

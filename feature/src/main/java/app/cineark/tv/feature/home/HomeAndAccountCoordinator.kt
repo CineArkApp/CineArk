@@ -49,6 +49,7 @@ internal class HomeAndAccountCoordinator(
     clockMs: () -> Long = { System.currentTimeMillis() },
     onServerRemoved: (MediaServer) -> Unit = {},
     sectionRetryDelayMs: Long = 3_200L,
+    readLocalLastPlayedByServer: suspend () -> Map<String, Long> = { emptyMap() },
 ) {
     private val heroCoordinator = HeroTrailerCoordinator(
         serverRepository = serverRepository,
@@ -73,7 +74,9 @@ internal class HomeAndAccountCoordinator(
         hasLibraryViewItems = hasLibraryViewItems,
         hasCurrentDetailItem = hasCurrentDetailItem,
         updateHome = updateHome,
-        commitHomeSnapshot = commitHomeSnapshot,
+        commitHomeSnapshot = { srv, items, hero, resume, views, sections, silent, clearLib, loading, error ->
+            commitHomeSnapshot(srv, items, hero, resume, views, sections, silent, clearLib, loading, error)
+        },
         clearLibraryViewItems = clearLibraryViewItems,
         applyRouteFailover = applyRouteFailover,
         currentEpoch = currentEpoch,
@@ -97,6 +100,7 @@ internal class HomeAndAccountCoordinator(
         clockMs = clockMs,
         onServerRemoved = onServerRemoved,
         onRemoveHomeCacheTimestamp = homeFeedCoordinator::removeServerCacheTimestamp,
+        readLocalLastPlayedByServer = readLocalLastPlayedByServer,
     )
 
     val heroMetadata: StateFlow<AggregatedMetadata?> get() = heroCoordinator.heroMetadata
@@ -197,6 +201,9 @@ internal class HomeAndAccountCoordinator(
         updateAvatar: Boolean = false,
     ) = accountCoordinator.updateAccountProfile(serverId, displayName, username, avatarOverride, updateAvatar)
     fun clearRouteError() = accountCoordinator.clearRouteError()
+    fun testServerRoutes(serverId: String) = accountCoordinator.testServerRoutes(serverId)
+    fun setServerAllowInsecureHttp(serverId: String, enabled: Boolean) =
+        accountCoordinator.setServerAllowInsecureHttp(serverId, enabled)
     fun updateAccountRoute(serverId: String, newBaseUrl: String) = accountCoordinator.updateAccountRoute(serverId, newBaseUrl)
     fun addServerRoute(serverId: String, routeName: String, routeUrl: String) = accountCoordinator.addServerRoute(serverId, routeName, routeUrl)
     fun selectServerRoute(serverId: String, routeUrl: String?) = accountCoordinator.selectServerRoute(serverId, routeUrl)

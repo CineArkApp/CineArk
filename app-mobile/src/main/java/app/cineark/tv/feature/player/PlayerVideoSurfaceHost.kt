@@ -28,6 +28,7 @@ internal fun PlayerVideoSurfaceHost(
     osdVisible: Boolean,
     isPaused: Boolean,
     seekPreviewMs: Long?,
+    keepScreenOnEnabled: Boolean = !isPaused,
 ) {
     val assActive = controller?.isAssActive ?: false
     val currentAssHandler = controller?.assHandler
@@ -58,7 +59,7 @@ internal fun PlayerVideoSurfaceHost(
                             this.player = player
                             resizeMode = aspectMode.resizeMode
                             useController = false
-                            keepScreenOn = !isPaused
+                            keepScreenOn = keepScreenOnEnabled
                             isFocusable = false
                             isFocusableInTouchMode = false
                             assHostRef[0] = CineArkAssOverlayHost(this)
@@ -69,7 +70,7 @@ internal fun PlayerVideoSurfaceHost(
                         if (view.resizeMode != aspectMode.resizeMode) {
                             view.resizeMode = aspectMode.resizeMode
                         }
-                        view.keepScreenOn = !isPaused
+                        view.keepScreenOn = keepScreenOnEnabled
                         val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive"
                         if (lastAppliedSubKey != subKey) {
                             lastAppliedSubKey = subKey

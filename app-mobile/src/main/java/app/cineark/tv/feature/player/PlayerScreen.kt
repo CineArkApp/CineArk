@@ -54,10 +54,18 @@ fun PlayerScreen(
 ) {
     val profile = LocalArkUiProfile.current
     val windowChrome = LocalArkWindowChrome.current
+    val mobileBridge = LocalMobilePlayerBridge.current
     val fallbackSettings = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (settingsStore?.state ?: fallbackSettings).collectAsState()
 
     val ui = remember { PlayerOverlayUiState() }
+    LaunchedEffect(mobileBridge.isInPipMode) {
+        if (mobileBridge.isInPipMode) {
+            ui.osdVisible = false
+            ui.episodeDrawerVisible = false
+            ui.resetPanelState()
+        }
+    }
     val latestSession by rememberUpdatedState(session)
     val latestController by rememberUpdatedState(controller)
     val currentPlaybackIdentity = resolvePlaybackSeekIdentity(session, controller)
@@ -74,6 +82,12 @@ fun PlayerScreen(
     LaunchedEffect(controller, ui.canvasSize) {
         if (ui.canvasSize.width > 0 && ui.canvasSize.height > 0) {
             controller?.setCanvasSize(ui.canvasSize.width, ui.canvasSize.height)
+        }
+    }
+
+    LaunchedEffect(controller, controller?.aspectMode) {
+        if (controller != null) {
+            ui.aspectMode = controller.aspectMode
         }
     }
 
@@ -198,83 +212,93 @@ fun PlayerScreen(
         val displayTitle = remember(session.item) { formatPlayerDisplayTitle(session.item) }
         PlayerVideoSurfaceHost(
             controller = controller, player = player, settings = settings, aspectMode = ui.aspectMode,
-            episodeDrawerVisible = ui.episodeDrawerVisible,
-            osdVisible = ui.osdVisible, isPaused = isPaused,
-            seekPreviewMs = activeSeekPreviewMs,
+            episodeDrawerVisible = ui.episodeDrawerVisible && !mobileBridge.isInPipMode,
+            osdVisible = ui.osdVisible && !mobileBridge.isInPipMode,
+            isPaused = isPaused && !mobileBridge.isInPipMode,
+            seekPreviewMs = if (mobileBridge.isInPipMode) null else activeSeekPreviewMs,
+            keepScreenOnEnabled = !isPaused,
         )
 
-        controller?.let { DanmakuOverlay(it) }
+        if (!mobileBridge.isInPipMode) {
+            controller?.let { DanmakuOverlay(it) }
+        }
 
-        PlayerHudPromptHost(
-            session = session, controller = controller, player = player, displayTitle = displayTitle,
-            windowChrome = windowChrome, settings = settings,
-            aspectMode = ui.aspectMode, statusToast = ui.statusToast,
-            exitHintVisible = ui.exitHintVisible, hasModalOverlay = hasModalOverlay, hasError = hasError,
-            isPaused = isPaused, showInfoHud = ui.showInfoHud, osdVisible = ui.osdVisible,
-            screenLocked = ui.screenLocked, lockOverlayVisible = ui.lockOverlayVisible, preBoostSpeed = ui.preBoostSpeed,
-            playbackIdentity = currentPlaybackIdentity,
-            isTouchScrubbing = activeTouchScrubbing, seekOriginMs = activeSeekOriginMs, seekPreviewMs = activeSeekPreviewMs,
-            previewBitmap = previewBitmap, showSkipPill = showSkipPill, promptSeg = promptSeg,
-            promptSegKey = promptSegKey, skipIntroFocusRequester = skipIntroFocusRequester,
-            videoFocusRequester = videoFocusRequester, doubleBackGuard = ui.doubleBackGuard,
-            showAutoNextCard = showAutoNextCard, nextEpisode = nextEpisode, autoNextCountdownSec = autoNextCountdownSec,
-            onSetOsdVisible = { ui.osdVisible = it }, onBumpOsdHide = { ui.osdHideTick += 1 },
-            onSetLockOverlayVisible = { ui.lockOverlayVisible = it }, onBumpLockOverlay = { ui.lockOverlayTick += 1 },
-            onSetPreBoostSpeed = { ui.preBoostSpeed = it },
-            onTouchSeekPreview = { identity, originMs, targetMs ->
-                if (identity != null && identity == resolvePlaybackSeekIdentity(latestSession, latestController)) {
-                    ui.updateTouchSeekPreview(identity, originMs, targetMs)
-                }
-            },
-            onTouchSeekCommit = { identity, targetMs ->
-                ui.commitTouchSeekIfValid(
-                    expectedIdentity = identity,
-                    targetMs = targetMs,
-                    currentIdentityProvider = { resolvePlaybackSeekIdentity(latestSession, latestController) },
-                    controller = latestController,
-                )
-            },
-            onTouchSeekCancel = { identity -> ui.cancelTouchSeek(identity) },
-            onClearSeekPreview = { ui.clearSeekPreview() },
-            onSetScreenLocked = { ui.screenLocked = it }, onSetShowInfoHud = { ui.showInfoHud = it },
-            onShowToast = ui::showToast, onDismissSkipSegment = { dismissedSkipSegmentKey = it },
-            onCancelAutoNextForItem = { autoNextCancelledForId = true },
-            onTriggerSeekStep = triggerSeekStep, onSelectEpisode = handleSelectEpisode,
-            onRetryPlayback = handleRetryPlayback, onCancelAutoNext = onCancelAutoNext, onBack = onBack,
-        )
-        PlayerPanelHost(
-            session = session, controller = controller, player = player, displayTitle = displayTitle,
-            profile = profile, windowChrome = windowChrome, settings = settings,
-            settingsStore = settingsStore, aspectMode = ui.aspectMode, showInfoHud = ui.showInfoHud,
-            osdVisible = ui.osdVisible, seekPreviewMs = activeSeekPreviewMs, hasModalOverlay = hasModalOverlay,
-            episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
-            nextEpisode = nextEpisode, promptSeg = promptSeg,
-            episodeDrawerVisible = ui.episodeDrawerVisible, episodeViewMode = ui.episodeViewMode,
-            panel = ui.panel, panelSubRoute = ui.panelSubRoute,
-            panelOpenedDirectlyToSub = ui.panelOpenedDirectlyToSub,
-            returnToOsdOnOverlayClose = ui.returnToOsdOnOverlayClose,
-            osdRestoreFocusTarget = ui.osdRestoreFocusTarget,
-            onBumpOsdHide = { ui.osdHideTick += 1 },
-            onSetTouchScrubbing = { scrubbing ->
-                ui.setTouchScrubbing(scrubbing, resolvePlaybackSeekIdentity(latestSession, latestController))
-            },
-            onSetOsdVisible = { ui.osdVisible = it },
-            onSetEpisodeDrawerVisible = { ui.episodeDrawerVisible = it },
-            onSetEpisodeViewMode = { ui.episodeViewMode = it },
-            onSetPanel = { ui.panel = it }, onSetPanelSubRoute = { ui.panelSubRoute = it },
-            onSetPanelOpenedDirectlyToSub = { ui.panelOpenedDirectlyToSub = it },
-            onSetReturnToOsd = { ui.returnToOsdOnOverlayClose = it },
-            onSetOsdRestoreFocusTarget = { ui.osdRestoreFocusTarget = it },
-            onSetShowInfoHud = { ui.showInfoHud = it }, onSetScreenLocked = { ui.screenLocked = it },
-            onSetLockOverlayVisible = { ui.lockOverlayVisible = it }, onBumpLockOverlay = { ui.lockOverlayTick += 1 },
-            onSetAspectMode = { ui.aspectMode = it }, onShowToast = ui::showToast,
-            onOpenPanel = ui::openPanel, onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
-            onCloseSidePanelOneStep = ui::closeSidePanelOneStep,
-            onSelectEpisode = handleSelectEpisode, onSelectSeason = onSelectSeason,
-            onSwitchVersion = handleSwitchVersion, onOpenItemDetails = onOpenItemDetails,
-            onMarkIntroStart = onMarkIntroStart, onMarkIntroEnd = onMarkIntroEnd,
-            onMarkOutroStart = onMarkOutroStart, onClearIntroMark = onClearIntroMark,
-            onBack = onBack,
-        )
+        if (!mobileBridge.isInPipMode) {
+            PlayerHudPromptHost(
+                session = session, controller = controller, player = player, displayTitle = displayTitle,
+                windowChrome = windowChrome, settings = settings,
+                aspectMode = ui.aspectMode, statusToast = ui.statusToast,
+                exitHintVisible = ui.exitHintVisible, hasModalOverlay = hasModalOverlay, hasError = hasError,
+                isPaused = isPaused, showInfoHud = ui.showInfoHud, osdVisible = ui.osdVisible,
+                screenLocked = ui.screenLocked, lockOverlayVisible = ui.lockOverlayVisible, preBoostSpeed = ui.preBoostSpeed,
+                playbackIdentity = currentPlaybackIdentity,
+                isTouchScrubbing = activeTouchScrubbing, seekOriginMs = activeSeekOriginMs, seekPreviewMs = activeSeekPreviewMs,
+                previewBitmap = previewBitmap, showSkipPill = showSkipPill, promptSeg = promptSeg,
+                promptSegKey = promptSegKey, skipIntroFocusRequester = skipIntroFocusRequester,
+                videoFocusRequester = videoFocusRequester, doubleBackGuard = ui.doubleBackGuard,
+                showAutoNextCard = showAutoNextCard, nextEpisode = nextEpisode, autoNextCountdownSec = autoNextCountdownSec,
+                onSetOsdVisible = { ui.osdVisible = it }, onBumpOsdHide = { ui.osdHideTick += 1 },
+                onSetLockOverlayVisible = { ui.lockOverlayVisible = it }, onBumpLockOverlay = { ui.lockOverlayTick += 1 },
+                onSetPreBoostSpeed = { ui.preBoostSpeed = it },
+                onTouchSeekPreview = { identity, originMs, targetMs ->
+                    if (identity != null && identity == resolvePlaybackSeekIdentity(latestSession, latestController)) {
+                        ui.updateTouchSeekPreview(identity, originMs, targetMs)
+                    }
+                },
+                onTouchSeekCommit = { identity, targetMs ->
+                    ui.commitTouchSeekIfValid(
+                        expectedIdentity = identity,
+                        targetMs = targetMs,
+                        currentIdentityProvider = { resolvePlaybackSeekIdentity(latestSession, latestController) },
+                        controller = latestController,
+                    )
+                },
+                onTouchSeekCancel = { identity -> ui.cancelTouchSeek(identity) },
+                onClearSeekPreview = { ui.clearSeekPreview() },
+                onSetScreenLocked = { ui.screenLocked = it }, onSetShowInfoHud = { ui.showInfoHud = it },
+                onShowToast = ui::showToast, onDismissSkipSegment = { dismissedSkipSegmentKey = it },
+                onCancelAutoNextForItem = { autoNextCancelledForId = true },
+                onTriggerSeekStep = triggerSeekStep, onSelectEpisode = handleSelectEpisode,
+                onRetryPlayback = handleRetryPlayback, onCancelAutoNext = onCancelAutoNext, onBack = onBack,
+            )
+            PlayerPanelHost(
+                session = session, controller = controller, player = player, displayTitle = displayTitle,
+                profile = profile, windowChrome = windowChrome, settings = settings,
+                settingsStore = settingsStore, aspectMode = ui.aspectMode, showInfoHud = ui.showInfoHud,
+                osdVisible = ui.osdVisible, seekPreviewMs = activeSeekPreviewMs, hasModalOverlay = hasModalOverlay,
+                episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
+                nextEpisode = nextEpisode, promptSeg = promptSeg,
+                episodeDrawerVisible = ui.episodeDrawerVisible, episodeViewMode = ui.episodeViewMode,
+                panel = ui.panel, panelSubRoute = ui.panelSubRoute,
+                panelOpenedDirectlyToSub = ui.panelOpenedDirectlyToSub,
+                returnToOsdOnOverlayClose = ui.returnToOsdOnOverlayClose,
+                osdRestoreFocusTarget = ui.osdRestoreFocusTarget,
+                onBumpOsdHide = { ui.osdHideTick += 1 },
+                onSetTouchScrubbing = { scrubbing ->
+                    ui.setTouchScrubbing(scrubbing, resolvePlaybackSeekIdentity(latestSession, latestController))
+                },
+                onSetOsdVisible = { ui.osdVisible = it },
+                onSetEpisodeDrawerVisible = { ui.episodeDrawerVisible = it },
+                onSetEpisodeViewMode = { ui.episodeViewMode = it },
+                onSetPanel = { ui.panel = it }, onSetPanelSubRoute = { ui.panelSubRoute = it },
+                onSetPanelOpenedDirectlyToSub = { ui.panelOpenedDirectlyToSub = it },
+                onSetReturnToOsd = { ui.returnToOsdOnOverlayClose = it },
+                onSetOsdRestoreFocusTarget = { ui.osdRestoreFocusTarget = it },
+                onSetShowInfoHud = { ui.showInfoHud = it }, onSetScreenLocked = { ui.screenLocked = it },
+                onSetLockOverlayVisible = { ui.lockOverlayVisible = it }, onBumpLockOverlay = { ui.lockOverlayTick += 1 },
+                onSetAspectMode = {
+                    ui.aspectMode = it
+                    controller?.setAspectMode(it)
+                },
+                onShowToast = ui::showToast,
+                onOpenPanel = ui::openPanel, onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
+                onCloseSidePanelOneStep = ui::closeSidePanelOneStep,
+                onSelectEpisode = handleSelectEpisode, onSelectSeason = onSelectSeason,
+                onSwitchVersion = handleSwitchVersion, onOpenItemDetails = onOpenItemDetails,
+                onMarkIntroStart = onMarkIntroStart, onMarkIntroEnd = onMarkIntroEnd,
+                onMarkOutroStart = onMarkOutroStart, onClearIntroMark = onClearIntroMark,
+                onBack = onBack,
+            )
+        }
     }
 }

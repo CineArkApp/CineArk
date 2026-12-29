@@ -184,6 +184,7 @@ internal fun BentoBackTile(
 ) {
     BentoTileContainer(
         active = false,
+        onMoveLeft = onClick,
         onClick = onClick,
         modifier = Modifier.fillMaxWidth(),
     ) { _ ->

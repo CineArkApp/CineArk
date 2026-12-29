@@ -45,8 +45,11 @@ internal fun BentoPlaybackRootTab(
     currentSpeed: Float,
     aspectMode: PlayerAspectMode,
     showInfoHud: Boolean,
+    livePosMs: Long = 0L,
+    liveDurMs: Long = 0L,
     firstContentFocus: FocusRequester,
     versionRowFocus: FocusRequester,
+    chaptersRowFocus: FocusRequester,
     introMarksRowFocus: FocusRequester,
     focusTab: () -> Unit,
     onAspectModeChange: (PlayerAspectMode) -> Unit,
@@ -183,6 +186,49 @@ internal fun BentoPlaybackRootTab(
                     controller.setDvCompatMode(next)
                 },
             )
+        }
+
+        val displayChapters = remember(session.item.chapters, liveDurMs) {
+            buildDisplayChapters(session.item.chapters, liveDurMs)
+        }
+        if (hasNavigableChapters(session.item.chapters) && displayChapters.isNotEmpty()) {
+            val activeChapterIdx = resolveActiveChapterIndex(displayChapters, livePosMs)
+            val chapterBrief = displayChapters.getOrNull(activeChapterIdx)?.title
+                ?.let { "${activeChapterIdx + 1}/${displayChapters.size} · $it" }
+                ?: "共 ${displayChapters.size} 章"
+            BentoTileContainer(
+                active = false,
+                focusRequester = chaptersRowFocus,
+                onMoveLeft = onClosePanel,
+                onClick = { onSubRouteChange(PlaybackSubPanel.CHAPTERS) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { _ ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(Icons.Rounded.Bookmarks, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "章节列表",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                    )
+                    Text(
+                        text = chapterBrief,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CineArkInfoSoft,
+                        maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ArkTextSecondary, modifier = Modifier.size(18.dp))
+                }
+            }
         }
 
         BentoTileContainer(

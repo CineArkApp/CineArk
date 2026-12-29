@@ -10,6 +10,7 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.RouteProbeResult
 import app.cineark.tv.feature.server.CrossServerSearchGroup
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
 
@@ -21,6 +22,9 @@ data class AccountUiState(
     val loginLoading: Boolean = false,
     val loginError: String? = null,
     val routeError: String? = null,
+    val routeTesting: Boolean = false,
+    val routeProbeResults: Map<String, RouteProbeResult> = emptyMap(),
+    val serverLastWatchedMs: Map<String, Long> = emptyMap(),
     val avatarCatalog: List<AccountLibraryIcon> = emptyList(),
     val avatarCatalogLoading: Boolean = false,
     val avatarCatalogError: String? = null,
@@ -31,6 +35,7 @@ data class AccountUiState(
 data class HomeUiState(
     val items: List<LibraryItem> = emptyList(),
     val resumeItems: List<LibraryItem> = emptyList(),
+    val nextUpItems: List<LibraryItem> = emptyList(),
     val heroItems: List<LibraryItem> = emptyList(),
     val heroMetadata: AggregatedMetadata? = null,
     val heroTrailerUrl: String? = null,
@@ -81,6 +86,8 @@ data class LibraryUiState(
     val libraryTotalCount: Int = 0,
     val libraryHasMore: Boolean = false,
     val libraryLoadingMore: Boolean = false,
+    val activeContainerTitle: String? = null,
+    val canNavigateUpContainer: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
 )
@@ -114,6 +121,9 @@ internal fun MainUiState.toAccountState() = AccountUiState(
     loginLoading = loginLoading,
     loginError = loginError,
     routeError = routeError,
+    routeTesting = routeTesting,
+    routeProbeResults = routeProbeResults,
+    serverLastWatchedMs = serverLastWatchedMs,
     avatarCatalog = avatarCatalog,
     avatarCatalogLoading = avatarCatalogLoading,
     avatarCatalogError = avatarCatalogError,
@@ -123,6 +133,7 @@ internal fun MainUiState.toAccountState() = AccountUiState(
 internal fun MainUiState.toHomeState() = HomeUiState(
     items = items,
     resumeItems = resumeItems,
+    nextUpItems = nextUpItems,
     heroItems = heroItems,
     heroMetadata = heroMetadata,
     heroTrailerUrl = heroTrailerUrl,
@@ -170,6 +181,8 @@ internal fun MainUiState.toLibraryState() = LibraryUiState(
     libraryTotalCount = libraryTotalCount,
     libraryHasMore = libraryHasMore,
     libraryLoadingMore = libraryLoadingMore,
+    activeContainerTitle = activeContainerTitle,
+    canNavigateUpContainer = canNavigateUpContainer,
     loading = libraryLoading,
     error = libraryError,
 )
@@ -201,6 +214,9 @@ internal fun MainUiState.withAccount(slice: AccountUiState) = copy(
     loginLoading = slice.loginLoading,
     loginError = slice.loginError,
     routeError = slice.routeError,
+    routeTesting = slice.routeTesting,
+    routeProbeResults = slice.routeProbeResults,
+    serverLastWatchedMs = slice.serverLastWatchedMs,
     avatarCatalog = slice.avatarCatalog,
     avatarCatalogLoading = slice.avatarCatalogLoading,
     avatarCatalogError = slice.avatarCatalogError,
@@ -210,6 +226,7 @@ internal fun MainUiState.withAccount(slice: AccountUiState) = copy(
 internal fun MainUiState.withHome(slice: HomeUiState) = copy(
     items = slice.items,
     resumeItems = slice.resumeItems,
+    nextUpItems = slice.nextUpItems,
     heroItems = slice.heroItems,
     heroMetadata = slice.heroMetadata,
     heroTrailerUrl = slice.heroTrailerUrl,
@@ -257,6 +274,8 @@ internal fun MainUiState.withLibrary(slice: LibraryUiState) = copy(
     libraryTotalCount = slice.libraryTotalCount,
     libraryHasMore = slice.libraryHasMore,
     libraryLoadingMore = slice.libraryLoadingMore,
+    activeContainerTitle = slice.activeContainerTitle,
+    canNavigateUpContainer = slice.canNavigateUpContainer,
     libraryLoading = slice.loading,
     libraryError = slice.error,
 )

@@ -65,7 +65,7 @@ internal enum class OsdPanel(val tabLabel: String) {
     PLAYBACK("设置"),
 }
 
-internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS, DANMAKU_PICKER }
+internal enum class PlaybackSubPanel { SPEED, VERSION, CHAPTERS, INTRO_MARKS, DANMAKU_PICKER }
 
 internal fun formatDanmakuOffsetShort(offsetMs: Long): String {
     if (offsetMs == 0L) return "0.0s"
@@ -79,7 +79,7 @@ internal fun formatDanmakuOffsetLabel(offsetMs: Long): String = when {
     else -> "${formatDanmakuOffsetShort(offsetMs)}（提前）"
 }
 
-internal enum class OsdPillTarget { SKIP_INTRO, EPISODES, SUBTITLE, AUDIO, DANMAKU, VERSION, SPEED, SETTINGS }
+internal enum class OsdPillTarget { SKIP_INTRO, EPISODES, CHAPTERS, SUBTITLE, AUDIO, DANMAKU, VERSION, SPEED, SETTINGS }
 
 internal fun resolveSkipSegmentLabel(kind: IntroKind): String =
     if (kind == IntroKind.OP) "跳过片头" else "跳过片尾"
@@ -111,6 +111,7 @@ internal data class PlayerOsdCapabilities(
     val showAudio: Boolean,
     val showDanmaku: Boolean,
     val showVersion: Boolean,
+    val showChapters: Boolean = false,
 )
 
 /**
@@ -128,6 +129,7 @@ internal fun resolvePlayerOsdCapabilities(
     danmakuSourceSetting: String,
     danmakuLoadedCount: Int,
     mediaVersionCount: Int,
+    hasChapters: Boolean = false,
 ): PlayerOsdCapabilities {
     val hasOnlineDanmakuSource = AppSettingsStore.parseDanmakuSources(danmakuSourceSetting)
         .any { it == "弹弹play" || it == "自定义" }
@@ -137,6 +139,7 @@ internal fun resolvePlayerOsdCapabilities(
         showAudio = audioTrackCount > 1,
         showDanmaku = hasOnlineDanmakuSource || danmakuLoadedCount > 0,
         showVersion = mediaVersionCount > 1,
+        showChapters = hasChapters,
     )
 }
 
@@ -148,10 +151,12 @@ internal fun resolveOsdInitialPillTarget(
     hasSubtitles: Boolean = true,
     hasMultipleAudio: Boolean = true,
     showDanmaku: Boolean = true,
+    hasChapters: Boolean = false,
 ): OsdPillTarget {
     fun isVisible(target: OsdPillTarget): Boolean = when (target) {
         OsdPillTarget.SKIP_INTRO -> hasActiveIntroPrompt
         OsdPillTarget.EPISODES -> hasEpisodes
+        OsdPillTarget.CHAPTERS -> hasChapters
         OsdPillTarget.SUBTITLE -> hasSubtitles
         OsdPillTarget.AUDIO -> hasMultipleAudio
         OsdPillTarget.DANMAKU -> showDanmaku
@@ -164,6 +169,7 @@ internal fun resolveOsdInitialPillTarget(
     return listOf(
         OsdPillTarget.SKIP_INTRO,
         OsdPillTarget.EPISODES,
+        OsdPillTarget.CHAPTERS,
         OsdPillTarget.SUBTITLE,
         OsdPillTarget.AUDIO,
         OsdPillTarget.DANMAKU,

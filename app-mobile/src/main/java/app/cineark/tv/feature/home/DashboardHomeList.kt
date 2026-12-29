@@ -61,6 +61,7 @@ internal data class DashboardHomeData(
     val heroIndex: Int,
     val heroVisible: Boolean,
     val resumeItems: List<LibraryItem>,
+    val nextUpItems: List<LibraryItem> = emptyList(),
     val libraryViews: List<MediaLibraryView>,
     val homeCharts: List<HomeChartRow>,
     val librarySections: List<HomeLibrarySection>,
@@ -129,6 +130,7 @@ internal fun DashboardHomeList(
         homeCharts = data.homeCharts,
         librarySections = distinctLibrarySections,
         orderedTypes = orderedTypes,
+        nextUpItems = data.nextUpItems,
     )
     val hasBodyRows = firstSectionKey != null
     val coroutineScope = rememberCoroutineScope()
@@ -188,13 +190,14 @@ internal fun DashboardHomeList(
         job.start()
     }
     val homeSectionEntries = remember(
-        data.showHero, data.heroItems, data.resumeItems, data.libraryViews,
+        data.showHero, data.heroItems, data.resumeItems, data.nextUpItems, data.libraryViews,
         data.homeCharts, distinctLibrarySections, orderedTypes, groups,
     ) {
         buildHomeDashboardSectionEntries(
             showHero = data.showHero, heroItems = data.heroItems, resumeItems = data.resumeItems,
             libraryViews = data.libraryViews, homeCharts = data.homeCharts,
             librarySections = distinctLibrarySections, orderedTypes = orderedTypes, groups = groups,
+            nextUpItems = data.nextUpItems,
         )
     }
     val homeSectionIndexMap = remember(homeSectionEntries) { indexDashboardSections(homeSectionEntries) }

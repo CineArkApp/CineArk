@@ -53,12 +53,25 @@ internal class AppNavigationController(
     var dashboardInitialHeroLanded by mutableStateOf(false)
     var dashboardReturnFocus by mutableStateOf<DashboardReturnFocus?>(null)
 
+    private data class LibraryContainerBackSnapshot(
+        val gridState: LazyGridState,
+        val returnFocusItemId: String?,
+        val activeView: MediaLibraryView?,
+        val title: String?,
+        val sortBy: LibrarySortBy?,
+        val descending: Boolean?,
+        val statusFilter: LibraryStatusFilter?,
+        val filterType: ItemType?,
+        val collapseCollections: Boolean?,
+    )
+
     var libraryGridState = LazyGridState()
     var librarySortBy by mutableStateOf<LibrarySortBy?>(null)
     var libraryDescending by mutableStateOf<Boolean?>(null)
     var libraryStatusFilter by mutableStateOf<LibraryStatusFilter?>(null)
     var libraryCollapseCollections by mutableStateOf<Boolean?>(null)
     var libraryReturnFocusItemId by mutableStateOf<String?>(null)
+    private val libraryContainerScrollStack = ArrayDeque<LibraryContainerBackSnapshot>()
     var searchQuery by mutableStateOf("")
     var searchResultsListState = LazyListState()
     var searchRowListStates = mutableMapOf<String, LazyListState>()
@@ -98,12 +111,95 @@ internal class AppNavigationController(
     }
 
     fun resetLibraryBrowseState() {
+        libraryContainerScrollStack.clear()
         libraryGridState = LazyGridState()
         librarySortBy = null
         libraryDescending = null
         libraryStatusFilter = null
         libraryCollapseCollections = null
         libraryReturnFocusItemId = null
+    }
+
+    /** 统一处理条目点击：合集/播放列表/文件夹下钻进入目录页，常规影视条目进入详情页。 */
+    fun openItemOrContainer(
+        item: LibraryItem,
+        hasServers: Boolean,
+        targetServer: MediaServer? = null,
+        fromCrossServer: Boolean = false,
+    ) {
+        if (item.isBrowsableContainer()) {
+            val activeRoute = navState.active(hasServers)
+            val activeSrv = vm.accountState.value.activeServer
+            val switchingServer = targetServer != null &&
+                (activeSrv == null || targetServer.id != activeSrv.id || targetServer.cacheScope() != activeSrv.cacheScope())
+            val isBoxSet = item.serverItemType.equals("BoxSet", ignoreCase = true)
+            val containerDefaultSort = if (isBoxSet) LibrarySortBy.PREMIERE else LibrarySortBy.NAME
+            if (activeRoute == Route.Library && !switchingServer) {
+                libraryContainerScrollStack.addLast(
+                    LibraryContainerBackSnapshot(
+                        gridState = libraryGridState,
+                        returnFocusItemId = item.id,
+                        activeView = activeLibraryView,
+                        title = libraryTitle,
+                        sortBy = librarySortBy,
+                        descending = libraryDescending,
+                        statusFilter = libraryStatusFilter,
+                        filterType = libraryFilterType,
+                        collapseCollections = libraryCollapseCollections,
+                    ),
+                )
+                libraryGridState = LazyGridState()
+                libraryReturnFocusItemId = null
+                activeLibraryView = null
+                libraryTitle = item.name
+                librarySortBy = containerDefaultSort
+                libraryDescending = false
+                libraryStatusFilter = null
+                libraryFilterType = null
+                libraryCollapseCollections = false
+                vm.openContainerItem(item, pushCurrentIfInLibrary = true)
+            } else {
+                if (switchingServer) {
+                    dashboardListState = LazyListState()
+                    historyListState = LazyListState()
+                    historyGridState = LazyGridState()
+                    favoritesListState = LazyListState()
+                    personalExpandedGridState = LazyGridState()
+                    personalExpandedReturnCardKey = null
+                    dashboardRowListStates = mutableMapOf()
+                    dashboardHeroIndex = 0
+                    dashboardInitialHeroLanded = false
+                    dashboardReturnFocus = if (dashboardTab != DashboardTab.HOME || vm.settingsStore.state.value.hideHomeRecommendations) {
+                        DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT)
+                    } else null
+                    vm.closePersonalExpandedGrid()
+                    resetSearchBrowseState()
+                }
+                resetLibraryBrowseState()
+                activeLibraryView = null
+                libraryFilterType = null
+                libraryTitle = item.name
+                librarySortBy = containerDefaultSort
+                libraryDescending = false
+                vm.openContainerOnServer(targetServer, item, pushCurrentIfInLibrary = false)
+                if (switchingServer || (activeRoute == Route.Search && Route.Library in navState.backStack)) {
+                    navState = NavState(current = Route.Library, backStack = listOf(Route.Dashboard))
+                } else {
+                    navigateTo(Route.Library, hasServers)
+                }
+            }
+            return
+        }
+        if (navState.active(hasServers) == Route.Library) {
+            libraryReturnFocusItemId = item.id
+        }
+        openDetails(hasServers) {
+            if (targetServer != null) {
+                vm.openItemOnServer(targetServer, item, fromCrossServer = fromCrossServer)
+            } else {
+                vm.openItem(item)
+            }
+        }
     }
 
     fun openLibraryFromDrawerOrGrid(
@@ -198,6 +294,21 @@ internal class AppNavigationController(
 
     fun navigateBack(hasServers: Boolean, hasCurrentItem: Boolean) {
         val cur = navState.active(hasServers)
+        if (cur == Route.Library && vm.popLibraryContainer()) {
+            val snap = libraryContainerScrollStack.removeLastOrNull()
+            libraryGridState = snap?.gridState ?: LazyGridState()
+            libraryReturnFocusItemId = snap?.returnFocusItemId
+            if (snap != null) {
+                activeLibraryView = snap.activeView
+                libraryTitle = snap.title
+                librarySortBy = snap.sortBy
+                libraryDescending = snap.descending
+                libraryStatusFilter = snap.statusFilter
+                libraryFilterType = snap.filterType
+                libraryCollapseCollections = snap.collapseCollections
+            }
+            return
+        }
         when (cur) {
             Route.Player -> vm.stopPlayback()
             Route.Login -> pendingLogin = null

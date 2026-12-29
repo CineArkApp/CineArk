@@ -9,6 +9,21 @@ data class EpisodeRangeBucket(
     val label: String,
 )
 
+/**
+ * 按正序 / 倒序排列选集展示列表：
+ * 倒序时若单集未携带服务端 `indexNumber`，先补齐其在正序列表中的 1-based 集号，
+ * 确保反转后分段胶囊（如 `60-41`）与数字网格编号始终对应真实集号。
+ */
+fun orderEpisodesForDisplay(
+    episodes: List<LibraryItem>,
+    descending: Boolean,
+): List<LibraryItem> {
+    if (!descending || episodes.size <= 1) return episodes
+    return episodes.mapIndexed { idx, item ->
+        if (item.indexNumber != null) item else item.copy(indexNumber = idx + 1)
+    }.asReversed()
+}
+
 fun buildEpisodeRangeBuckets(episodes: List<LibraryItem>): List<EpisodeRangeBucket> {
     val total = episodes.size
     if (total == 0) return emptyList()

@@ -38,6 +38,7 @@ internal fun BoxScope.PlaybackPanel(
     onDoMarkIntroEnd: (Long, Long) -> Unit,
     onDoMarkOutroStart: (Long, Long) -> Unit,
     onDoClearIntroMark: (Long) -> Unit,
+    onDoSeekChapter: (DisplayChapter) -> Unit = {},
 ) {
     PlayerBentoOsdPanel(
         activeTab = panelKind, onTabChange = onTabChange,
@@ -54,6 +55,7 @@ internal fun BoxScope.PlaybackPanel(
         livePosMs = panelProgress.first, liveDurMs = panelProgress.second,
         onMarkIntroStart = onDoMarkIntroStart, onMarkIntroEnd = onDoMarkIntroEnd,
         onMarkOutroStart = onDoMarkOutroStart, onClearIntroMark = onDoClearIntroMark,
+        onSeekChapter = onDoSeekChapter,
         onClosePanel = onCloseSidePanelOneStep,
         modifier = Modifier.align(Alignment.BottomEnd),
     )

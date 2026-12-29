@@ -78,6 +78,7 @@ internal object MediaBrowserPlaybackParser {
             mediaSourceId: String?,
             externalSubtitles: List<ExternalSubtitle>,
             serverAuthHeaders: Map<String, String>,
+            allowInsecureHttp: Boolean = false,
         ): PlaySource? {
             val playSessionId = root.str("PlaySessionId").takeIf { it.isNotBlank() }
             val sources = root["MediaSources"] as? JsonArray ?: return null
@@ -113,16 +114,50 @@ internal object MediaBrowserPlaybackParser {
                     it.toHttpUrlOrNull()?.let(MediaBrowserAuthPolicy::allowsOriginalMediaRequest) == true
             }?.let(MediaBrowserAuthPolicy::normalizeStreamUrl) ?: staticDirectUrl
             val effectiveAuthHeaders = if (MediaBrowserAuthPolicy.sameUrlHost(baseUrl, normalizedUrl)) serverAuthHeaders else emptyMap()
+            val playbackInfoSubs = parseExternalSubtitlesFromMediaSource(
+                source = src,
+                itemId = itemId,
+                srcId = chosenId.orEmpty().ifBlank { itemId },
+                baseUrl = baseUrl,
+                apiRoot = apiRoot,
+                token = token,
+            )
+            val resolvedExternalSubs = mergePlaybackExternalSubtitles(externalSubtitles, playbackInfoSubs)
             return PlaySource(
                 itemId = itemId,
                 streamUrl = normalizedUrl,
                 container = container,
                 directPlay = true,
                 mediaSourceId = chosenId,
-                externalSubtitles = externalSubtitles,
+                externalSubtitles = resolvedExternalSubs,
                 playSessionId = playSessionId,
                 requestHeaders = effectiveAuthHeaders,
                 requiredHttpHeaders = requiredHttpHeaders,
+                serverOriginUrl = baseUrl,
+                serverAuthHeaders = serverAuthHeaders,
+                allowInsecureHttp = allowInsecureHttp,
             )
+        }
+
+        private fun mergePlaybackExternalSubtitles(
+            fallback: List<ExternalSubtitle>,
+            fromPlaybackInfo: List<ExternalSubtitle>,
+        ): List<ExternalSubtitle> {
+            if (fromPlaybackInfo.isEmpty()) return fallback
+            if (fallback.isEmpty()) return fromPlaybackInfo
+            val byIndex = LinkedHashMap<Int, ExternalSubtitle>(fallback.size + fromPlaybackInfo.size)
+            fallback.forEach { byIndex[it.index] = it }
+            fromPlaybackInfo.forEach { fresh ->
+                val prev = byIndex[fresh.index]
+                byIndex[fresh.index] = if (prev != null) {
+                    fresh.copy(
+                        language = fresh.language ?: prev.language,
+                        title = fresh.title.ifBlank { prev.title },
+                    )
+                } else {
+                    fresh
+                }
+            }
+            return byIndex.values.toList()
         }
 }

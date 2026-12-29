@@ -116,6 +116,7 @@ class PlaybackProgressSync(
         local {
             store().clearAccount(account)
             store().clearMarks(account)
+            store().clearSeriesPrefs(account)
         }
     }
 

@@ -1,6 +1,10 @@
 package app.cineark.tv.app
 
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.InputDevice
@@ -10,12 +14,18 @@ import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.RecoveryActivity
 import app.cineark.tv.core.crash.StartupGuard
@@ -25,9 +35,20 @@ import app.cineark.tv.core.ui.adaptive.ArkRawInputEvent
 import app.cineark.tv.core.ui.adaptive.resolveInputModeTransition
 import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
 import app.cineark.tv.core.ui.theme.CineArkTheme
-import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.main.MainViewModel
+import app.cineark.tv.feature.player.ACTION_PIP_TOGGLE_PLAY_PAUSE
+import app.cineark.tv.feature.player.LocalMobilePlayerBridge
+import app.cineark.tv.feature.player.MobilePlayerBridge
+import app.cineark.tv.feature.player.buildMobilePipParams
+import app.cineark.tv.feature.player.isDevicePipSupported
+import app.cineark.tv.feature.player.launchExternalVideoPlayer
+import app.cineark.tv.feature.player.shouldAutoEnterPipOnLeave
+import app.cineark.tv.feature.player.shouldKeepPlaybackAliveInBackground
+import app.cineark.tv.feature.player.shouldKeepPlaybackOnWindowFocusLoss
 import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.settings.MobileSettingsStore
+import app.cineark.tv.feature.settings.rememberMobileSettings
+import app.cineark.tv.feature.state.DashboardTab
 
 /**
  * 移动端主 Activity 生命周期外壳：负责系统栏沉浸、输入模式监听、深链入口与崩溃恢复守卫，
@@ -42,7 +63,118 @@ class MainActivity : ComponentActivity() {
         )
     }
     private var lastInputMode by mutableStateOf<ArkInputMode?>(null)
+    private var inPipModeState by mutableStateOf(false)
+    private var wasInPipBeforeStop = false
+    private var pipReceiverRegistered = false
     private val nav by lazy { AppNavigationController(vm) }
+
+    @androidx.annotation.VisibleForTesting
+    internal val vmForTest: MainViewModel get() = vm
+
+    @androidx.annotation.VisibleForTesting
+    internal val navForTest: AppNavigationController get() = nav
+
+    @androidx.annotation.VisibleForTesting
+    internal val isInPipBridgeModeForTest: Boolean get() = inPipModeState
+    private val pipActionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != ACTION_PIP_TOGGLE_PLAY_PAUSE) return
+            val player = vm.controller.value?.player ?: return
+            if (player.playWhenReady) {
+                player.pause()
+                vm.flushPlaybackProgress()
+            } else {
+                player.play()
+            }
+            refreshPipParamsFromCurrentState()
+        }
+    }
+
+    private fun refreshPipParamsFromCurrentState() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isDevicePipSupported(this)) return
+        val ctrl = vm.controller.value
+        val session = vm.currentSession.value
+        val mobileSettings = MobileSettingsStore.read(vm.settingsStore)
+        val livePlayWhenReady = ctrl?.player?.playWhenReady ?: (ctrl?.playWhenReady == true)
+        val hasError = ctrl?.playerError != null || session?.setupError != null
+        val isPlaying = livePlayWhenReady && !hasError
+        val autoEnter = shouldAutoEnterPipOnLeave(
+            isOnPlayerRoute = nav.isCurrentlyOnPlayerRoute(),
+            hasActiveSession = session != null && ctrl != null,
+            playWhenReady = livePlayWhenReady,
+            hasError = hasError,
+            autoEnterPipEnabled = mobileSettings.autoEnterPip,
+        )
+        val stats = ctrl?.mediaStats
+        runCatching {
+            setPictureInPictureParams(
+                buildMobilePipParams(
+                    context = this,
+                    videoWidth = stats?.videoWidth ?: 0,
+                    videoHeight = stats?.videoHeight ?: 0,
+                    isPlaying = isPlaying,
+                    autoEnterEnabled = autoEnter,
+                ),
+            )
+        }
+    }
+
+    private fun disablePipAutoEnterImmediately() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isDevicePipSupported(this)) return
+        val stats = vm.controller.value?.mediaStats
+        runCatching {
+            setPictureInPictureParams(
+                buildMobilePipParams(
+                    context = this,
+                    videoWidth = stats?.videoWidth ?: 0,
+                    videoHeight = stats?.videoHeight ?: 0,
+                    isPlaying = false,
+                    autoEnterEnabled = false,
+                ),
+            )
+        }
+    }
+
+    private fun dismissPipWindowIfActive() {
+        disablePipAutoEnterImmediately()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (isInPictureInPictureMode || inPipModeState)) {
+            wasInPipBeforeStop = false
+            inPipModeState = false
+            runCatching { moveTaskToBack(true) }
+        }
+    }
+
+    private fun tryEnterPipModeNow(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !isDevicePipSupported(this)) return false
+        if (isFinishing || isDestroyed || !nav.isCurrentlyOnPlayerRoute()) return false
+        val ctrl = vm.controller.value ?: return false
+        val session = vm.currentSession.value ?: return false
+        val mobileSettings = MobileSettingsStore.read(vm.settingsStore)
+        val livePlayWhenReady = ctrl.player?.playWhenReady ?: ctrl.playWhenReady
+        val hasError = ctrl.playerError != null || session.setupError != null
+        val isPlaying = livePlayWhenReady && !hasError
+        val autoEnter = shouldAutoEnterPipOnLeave(
+            isOnPlayerRoute = true,
+            hasActiveSession = true,
+            playWhenReady = livePlayWhenReady,
+            hasError = hasError,
+            autoEnterPipEnabled = mobileSettings.autoEnterPip,
+        )
+        val params = buildMobilePipParams(
+            context = this,
+            videoWidth = ctrl.mediaStats.videoWidth,
+            videoHeight = ctrl.mediaStats.videoHeight,
+            isPlaying = isPlaying,
+            autoEnterEnabled = autoEnter,
+        )
+        val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
+        if (entered) {
+            inPipModeState = true
+            wasInPipBeforeStop = true
+        }
+        return entered
+    }
+
     private fun recordInputEvent(raw: ArkRawInputEvent) {
         val current = lastInputMode ?: ArkInputMode.TOUCH
         val next = resolveInputModeTransition(ArkFormFactor.PHONE, current, raw)
@@ -93,14 +225,50 @@ class MainActivity : ComponentActivity() {
             window.navigationBarColor = 0xFF0B0D12.toInt()
         }
         applyMobileSystemBars(hideNavigationBar = false)
+        inPipModeState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (isDevicePipSupported(this) && !pipReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this,
+                pipActionReceiver,
+                IntentFilter(ACTION_PIP_TOGGLE_PLAY_PAUSE),
+                ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            pipReceiverRegistered = true
+        }
+        val pipSupported = isDevicePipSupported(this)
         setContent {
-            CineArkTheme(lastInputMode = lastInputMode) {
-                CineArkAppHost(
-                    context = this@MainActivity,
-                    vm = vm,
-                    nav = nav,
-                    onStartExternalIntent = ::startActivity,
+            val session by vm.currentSession.collectAsState()
+            val controller by vm.controller.collectAsState()
+            val mobileSettings = rememberMobileSettings(vm.settingsStore)
+            val isOnPlayer = nav.isCurrentlyOnPlayerRoute()
+            val playWhenReady = controller?.playWhenReady == true
+            val hasError = controller?.playerError != null || session?.setupError != null
+            val videoW = controller?.mediaStats?.videoWidth ?: 0
+            val videoH = controller?.mediaStats?.videoHeight ?: 0
+            LaunchedEffect(isOnPlayer, session != null, controller != null, playWhenReady, hasError, videoW, videoH, mobileSettings.autoEnterPip) {
+                refreshPipParamsFromCurrentState()
+            }
+            val bridge = remember(pipSupported, inPipModeState) {
+                MobilePlayerBridge(
+                    isPipSupported = pipSupported,
+                    isInPipMode = inPipModeState,
+                    enterPip = ::tryEnterPipModeNow,
+                    dismissPipIfActive = ::dismissPipWindowIfActive,
+                    launchExternalSpec = { spec ->
+                        disablePipAutoEnterImmediately()
+                        launchExternalVideoPlayer(this@MainActivity, spec, ::startActivity)
+                    },
                 )
+            }
+            CineArkTheme(lastInputMode = lastInputMode) {
+                CompositionLocalProvider(LocalMobilePlayerBridge provides bridge) {
+                    CineArkAppHost(
+                        context = this@MainActivity,
+                        vm = vm,
+                        nav = nav,
+                        onStartExternalIntent = ::startActivity,
+                    )
+                }
             }
         }
         window.decorView.post {
@@ -146,20 +314,115 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+        // Activity 回到可交互前台态（绝非 PiP 暂停态）：无论 OEM 先后触发 onResume 还是 onPictureInPictureModeChanged(false)，均清除 PiP 标记。
+        wasInPipBeforeStop = false
+        inPipModeState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        if (!inPipModeState) {
+            applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O..Build.VERSION_CODES.R) {
+            val ctrl = vm.controller.value
+            val session = vm.currentSession.value
+            val mobileSettings = MobileSettingsStore.read(vm.settingsStore)
+            val livePlayWhenReady = ctrl?.player?.playWhenReady ?: (ctrl?.playWhenReady == true)
+            val shouldAuto = shouldAutoEnterPipOnLeave(
+                isOnPlayerRoute = nav.isCurrentlyOnPlayerRoute(),
+                hasActiveSession = session != null && ctrl != null,
+                playWhenReady = livePlayWhenReady,
+                hasError = ctrl?.playerError != null || session?.setupError != null,
+                autoEnterPipEnabled = mobileSettings.autoEnterPip,
+            )
+            if (shouldAuto) {
+                tryEnterPipModeNow()
+            }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPipModeState = isInPictureInPictureMode
+        if (isInPictureInPictureMode) {
+            wasInPipBeforeStop = true
+            vm.resumeIfPausedByWindowFocus()
+            vm.flushPlaybackProgress()
+            refreshPipParamsFromCurrentState()
+        } else {
+            if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                // 用户在小窗上点击了关闭 (X)，而非展开回主界面：立即暂停并落盘进度。
+                wasInPipBeforeStop = false
+                vm.onActivityStop()
+            } else {
+                if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    wasInPipBeforeStop = false
+                }
+                applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+            }
+        }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
         if (hasFocus) {
-            applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+            if (!currentlyInPip) {
+                applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+            }
+            vm.onWindowFocus(true)
+            return
         }
-        vm.onWindowFocus(hasFocus)
+        val mobileSettings = MobileSettingsStore.read(vm.settingsStore)
+        val keepAlive = shouldKeepPlaybackOnWindowFocusLoss(
+            isInPipMode = currentlyInPip || inPipModeState,
+            isFinishing = isFinishing,
+            isOnPlayerRoute = nav.isCurrentlyOnPlayerRoute(),
+            hasActiveSession = vm.currentSession.value != null && vm.controller.value != null,
+            backgroundAudioEnabled = mobileSettings.backgroundAudioPlayback,
+            isPipSupported = isDevicePipSupported(this),
+            autoEnterPipEnabled = mobileSettings.autoEnterPip,
+        )
+        if (keepAlive) {
+            vm.flushPlaybackProgress()
+        } else {
+            vm.onWindowFocus(false)
+        }
     }
 
     override fun onStop() {
         super.onStop()
-        vm.onActivityStop()
+        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        val dismissedFromPip = !currentlyInPip && wasInPipBeforeStop
+        if (!currentlyInPip) {
+            wasInPipBeforeStop = false
+        }
+        val mobileSettings = MobileSettingsStore.read(vm.settingsStore)
+        val keepAlive = shouldKeepPlaybackAliveInBackground(
+            isInPipMode = currentlyInPip,
+            isFinishing = isFinishing,
+            isOnPlayerRoute = nav.isCurrentlyOnPlayerRoute(),
+            hasActiveSession = vm.currentSession.value != null && vm.controller.value != null,
+            backgroundAudioEnabled = mobileSettings.backgroundAudioPlayback,
+            dismissedFromPip = dismissedFromPip,
+        )
+        if (keepAlive) {
+            vm.flushPlaybackProgress()
+        } else {
+            vm.onActivityStop()
+        }
+    }
+
+    override fun onDestroy() {
+        if (pipReceiverRegistered) {
+            runCatching { unregisterReceiver(pipActionReceiver) }
+            pipReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     companion object {

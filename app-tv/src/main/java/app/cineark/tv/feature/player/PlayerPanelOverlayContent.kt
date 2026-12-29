@@ -120,7 +120,14 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
     onMarkOutroStart: (LibraryItem, Long, Long) -> Unit,
     onClearIntroMark: (LibraryItem, Long) -> Unit,
 ) {
-    val panelProgress by produceState(initialValue = 0L to 0L, player) {
+    val initialProgress = remember(player) {
+        if (player != null) {
+            player.currentPosition.coerceAtLeast(0L) to player.duration.coerceAtLeast(0L)
+        } else {
+            0L to 0L
+        }
+    }
+    val panelProgress by produceState(initialValue = initialProgress, player) {
         if (player == null) return@produceState
         while (true) {
             value = player.currentPosition.coerceAtLeast(0L) to player.duration.coerceAtLeast(0L)
@@ -161,6 +168,14 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
         onClearIntroMark(session.item, dur)
         onShowToast("已清除手动标记")
     }
+    val onDoSeekChapter: (DisplayChapter) -> Unit = { ch ->
+        onSetPanel(null)
+        onSetPanelSubRoute(null)
+        onSetPanelOpenedDirectlyToSub(false)
+        onSetReturnToOsd(false)
+        onSetOsdRestoreFocusTarget(null)
+        onShowToast("已跳至：${ch.title} (${formatChapterTimestamp(ch.startMs)})")
+    }
     PlaybackPanel(
         panelKind, session, controller, profile,
         settings, settingsStore, aspectMode, showInfoHud,
@@ -168,6 +183,6 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
         onSetPanelOpenedDirectlyToSub, onSetShowInfoHud, onCloseSidePanelOneStep, onOpenItemDetails,
         onTabChange, onAspectModeChange, onSpeedChanged, onDoSwitchVersion,
         panelProgress, onDoMarkIntroStart, onDoMarkIntroEnd, onDoMarkOutroStart,
-        onDoClearIntroMark,
+        onDoClearIntroMark, onDoSeekChapter,
     )
 }

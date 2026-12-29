@@ -45,6 +45,7 @@ import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.player.PlaybackSessionCoordinator
 import app.cineark.tv.feature.player.PlayerController
+import app.cineark.tv.feature.player.ResolvedExternalPlayTarget
 import app.cineark.tv.feature.search.SearchHistoryStore
 import app.cineark.tv.feature.player.SeekThumbnailSession
 import app.cineark.tv.feature.server.cacheScope
@@ -203,6 +204,10 @@ class MainViewModel(
             personalShelfCoordinator.onServerRemoved(server.id)
             crossServerAndSearchCoordinator.onServerRemoved(server.id)
             detailsNavigationCoordinator.onServerRemoved(server.id)
+            stateStore.updateAccount { it.copy(serverLastWatchedMs = it.serverLastWatchedMs - server.id) }
+        },
+        readLocalLastPlayedByServer = {
+            graph.playbackPositionDao.latestPlayedByServer().associate { it.serverId to it.lastPlayedMs }
         },
     )
 
@@ -253,7 +258,17 @@ class MainViewModel(
         readDetails = { stateStore.detailsState.value },
         updateDetails = stateStore::updateDetails,
         applyRouteFailover = { srv, srvs -> stateStore.applyRouteFailover(srv, srvs, syncDetailServer = true) },
-        applyItemProgressLocally = stateStore::applyItemProgressLocally,
+        applyItemProgressLocally = { item, pos, dur, watched, updateHome ->
+            stateStore.applyItemProgressLocally(item, pos, dur, watched, updateHome)
+            val playingServerId = playbackSessionCoordinator.currentSession.value?.server?.id
+                ?: stateStore.accountState.value.activeServer?.id
+            if (playingServerId != null && (pos > 0L || watched)) {
+                val now = System.currentTimeMillis()
+                stateStore.updateAccount { cur ->
+                    cur.copy(serverLastWatchedMs = cur.serverLastWatchedMs + (playingServerId to now))
+                }
+            }
+        },
         currentEpoch = { accountEpoch },
         detailServer = { detailsNavigationCoordinator.detailServer() },
         onEnsureEpisodesLoaded = { server, ep -> detailsNavigationCoordinator.ensureEpisodesLoadedForEpisode(server, ep) },
@@ -265,6 +280,7 @@ class MainViewModel(
             detailsNavigationCoordinator.cancelDetailMetadataLoadForPlayback()
             homeAndAccountCoordinator.cancelHomeLoadForPlayback()
         },
+        seriesPlaybackPrefDao = { graph.seriesPlaybackPrefDao },
     )
 
     private val startupLoader = StartupSessionLoader(
@@ -350,7 +366,10 @@ class MainViewModel(
     fun pushPersonSnapshot() = detailsNavigationCoordinator.pushPersonSnapshot()
     fun popPersonSnapshot(): Boolean = detailsNavigationCoordinator.popPersonSnapshot()
     fun clearNavigationSnapshots() = detailsNavigationCoordinator.clearNavigationSnapshots()
-    fun cancelPendingDetailLoad() = detailsNavigationCoordinator.cancelPendingDetailLoad()
+    fun cancelPendingDetailLoad() {
+        playbackSessionCoordinator.cancelExternalResolve()
+        detailsNavigationCoordinator.cancelPendingDetailLoad()
+    }
     fun refreshCurrentDetailMediaIfMissing() = detailsNavigationCoordinator.refreshCurrentItemDetailIfMediaMissing()
 
     fun loadHomeCharts(forceRefresh: Boolean = false) = homeAndAccountCoordinator.loadHomeCharts(forceRefresh)
@@ -373,6 +392,9 @@ class MainViewModel(
     fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) =
         homeAndAccountCoordinator.updateServerRoute(serverId, routeId, routeName, routeUrl)
     fun clearRouteError() = homeAndAccountCoordinator.clearRouteError()
+    fun testServerRoutes(serverId: String) = homeAndAccountCoordinator.testServerRoutes(serverId)
+    fun setServerAllowInsecureHttp(serverId: String, enabled: Boolean) =
+        homeAndAccountCoordinator.setServerAllowInsecureHttp(serverId, enabled)
     fun deleteServerRoute(serverId: String, routeId: String) = homeAndAccountCoordinator.deleteServerRoute(serverId, routeId)
     fun promoteAccount(serverId: String) = homeAndAccountCoordinator.promoteAccount(serverId)
     fun addServer(name: String, baseUrl: String, type: ServerType, onDone: () -> Unit = {}) =
@@ -413,6 +435,21 @@ class MainViewModel(
         if (view != null) stateStore.value.activeServer?.id?.let { personalShelfCoordinator.recordRecentLibraryView(it, view.id) }
         libraryBrowseCoordinator.openLibraryView(view, typeFilter)
     }
+
+    fun openContainerItem(container: LibraryItem, pushCurrentIfInLibrary: Boolean) {
+        libraryBrowseCoordinator.openContainerItem(container, pushCurrentIfInLibrary)
+    }
+
+    fun openContainerOnServer(server: MediaServer?, container: LibraryItem, pushCurrentIfInLibrary: Boolean) {
+        if (server != null && server.cacheScope() != stateStore.value.activeServer?.cacheScope()) {
+            loadServerHome(server, skipCacheRead = false, silentLoading = true)
+            libraryBrowseCoordinator.openContainerItem(container, pushCurrentIfInLibrary = false)
+        } else {
+            libraryBrowseCoordinator.openContainerItem(container, pushCurrentIfInLibrary)
+        }
+    }
+
+    fun popLibraryContainer(): Boolean = libraryBrowseCoordinator.popContainerLevel()
 
     fun reloadLibraryWithOptions(sortBy: String, descending: Boolean, collapseBoxSetItems: Boolean, filters: String?, typeOverride: ItemType? = null) =
         libraryBrowseCoordinator.reloadLibraryWithOptions(sortBy, descending, collapseBoxSetItems, filters, typeOverride)
@@ -569,7 +606,15 @@ class MainViewModel(
         playbackSessionCoordinator.saveManualIntroMark(item, introStartMs, introEndMs, outroStartMs, durationMs)
     fun clearManualIntroMark(item: LibraryItem, durationMs: Long) = playbackSessionCoordinator.clearManualIntroMark(item, durationMs)
     fun onWindowFocus(hasFocus: Boolean) = playbackSessionCoordinator.onWindowFocus(hasFocus)
+    fun resumeIfPausedByWindowFocus() = playbackSessionCoordinator.resumeIfPausedByWindowFocus()
     fun onActivityStop() = playbackSessionCoordinator.onActivityStop()
+    fun flushPlaybackProgress() = playbackSessionCoordinator.flushPlaybackProgress()
+    fun resolveExternalPlayback(
+        item: LibraryItem,
+        version: MediaVersion? = null,
+        onResolved: (ResolvedExternalPlayTarget) -> Unit,
+        onError: (String) -> Unit,
+    ) = playbackSessionCoordinator.resolveExternalPlayback(item, version, onResolved, onError)
 
     fun stopPlayback() {
         playbackSessionCoordinator.stopPlayback()

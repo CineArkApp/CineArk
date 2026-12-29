@@ -13,6 +13,7 @@ import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.server.selectPreferredInitialSeason
 import app.cineark.tv.feature.server.VideoVersionRule
 import app.cineark.tv.feature.server.selectDefaultVideoVersion
 
@@ -71,9 +72,12 @@ internal class PlaybackSourceResolver(
                 val cur = readDetails()
                 val ep = resolveCurrentWatchingEpisode(cur.episodes, rawItem, cur.lastPlayedEpisodeId)
                     ?: run {
-                        val firstSeason = runCatching { repo.seasons(server, rawItem.id) }.getOrNull()?.firstOrNull()
-                        if (firstSeason != null) {
-                            runCatching { repo.episodes(server, firstSeason.id, rawItem.id) }.getOrNull()?.firstOrNull()
+                        val seasons = runCatching { repo.seasons(server, rawItem.id) }.getOrNull().orEmpty()
+                        val nextUp = runCatching { repo.nextUpItems(server, limit = 1, seriesId = rawItem.id).firstOrNull() }.getOrNull()
+                        val preferredSeason = selectPreferredInitialSeason(seasons, nextUp)
+                        if (preferredSeason != null) {
+                            val eps = runCatching { repo.episodes(server, preferredSeason.id, rawItem.id) }.getOrNull().orEmpty()
+                            resolveCurrentWatchingEpisode(eps, rawItem, nextUp?.id)
                         } else null
                     }
                     ?: return
@@ -119,7 +123,7 @@ internal class PlaybackSourceResolver(
         if (!allowRouteFailover || server.routes.isEmpty()) return null
         val shouldProbeCurrent = preferRouteFailover || source == null || source.playSessionId.isNullOrBlank()
         if (!shouldProbeCurrent) return null
-        val probe = runCatching { repo.verifyRouteIdentity(server.id, server.baseUrl) }.getOrNull()
+        val probe = runCatching { repo.probeSavedRouteHealth(server, server.baseUrl) }.getOrNull()
         if (probe != null && probe.reachable && !probe.identityMismatch) {
             return null
         }
@@ -132,6 +136,10 @@ internal class PlaybackSourceResolver(
         repo: ServerRepository,
         onFailSetup: (String) -> Unit,
     ): LibraryItem? {
+        if (rawItem.isBrowsableContainer()) {
+            onFailSetup("该条目为合集或目录，请打开后选择具体影片播放")
+            return null
+        }
         val resolvedItem = when (rawItem.type) {
             ItemType.SERIES -> {
                 val cur = readDetails()
@@ -141,21 +149,24 @@ internal class PlaybackSourceResolver(
                 } else {
                     val seasons = runCatching { repo.seasons(server, rawItem.id, forPlaybackSetup = true) }.getOrDefault(emptyList())
                     currentCoroutineContext().ensureActive()
-                    val firstSeason = seasons.firstOrNull()
-                    val eps = if (firstSeason != null) {
-                        runCatching { repo.episodes(server, firstSeason.id, rawItem.id, forPlaybackSetup = true) }.getOrDefault(emptyList())
+                    val nextUp = runCatching { repo.nextUpItems(server, limit = 1, seriesId = rawItem.id).firstOrNull() }.getOrNull()
+                    currentCoroutineContext().ensureActive()
+                    val preferredSeason = selectPreferredInitialSeason(seasons, nextUp)
+                    val eps = if (preferredSeason != null) {
+                        runCatching { repo.episodes(server, preferredSeason.id, rawItem.id, forPlaybackSetup = true) }.getOrDefault(emptyList())
                     } else emptyList()
                     currentCoroutineContext().ensureActive()
                     if (seasons.isNotEmpty()) {
                         updateDetails {
                             it.copy(
                                 seasons = seasons,
-                                selectedSeasonId = firstSeason?.id,
+                                selectedSeasonId = preferredSeason?.id,
                                 episodes = eps,
+                                lastPlayedEpisodeId = it.lastPlayedEpisodeId ?: nextUp?.id,
                             )
                         }
                     }
-                    resolveCurrentWatchingEpisode(eps, rawItem, readDetails().lastPlayedEpisodeId)
+                    resolveCurrentWatchingEpisode(eps, rawItem, readDetails().lastPlayedEpisodeId ?: nextUp?.id)
                         ?: run {
                             onFailSetup("无可播分集")
                             return null

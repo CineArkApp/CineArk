@@ -143,7 +143,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         val userData = o["UserData"] as? JsonObject
         val status = o.str("Status").takeIf { it.isNotBlank() }
         val endYear = o.str("EndDate").takeIf { it.length >= 4 }?.take(4)?.toIntOrNull()?.takeIf { it > 0 }
-        val itemType = o.str("Type").toItemType()
+        val rawServerType = o.str("Type").takeIf { it.isNotBlank() }
+        val itemType = rawServerType.orEmpty().toItemType()
+        val isFolder = o.bool("IsFolder")
         val seriesId = o.str("SeriesId").takeIf { it.isNotBlank() }
         val seasonId = o.str("SeasonId").takeIf { it.isNotBlank() }
             ?: if (itemType == ItemType.EPISODE) o.str("ParentId").takeIf { it.isNotBlank() } else null
@@ -192,6 +194,8 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             trickplay = trickplay,
             originalTitle = o.str("OriginalTitle").takeIf { it.isNotBlank() },
             seasonName = o.str("SeasonName").takeIf { it.isNotBlank() },
+            isFolder = isFolder,
+            serverItemType = rawServerType,
         )
     }
 
@@ -345,25 +349,14 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                         }
                     }
                     "Subtitle" -> {
-                        val isExternal = s.bool("IsExternal")
-                        val idx = s.int("Index") ?: continue
-                        if (isExternal) {
-                            val codec = s.str("Codec").lowercase().ifBlank { "srt" }
-                            val delivery = s.str("DeliveryUrl").takeIf { it.isNotBlank() }
-                            val subUrl = when {
-                                delivery != null && delivery.startsWith("http", ignoreCase = true) -> delivery
-                                delivery != null -> "$base$delivery"
-                                else -> buildString {
-                                    append("$apiBase/Videos/$itemId/$srcId/Subtitles/$idx/Stream.$codec")
-                                    token?.takeIf { it.isNotBlank() }?.let { append("?api_key=").append(it) }
-                                }
-                            }
-                            val lang = s.str("Language").takeIf { it.isNotBlank() && it != "und" }
-                            val title = s.str("DisplayTitle").ifBlank {
-                                s.str("Title").ifBlank { lang ?: "外挂字幕 $idx" }
-                            }
-                            extSubs += ExternalSubtitle(idx, lang, title, codec, subUrl)
-                        }
+                        parseExternalSubtitleStream(
+                            stream = s,
+                            itemId = itemId,
+                            srcId = srcId,
+                            baseUrl = base,
+                            apiRoot = apiBase,
+                            encodedToken = encodedToken,
+                        )?.let { extSubs += it }
                     }
                 }
             }
@@ -639,6 +632,60 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         val DTS_HD_HRA_REGEX = Regex("""\bdts[.\-_\s]?hd[.\-_\s]?hra\b|\bdts[.\-_\s]?hra\b""")
         val DTS_HD_REGEX = Regex("""\bdts[.\-_\s]?hd\b|\bdtshd\b""")
         val DTS_EXPRESS_REGEX = Regex("""\bdts[.\-_\s]?express\b|\bdts[.\-_\s]?lbr\b|\bdtse\b""")
+    }
+}
+
+internal fun parseExternalSubtitleStream(
+    stream: JsonObject,
+    itemId: String,
+    srcId: String,
+    baseUrl: String,
+    apiRoot: String,
+    encodedToken: String?,
+): ExternalSubtitle? {
+    val isExternal = (stream["IsExternal"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() == true
+    if (!isExternal) return null
+    val idx = stream.int("Index") ?: return null
+    val codec = stream.str("Codec").lowercase().ifBlank { "srt" }
+    val delivery = stream.str("DeliveryUrl").takeIf { it.isNotBlank() }
+    val subUrl = when {
+        delivery != null && MediaBrowserAuthPolicy.isHttpUrl(delivery) ->
+            MediaBrowserAuthPolicy.normalizeStreamUrl(delivery)
+        delivery != null ->
+            MediaBrowserAuthPolicy.resolveRelativeStreamUrl(baseUrl, delivery, token = null)
+        else -> buildString {
+            append("$apiRoot/Videos/$itemId/$srcId/Subtitles/$idx/Stream.$codec")
+            if (!encodedToken.isNullOrBlank()) append("?api_key=").append(encodedToken)
+        }
+    }
+    val lang = stream.str("Language").takeIf { it.isNotBlank() && !it.equals("und", ignoreCase = true) }
+    val title = stream.str("DisplayTitle").ifBlank {
+        stream.str("Title").ifBlank { lang ?: "外挂字幕 $idx" }
+    }
+    return ExternalSubtitle(idx, lang, title, codec, subUrl)
+}
+
+internal fun parseExternalSubtitlesFromMediaSource(
+    source: JsonObject,
+    itemId: String,
+    srcId: String,
+    baseUrl: String,
+    apiRoot: String,
+    token: String?,
+): List<ExternalSubtitle> {
+    val streams = source["MediaStreams"] as? JsonArray ?: return emptyList()
+    val encodedTok = token?.takeIf { it.isNotBlank() }?.let { java.net.URLEncoder.encode(it, "UTF-8") }
+    return streams.mapNotNull { elem ->
+        (elem as? JsonObject)?.let { s ->
+            parseExternalSubtitleStream(
+                stream = s,
+                itemId = itemId,
+                srcId = srcId,
+                baseUrl = baseUrl,
+                apiRoot = apiRoot,
+                encodedToken = encodedTok,
+            )
+        }
     }
 }
 

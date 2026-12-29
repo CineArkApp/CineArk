@@ -100,6 +100,22 @@ internal fun EpisodeCardsStrip(
         slice.indexOfFirst { it.id == currentItemId }.coerceAtLeast(0)
     }
     val listState = rememberLazyListState()
+    var lastFocusedRelIdx by remember(slice.firstOrNull()?.id) { androidx.compose.runtime.mutableIntStateOf(-1) }
+    val effectiveFocusIdx by remember(listState, activeRelIdx, returnFocusItemId, slice) {
+        androidx.compose.runtime.derivedStateOf {
+            val visible = listState.layoutInfo.visibleItemsInfo.map { it.index }
+            when {
+                visible.isEmpty() -> activeRelIdx
+                lastFocusedRelIdx in visible -> lastFocusedRelIdx
+                !returnFocusItemId.isNullOrBlank() -> {
+                    val rIdx = slice.indexOfFirst { it.id == returnFocusItemId }
+                    if (rIdx in visible) rIdx else visible.first()
+                }
+                activeRelIdx in visible -> activeRelIdx
+                else -> visible.first()
+            }
+        }
+    }
     LaunchedEffect(slice.firstOrNull()?.id, currentItemId, unpinLeftFocus) {
         val target = if (unpinLeftFocus) (activeRelIdx - 1).coerceAtLeast(0) else activeRelIdx
         listState.scrollToItem(target)
@@ -171,9 +187,13 @@ internal fun EpisodeCardsStrip(
                         modifier = Modifier
                             .fillMaxWidth()
                             .aspectRatio(16f / 9f)
-                            .then(if (idx == activeRelIdx) Modifier.focusRequester(currentEpFocus) else Modifier)
+                            .then(if (idx == effectiveFocusIdx) Modifier.focusRequester(currentEpFocus) else Modifier)
                             .then(if (returnFocusRequester != null && ep.id == returnFocusItemId) Modifier.focusRequester(returnFocusRequester) else Modifier)
-                            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                            .onFocusChanged {
+                                val nowFocused = it.isFocused || it.hasFocus
+                                focused = nowFocused
+                                if (nowFocused) lastFocusedRelIdx = idx
+                            }
                             .arkInteractive(
                                 onClick = { onSelect(ep) },
                                 onLongClick = onLongClick?.let { cb -> { cb(ep) } },
@@ -435,6 +455,7 @@ internal fun EpisodeNumberGrid(
         // 底部聚焦预览条（实时展示当前选中集标题、时长与详情页分集简介）
         focusedEp?.let { ep ->
             val epPrefix = ep.indexNumber?.let { "第 $it 集" } ?: "当前集"
+            val epDistinctTitle = ep.distinctEpisodeTitle()?.let { " · $it" }.orEmpty()
             val durMin = ep.runTicks?.let { it / 600_000_000L }?.takeIf { it > 0 }?.let { " · ${it} 分钟" }.orEmpty()
             val curMark = if (ep.id == currentItemId) " · 当前播放" else if (ep.userDataPlayed) " · 已看" else ""
             val epOverview = ep.overview?.trim().orEmpty()
@@ -448,7 +469,7 @@ internal fun EpisodeNumberGrid(
                 verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
-                    text = "$epPrefix · ${ep.name}$durMin$curMark",
+                    text = "$epPrefix$epDistinctTitle$durMin$curMark",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Medium,
                     color = ArkTextPrimary,

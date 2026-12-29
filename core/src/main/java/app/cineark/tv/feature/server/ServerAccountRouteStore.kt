@@ -6,8 +6,22 @@ import app.cineark.tv.core.auth.model.ServerRoute
 import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.data.net.MediaNetworkPolicy
 import okhttp3.OkHttpClient
 import java.io.File
+
+internal fun syncCleartextPolicyForAccounts(rows: List<ServerAccount>) {
+    val allowedUrls = mutableListOf<String>()
+    rows.filter { it.allowInsecureHttp }.forEach { acc ->
+        if (acc.baseUrl.isNotBlank()) allowedUrls += acc.baseUrl
+        if (acc.defaultBaseUrl.isNotBlank()) allowedUrls += acc.defaultBaseUrl
+        if (!acc.selectedUrl.isNullOrBlank()) allowedUrls += acc.selectedUrl
+        AccountAvatarPresets.decodeRoutes(acc.routesJson).forEach { r ->
+            if (r.url.isNotBlank()) allowedUrls += r.url
+        }
+    }
+    MediaNetworkPolicy.updateAllowedCleartextOrigins(allowedUrls)
+}
 
 internal class ServerAccountRouteStore(
     private val dao: ServerAccountDao,
@@ -18,9 +32,25 @@ internal class ServerAccountRouteStore(
     internal val routeHealth: ServerRouteHealthTracker,
     private val onInvalidateServerCache: (String) -> Unit,
 ) {
-    suspend fun servers(): List<MediaServer> = dao.all().map { it.toServer() }
+    private fun syncCleartextPolicy(rows: List<ServerAccount>) {
+        syncCleartextPolicyForAccounts(rows)
+    }
 
-    suspend fun activeServer(): MediaServer? = dao.active()?.toServer()
+    internal suspend fun refreshCleartextPolicy() {
+        syncCleartextPolicy(dao.all())
+    }
+
+    suspend fun servers(): List<MediaServer> {
+        val rows = dao.all()
+        syncCleartextPolicy(rows)
+        return rows.map { it.toServer() }
+    }
+
+    suspend fun activeServer(): MediaServer? {
+        val rows = dao.all()
+        syncCleartextPolicy(rows)
+        return rows.firstOrNull()?.toServer()
+    }
 
     suspend fun addServer(account: ServerAccount): Long {
         val norm = ServerAuthService.normalizeBaseUrl(account.baseUrl)
@@ -29,7 +59,9 @@ internal class ServerAccountRouteStore(
                 baseUrl = norm,
                 defaultBaseUrl = account.defaultBaseUrl.ifBlank { norm },
             ),
-        )
+        ).also {
+            syncCleartextPolicy(dao.all())
+        }
     }
 
     suspend fun remove(id: Long) {
@@ -39,6 +71,7 @@ internal class ServerAccountRouteStore(
 
     suspend fun removeByServerId(serverId: String) {
         if (deleteAccount != null) deleteAccount.invoke(serverId) else dao.deleteByServerId(serverId)
+        syncCleartextPolicy(dao.all())
         onInvalidateServerCache(serverId)
     }
 
@@ -75,6 +108,7 @@ internal class ServerAccountRouteStore(
             defaultBaseUrl = if (existing.selectedUrl == null) cleaned else existing.effectiveDefaultBaseUrl(),
         )
         if (!dao.replaceExisting(existing, updated)) return null
+        syncCleartextPolicy(dao.all())
         onInvalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -111,6 +145,7 @@ internal class ServerAccountRouteStore(
             selectedUrl = if (select) cleanedUrl else existing.selectedUrl,
         )
         if (!dao.replaceExisting(existing, updated)) return null
+        syncCleartextPolicy(dao.all())
         if (select) onInvalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -134,6 +169,7 @@ internal class ServerAccountRouteStore(
             )
         }
         if (!dao.replaceExisting(existing, updated)) return null
+        syncCleartextPolicy(dao.all())
         onInvalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -164,7 +200,17 @@ internal class ServerAccountRouteStore(
             selectedUrl = if (wasActive) cleanedUrl else existing.selectedUrl,
         )
         if (!dao.replaceExisting(existing, updated)) return null
+        syncCleartextPolicy(dao.all())
         if (wasActive) onInvalidateServerCache(serverId)
+        return updated.toServer()
+    }
+
+    /** 切换单服「允许明文 HTTP / HTTPS→HTTP 302 直链 / 代理连接」开关。 */
+    suspend fun setAllowInsecureHttp(serverId: String, enabled: Boolean): MediaServer? {
+        val existing = dao.byServerId(serverId) ?: return null
+        val updated = existing.copy(allowInsecureHttp = enabled)
+        if (!dao.replaceExisting(existing, updated)) return null
+        syncCleartextPolicy(dao.all())
         return updated.toServer()
     }
 
@@ -181,6 +227,34 @@ internal class ServerAccountRouteStore(
             rawUrl = candidateUrl,
             expectedType = existing.type,
             expectedPhysicalServerId = existing.physicalServerId.ifBlank { null },
+            deviceId = deviceIdProvider(),
+            allowInsecureHttp = existing.allowInsecureHttp,
+        )
+    }
+
+    /** 验证账号已保存线路的可达性与延迟（支持防测绘公益服降级鉴权探测）。 */
+    suspend fun probeSavedRouteHealth(server: MediaServer, routeUrl: String = server.baseUrl): RouteProbeResult {
+        val expectedPid = server.physicalServerId.ifBlank {
+            dao.byServerId(server.id)?.physicalServerId.orEmpty()
+        }
+        return ServerRouteFailover.probeSavedRouteHealth(
+            http = http,
+            server = server,
+            rawUrl = routeUrl,
+            expectedPhysicalServerId = expectedPid.ifBlank { null },
+            deviceId = deviceIdProvider(),
+        )
+    }
+
+    /** 一键并发测速该账号名下的默认线路与全部自定义线路。 */
+    suspend fun testServerRoutes(serverId: String): Map<String, RouteProbeResult> {
+        val row = dao.byServerId(serverId) ?: return emptyMap()
+        val server = row.toServer()
+        return ServerRouteFailover.probeAllServerRoutes(
+            server = server,
+            expectedPhysicalServerId = row.physicalServerId.ifBlank { null },
+            http = http,
+            tracker = routeHealth,
             deviceId = deviceIdProvider(),
         )
     }
@@ -222,6 +296,7 @@ internal class ServerAccountRouteStore(
             selectedUrl = if (wasActive) null else existing.selectedUrl,
         )
         if (!dao.replaceExisting(existing, updated)) return null
+        syncCleartextPolicy(dao.all())
         if (wasActive) onInvalidateServerCache(serverId)
         return updated.toServer()
     }
@@ -272,6 +347,7 @@ internal class ServerAccountRouteStore(
             selectedRouteUrl = selectedUrl,
             defaultBaseUrl = effectiveDefaultBaseUrl(),
             physicalServerId = physicalServerId,
+            allowInsecureHttp = allowInsecureHttp,
         )
     }
 }

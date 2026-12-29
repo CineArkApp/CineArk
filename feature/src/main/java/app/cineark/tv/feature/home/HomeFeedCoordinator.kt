@@ -31,6 +31,7 @@ import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.HomeUiState
 import app.cineark.tv.feature.server.computeExcludedViewItemIds
 import app.cineark.tv.feature.server.filterHeroCandidates
+import app.cineark.tv.feature.server.filterNextUpItems
 import app.cineark.tv.core.data.net.forEachConcurrentResult
 import app.cineark.tv.core.data.net.isAuthExpiredHttpError
 import app.cineark.tv.feature.server.resolveLibraryViewTypes
@@ -246,10 +247,12 @@ internal class HomeFeedCoordinator(
             }
             if (cached != null && (cached.items.isNotEmpty() || cached.librarySections.isNotEmpty())) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
+                val cachedNextUp = filterNextUpItems(cached.nextUpItems, cached.resumeItems)
                 commitHomeSnapshot(
                     server, cached.items, cachedHero, cached.resumeItems, cached.libraryViews, cached.librarySections,
                     silentLoading, true, false, null,
                 )
+                updateHome { it.copy(nextUpItems = cachedNextUp) }
                 if (!silentLoading && !st.hideHomeRecommendations) {
                     cachedHero.firstOrNull()?.let { onHeroItemFocused(it, false) }
                 }
@@ -350,9 +353,29 @@ internal class HomeFeedCoordinator(
                 if (!stillCurrent()) return@coroutineScope
                 val views = fetchedViews ?: previous.libraryViews.distinctBy { it.id }
                 val resume = enrichResumeRatings(apiResume ?: previous.resumeItems.ifEmpty { fallbackResume }, combined, previous.librarySections)
+                val hasSeriesContent = seriesList.any { it.type == ItemType.SERIES } ||
+                    resume.any { it.type == ItemType.EPISODE } ||
+                    views.any { v ->
+                        val ct = v.collectionType?.trim()
+                        ct.isNullOrEmpty() || ct.equals("tvshows", ignoreCase = true) || ct.equals("mixed", ignoreCase = true)
+                    }
+                val apiNextUp = if (hasSeriesContent && stillCurrent()) {
+                    slots.withPermit { runCatching { repo.nextUpItems(server, 20) }.getOrNull() }
+                } else if (!hasSeriesContent) {
+                    emptyList()
+                } else {
+                    null
+                }
+                if (!stillCurrent()) return@coroutineScope
+                val nextUp = enrichResumeRatings(
+                    filterNextUpItems(apiNextUp ?: previous.nextUpItems, resume),
+                    combined,
+                    previous.librarySections,
+                )
                 updateHome {
                     it.copy(
                         resumeItems = resume,
+                        nextUpItems = nextUp,
                         libraryViews = views,
                     )
                 }
@@ -418,18 +441,34 @@ internal class HomeFeedCoordinator(
                 }
                 val filter = settingsState().homeRecFilter
                 updateHome { cur ->
+                    val finalResume = enrichResumeRatings(cur.resumeItems, combined, finalSections)
+                    val finalNextUp = enrichResumeRatings(
+                        filterNextUpItems(cur.nextUpItems, finalResume),
+                        combined,
+                        finalSections,
+                    )
                     cur.copy(
                         librarySections = finalSections,
                         heroItems = if (filter != "未设置") buildDailyHeroItems(combined, filter, finalSections) else cur.heroItems,
-                        resumeItems = enrichResumeRatings(cur.resumeItems, combined, finalSections),
+                        resumeItems = finalResume,
+                        nextUpItems = finalNextUp,
                     )
                 }
                 // 部分失败不延长全量快照的软过期时间。续播有独立的刷新路径。
                 val stamp = if (complete) clockMs().coerceAtLeast(1L) else 1L
                 recordHomeCacheTimestamp(server, stamp)
+                val latestHome = readHome()
                 LibraryCache.write(
                     appContext, server.id,
-                    CachedHome(combined, readHome().resumeItems, views, finalSections, stamp, server.cacheScope()),
+                    CachedHome(
+                        items = combined,
+                        resumeItems = latestHome.resumeItems,
+                        libraryViews = views,
+                        librarySections = finalSections,
+                        cachedAtMs = stamp,
+                        accountScope = server.cacheScope(),
+                        nextUpItems = latestHome.nextUpItems,
+                    ),
                 )
             } else {
                 resumeDeferred.cancel()
@@ -447,6 +486,7 @@ internal class HomeFeedCoordinator(
                                 items = emptyList(),
                                 heroItems = emptyList(),
                                 resumeItems = emptyList(),
+                                nextUpItems = emptyList(),
                                 libraryViews = emptyList(),
                                 librarySections = emptyList(),
                                 loading = false,
@@ -566,9 +606,35 @@ internal class HomeFeedCoordinator(
         val snapshot = readHome()
         if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) return
         val enrichedResume = enrichResumeRatings(apiResume, snapshot.items, snapshot.librarySections)
+        val hasSeriesContent = snapshot.items.any { it.type == ItemType.SERIES } ||
+            snapshot.nextUpItems.isNotEmpty() ||
+            enrichedResume.any { it.type == ItemType.EPISODE } ||
+            snapshot.libraryViews.any { v ->
+                val ct = v.collectionType?.trim()
+                ct.isNullOrEmpty() || ct.equals("tvshows", ignoreCase = true) || ct.equals("mixed", ignoreCase = true)
+            }
+        val apiNextUp = if (hasSeriesContent) {
+            try {
+                serverRepository().nextUpItems(server, 20)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
+        } else {
+            emptyList()
+        }
+        currentCoroutineContext().ensureActive()
+        val postNextUpSnapshot = readHome()
+        if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) return
+        val enrichedNextUp = enrichResumeRatings(
+            filterNextUpItems(apiNextUp ?: postNextUpSnapshot.nextUpItems, enrichedResume),
+            postNextUpSnapshot.items,
+            postNextUpSnapshot.librarySections,
+        )
         updateHome { cur ->
             if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) cur
-            else cur.copy(resumeItems = enrichedResume)
+            else cur.copy(resumeItems = enrichedResume, nextUpItems = enrichedNextUp)
         }
         val preservedCachedAtMs = fullHomeCachedAtMs[accountScope]
             ?: LibraryCache.read(appContext, server.id, accountScope, nowMs = clockMs())?.cachedAtMs?.takeIf { it > 0L }?.also {
@@ -589,6 +655,7 @@ internal class HomeFeedCoordinator(
                 librarySections = latest.librarySections,
                 cachedAtMs = finalCachedAtMs,
                 accountScope = accountScope,
+                nextUpItems = enrichedNextUp,
             ),
         )
     }

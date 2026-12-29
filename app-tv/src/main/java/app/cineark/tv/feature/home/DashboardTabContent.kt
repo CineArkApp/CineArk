@@ -100,6 +100,7 @@ internal fun DashboardContent(
     loading: Boolean = false,
     error: String? = null,
     resumeItems: List<LibraryItem> = emptyList(),
+    nextUpItems: List<LibraryItem> = emptyList(),
     contentFocusRequester: FocusRequester,
     listState: LazyListState = rememberLazyListState(),
     historyListState: LazyListState = rememberLazyListState(),
@@ -292,7 +293,7 @@ internal fun DashboardContent(
     }
 
     val waitingForHero = tab == DashboardTab.HOME && !hideHomeRecommendations && heroItems.isEmpty() && loading
-    if (waitingForHero || (items.isEmpty() && homeCharts.isEmpty() && libraryViews.isEmpty() && resumeItems.isEmpty())) {
+    if (waitingForHero || (items.isEmpty() && homeCharts.isEmpty() && libraryViews.isEmpty() && resumeItems.isNotEmpty().not() && nextUpItems.isEmpty())) {
         LaunchedEffect(returnFocus, loading, waitingForHero) {
             if (!loading && !waitingForHero && returnFocus != null) {
                 onReturnFocusConsumed?.invoke()
@@ -331,6 +332,7 @@ internal fun DashboardContent(
             heroIndex = heroIndex,
             heroVisible = heroVisible,
             resumeItems = resumeItems,
+            nextUpItems = nextUpItems,
             libraryViews = libraryViews,
             homeCharts = homeCharts,
             librarySections = librarySections,

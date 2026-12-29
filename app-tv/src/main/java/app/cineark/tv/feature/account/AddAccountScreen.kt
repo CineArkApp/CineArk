@@ -44,17 +44,20 @@ fun AddAccountScreen(
     localBackupExists: Boolean = false,
     qrUrl: String? = null,
     onLoginWithTypeMode: ((name: String, baseUrl: String, explicitType: ServerType?, user: String, pass: String) -> Unit)? = null,
+    onLoginWithOptions: ((name: String, baseUrl: String, explicitType: ServerType?, allowInsecureHttp: Boolean, user: String, pass: String) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     var baseUrl by remember { mutableStateOf("") }
     // null = 自动探测（默认），也可手动切为 Emby / Jellyfin 绕过反代屏蔽探测导致的误判。
     var explicitType by remember { mutableStateOf<ServerType?>(null) }
+    var allowInsecureHttp by remember { mutableStateOf(false) }
     val serverTypeLabel = when (explicitType) {
         null -> "类型: 自动"
         ServerType.EMBY -> "类型: Emby"
         ServerType.JELLYFIN -> "类型: Jellyfin"
     }
+    val cleartextLabel = if (allowInsecureHttp) "明文HTTP: 允许" else "明文HTTP: 仅内网"
     fun cycleServerType() {
         explicitType = when (explicitType) {
             null -> ServerType.EMBY
@@ -82,10 +85,10 @@ fun AddAccountScreen(
     fun submitLogin() {
         val url = baseUrl.trim().trimEnd('/')
         val cleanUser = user.trim()
-        if (onLoginWithTypeMode != null) {
-            onLoginWithTypeMode("", url, explicitType, cleanUser, pass)
-        } else {
-            onLogin("", url, explicitType ?: ServerType.JELLYFIN, cleanUser, pass)
+        when {
+            onLoginWithOptions != null -> onLoginWithOptions("", url, explicitType, allowInsecureHttp, cleanUser, pass)
+            onLoginWithTypeMode != null -> onLoginWithTypeMode("", url, explicitType, cleanUser, pass)
+            else -> onLogin("", url, explicitType ?: ServerType.JELLYFIN, cleanUser, pass)
         }
     }
 
@@ -107,6 +110,8 @@ fun AddAccountScreen(
             onBaseUrlChange = { baseUrl = it }, onUserChange = { user = it },
             onPassChange = { pass = it }, onSubmitLogin = ::submitLogin,
             onCycleServerType = ::cycleServerType,
+            cleartextLabel = cleartextLabel,
+            onToggleCleartext = { allowInsecureHttp = !allowInsecureHttp },
             onConfirmRestoreData = onConfirmRestoreData, onRestoreBackup = onRestoreBackup,
             onBack = onBack,
         )

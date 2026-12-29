@@ -93,6 +93,8 @@ fun DashboardScreen(
     homeCharts: List<HomeChartRow> = emptyList(),
     onChartWorkClick: (ChartWork) -> Unit = {},
     libraryViews: List<MediaLibraryView> = emptyList(),
+    totalLibraryViewsCount: Int = 0,
+    onManageLibrariesClick: (() -> Unit)? = null,
     librarySections: List<HomeLibrarySection> = emptyList(),
     landscapePoster: Boolean = false,
     homeChartLayouts: String = "",
@@ -126,6 +128,7 @@ fun DashboardScreen(
     loading: Boolean = false,
     error: String? = null,
     resumeItems: List<LibraryItem> = emptyList(),
+    nextUpItems: List<LibraryItem> = emptyList(),
     listState: LazyListState? = null,
     historyListState: LazyListState? = null,
     historyGridState: LazyGridState? = null,
@@ -170,8 +173,8 @@ fun DashboardScreen(
         dashboardItems(selectedTab, items, librarySections)
     }
 
-    val effectiveHistoryShelf = personalHistoryShelf ?: remember(resumeItems, loading) {
-        buildFallbackPersonalHistoryShelf(resumeItems, loading)
+    val effectiveHistoryShelf = personalHistoryShelf ?: remember(resumeItems, nextUpItems, loading) {
+        buildFallbackPersonalHistoryShelf(resumeItems, loading, nextUpItems)
     }
     val effectiveFavoritesShelf = personalFavoritesShelf ?: remember(items, loading) {
         buildFallbackPersonalFavoritesShelf(items, loading)
@@ -181,7 +184,7 @@ fun DashboardScreen(
         DashboardTab.LIBRARY -> libraryViews.isNotEmpty()
         DashboardTab.HISTORY -> effectiveHistoryShelf.sections.isNotEmpty()
         DashboardTab.FAVORITES -> effectiveFavoritesShelf.sections.isNotEmpty()
-        DashboardTab.HOME -> contentItems.isNotEmpty() || homeCharts.isNotEmpty() || libraryViews.isNotEmpty() || resumeItems.isNotEmpty()
+        DashboardTab.HOME -> contentItems.isNotEmpty() || homeCharts.isNotEmpty() || libraryViews.isNotEmpty() || resumeItems.isNotEmpty() || nextUpItems.isNotEmpty()
     }
 
     var requestingTopBarFocus by remember { mutableStateOf(false) }
@@ -328,6 +331,8 @@ fun DashboardScreen(
                 onItemClick = onItemClick,
                 onOpenLibrary = onOpenLibrary,
                 libraryViews = libraryViews,
+                totalLibraryViewsCount = totalLibraryViewsCount,
+                onManageLibrariesClick = onManageLibrariesClick,
                 librarySections = librarySections,
                 landscapePoster = landscapePoster,
                 homeChartLayouts = homeChartLayouts,
@@ -347,6 +352,7 @@ fun DashboardScreen(
                 loading = loading,
                 error = error,
                 resumeItems = resumeItems,
+                nextUpItems = nextUpItems,
                 contentFocusRequester = contentFocusRequester,
                 listState = effectiveListState,
                 historyListState = effectiveHistoryListState,

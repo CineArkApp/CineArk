@@ -70,6 +70,12 @@ class PlayerController(
 
     private var playbackSpeedState by mutableFloatStateOf(1f)
     val playbackSpeed: Float get() = playbackSpeedState
+    private var aspectModeState by mutableStateOf(PlayerAspectMode.FIT)
+    val aspectMode: PlayerAspectMode get() = aspectModeState
+    @Volatile
+    private var subtitleOffsetMsVolatile: Long = 0L
+    private var subtitleOffsetMsState by mutableLongStateOf(0L)
+    val subtitleOffsetMs: Long get() = subtitleOffsetMsState
     var playbackEnded by mutableStateOf(false); private set
     var mediaStats by mutableStateOf(PlayerMediaStats()); private set
     var bufferedAheadMs by mutableLongStateOf(0L); private set
@@ -144,6 +150,10 @@ class PlayerController(
 
     private var onVideoFrameRateDetected: ((Float) -> Unit)? = null
     private var onPreloadCheckTick: ((posMs: Long, durMs: Long, bufferedPosMs: Long) -> Unit)? = null
+    private var onUserAudioPreferenceChanged: ((PreferredAudioSpec) -> Unit)? = null
+    private var onUserSubtitlePreferenceChanged: ((PreferredSubtitleSpec) -> Unit)? = null
+    private var onUserSpeedPreferenceChanged: ((Float) -> Unit)? = null
+    private var onUserAspectPreferenceChanged: ((PlayerAspectMode) -> Unit)? = null
     val readyForProgress: Boolean get() = progressReporter.playbackReadySeen
     private var onPlaybackEnded: (() -> Unit)? = null
     private var endedNotified = false
@@ -155,6 +165,25 @@ class PlayerController(
     fun setOnPlaybackEnded(cb: () -> Unit) { onPlaybackEnded = cb }
     fun setOnVideoFrameRateDetected(cb: ((Float) -> Unit)?) { onVideoFrameRateDetected = cb }
     fun setOnPreloadCheckTick(cb: ((posMs: Long, durMs: Long, bufferedPosMs: Long) -> Unit)?) { onPreloadCheckTick = cb }
+
+    fun setSeriesPreferenceCallbacks(
+        onAudioChanged: ((PreferredAudioSpec) -> Unit)? = null,
+        onSubtitleChanged: ((PreferredSubtitleSpec) -> Unit)? = null,
+        onSpeedChanged: ((Float) -> Unit)? = null,
+        onAspectChanged: ((PlayerAspectMode) -> Unit)? = null,
+    ) {
+        onUserAudioPreferenceChanged = onAudioChanged
+        onUserSubtitlePreferenceChanged = onSubtitleChanged
+        onUserSpeedPreferenceChanged = onSpeedChanged
+        onUserAspectPreferenceChanged = onAspectChanged
+    }
+
+    fun setAspectMode(mode: PlayerAspectMode, persistPreference: Boolean = true) {
+        aspectModeState = mode
+        if (persistPreference) {
+            onUserAspectPreferenceChanged?.invoke(mode)
+        }
+    }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun setDisableExoFrameRateSwitching(disabled: Boolean) {
@@ -263,6 +292,7 @@ class PlayerController(
         res.resetForNextEpisode(nextSrc)
         outputMode.resetDvForNextEpisode(sourceDvProfile, preloaded.mediaItemGen)
         introDanmaku.resetForNextEpisode()
+        subtitleOffsetMsVolatile = 0L; subtitleOffsetMsState = 0L
         trackManager.clearPendingPolicies()
         onPlaybackEnded = null; onPreloadCheckTick = null
         progressReporter.resetForNextEpisode(itemId, serverId, knownDurationMs, resumeFromMs)
@@ -305,6 +335,7 @@ class PlayerController(
         )
         this.disableExoFrameRateSwitching = disableExoFrameRateSwitching
         sameSourceRetryCount = 0; lastFailureInfo = null
+        subtitleOffsetMsVolatile = 0L; subtitleOffsetMsState = 0L
         introDanmaku.advanceGeneration()
         trackManager.clearPendingPolicies()
         progressReporter.resetSession()
@@ -458,6 +489,7 @@ class PlayerController(
                 onAssIntroHints = { hints -> introDanmaku.mergeAssStyleIntroSegments(hints) },
                 onVideoFrameRateDetected = { fps -> onVideoFrameRateDetected?.invoke(fps) },
                 onFormatChanged = ::refreshMediaStats,
+                subtitleOffsetMsProvider = { subtitleOffsetMsVolatile },
                 listenerFactory = { exoPlayer, newAssHandler ->
                     createPlayerListener(exoPlayer, newAssHandler, forceDvP81Fallback, forceDvFallback, usePreferFfmpeg)
                 },
@@ -627,13 +659,25 @@ class PlayerController(
     fun currentPlaybackSpeed(): Float = playbackSpeed
     fun setSubtitleEnabled(enabled: Boolean) = trackManager.setSubtitleEnabled(enabled)
     fun setSubtitlePolicy(enabled: Boolean, preferredVersion: String) = trackManager.setSubtitlePolicy(enabled, preferredVersion)
+    fun setPreferredSubtitle(
+        spec: PreferredSubtitleSpec?,
+        fallbackEnabled: Boolean = true,
+        fallbackPreferredVersion: String = "自动",
+    ) = trackManager.setPreferredSubtitle(spec, fallbackEnabled, fallbackPreferredVersion)
     fun subtitleTracks(): List<Pair<Int, String>> = trackManager.subtitleTracks()
-    fun selectSubtitleTrack(index: Int) = trackManager.selectSubtitleTrack(index)
-    fun disableSubtitles() = trackManager.disableSubtitles()
+    fun selectSubtitleTrack(index: Int) {
+        trackManager.selectSubtitleTrack(index)
+        trackManager.describeSubtitlePreferenceAt(index)?.let { onUserSubtitlePreferenceChanged?.invoke(it) }
+    }
+    fun disableSubtitles() {
+        trackManager.disableSubtitles()
+        onUserSubtitlePreferenceChanged?.invoke(PreferredSubtitleSpec(disabled = true))
+    }
     fun audioTracks(): List<Pair<Int, String>> = trackManager.audioTracks()
     fun setPreferredAudio(spec: PreferredAudioSpec?) = trackManager.setPreferredAudio(spec)
     fun selectAudioTrack(index: Int) {
         trackManager.selectAudioTrack(index)
+        trackManager.describeAudioPreferenceAt(index)?.let { onUserAudioPreferenceChanged?.invoke(it) }
         val fmt = trackManager.flattenedAudioTracks().getOrNull(index)?.format
         val selectedCodec = formatAudioCodecLabel(fmt?.sampleMimeType, fmt?.codecs)
         if (!outputMode.forcePcmAudioForSpeed &&
@@ -665,9 +709,12 @@ class PlayerController(
         }
     }
 
-    fun setPlaybackSpeed(speed: Float) {
+    fun setPlaybackSpeed(speed: Float, persistPreference: Boolean = true) {
         val clamped = speed.coerceIn(0.25f, 4f)
         playbackSpeedState = clamped
+        if (persistPreference) {
+            onUserSpeedPreferenceChanged?.invoke(clamped)
+        }
         val (enterPcm, exitPcm) = res.shouldRebuildPcmForSpeed(clamped, outputMode, mediaStats.audioCodec)
         if ((enterPcm || exitPcm) && res.lastSource != null && player != null) {
             outputMode.forcePcmAudioForSpeed = enterPcm
@@ -733,6 +780,37 @@ class PlayerController(
 
     fun setDanmakuOffsetMs(offsetMs: Long) = introDanmaku.setDanmakuOffsetMs(offsetMs)
     fun adjustDanmakuOffsetMs(deltaMs: Long) = introDanmaku.adjustDanmakuOffsetMs(deltaMs)
+
+    private val subtitleOffsetResyncRunnable = Runnable {
+        val curPlayer = player ?: return@Runnable
+        if (!isAssActive && trackManager.selectedSubtitleTrackIndex() != null && !playbackEnded && playerError == null) {
+            curPlayer.seekTo(curPlayer.currentPosition.coerceAtLeast(0L))
+        }
+    }
+
+    fun setSubtitleOffsetMs(offsetMs: Long) {
+        val clamped = clampSubtitleOffsetMs(offsetMs)
+        val prevOffset = subtitleOffsetMsState
+        if (clamped == prevOffset && clamped == subtitleOffsetMsVolatile) return
+        subtitleOffsetMsVolatile = clamped
+        subtitleOffsetMsState = clamped
+        val p = player
+        if (p != null) {
+            val shiftedUs = computeSubtitleEffectivePositionMs(p.currentPosition.coerceAtLeast(0L), clamped) * 1_000L
+            assHandler?.let { h ->
+                h.videoTime = shiftedUs
+                h.videoTimeCallback?.invoke(shiftedUs)
+            }
+            if (!isAssActive && trackManager.selectedSubtitleTrackIndex() != null && (clamped > prevOffset || !p.isPlaying)) {
+                handler.removeCallbacks(subtitleOffsetResyncRunnable)
+                handler.postDelayed(subtitleOffsetResyncRunnable, if (!p.isPlaying) 80L else 280L)
+            }
+        }
+    }
+
+    fun adjustSubtitleOffsetMs(deltaMs: Long) {
+        setSubtitleOffsetMs(subtitleOffsetMsState + deltaMs)
+    }
     fun searchDanmakuCandidates(
         keyword: String, sourceSetting: String = AppSettingsStore.DEFAULT_DANMAKU_SOURCES,
         customBaseUrl: String = "", episodeHint: Int = 1,
@@ -756,6 +834,9 @@ class PlayerController(
         progressReporter.flushStoppedReport(completed = playbackEnded)
         progressReporter.clearCallbacks()
         onPlaybackEnded = null; onVideoFrameRateDetected = null; onPreloadCheckTick = null
+        onUserAudioPreferenceChanged = null; onUserSubtitlePreferenceChanged = null
+        onUserSpeedPreferenceChanged = null; onUserAspectPreferenceChanged = null
+        subtitleOffsetMsVolatile = 0L; subtitleOffsetMsState = 0L
         preloadSlot.clear()
         isWaitingForDisplaySync = false; resumeAfterDisplaySync = false
         outputMode.invalidateAudioRuntime()

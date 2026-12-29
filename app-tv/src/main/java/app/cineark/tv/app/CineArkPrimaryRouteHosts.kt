@@ -39,19 +39,32 @@ internal fun DashboardRouteHost(
     val homeState by vm.homeState.collectAsStateWithLifecycle()
     val personalState by vm.personalState.collectAsStateWithLifecycle()
     DashboardScreen(
-        personalHistoryShelf = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode, personalState.personal, homeState.resumeItems) {
-            personalHistoryShelf(accountState, personalState, homeState.resumeItems)
+        personalHistoryShelf = remember(
+            accountState.activeServer, accountState.servers, accountState.isolatedAccountMode,
+            personalState.personal, homeState.resumeItems, homeState.nextUpItems,
+        ) {
+            personalHistoryShelf(accountState, personalState, homeState.resumeItems, homeState.nextUpItems)
         },
         personalFavoritesShelf = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode, personalState.personal, personalState.favorites) {
             personalFavoritesShelf(accountState, personalState)
         },
         onPersonalClick = { card ->
-            nav.openDetails(hasServers) {
-                vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != accountState.activeServer?.id)
-            }
+            nav.openItemOrContainer(
+                item = card.item,
+                hasServers = hasServers,
+                targetServer = card.server,
+                fromCrossServer = card.server.id != accountState.activeServer?.id,
+            )
         },
         onPersonalPlay = { card ->
-            if (card.item.type == ItemType.SERIES || card.item.type == ItemType.SEASON) {
+            if (card.item.isBrowsableContainer()) {
+                nav.openItemOrContainer(
+                    item = card.item,
+                    hasServers = hasServers,
+                    targetServer = card.server,
+                    fromCrossServer = card.server.id != accountState.activeServer?.id,
+                )
+            } else if (card.item.type == ItemType.SERIES || card.item.type == ItemType.SEASON) {
                 nav.openDetails(hasServers) {
                     vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != accountState.activeServer?.id)
                 }
@@ -74,19 +87,23 @@ internal fun DashboardRouteHost(
         personalExpandedGrid = personalState.personalExpandedGrid,
         personalExpandedGridCards = remember(
             personalState.personalExpandedGrid, accountState.activeServer, accountState.servers,
-            accountState.isolatedAccountMode, personalState.personal, personalState.favorites, homeState.resumeItems,
+            accountState.isolatedAccountMode, personalState.personal, personalState.favorites,
+            homeState.resumeItems, homeState.nextUpItems,
         ) {
             personalState.personalExpandedGrid?.let {
-                personalExpandedGridCards(it, accountState, personalState, homeState.resumeItems)
+                personalExpandedGridCards(it, accountState, personalState, homeState.resumeItems, homeState.nextUpItems)
             }.orEmpty()
         },
         personalExpandedGridState = nav.personalExpandedGridState,
         personalExpandedReturnCardKey = nav.personalExpandedReturnCardKey,
         onPersonalExpandedItemClick = { card ->
             nav.personalExpandedReturnCardKey = card.key
-            nav.openDetails(hasServers) {
-                vm.openItemOnServer(card.server, card.item, fromCrossServer = card.server.id != accountState.activeServer?.id)
-            }
+            nav.openItemOrContainer(
+                item = card.item,
+                hasServers = hasServers,
+                targetServer = card.server,
+                fromCrossServer = card.server.id != accountState.activeServer?.id,
+            )
         },
         onSavePersonalExpandedReturnCardKey = { nav.personalExpandedReturnCardKey = it },
         onPersonalExpandedReturnFocusConsumed = { nav.personalExpandedReturnCardKey = null },
@@ -107,7 +124,7 @@ internal fun DashboardRouteHost(
             nav.dashboardReturnFocus = null
             if (tab == DashboardTab.LIBRARY) vm.refreshLibraryViewsIfNeeded()
         },
-        onItemClick = { item -> nav.openDetails(hasServers) { vm.openItem(item) } },
+        onItemClick = { item -> nav.openItemOrContainer(item, hasServers) },
         onSearchClick = {
             nav.resetSearchBrowseState()
             android.util.Log.i("CineArkNav", "onSearchClick -> Route.Search")
@@ -160,6 +177,7 @@ internal fun DashboardRouteHost(
         loading = homeState.loading,
         error = homeState.error,
         resumeItems = if (nav.dashboardTab != DashboardTab.HOME) emptyList() else homeState.resumeItems,
+        nextUpItems = if (nav.dashboardTab != DashboardTab.HOME) emptyList() else homeState.nextUpItems,
         listState = nav.dashboardListState,
         historyListState = nav.historyListState,
         historyGridState = nav.historyGridState,
@@ -195,8 +213,10 @@ internal fun SearchRouteHost(
         onClearSearch = { vm.clearSearch() },
         onRemoveSearchHistory = vm::removeSearchHistory,
         onClearSearchHistory = vm::clearSearchHistory,
-        onPickLibraryItem = { item -> nav.openDetails(hasServers) { vm.openItem(item) } },
-        onPickCrossServerItem = { srv, item -> nav.openDetails(hasServers) { vm.openItemOnServer(srv, item) } },
+        onPickLibraryItem = { item -> nav.openItemOrContainer(item, hasServers) },
+        onPickCrossServerItem = { srv, item ->
+            nav.openItemOrContainer(item, hasServers, targetServer = srv, fromCrossServer = srv.id != accountState.activeServer?.id)
+        },
         onPick = { hit -> nav.openDetails(hasServers) { vm.openSearchHit(hit) } },
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         onTabSelected = { tab ->
@@ -249,7 +269,7 @@ internal fun LibraryRouteHost(
         fallbackItems = fallbackItems,
         loading = libraryState.loading,
         error = libraryState.error,
-        onItemClicked = { item -> nav.libraryReturnFocusItemId = item.id; nav.openDetails(hasServers) { vm.openItem(item) } },
+        onItemClicked = { item -> nav.openItemOrContainer(item, hasServers) },
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         onSearch = { nav.resetSearchBrowseState(); nav.navigateTo(Route.Search, hasServers) },
         onLoadMore = { vm.loadMoreLibrary() },
@@ -257,7 +277,7 @@ internal fun LibraryRouteHost(
             vm.reloadLibraryWithOptions(sortApi, desc, collapse, filterApi, typeFilter)
         },
         initialTypeFilter = nav.libraryFilterType,
-        titleOverride = nav.libraryTitle,
+        titleOverride = libraryState.activeContainerTitle ?: nav.libraryTitle,
         defaultSortSetting = appSettings.libraryDefaultSort,
         showCardWatchIndicators = appSettings.showCardWatchIndicators,
         showCardRatings = appSettings.showCardRatings,

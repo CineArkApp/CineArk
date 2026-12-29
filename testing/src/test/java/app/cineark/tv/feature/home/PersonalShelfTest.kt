@@ -255,8 +255,8 @@ class PersonalShelfTest {
                     yield()
                 }
             }
-            // 严禁任何 IsPlayed 查询，只查 /Resume
-            assertTrue(calls.all { it.url.encodedPath.endsWith("/Items/Resume") })
+            // 严禁任何 IsPlayed 查询，仅查 /Items/Resume 与 /Shows/NextUp
+            assertTrue(calls.all { it.url.encodedPath.endsWith("/Items/Resume") || it.url.encodedPath.endsWith("/Shows/NextUp") })
             assertTrue(calls.none { it.url.queryParameter("Filters") == "IsPlayed" })
 
             val shelfBeforeRetry = store.value.personalHistoryShelf()
@@ -554,7 +554,9 @@ class PersonalShelfTest {
                     503 to "{}"
                 }
                 else -> {
-                    resumeHits.computeIfAbsent(req.url.host) { AtomicInteger() }.incrementAndGet()
+                    if (req.url.encodedPath.endsWith("/Items/Resume")) {
+                        resumeHits.computeIfAbsent(req.url.host) { AtomicInteger() }.incrementAndGet()
+                    }
                     200 to """{"Items":[{"Id":"m-${req.url.host}","Name":"未看完","Type":"Movie","RunTimeTicks":1000,"UserData":{"Played":false,"PlaybackPositionTicks":250,"LastPlayedDate":"2026-09-12T10:00:00Z"}}]}"""
                 }
             }

@@ -173,7 +173,7 @@ internal fun PersonalResumeCard(
                 modifier = Modifier.size(13.dp),
             )
             Text(
-                text = "继续播放",
+                text = if ((card.item.playbackPositionTicks ?: 0L) > 0L) "继续播放" else "下一集",
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = ArkTextPrimary,

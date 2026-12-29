@@ -65,6 +65,7 @@ class CrossServerVersionSearchTest {
     private val fakePosDao = object : PlaybackPositionDao {
         override suspend fun get(serverId: String, itemId: String): PlaybackPosition? = null
         override suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition> = emptyList()
+        override suspend fun latestPlayedByServer(): List<app.cineark.tv.core.player.db.ServerLastPlayedSummary> = emptyList()
         override suspend fun upsert(pos: PlaybackPosition) = Unit
         override suspend fun markWatched(serverId: String, itemId: String) = Unit
         override suspend fun delete(serverId: String, itemId: String) = Unit

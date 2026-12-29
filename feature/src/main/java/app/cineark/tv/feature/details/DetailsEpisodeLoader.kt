@@ -8,10 +8,13 @@ import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.server.resolveCurrentWatchingEpisode
+import app.cineark.tv.feature.server.selectPreferredInitialSeason
 import app.cineark.tv.feature.server.syncCurrentEpisodeMetadata
 import app.cineark.tv.feature.server.mergeLocalPlaybackProgress
 import app.cineark.tv.feature.server.inferLatestLocalEpisodeId
@@ -40,7 +43,7 @@ internal class DetailsEpisodeLoader(
         episodesJob?.cancel()
     }
 
-    /** 详情页：载入剧集的季列表（series 类型条目）并默认选第一季。 */
+    /** 详情页：载入剧集的季列表（series 类型条目）并智能定位在追季（跳过 Season 0 特别篇与已看完季）。 */
     fun loadSeasons(seriesId: String) {
         val cur = readDetails()
         if (cur.currentItem?.id == seriesId && cur.seasons.isNotEmpty() && cur.episodes.isNotEmpty()) {
@@ -50,13 +53,24 @@ internal class DetailsEpisodeLoader(
         val generation = episodeGeneration
         scope.launch {
             val epoch = currentEpoch()
-            val list = runCatching { serverRepository().seasons(server, seriesId) }.getOrDefault(emptyList())
+            val repo = serverRepository()
+            val (list, nextUpHint) = coroutineScope {
+                val seasonsDef = async { runCatching { repo.seasons(server, seriesId) }.getOrDefault(emptyList()) }
+                val nextUpDef = async { runCatching { repo.nextUpItems(server, limit = 1, seriesId = seriesId).firstOrNull() }.getOrNull() }
+                seasonsDef.await() to nextUpDef.await()
+            }
             if (generation != episodeGeneration || epoch != currentEpoch() ||
                 detailServer()?.id != server.id || readDetails().currentItem?.id != seriesId
             ) return@launch
-            val first = list.firstOrNull()
-            updateDetails { it.copy(seasons = list, selectedSeasonId = first?.id) }
-            if (first != null) loadEpisodes(first.id, seriesId)
+            val preferred = selectPreferredInitialSeason(list, nextUpHint)
+            updateDetails { state ->
+                state.copy(
+                    seasons = list,
+                    selectedSeasonId = preferred?.id,
+                    lastPlayedEpisodeId = state.lastPlayedEpisodeId ?: nextUpHint?.id,
+                )
+            }
+            if (preferred != null) loadEpisodes(preferred.id, seriesId)
         }
     }
 

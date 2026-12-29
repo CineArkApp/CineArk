@@ -49,6 +49,9 @@ data class MainUiState(
     val loginLoading: Boolean = false,
     val loginError: String? = null,
     val routeError: String? = null,
+    val routeTesting: Boolean = false,
+    val routeProbeResults: Map<String, app.cineark.tv.feature.server.RouteProbeResult> = emptyMap(),
+    val serverLastWatchedMs: Map<String, Long> = emptyMap(),
     val searchLoading: Boolean = false,
     val searchError: String? = null,
     val failedSearchServers: List<String> = emptyList(),
@@ -78,6 +81,7 @@ data class MainUiState(
     val tmdbTestStatus: String? = null,
     val backupStatus: String? = null,
     val resumeItems: List<LibraryItem> = emptyList(),
+    val nextUpItems: List<LibraryItem> = emptyList(),
     val heroItems: List<LibraryItem> = emptyList(),
     val heroMetadata: AggregatedMetadata? = null,
     val heroTrailerUrl: String? = null,
@@ -88,6 +92,8 @@ data class MainUiState(
     val libraryTotalCount: Int = 0,
     val libraryHasMore: Boolean = false,
     val libraryLoadingMore: Boolean = false,
+    val activeContainerTitle: String? = null,
+    val canNavigateUpContainer: Boolean = false,
     val similarItems: List<LibraryItem> = emptyList(),
     val crossServerVersions: List<CrossServerVersionCandidate> = emptyList(),
     val crossServerSearching: Boolean = false,
@@ -133,6 +139,7 @@ internal fun MainUiState.forAccount(server: MediaServer?) = MainUiState(
     avatarCatalog = avatarCatalog,
     avatarCatalogLoading = avatarCatalogLoading,
     avatarCatalogError = avatarCatalogError,
+    serverLastWatchedMs = serverLastWatchedMs,
     allServerLibraries = if (server == null) {
         emptyMap()
     } else {

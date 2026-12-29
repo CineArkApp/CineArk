@@ -118,6 +118,9 @@ class DetailsActionHandlerTest {
         override suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition> =
             itemIds.mapNotNull { rows[serverId to it] }
 
+        override suspend fun latestPlayedByServer(): List<app.cineark.tv.core.player.db.ServerLastPlayedSummary> =
+            emptyList()
+
         override suspend fun upsert(pos: PlaybackPosition) {
             rows[pos.serverId to pos.itemId] = pos
             upserted += pos
@@ -187,8 +190,9 @@ class DetailsActionHandlerTest {
             assertEquals(listOf("42"), shelf.sections[0].cards.map { it.item.id })
             assertTrue(shelf.sections[0].cards.all { it.item.lastPlayedMs != null && !it.item.userDataPlayed })
             assertTrue(shelf.sections[1].isError)
-            assertEquals(2, calls.size)
+            assertEquals(2, calls.count { it.url.encodedPath.endsWith("/Items/Resume") })
             assertTrue("历史页严禁请求 IsPlayed", calls.none { it.url.queryParameter("Filters") == "IsPlayed" })
+            assertTrue(calls.all { it.url.encodedPath.endsWith("/Items/Resume") || it.url.encodedPath.endsWith("/Shows/NextUp") })
             assertTrue(calls.any { it.url.encodedPath == "/Users/ua/Items/Resume" })
             assertTrue(calls.any { it.url.encodedPath == "/emby/Users/ub/Items/Resume" })
         } finally {

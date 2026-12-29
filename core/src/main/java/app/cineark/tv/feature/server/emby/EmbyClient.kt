@@ -4,6 +4,7 @@ import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.data.net.BackgroundPlaybackLookupRequest
 import app.cineark.tv.core.data.net.PlaybackSetupRequest
 import app.cineark.tv.core.data.net.RequestBackoffException
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.ExternalSubtitle
 import app.cineark.tv.feature.server.MediaBrowserApiClient
@@ -43,7 +44,7 @@ class EmbyClient(
         buildMediaBrowserAuthHeader(deviceId, if (includeToken) token else null)
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url).applyMediaBrowserHeaders(
+        Request.Builder().url(url).allowServerCleartextIf(server.allowInsecureHttp).applyMediaBrowserHeaders(
             deviceId = deviceId,
             token = token,
             includeStandardAuthorization = false,
@@ -52,6 +53,7 @@ class EmbyClient(
     private fun buildAuthRequest(url: String, body: String): Request =
         Request.Builder()
             .url(url)
+            .allowServerCleartextIf(server.allowInsecureHttp)
             .header("Content-Type", "application/json")
             .applyMediaBrowserHeaders(
                 deviceId = deviceId,
@@ -161,6 +163,7 @@ class EmbyClient(
                         mediaSourceId = mediaSourceId,
                         externalSubtitles = externalSubtitles,
                         serverAuthHeaders = streamAuthHeaders,
+                        allowInsecureHttp = server.allowInsecureHttp,
                     )
                 }
                 if (parsed != null) {
@@ -199,6 +202,9 @@ class EmbyClient(
             mediaSourceId = mediaSourceId,
             externalSubtitles = externalSubtitles,
             requestHeaders = streamAuthHeaders,
+            serverOriginUrl = base,
+            serverAuthHeaders = streamAuthHeaders,
+            allowInsecureHttp = server.allowInsecureHttp,
         )
     }
 

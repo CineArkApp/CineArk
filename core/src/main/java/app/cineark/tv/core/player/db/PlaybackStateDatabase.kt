@@ -46,6 +46,30 @@ data class IntroManualMark(
     @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
 )
 
+/** 按服务器统计最近一次本地播放时间戳（供「谁在看」保号天数计算）。 */
+data class ServerLastPlayedSummary(
+    val serverId: String,
+    val lastPlayedMs: Long,
+)
+
+/** 按剧集（或单部影片）记忆的音轨、字幕轨、倍速与画面比例偏好。 */
+@Entity(tableName = "series_playback_pref", primaryKeys = ["server_id", "series_key"])
+data class SeriesPlaybackPreference(
+    @ColumnInfo(name = "server_id") val serverId: String,
+    @ColumnInfo(name = "series_key") val seriesKey: String,
+    @ColumnInfo(name = "audio_lang") val audioLanguage: String? = null,
+    @ColumnInfo(name = "audio_codec") val audioCodec: String? = null,
+    @ColumnInfo(name = "audio_channels") val audioChannels: Int? = null,
+    @ColumnInfo(name = "audio_order_index") val audioOrderIndex: Int? = null,
+    @ColumnInfo(name = "subtitle_disabled") val subtitleDisabled: Boolean? = null,
+    @ColumnInfo(name = "subtitle_lang") val subtitleLanguage: String? = null,
+    @ColumnInfo(name = "subtitle_label") val subtitleLabel: String? = null,
+    @ColumnInfo(name = "subtitle_is_external") val subtitleIsExternal: Boolean? = null,
+    @ColumnInfo(name = "playback_speed") val playbackSpeed: Float? = null,
+    @ColumnInfo(name = "aspect_mode") val aspectMode: String? = null,
+    @ColumnInfo(name = "updated_at") val updatedAt: Long = System.currentTimeMillis(),
+)
+
 @Dao
 interface PlaybackPositionDao {
     @Query("SELECT * FROM playback_position WHERE server_id = :serverId AND item_id = :itemId LIMIT 1")
@@ -53,6 +77,9 @@ interface PlaybackPositionDao {
 
     @Query("SELECT * FROM playback_position WHERE server_id = :serverId AND item_id IN (:itemIds)")
     suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition>
+
+    @Query("SELECT server_id AS serverId, MAX(last_played) AS lastPlayedMs FROM playback_position GROUP BY server_id")
+    suspend fun latestPlayedByServer(): List<ServerLastPlayedSummary>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(pos: PlaybackPosition)
@@ -89,6 +116,24 @@ interface PlaybackSyncDao : PlaybackPositionDao {
     @Query("""DELETE FROM intro_manual_mark WHERE instr(scope_key, 'item:' || :account || ':') = 1
         OR instr(scope_key, 'series:' || :account || ':') = 1""")
     suspend fun clearMarks(account: String)
+
+    @Query("DELETE FROM series_playback_pref WHERE server_id = :account")
+    suspend fun clearSeriesPrefs(account: String)
+}
+
+@Dao
+interface SeriesPlaybackPrefDao {
+    @Query("SELECT * FROM series_playback_pref WHERE server_id = :serverId AND series_key = :seriesKey LIMIT 1")
+    suspend fun get(serverId: String, seriesKey: String): SeriesPlaybackPreference?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(pref: SeriesPlaybackPreference)
+
+    @Query("DELETE FROM series_playback_pref WHERE server_id = :serverId AND series_key = :seriesKey")
+    suspend fun delete(serverId: String, seriesKey: String)
+
+    @Query("DELETE FROM series_playback_pref WHERE server_id = :serverId")
+    suspend fun clearAccount(serverId: String)
 }
 
 @Dao
@@ -110,13 +155,14 @@ interface IntroManualMarkDao {
 }
 
 @Database(
-    entities = [PlaybackPosition::class, IntroManualMark::class],
-    version = 4,
+    entities = [PlaybackPosition::class, IntroManualMark::class, SeriesPlaybackPreference::class],
+    version = 5,
     exportSchema = false,
 )
 abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
     abstract fun playbackPositionDao(): PlaybackSyncDao
     abstract fun introManualMarkDao(): IntroManualMarkDao
+    abstract fun seriesPlaybackPrefDao(): SeriesPlaybackPrefDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -166,6 +212,31 @@ abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS series_playback_pref (
+                        server_id TEXT NOT NULL,
+                        series_key TEXT NOT NULL,
+                        audio_lang TEXT,
+                        audio_codec TEXT,
+                        audio_channels INTEGER,
+                        audio_order_index INTEGER,
+                        subtitle_disabled INTEGER,
+                        subtitle_lang TEXT,
+                        subtitle_label TEXT,
+                        subtitle_is_external INTEGER,
+                        playback_speed REAL,
+                        aspect_mode TEXT,
+                        updated_at INTEGER NOT NULL,
+                        PRIMARY KEY(server_id, series_key)
+                    )
+                    """.trimIndent(),
+                )
+            }
+        }
+
         @Volatile private var INSTANCE: PlaybackStateDatabase? = null
         fun get(context: Context): PlaybackStateDatabase =
             INSTANCE ?: synchronized(this) {
@@ -173,7 +244,7 @@ abstract class PlaybackStateDatabase : androidx.room.RoomDatabase() {
                     context.applicationContext,
                     PlaybackStateDatabase::class.java,
                     "playback_state.db",
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     .build().also { INSTANCE = it }
             }
     }

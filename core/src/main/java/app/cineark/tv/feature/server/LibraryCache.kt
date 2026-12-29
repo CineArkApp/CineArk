@@ -21,6 +21,7 @@ data class CachedHome(
     val librarySections: List<HomeLibrarySection> = emptyList(),
     val cachedAtMs: Long = 0L,
     val accountScope: String? = null,
+    val nextUpItems: List<LibraryItem> = emptyList(),
 )
 
 object LibraryCache {
@@ -42,6 +43,7 @@ object LibraryCache {
     private fun CachedHome.normalized(): CachedHome = copy(
         items = items.map { it.normalized() },
         resumeItems = resumeItems.map { it.normalized() },
+        nextUpItems = nextUpItems.map { it.normalized() },
         libraryViews = libraryViews.map { it.copy(imageUrl = normalizeUrl(it.imageUrl)) },
         librarySections = librarySections.map { sec ->
             sec.copy(
@@ -99,8 +101,11 @@ object LibraryCache {
     suspend fun profileSyncedAt(ctx: Context, id: String, scope: String): Long? =
         LibraryCacheStorage.profileSyncedAt(ctx, id, scope)
 
-    suspend fun recordProfileSync(ctx: Context, id: String, scope: String, time: Long) =
-        LibraryCacheStorage.recordProfileSync(ctx, id, scope, time)
+    suspend fun profileLastWatchedAt(ctx: Context, id: String, scope: String): Long? =
+        LibraryCacheStorage.profileLastWatchedAt(ctx, id, scope)
+
+    suspend fun recordProfileSync(ctx: Context, id: String, scope: String, time: Long, lastWatchedMs: Long? = null) =
+        LibraryCacheStorage.recordProfileSync(ctx, id, scope, time, lastWatchedMs)
 
     suspend fun readView(
         ctx: Context,

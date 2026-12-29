@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -232,6 +233,7 @@ internal fun DetailsHeroSection(
     onTogglePlayed: () -> Unit,
     onOpenCrossServer: () -> Unit,
     onJumpDownToEpisodes: () -> Unit,
+    onOpenExternalPlayer: ((MediaVersion?) -> Unit)? = null,
     crossServerOriginLabel: String? = null,
 ) {
     // 首屏 Hero 区（minHeight=432dp，防止双胶囊出现时顶边裁切，底部干净托出选集标题与分段胶囊）
@@ -513,6 +515,13 @@ internal fun DetailsHeroSection(
                     modifier = Modifier.focusRequester(crossServerButtonFocus),
                     onClick = onOpenCrossServer,
                 )
+                if (onOpenExternalPlayer != null && item != null && !item.isBrowsableContainer()) {
+                    DetailsIconButton(
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = "调用外部播放器",
+                        onClick = { onOpenExternalPlayer(activeVersion) },
+                    )
+                }
             }
         }
 

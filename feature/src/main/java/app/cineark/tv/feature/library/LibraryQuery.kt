@@ -55,7 +55,7 @@ object LibraryQuery {
                 LibraryStatusFilter.PLAYED -> item.userDataPlayed
                 LibraryStatusFilter.UNPLAYED -> !item.userDataPlayed
                 LibraryStatusFilter.RESUMABLE -> !item.userDataPlayed && (item.playbackPositionTicks ?: 0L) > 0L
-                LibraryStatusFilter.FAVORITE -> false
+                LibraryStatusFilter.FAVORITE -> item.userDataFavorite
             }
             typeOk && posterOk && statusOk
         }

@@ -83,6 +83,7 @@ fun MediaDetailsScreen(
     loading: Boolean = false,
     onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
     onBack: () -> Unit,
+    onOpenExternalPlayer: ((MediaVersion?) -> Unit)? = null,
     onLoadExternal: () -> Unit = {},
     onPlayExternal: (String) -> Unit = {},
     onToggleFavorite: () -> Unit = {},
@@ -327,11 +328,7 @@ fun MediaDetailsScreen(
     val eyebrowText = remember(item, detailsState.seasons.size, detailsState.episodes.size) {
         when {
             item == null -> null
-            item.type == ItemType.EPISODE -> buildList {
-                item.parentIndexNumber?.let { add("第 $it 季") }
-                item.indexNumber?.let { add("第 $it 集") }
-                item.name.takeIf { it.isNotBlank() }?.let(::add)
-            }.joinToString(" · ").takeIf { it.isNotBlank() }
+            item.type == ItemType.EPISODE -> item.formatEpisodeEyebrowText()
             item.type == ItemType.SERIES && (detailsState.seasons.isNotEmpty() || detailsState.episodes.isNotEmpty()) -> buildList {
                 if (detailsState.seasons.isNotEmpty()) add("共 ${detailsState.seasons.size} 季")
                 if (detailsState.episodes.isNotEmpty()) add("${detailsState.episodes.size} 集")
@@ -529,6 +526,7 @@ fun MediaDetailsScreen(
                 onToggleFavorite = onToggleFavorite,
                 onTogglePlayed = onTogglePlayed,
                 onOpenCrossServer = { onSearchCrossServerVersions(); showCrossServerPanel = true },
+                onOpenExternalPlayer = onOpenExternalPlayer,
                 onJumpDownToEpisodes = {
                     coroutineScope.launch {
                         if (episodeSectionTopPx > 0) scrollState.animateScrollTo((episodeSectionTopPx - episodeTopPadPx).coerceAtLeast(0))

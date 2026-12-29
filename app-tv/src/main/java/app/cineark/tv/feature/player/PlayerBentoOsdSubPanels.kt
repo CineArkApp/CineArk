@@ -349,6 +349,7 @@ internal fun BentoPlaybackSubPanel(
     onMarkIntroEnd: (Long, Long) -> Unit,
     onMarkOutroStart: (Long, Long) -> Unit,
     onClearIntroMark: (Long) -> Unit,
+    onSeekChapter: (DisplayChapter) -> Unit = {},
     onSubRouteChange: (PlaybackSubPanel?) -> Unit,
     onClosePanel: () -> Unit,
 ) {
@@ -459,6 +460,56 @@ internal fun BentoPlaybackSubPanel(
                                     }
                                 } else null,
                                 onClick = { if (!isCurrent) onSwitchVersion(ver) },
+                            )
+                        }
+                    }
+                    BentoBackTile(
+                        label = if (!profile.isTv) "返回" else if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
+                        onClick = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
+                    )
+                }
+            }
+
+            PlaybackSubPanel.CHAPTERS -> {
+                val chapters = remember(session.item.chapters, liveDurMs) {
+                    buildDisplayChapters(session.item.chapters, liveDurMs)
+                }
+                val activeIdx = resolveActiveChapterIndex(chapters, livePosMs)
+                val initialFocusIdx = remember(subRoute, session.item.id, chapters.size) {
+                    activeIdx.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(listScrollState)
+                            .padding(vertical = 3.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        chapters.forEachIndexed { pos, ch ->
+                            val isCurrent = pos == activeIdx
+                            val timeSpan = buildString {
+                                append(formatChapterTimestamp(ch.startMs))
+                                ch.endMs?.let {
+                                    append(" – ")
+                                    append(formatChapterTimestamp(it))
+                                }
+                            }
+                            BentoListCard(
+                                title = "${ch.index + 1}. ${ch.title}",
+                                subtitle = timeSpan,
+                                badges = listOfNotNull(ch.markerBadge),
+                                badgeRight = if (isCurrent) "当前" else formatChapterTimestamp(ch.startMs),
+                                selected = isCurrent,
+                                useSapphireActive = isCurrent,
+                                focusRequester = if (pos == initialFocusIdx) firstContentFocus else null,
+                                onMoveUp = if (pos == 0) focusTab else null,
+                                onMoveLeft = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
+                                onClick = {
+                                    controller.player?.seekTo(ch.startMs)
+                                    onSeekChapter(ch)
+                                },
                             )
                         }
                     }

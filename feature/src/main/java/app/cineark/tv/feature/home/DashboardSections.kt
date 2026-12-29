@@ -7,6 +7,7 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 
 const val DASHBOARD_RESUME_SECTION_KEY = "resume"
+const val DASHBOARD_NEXT_UP_SECTION_KEY = "next_up"
 const val DASHBOARD_VIEWS_SECTION_KEY = "views"
 const val DASHBOARD_BOTTOM_SPACER_KEY = "bottom_spacer"
 
@@ -56,8 +57,10 @@ fun resolveFirstHomeBodySectionKey(
     homeCharts: List<HomeChartRow>,
     librarySections: List<HomeLibrarySection>,
     orderedTypes: List<ItemType>,
+    nextUpItems: List<LibraryItem> = emptyList(),
 ): String? = when {
     resumeItems.isNotEmpty() -> DASHBOARD_RESUME_SECTION_KEY
+    nextUpItems.isNotEmpty() -> DASHBOARD_NEXT_UP_SECTION_KEY
     libraryViews.isNotEmpty() -> DASHBOARD_VIEWS_SECTION_KEY
     homeCharts.isNotEmpty() -> dashboardChartSectionKey(homeCharts.first().key)
     librarySections.isNotEmpty() -> dashboardLibrarySectionKey(librarySections.first().view.id)
@@ -74,6 +77,7 @@ fun buildHomeDashboardSectionEntries(
     librarySections: List<HomeLibrarySection>,
     orderedTypes: List<ItemType>,
     groups: Map<ItemType, List<LibraryItem>>,
+    nextUpItems: List<LibraryItem> = emptyList(),
 ): List<DashboardSectionEntry> = buildList {
     var colIdx = 0
     if (showHero) {
@@ -81,6 +85,9 @@ fun buildHomeDashboardSectionEntries(
     }
     if (resumeItems.isNotEmpty()) {
         add(DashboardSectionEntry(DASHBOARD_RESUME_SECTION_KEY, colIdx++, resumeItems.map { it.id }))
+    }
+    if (nextUpItems.isNotEmpty()) {
+        add(DashboardSectionEntry(DASHBOARD_NEXT_UP_SECTION_KEY, colIdx++, nextUpItems.map { it.id }))
     }
     if (libraryViews.isNotEmpty()) {
         add(DashboardSectionEntry(DASHBOARD_VIEWS_SECTION_KEY, colIdx++, libraryViews.map { it.id }))

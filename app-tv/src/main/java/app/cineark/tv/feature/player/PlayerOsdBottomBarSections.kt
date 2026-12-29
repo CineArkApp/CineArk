@@ -24,6 +24,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.SpeakerNotesOff
 import androidx.compose.material.icons.rounded.Speed
@@ -330,6 +331,17 @@ internal fun OsdBottomBarActionPillsRow(
                         focusRequester = pillFocusMap.getValue(OsdPillTarget.EPISODES),
                         onFocused = { onPillFocused(OsdPillTarget.EPISODES) },
                         onClick = onOpenEpisodes,
+                    )
+                }
+            }
+            if (capabilities.showChapters) {
+                item(key = "pill_chapters") {
+                    OsdActionPill(
+                        icon = Icons.Rounded.Bookmarks,
+                        label = "章节",
+                        focusRequester = pillFocusMap.getValue(OsdPillTarget.CHAPTERS),
+                        onFocused = { onPillFocused(OsdPillTarget.CHAPTERS) },
+                        onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.CHAPTERS, OsdPillTarget.CHAPTERS) },
                     )
                 }
             }

@@ -145,8 +145,9 @@ internal fun OsdBottomBarV2(
     }
     val (position, duration, bufferedPos) = timeSnapshot
 
-    val capabilities = remember(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size) {
-        resolvePlayerOsdCapabilities(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size)
+    val hasChapters = remember(session.item.chapters) { hasNavigableChapters(session.item.chapters) }
+    val capabilities = remember(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size, hasChapters) {
+        resolvePlayerOsdCapabilities(hasEpisodes, subTrackCount, audioTrackCount, danmakuSourceSetting, dmState.count, session.item.mediaVersions.size, hasChapters)
     }
     val activeVersion = remember(session.item.mediaVersions, session.activeVersionId) {
         session.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } } ?: session.item.mediaVersions.firstOrNull()
@@ -155,6 +156,7 @@ internal fun OsdBottomBarV2(
         resolveOsdInitialPillTarget(
             initialFocusTarget, activeIntroPrompt != null, capabilities.showEpisodes,
             capabilities.showVersion, capabilities.showSubtitle, capabilities.showAudio, capabilities.showDanmaku,
+            capabilities.showChapters,
         )
     }
     val pillFocusMap = remember { OsdPillTarget.entries.associateWith { FocusRequester() } }
@@ -162,6 +164,7 @@ internal fun OsdBottomBarV2(
     val visiblePillOrder = remember(capabilities) {
         buildList {
             if (capabilities.showEpisodes) add(OsdPillTarget.EPISODES)
+            if (capabilities.showChapters) add(OsdPillTarget.CHAPTERS)
             if (capabilities.showSubtitle) add(OsdPillTarget.SUBTITLE)
             if (capabilities.showAudio) add(OsdPillTarget.AUDIO)
             if (capabilities.showDanmaku) add(OsdPillTarget.DANMAKU)
@@ -277,6 +280,7 @@ internal fun OsdBottomBarV2(
                 val target = resolveOsdInitialPillTarget(
                     lastFocusedPill, false, capabilities.showEpisodes, capabilities.showVersion,
                     capabilities.showSubtitle, capabilities.showAudio, capabilities.showDanmaku,
+                    capabilities.showChapters,
                 )
                 runCatching { pillFocusMap.getValue(target).requestFocus() }
                 onUserInteraction()

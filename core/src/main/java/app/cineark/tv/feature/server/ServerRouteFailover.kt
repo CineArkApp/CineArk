@@ -2,9 +2,13 @@ package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.net.RequestBackoff
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.MediaBrowserApiClient.Companion.applyMediaBrowserHeaders
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -31,6 +35,48 @@ data class RouteProbeResult(
     val identityMismatch: Boolean = false,
     val errorMessage: String? = null,
 )
+
+/** 格式化线路胶囊右侧尾标（组合测速延迟与当前选中 ✓ 标记）。 */
+fun formatRouteProbeTrailing(
+    isSelected: Boolean,
+    probe: RouteProbeResult?,
+    testing: Boolean,
+): String? {
+    val statusPart = when {
+        probe != null && probe.identityMismatch -> "身份不符"
+        probe != null && !probe.reachable -> "不可达"
+        probe?.latencyMs != null -> "${probe.latencyMs} ms"
+        testing -> "测速中…"
+        else -> null
+    }
+    return when {
+        statusPart != null && isSelected -> "$statusPart · ✓"
+        statusPart != null -> statusPart
+        isSelected -> "✓"
+        else -> null
+    }
+}
+
+/**
+ * 计算「谁在看」公益服保号天数徽标文案与预警等级：
+ * - severity = 0：常规（今日已看 / 1..14 天前观看）
+ * - severity = 1：注意保号（15..24 天未观看）
+ * - severity = 2：亟需保号（≥ 25 天未观看）
+ */
+fun formatKeepAliveWatchStatus(
+    lastWatchedAtMs: Long?,
+    nowMs: Long = System.currentTimeMillis(),
+): Pair<String, Int>? {
+    val ts = lastWatchedAtMs?.takeIf { it > 0L } ?: return null
+    val elapsedMs = (nowMs - ts).coerceAtLeast(0L)
+    val days = (elapsedMs / 86_400_000L).toInt()
+    return when {
+        days <= 0 -> "今日已看" to 0
+        days < 15 -> "${days} 天前观看" to 0
+        days < 25 -> "距上次 ${days} 天 · 注意保号" to 1
+        else -> "距上次 ${days} 天 · 亟需保号" to 2
+    }
+}
 
 /** 判定 URL 是否指向局域网或本地地址（自动容灾优先尝试内网路线）。 */
 internal fun isLanOrLocalUrl(rawUrl: String): Boolean {
@@ -147,6 +193,7 @@ internal object ServerRouteFailover {
         expectedPhysicalServerId: String?,
         deviceId: String,
         timeoutSec: Long = 4L,
+        allowInsecureHttp: Boolean = false,
     ): RouteProbeResult {
         val base = ServerRepository.normalizeRouteUrl(rawUrl)
         if (base.isBlank() || base.toHttpUrlOrNull() == null) {
@@ -170,6 +217,7 @@ internal object ServerRouteFailover {
         for (endpoint in endpoints) {
             val req = Request.Builder()
                 .url(endpoint)
+                .allowServerCleartextIf(allowInsecureHttp)
                 .applyMediaBrowserHeaders(
                     deviceId = deviceId,
                     token = null,
@@ -244,6 +292,159 @@ internal object ServerRouteFailover {
         )
     }
 
+    /**
+     * 针对账号已保存的信任线路探测可达性与延迟：
+     * 优先走无 Token 的 `/System/Info/Public`；若公益服反爬 WAF 屏蔽了公开探测（401/403/404/非 JSON 且非身份冲突），
+     * 自动降级使用当前账号凭据探测已保存线路的受保护端点，解决防测绘公益服多线路容灾与测速失效问题。
+     */
+    suspend fun probeSavedRouteHealth(
+        http: OkHttpClient,
+        server: MediaServer,
+        rawUrl: String,
+        expectedPhysicalServerId: String?,
+        deviceId: String,
+        timeoutSec: Long = 4L,
+    ): RouteProbeResult {
+        val publicProbe = probeRouteIdentity(
+            http = http,
+            rawUrl = rawUrl,
+            expectedType = server.type,
+            expectedPhysicalServerId = expectedPhysicalServerId,
+            deviceId = deviceId,
+            timeoutSec = timeoutSec,
+            allowInsecureHttp = server.allowInsecureHttp,
+        )
+        if (publicProbe.reachable || publicProbe.identityMismatch) {
+            return publicProbe
+        }
+        val tok = server.accessToken?.trim()?.takeIf { it.isNotEmpty() } ?: return publicProbe
+        val base = ServerRepository.normalizeRouteUrl(rawUrl)
+        if (base.isBlank() || base.toHttpUrlOrNull() == null) return publicProbe
+        val probeHttp = http.newBuilder()
+            .apply { interceptors().removeAll { it is RequestBackoff } }
+            .connectTimeout(timeoutSec, TimeUnit.SECONDS)
+            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .build()
+        val isEmby = server.type == ServerType.EMBY
+        val apiRoot = if (isEmby) "$base/emby" else base
+        val encodedTok = java.net.URLEncoder.encode(tok, "UTF-8")
+        val apiKeyQuery = if (isEmby) "?api_key=$encodedTok" else ""
+        val uid = server.userId?.trim()?.takeIf { it.isNotEmpty() }
+        val authEndpoints = buildList {
+            add("$apiRoot/System/Info$apiKeyQuery")
+            if (uid != null) add("$apiRoot/Users/$uid$apiKeyQuery")
+        }
+        for (endpoint in authEndpoints) {
+            val req = Request.Builder()
+                .url(endpoint)
+                .allowServerCleartextIf(server.allowInsecureHttp)
+                .applyMediaBrowserHeaders(
+                    deviceId = deviceId,
+                    token = tok,
+                    includeStandardAuthorization = !isEmby,
+                )
+                .build()
+            val startNs = System.nanoTime()
+            try {
+                val authedResult = probeHttp.execute(req) { resp ->
+                    if (!resp.isSuccessful) return@execute null
+                    val body = resp.body?.string().orEmpty().trim()
+                    if (!body.startsWith("{") || !body.endsWith("}")) return@execute null
+                    val obj = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+                        ?: return@execute null
+                    val isUserDoc = endpoint.contains("/Users/", ignoreCase = true)
+                    if (isUserDoc) {
+                        val returnedUid = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim()
+                        if (returnedUid.isNullOrBlank()) return@execute null
+                        if (uid != null && !returnedUid.equals(uid, ignoreCase = true)) {
+                            return@execute RouteProbeResult(
+                                url = base,
+                                reachable = true,
+                                identityMismatch = true,
+                                errorMessage = "用户 ID 不匹配",
+                            )
+                        }
+                        val remoteServerId = (obj["ServerId"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val idMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
+                            !remoteServerId.isNullOrBlank() &&
+                            !remoteServerId.equals(expectedPhysicalServerId, ignoreCase = true)
+                        RouteProbeResult(
+                            url = base,
+                            reachable = true,
+                            physicalServerId = remoteServerId,
+                            serverType = server.type,
+                            identityMismatch = idMismatch,
+                            errorMessage = if (idMismatch) "物理服务器 ID 不匹配" else null,
+                        )
+                    } else {
+                        val remoteId = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val serverName = (obj["ServerName"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val version = (obj["Version"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        if (remoteId == null && serverName == null && version == null) return@execute null
+                        val idMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
+                            !remoteId.isNullOrBlank() &&
+                            !remoteId.equals(expectedPhysicalServerId, ignoreCase = true)
+                        RouteProbeResult(
+                            url = base,
+                            reachable = true,
+                            physicalServerId = remoteId,
+                            serverType = server.type,
+                            identityMismatch = idMismatch,
+                            errorMessage = if (idMismatch) "物理服务器 ID 不匹配" else null,
+                        )
+                    }
+                }
+                if (authedResult != null) {
+                    val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
+                    return authedResult.copy(latencyMs = latencyMs)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // ignore and fall through
+            }
+        }
+        return publicProbe
+    }
+
+    /** 并发测速该账号名下的默认线路与全部自定义线路，并同步更新线路健康度缓存。 */
+    suspend fun probeAllServerRoutes(
+        server: MediaServer,
+        expectedPhysicalServerId: String?,
+        http: OkHttpClient,
+        tracker: ServerRouteHealthTracker,
+        deviceId: String,
+    ): Map<String, RouteProbeResult> {
+        val uniqueUrls = LinkedHashSet<String>()
+        val defNorm = ServerRepository.normalizeRouteUrl(server.defaultBaseUrl.ifBlank { server.baseUrl })
+        if (defNorm.isNotBlank()) uniqueUrls += defNorm
+        server.routes.forEach { r ->
+            val norm = ServerRepository.normalizeRouteUrl(r.url)
+            if (norm.isNotBlank()) uniqueUrls += norm
+        }
+        if (uniqueUrls.isEmpty()) return emptyMap()
+        val pairs = coroutineScope {
+            uniqueUrls.map { url ->
+                async {
+                    val res = probeSavedRouteHealth(
+                        http = http,
+                        server = server,
+                        rawUrl = url,
+                        expectedPhysicalServerId = expectedPhysicalServerId,
+                        deviceId = deviceId,
+                    )
+                    if (res.reachable && !res.identityMismatch) {
+                        tracker.recordSuccess(server.id, url, res.latencyMs ?: 0L)
+                    } else {
+                        tracker.recordFailure(server.id, url)
+                    }
+                    url.lowercase() to res
+                }
+            }.awaitAll()
+        }
+        return pairs.toMap()
+    }
+
     suspend fun findHealthyBackupRoute(
         server: MediaServer,
         failedUrl: String,
@@ -255,10 +456,10 @@ internal object ServerRouteFailover {
         tracker.recordFailure(server.id, failedUrl)
         val candidates = tracker.prioritizeBackupRoutes(server, excludeUrl = failedUrl)
         for (candidate in candidates) {
-            val probe = probeRouteIdentity(
+            val probe = probeSavedRouteHealth(
                 http = http,
+                server = server,
                 rawUrl = candidate,
-                expectedType = server.type,
                 expectedPhysicalServerId = expectedPhysicalServerId,
                 deviceId = deviceId,
             )

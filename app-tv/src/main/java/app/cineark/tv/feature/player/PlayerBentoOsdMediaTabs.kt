@@ -249,10 +249,17 @@ internal fun BentoSubtitleTab(
             },
         )
 
+        BentoSubtitleOffsetTile(
+            offsetMs = controller.subtitleOffsetMs,
+            onAdjust = { delta -> controller.adjustSubtitleOffsetMs(delta) },
+            onReset = { controller.setSubtitleOffsetMs(0L) },
+            onMoveLeft = null,
+        )
+
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 260.dp)
+                .heightIn(max = 216.dp)
                 .verticalScroll(listScrollState)
                 .padding(vertical = 3.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -278,6 +285,85 @@ internal fun BentoSubtitleTab(
                         settingsStore?.setSubtitleEnabled(true)
                     },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BentoSubtitleOffsetTile(
+    offsetMs: Long,
+    onAdjust: (Long) -> Unit,
+    onReset: () -> Unit,
+    onMoveLeft: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "时间偏移",
+                style = MaterialTheme.typography.bodyMedium,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = CineArkOnDark.copy(alpha = 0.88f),
+            )
+            Text(
+                text = formatSubtitleOffsetLabel(offsetMs),
+                style = MaterialTheme.typography.labelMedium,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (offsetMs == 0L) ArkTextSecondary else CineArkGoldLight,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val steps = listOf(
+                "-0.5s" to { onAdjust(-SUBTITLE_OFFSET_COARSE_STEP_MS) },
+                "-0.1s" to { onAdjust(-SUBTITLE_OFFSET_MICRO_STEP_MS) },
+                "归零" to onReset,
+                "+0.1s" to { onAdjust(+SUBTITLE_OFFSET_MICRO_STEP_MS) },
+                "+0.5s" to { onAdjust(+SUBTITLE_OFFSET_COARSE_STEP_MS) },
+            )
+            steps.forEachIndexed { idx, (label, action) ->
+                val isResetActive = label == "归零" && offsetMs != 0L
+                BentoTileContainer(
+                    active = isResetActive,
+                    onMoveLeft = if (idx == 0) onMoveLeft else null,
+                    onClick = action,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp),
+                ) { focused ->
+                    Box(
+                        modifier = Modifier.fillMaxHeight().fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isResetActive || focused) FontWeight.Bold else FontWeight.SemiBold,
+                            color = when {
+                                focused -> Color.White
+                                isResetActive -> CineArkGoldLight
+                                else -> Color.White
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

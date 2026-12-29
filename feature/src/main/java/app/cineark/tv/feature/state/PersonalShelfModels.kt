@@ -7,6 +7,7 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.filterAndSortResumeItems
+import app.cineark.tv.feature.server.filterNextUpItems
 
 internal const val PERSONAL_REQUEST_TIMEOUT_MS = 8_000L
 internal const val PERSONAL_REVISION_COALESCE_MS = 180L
@@ -40,6 +41,7 @@ data class PersonalCard(
 @Immutable
 data class PersonalServerFeedState(
     val items: List<LibraryItem> = emptyList(),
+    val nextUpItems: List<LibraryItem> = emptyList(),
     val loaded: Boolean = false,
     val loading: Boolean = false,
     val errorMessage: String? = null,
@@ -152,6 +154,7 @@ private fun computePersonalHistoryShelf(
     activeServerId: String?,
     historyByServer: Map<String, PersonalServerFeedState>,
     resumeItems: List<LibraryItem>,
+    nextUpItems: List<LibraryItem> = emptyList(),
 ): PersonalHistoryShelf {
     val sections = orderedServers.mapNotNull { server ->
         val scope = server.cacheScope()
@@ -164,15 +167,19 @@ private fun computePersonalHistoryShelf(
                 retrying = entry.retrying,
             )
             entry != null && entry.loaded -> {
-                val items = filterAndSortResumeItems(entry.items)
+                val resume = filterAndSortResumeItems(entry.items)
+                val nextUp = filterNextUpItems(entry.nextUpItems, resume)
+                val items = resume + nextUp
                 if (items.isEmpty()) null
                 else PersonalHistoryServerSection(
                     server = server,
                     cards = items.map { PersonalCard(server, it) },
                 )
             }
-            server.id == activeServerId && resumeItems.isNotEmpty() -> {
-                val warm = filterAndSortResumeItems(resumeItems)
+            server.id == activeServerId && (resumeItems.isNotEmpty() || nextUpItems.isNotEmpty()) -> {
+                val warmResume = filterAndSortResumeItems(resumeItems)
+                val warmNextUp = filterNextUpItems(nextUpItems, warmResume)
+                val warm = warmResume + warmNextUp
                 if (warm.isEmpty()) null
                 else PersonalHistoryServerSection(
                     server = server,
@@ -370,7 +377,7 @@ internal fun prependRecentLibraryViewId(
 
 /** 投影历史页视图状态：当前服务器置顶，在线 0 条自动隐藏，失败服务器保留重试入口。 */
 fun MainUiState.personalHistoryShelf(): PersonalHistoryShelf =
-    computePersonalHistoryShelf(personalServers(), activeServer?.id, personal.historyByServer, resumeItems)
+    computePersonalHistoryShelf(personalServers(), activeServer?.id, personal.historyByServer, resumeItems, nextUpItems)
 
 /** 投影收藏页视图状态：当前服务器置顶，单服内拆「电影」「剧集」，空行与在线 0 收藏服自动隐藏，失败服保留重试入口。 */
 fun MainUiState.personalFavoritesShelf(): PersonalFavoritesShelf =
@@ -403,11 +410,13 @@ fun personalHistoryShelf(
     accountState: AccountUiState,
     personalState: PersonalShelfUiState,
     resumeItems: List<LibraryItem>,
+    nextUpItems: List<LibraryItem> = emptyList(),
 ): PersonalHistoryShelf = computePersonalHistoryShelf(
     orderedServers = accountState.personalServers(),
     activeServerId = accountState.activeServer?.id,
     historyByServer = personalState.personal.historyByServer,
     resumeItems = resumeItems,
+    nextUpItems = nextUpItems,
 )
 
 fun personalFavoritesShelf(
@@ -425,9 +434,10 @@ fun personalExpandedGridCards(
     accountState: AccountUiState,
     personalState: PersonalShelfUiState,
     resumeItems: List<LibraryItem>,
+    nextUpItems: List<LibraryItem> = emptyList(),
 ): List<PersonalCard> = computePersonalExpandedGridCards(
     target = target,
-    historyShelf = { personalHistoryShelf(accountState, personalState, resumeItems) },
+    historyShelf = { personalHistoryShelf(accountState, personalState, resumeItems, nextUpItems) },
     favoritesShelf = { personalFavoritesShelf(accountState, personalState) },
 )
 

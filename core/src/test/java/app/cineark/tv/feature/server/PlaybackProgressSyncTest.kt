@@ -6,6 +6,7 @@ import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.player.db.PlaybackPosition
 import app.cineark.tv.core.player.db.PlaybackSyncDao
+import app.cineark.tv.core.player.db.ServerLastPlayedSummary
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -40,6 +41,9 @@ class PlaybackProgressSyncTest {
         override suspend fun get(serverId: String, itemId: String): PlaybackPosition? = rows[serverId to itemId]
         override suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition> =
             itemIds.mapNotNull { rows[serverId to it] }
+        override suspend fun latestPlayedByServer(): List<ServerLastPlayedSummary> =
+            rows.values.groupBy { it.serverId }
+                .mapNotNull { (sid, list) -> list.maxOfOrNull { it.lastPlayed }?.let { ServerLastPlayedSummary(sid, it) } }
         override suspend fun upsert(pos: PlaybackPosition) { rows[pos.serverId to pos.itemId] = pos }
         override suspend fun markWatched(serverId: String, itemId: String) {
             rows.computeIfPresent(serverId to itemId) { _, prev -> prev.copy(watched = true) }
@@ -77,6 +81,7 @@ class PlaybackProgressSyncTest {
         }
         override suspend fun clearAccount(account: String) { rows.keys.removeIf { it.first == account } }
         override suspend fun clearMarks(account: String) = Unit
+        override suspend fun clearSeriesPrefs(account: String) = Unit
     }
 
     @Test

@@ -24,6 +24,7 @@ data class MediaServer(
     val selectedRouteUrl: String? = null,
     val defaultBaseUrl: String = baseUrl,
     val physicalServerId: String = "",
+    val allowInsecureHttp: Boolean = false,
 )
 
 /** 从服务器同步的账号资料（User.Name / ServerName / PrimaryImageTag）。 */
@@ -166,7 +167,19 @@ data class LibraryItem(
     val originalTitle: String? = null,   // 服务端 OriginalTitle（电影/剧集原片名）
     val seasonName: String? = null,      // 服务端 SeasonName（单集所属季名，如「游郭篇」「第二季」）
     val lastPlayedMs: Long? = null,      // UserData.LastPlayedDate，跨服排序使用 UTC 时间
+    val isFolder: Boolean = false,       // 服务端 IsFolder 标记（合集/播放列表/文件夹下钻用）
+    val serverItemType: String? = null,  // 服务端原始 Type（如 BoxSet / Playlist / Folder）
 ) {
+    /** 是否属于可点击下钻浏览子条目的容器（合集 / 播放列表 / 文件夹），不包含剧集与单季。 */
+    fun isBrowsableContainer(): Boolean {
+        if (type == ItemType.MOVIE || type == ItemType.EPISODE || type == ItemType.SERIES || type == ItemType.SEASON) {
+            return false
+        }
+        val raw = serverItemType?.trim()?.lowercase().orEmpty()
+        if (raw in BROWSABLE_CONTAINER_SERVER_TYPES) return true
+        return isFolder && type == ItemType.OTHER
+    }
+
     /** 卡片下方主标题：单集优先展示所属剧集名。 */
     fun cardTitleText(): String =
         if (type == ItemType.EPISODE && !seriesName.isNullOrBlank()) seriesName else name
@@ -185,12 +198,102 @@ data class LibraryItem(
             }
         }
         if (type == ItemType.SEASON) return name
+        if (isBrowsableContainer()) {
+            return when (serverItemType?.trim()?.lowercase()) {
+                "boxset" -> year?.let { "$it · 合集" } ?: "合集"
+                "playlist", "playlistsfolder", "manualplaylistsfolder" -> "播放列表"
+                "folder", "collectionfolder", "userview" -> "文件夹"
+                else -> year?.toString() ?: "合集"
+            }
+        }
         val y = year ?: return null
         if (type == ItemType.SERIES) {
             if (status.equals("Continuing", ignoreCase = true)) return "$y - 现在"
             if (endYear != null && endYear > y) return "$y - $endYear"
         }
         return y.toString()
+    }
+
+    /**
+     * 提取不与集号/剧名重复的有效分集副标题：
+     * - 当公益服单集 Name 仅为「第 34 集」「第34话」「Episode 34」「EP34」「S01E34」「34」或「剧名 S01E34」等纯集号占位时返回 null，
+     *   避免与「第 N 集」前缀重复拼出「第 1 季 · 第 34 集 · 第 34 集」。
+     * - 若 Name 为「剧名 S01E34 气球」或「第 34 集 气球」等带真实分集名的格式，剥离前导剧名与集号后保留「气球」。
+     */
+    fun distinctEpisodeTitle(): String? {
+        var candidate = name.trim()
+        if (candidate.isEmpty()) return null
+        val epNum = indexNumber ?: return candidate
+        val series = seriesName?.trim().orEmpty()
+        if (series.isNotEmpty() && candidate.startsWith(series, ignoreCase = true) && candidate.length > series.length) {
+            val rest = candidate.substring(series.length).trimStart(' ', '\t', '·', '-', '—', '_', ':', '：', '.')
+            if (rest.isNotEmpty()) candidate = rest
+        }
+        if (isGenericEpisodeNumberLabel(candidate, epNum, parentIndexNumber)) return null
+        val stripped = stripLeadingEpisodeCode(candidate, epNum, parentIndexNumber)
+        if (stripped != candidate) {
+            return stripped.takeIf { it.isNotEmpty() && !isGenericEpisodeNumberLabel(it, epNum, parentIndexNumber) }
+        }
+        return candidate
+    }
+
+    /** 详情页单集顶部眉标（如「第 1 季 · 第 34 集」或「第 1 季 · 第 58 集 · 西都」），自动跳过重复的纯集号标题。 */
+    fun formatEpisodeEyebrowText(): String? = buildList {
+        parentIndexNumber?.let { add("第 $it 季") }
+        indexNumber?.let { add("第 $it 集") }
+        distinctEpisodeTitle()?.let(::add)
+    }.joinToString(" · ").takeIf { it.isNotBlank() }
+
+    companion object {
+        private val BROWSABLE_CONTAINER_SERVER_TYPES = setOf(
+            "boxset",
+            "playlist",
+            "folder",
+            "collectionfolder",
+            "userview",
+            "playlistsfolder",
+            "manualplaylistsfolder",
+        )
+        private val CN_EPISODE_ONLY_REGEX = Regex("""^第\s*0*(\d+)\s*[集话話期回幕章]$""")
+        private val EN_EPISODE_ONLY_REGEX = Regex("""^(?:ep?|episode)\s*[.#-]?\s*0*(\d+)$""", RegexOption.IGNORE_CASE)
+        private val SE_CODE_ONLY_REGEX = Regex("""^s0*(\d+)\s*[:._-]?\s*e0*(\d+)$""", RegexOption.IGNORE_CASE)
+        private val PURE_NUM_ONLY_REGEX = Regex("""^#?\s*0*(\d+)$""")
+        private val CN_EPISODE_PREFIX_REGEX = Regex("""^第\s*0*(\d+)\s*[集话話期回幕章][\s·:：._—-]+(.+)$""")
+        private val SE_CODE_PREFIX_REGEX = Regex("""^s0*(\d+)\s*[:._-]?\s*e0*(\d+)[\s·:：._—-]+(.+)$""", RegexOption.IGNORE_CASE)
+        private val EN_EPISODE_PREFIX_REGEX = Regex("""^(?:ep?|episode)\s*[.#-]?\s*0*(\d+)[\s·:：._—-]+(.+)$""", RegexOption.IGNORE_CASE)
+
+        private fun isGenericEpisodeNumberLabel(text: String, epNum: Int, seasonNum: Int?): Boolean {
+            CN_EPISODE_ONLY_REGEX.matchEntire(text)?.let {
+                return it.groupValues[1].toIntOrNull() == epNum
+            }
+            EN_EPISODE_ONLY_REGEX.matchEntire(text)?.let {
+                return it.groupValues[1].toIntOrNull() == epNum
+            }
+            SE_CODE_ONLY_REGEX.matchEntire(text)?.let {
+                val s = it.groupValues[1].toIntOrNull()
+                val e = it.groupValues[2].toIntOrNull()
+                return (seasonNum == null || s == seasonNum) && e == epNum
+            }
+            PURE_NUM_ONLY_REGEX.matchEntire(text)?.let {
+                return it.groupValues[1].toIntOrNull() == epNum
+            }
+            return false
+        }
+
+        private fun stripLeadingEpisodeCode(text: String, epNum: Int, seasonNum: Int?): String {
+            CN_EPISODE_PREFIX_REGEX.matchEntire(text)?.let {
+                if (it.groupValues[1].toIntOrNull() == epNum) return it.groupValues[2].trim()
+            }
+            SE_CODE_PREFIX_REGEX.matchEntire(text)?.let {
+                val s = it.groupValues[1].toIntOrNull()
+                val e = it.groupValues[2].toIntOrNull()
+                if ((seasonNum == null || s == seasonNum) && e == epNum) return it.groupValues[3].trim()
+            }
+            EN_EPISODE_PREFIX_REGEX.matchEntire(text)?.let {
+                if (it.groupValues[1].toIntOrNull() == epNum) return it.groupValues[2].trim()
+            }
+            return text
+        }
     }
 }
 
@@ -229,6 +332,9 @@ data class PlaySource(
     val playSessionId: String? = null,
     val requestHeaders: Map<String, String> = emptyMap(),
     val requiredHttpHeaders: Map<String, String> = emptyMap(),
+    val serverOriginUrl: String? = null,
+    val serverAuthHeaders: Map<String, String> = emptyMap(),
+    val allowInsecureHttp: Boolean = false,
 )
 
 fun MediaServer.cacheScope(): String {

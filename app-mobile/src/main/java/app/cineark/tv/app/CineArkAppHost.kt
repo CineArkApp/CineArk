@@ -19,6 +19,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.feature.main.MainViewModel
+import app.cineark.tv.feature.player.LocalMobilePlayerBridge
 import app.cineark.tv.feature.state.DashboardTab
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -113,11 +114,16 @@ internal fun CineArkAppHost(
             nav.navigateTo(Route.Player, hasServers || vm.currentSession.value != null)
         }
     }
+    val mobileBridge = LocalMobilePlayerBridge.current
     val completedTick by vm.playbackCompleted.collectAsState()
     LaunchedEffect(completedTick) {
         if (completedTick > 0) {
             vm.consumePlaybackCompleted(completedTick)
+            val wasInPip = mobileBridge.isInPipMode
             nav.exitPlayerOnComplete(hasServers, vm.detailsState.value.currentItem)
+            if (wasInPip) {
+                mobileBridge.dismissPipIfActive()
+            }
         }
     }
 

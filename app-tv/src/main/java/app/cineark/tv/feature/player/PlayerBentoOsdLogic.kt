@@ -54,6 +54,7 @@ internal enum class BentoRouteFocusTarget {
     NONE,
     FIRST_CONTENT,
     VERSION_ROW,
+    CHAPTERS_ROW,
     INTRO_MARKS_ROW,
     DANMAKU_PICKER_TILE,
 }
@@ -69,12 +70,15 @@ internal fun resolveBentoRouteFocusTarget(
     activeTab: OsdPanel,
     subRoute: PlaybackSubPanel?,
     hasMultipleVersions: Boolean,
+    hasChapters: Boolean = false,
 ): BentoRouteFocusTarget {
     if (activeTab != prevTab || subRoute == prevSubRoute) return BentoRouteFocusTarget.NONE
     if (subRoute != null) return BentoRouteFocusTarget.FIRST_CONTENT
     return when (prevSubRoute) {
         PlaybackSubPanel.VERSION ->
             if (hasMultipleVersions) BentoRouteFocusTarget.VERSION_ROW else BentoRouteFocusTarget.FIRST_CONTENT
+        PlaybackSubPanel.CHAPTERS ->
+            if (hasChapters) BentoRouteFocusTarget.CHAPTERS_ROW else BentoRouteFocusTarget.FIRST_CONTENT
         PlaybackSubPanel.INTRO_MARKS -> BentoRouteFocusTarget.INTRO_MARKS_ROW
         PlaybackSubPanel.DANMAKU_PICKER -> BentoRouteFocusTarget.DANMAKU_PICKER_TILE
         PlaybackSubPanel.SPEED, null -> BentoRouteFocusTarget.FIRST_CONTENT

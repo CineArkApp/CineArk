@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import androidx.media3.ui.AspectRatioFrameLayout
+import app.cineark.tv.core.player.db.SeriesPlaybackPreference
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.IntroSegment
@@ -155,6 +156,7 @@ data class PreferredAudioSpec(
     val language: String? = null,
     val channels: Int? = null,
     val codec: String? = null,
+    val requireLanguageMatchWhenSpecified: Boolean = false,
 )
 
 /** ExoPlayer 展平音轨候选摘要（用于与详情页预选音轨匹配）。 */
@@ -214,10 +216,24 @@ internal fun matchExoAudioTrackIndex(
     val byOrder = tracks.firstOrNull { it.flatIndex == preferred.audioOrderIndex }
         ?: tracks.getOrNull(preferred.audioOrderIndex)
 
+    if (preferred.requireLanguageMatchWhenSpecified && prefLang != null) {
+        val anyLangMatch = tracks.any { normalizeMatchLang(it.language) == prefLang }
+        val allHaveKnownDifferentLang = tracks.all {
+            val cl = normalizeMatchLang(it.language)
+            cl != null && cl != prefLang
+        }
+        if (!anyLangMatch && allHaveKnownDifferentLang) {
+            return null
+        }
+    }
+
     var best: AudioTrackMatchCandidate? = null
     var bestScore = -1
     for (cand in tracks) {
         val candLang = normalizeMatchLang(cand.language)
+        if (preferred.requireLanguageMatchWhenSpecified && prefLang != null && candLang != null && candLang != prefLang) {
+            continue
+        }
         val candCodec = normalizeMatchCodec(cand.codecLabel)
         var score = 0
         if (prefLang != null && candLang == prefLang) score += 100
@@ -240,5 +256,135 @@ internal fun matchExoAudioTrackIndex(
         }
     }
     return best?.flatIndex
+}
+
+/** 按剧集（或单部影片）生成稳定的播放偏好记忆键，跨集/跨季共享同一剧集偏好。 */
+fun resolveSeriesPreferenceKey(item: LibraryItem): String {
+    val sid = item.seriesId?.trim()?.takeIf { it.isNotEmpty() }
+    if (sid != null) return "series:$sid"
+    if (item.type == ItemType.SERIES && item.id.isNotBlank()) return "series:${item.id}"
+    if (item.type == ItemType.EPISODE) {
+        val sName = item.seriesName?.trim()?.takeIf { it.isNotEmpty() }
+        if (sName != null) return "series_name:$sName"
+    }
+    return "item:${item.id}"
+}
+
+/** 按剧集记忆的字幕偏好描述（支持记忆「关闭字幕」或按语言/字幕组签名/内外挂属性跨集自动匹配）。 */
+data class PreferredSubtitleSpec(
+    val disabled: Boolean = false,
+    val language: String? = null,
+    val label: String? = null,
+    val isExternal: Boolean? = null,
+)
+
+private val SUBTITLE_EPISODE_STRIP_REGEX = Regex(
+    "(?i)(s\\d{1,2}\\s*e\\d{1,4}|ep?\\s*\\d{1,4}|第\\s*\\d{1,4}\\s*[集话話期]|\\[\\d{1,4}]|\\.(ass|ssa|srt|vtt|sup|sub)$|\\b\\d{1,4}\\b)",
+)
+private val SUBTITLE_NON_WORD_REGEX = Regex("[^\\p{L}\\p{N}]+")
+
+internal fun normalizeSubtitleGroupSignature(label: String?): String {
+    val raw = label?.trim()?.lowercase().orEmpty()
+    if (raw.isEmpty()) return ""
+    return raw
+        .replace(SUBTITLE_EPISODE_STRIP_REGEX, " ")
+        .replace(SUBTITLE_NON_WORD_REGEX, " ")
+        .trim()
+}
+
+internal fun classifySubtitleVariant(language: String?, label: String?): String? {
+    val text = "${language.orEmpty()} ${label.orEmpty()}".lowercase()
+    val isSimplified = "zh-cn" in text || "zh_cn" in text || "zh-hans" in text || "zh_hans" in text ||
+        "cmn-hans" in text || "hans" in text || "简体" in text || "简中" in text ||
+        "简英" in text || "简日" in text || WORD_SC_REGEX.containsMatchIn(text)
+    val isTraditional = "zh-tw" in text || "zh_tw" in text || "zh-hk" in text || "zh_hk" in text ||
+        "zh-mo" in text || "zh-hant" in text || "zh_hant" in text || "hant" in text ||
+        "繁体" in text || "繁中" in text || "繁英" in text || "繁日" in text || "big5" in text ||
+        WORD_TC_REGEX.containsMatchIn(text)
+    val isBilingual = "双语" in text || "简英" in text || "繁英" in text || "中英" in text ||
+        "bilingual" in text || "chs&eng" in text || "chs+eng" in text || "cht&eng" in text ||
+        (("简" in text || "繁" in text || "中" in text) && "英" in text)
+    return when {
+        isBilingual && isSimplified && !isTraditional -> "bilingual_sc"
+        isBilingual && isTraditional && !isSimplified -> "bilingual_tc"
+        isBilingual -> "bilingual"
+        isSimplified && !isTraditional -> "zh_hans"
+        isTraditional && !isSimplified -> "zh_hant"
+        WORD_ZH_REGEX.containsMatchIn(text) || "中文" in text || "国语" in text || "汉语" in text -> "zh"
+        WORD_EN_REGEX.containsMatchIn(text) || "english" in text || "英文" in text || "英语" in text -> "en"
+        "日文" in text || "日语" in text || "japanese" in text -> "ja"
+        else -> normalizeMatchLang(language)
+    }
+}
+
+internal fun matchPreferredSubtitleTrackIndex(
+    tracks: List<SubtitleTrackCandidate>,
+    preferred: PreferredSubtitleSpec,
+): Int? {
+    if (preferred.disabled || tracks.isEmpty()) return null
+    val prefVariant = classifySubtitleVariant(preferred.language, preferred.label)
+    val prefSig = normalizeSubtitleGroupSignature(preferred.label)
+    val prefTokens = prefSig.split(' ').filter { it.length >= 2 }.toSet()
+
+    var best: SubtitleTrackCandidate? = null
+    var bestScore = Int.MIN_VALUE
+    for (cand in tracks) {
+        val candVariant = classifySubtitleVariant(cand.language, cand.label)
+        val candSig = normalizeSubtitleGroupSignature(cand.label)
+        var score = 0
+        if (prefVariant != null && candVariant != null) {
+            score += when {
+                candVariant == prefVariant -> 100
+                (prefVariant == "bilingual_sc" && (candVariant == "zh_hans" || candVariant == "bilingual")) ||
+                    (candVariant == "bilingual_sc" && (prefVariant == "zh_hans" || prefVariant == "bilingual")) -> 65
+                (prefVariant == "bilingual_tc" && (candVariant == "zh_hant" || candVariant == "bilingual")) ||
+                    (candVariant == "bilingual_tc" && (prefVariant == "zh_hant" || prefVariant == "bilingual")) -> 65
+                (prefVariant == "zh" && candVariant.startsWith("zh")) ||
+                    (candVariant == "zh" && prefVariant.startsWith("zh")) -> 70
+                else -> -200
+            }
+        }
+        if (prefSig.isNotEmpty() && candSig.isNotEmpty()) {
+            if (candSig == prefSig) {
+                score += 120
+            } else if (prefTokens.isNotEmpty()) {
+                val candTokens = candSig.split(' ').filter { it.length >= 2 }.toSet()
+                val overlap = prefTokens.intersect(candTokens).size
+                if (overlap * 2 >= prefTokens.size) {
+                    score += 55
+                }
+            }
+        }
+        if (preferred.isExternal != null && cand.isExternal == preferred.isExternal) {
+            score += 30
+        }
+        if (score > bestScore) {
+            bestScore = score
+            best = cand
+        }
+    }
+    return best?.takeIf { bestScore >= 60 }?.index
+}
+
+fun SeriesPlaybackPreference.toPreferredAudioSpec(): PreferredAudioSpec? {
+    if (audioLanguage == null && audioCodec == null && audioChannels == null && audioOrderIndex == null) return null
+    return PreferredAudioSpec(
+        audioOrderIndex = audioOrderIndex ?: 0,
+        language = audioLanguage,
+        channels = audioChannels,
+        codec = audioCodec,
+        requireLanguageMatchWhenSpecified = true,
+    )
+}
+
+fun SeriesPlaybackPreference.toPreferredSubtitleSpec(): PreferredSubtitleSpec? {
+    if (subtitleDisabled == true) return PreferredSubtitleSpec(disabled = true)
+    if (subtitleLanguage == null && subtitleLabel == null && subtitleIsExternal == null) return null
+    return PreferredSubtitleSpec(
+        disabled = false,
+        language = subtitleLanguage,
+        label = subtitleLabel,
+        isExternal = subtitleIsExternal,
+    )
 }
 

@@ -18,6 +18,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,6 +56,7 @@ internal fun MobilePlayerOsdTopBar(
     onUserInteraction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mobileBridge = LocalMobilePlayerBridge.current
     val topVisualDp = if (isLandscape) 36 else 34
     val topTouchDp = if (isLandscape) 40 else 38
     val topIconDp = if (isLandscape) 17 else 16
@@ -140,6 +142,14 @@ internal fun MobilePlayerOsdTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 4.dp),
             ) {
+                if (mobileBridge.isPipSupported) {
+                    MobileTopOrbButton(
+                        icon = Icons.Rounded.PictureInPictureAlt,
+                        contentDescription = "小窗画中画",
+                        visualSizeDp = topVisualDp, touchSizeDp = topTouchDp, iconSizeDp = topIconDp,
+                        onClick = { mobileBridge.enterPip() },
+                    )
+                }
                 MobileTopOrbButton(
                     icon = Icons.Rounded.Info,
                     contentDescription = "播放信息与详情",

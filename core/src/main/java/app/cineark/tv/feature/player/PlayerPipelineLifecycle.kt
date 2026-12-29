@@ -66,6 +66,7 @@ internal object PlayerPipelineLifecycle {
         onAssIntroHints: (List<IntroSegment>) -> Unit,
         onVideoFrameRateDetected: (Float) -> Unit,
         onFormatChanged: () -> Unit,
+        subtitleOffsetMsProvider: () -> Long = { 0L },
         listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
     ): BuiltPlayerPipeline = buildCineArkPlayerPipeline(
         context = context,
@@ -121,6 +122,7 @@ internal object PlayerPipelineLifecycle {
                 if (outputMode.onAudioTrackInitialized(audioGen, mediaItemGen, encoding)) onFormatChanged()
             }
         },
+        subtitleOffsetMsProvider = subtitleOffsetMsProvider,
         listenerFactory = listenerFactory,
     )
 

@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,20 +11,29 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.PictureInPictureAlt
 import androidx.compose.material.icons.rounded.VideoSettings
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +58,8 @@ import app.cineark.tv.feature.server.stripVersionTitlePrefix
 import app.cineark.tv.core.model.formatDynamicRangeLabel
 import app.cineark.tv.core.model.isDolbyVisionRange
 import app.cineark.tv.core.model.normalizeDvProfile
+import app.cineark.tv.feature.settings.rememberMobileSettings
+import app.cineark.tv.feature.settings.setBackgroundAudioPlayback
 import app.cineark.tv.feature.state.PlayerSession
 import kotlin.math.abs
 
@@ -79,6 +91,12 @@ internal fun MobileSheetSubtitleTab(
             },
         )
     }
+    MobileSheetSectionLabel("时间轴同步")
+    MobileSubtitleOffsetRow(
+        offsetMs = controller.subtitleOffsetMs,
+        onAdjust = { delta -> controller.adjustSubtitleOffsetMs(delta) },
+        onReset = { controller.setSubtitleOffsetMs(0L) },
+    )
     MobileSheetSectionLabel("字号")
     MobileSheetSegmentedRow(
         options = MobileSubSizeSteps,
@@ -266,6 +284,65 @@ internal fun MobileSheetIntroMarksSubTab(
 }
 
 @Composable
+internal fun MobileSheetChaptersSubTab(
+    session: PlayerSession,
+    controller: PlayerController,
+    livePosMs: Long,
+    liveDurMs: Long,
+    scrollState: ScrollState? = null,
+    onSeekChapter: (DisplayChapter) -> Unit,
+    onBack: () -> Unit,
+) {
+    val chapters = remember(session.item.chapters, liveDurMs) {
+        buildDisplayChapters(session.item.chapters, liveDurMs)
+    }
+    val activeIdx = resolveActiveChapterIndex(chapters, livePosMs)
+    val initialActiveIdx = remember(session.item.id, chapters.size) { activeIdx }
+    var initialActiveTopPx by remember(session.item.id, chapters.size) { mutableIntStateOf(-1) }
+    LaunchedEffect(session.item.id, chapters.size, initialActiveTopPx, scrollState) {
+        if (scrollState == null) return@LaunchedEffect
+        if (initialActiveIdx <= 0) {
+            scrollState.scrollTo(0)
+        } else if (initialActiveTopPx >= 0) {
+            scrollState.scrollTo((initialActiveTopPx - 48).coerceAtLeast(0))
+        }
+    }
+    MobileSheetSectionLabel("章节快跳（共 ${chapters.size} 章）")
+    chapters.forEachIndexed { pos, ch ->
+        val isCurrent = pos == activeIdx
+        val timeSpan = buildString {
+            append(formatChapterTimestamp(ch.startMs))
+            ch.endMs?.let {
+                append(" – ")
+                append(formatChapterTimestamp(it))
+            }
+            if (isCurrent) append(" · 当前播放")
+        }
+        Box(
+            modifier = if (pos == initialActiveIdx) {
+                Modifier.onGloballyPositioned { coords ->
+                    if (initialActiveTopPx < 0) {
+                        initialActiveTopPx = coords.positionInParent().y.toInt()
+                    }
+                }
+            } else Modifier,
+        ) {
+            MobileSheetOptionRow(
+                title = "${ch.index + 1}. ${ch.title}",
+                subtitle = timeSpan,
+                badges = listOfNotNull(ch.markerBadge),
+                selected = isCurrent,
+                onClick = {
+                    controller.player?.seekTo(ch.startMs)
+                    onSeekChapter(ch)
+                },
+            )
+        }
+    }
+    MobileSheetBackRow(onClick = onBack)
+}
+
+@Composable
 internal fun MobileSheetMoreRootTab(
     session: PlayerSession,
     controller: PlayerController,
@@ -274,13 +351,18 @@ internal fun MobileSheetMoreRootTab(
     dmState: DanmakuLoadState,
     aspectMode: PlayerAspectMode,
     showInfoHud: Boolean,
+    livePosMs: Long = 0L,
+    liveDurMs: Long = 0L,
     onAspectModeChange: (PlayerAspectMode) -> Unit,
     onToggleInfoHud: () -> Unit,
     onOpenItemDetails: (() -> Unit)?,
     onTabChange: (OsdPanel) -> Unit,
     onSubRouteChange: (PlaybackSubPanel?) -> Unit,
     onClosePanel: () -> Unit,
+    onShowToast: (String) -> Unit = {},
 ) {
+    val mobileBridge = LocalMobilePlayerBridge.current
+    val mobileSettings = rememberMobileSettings(settingsStore)
     MobileSheetSectionLabel("详情与播放")
     MobileSheetActionRow(
         icon = Icons.Rounded.Info,
@@ -360,6 +442,26 @@ internal fun MobileSheetMoreRootTab(
             },
         )
     }
+    if (hasNavigableChapters(session.item.chapters)) {
+        val displayChapters = remember(session.item.chapters, liveDurMs) {
+            buildDisplayChapters(session.item.chapters, liveDurMs)
+        }
+        val activeChapterIdx = resolveActiveChapterIndex(displayChapters, livePosMs)
+        val chapterTrailing = displayChapters.getOrNull(activeChapterIdx)?.title
+            ?.let { "${activeChapterIdx + 1}/${displayChapters.size} · $it" }
+            ?: "共 ${displayChapters.size} 章"
+        MobileSheetActionRow(
+            icon = Icons.Rounded.Bookmarks,
+            title = "章节列表",
+            trailingText = chapterTrailing,
+            accent = CineArkInfoSoft,
+            showChevron = true,
+            onClick = {
+                onTabChange(OsdPanel.PLAYBACK)
+                onSubRouteChange(PlaybackSubPanel.CHAPTERS)
+            },
+        )
+    }
     MobileSheetActionRow(
         icon = Icons.Rounded.Bookmarks,
         title = "片头片尾标记",
@@ -371,4 +473,51 @@ internal fun MobileSheetMoreRootTab(
             onSubRouteChange(PlaybackSubPanel.INTRO_MARKS)
         },
     )
+    MobileSheetSectionLabel("小窗与外部播放")
+    if (mobileBridge.isPipSupported) {
+        MobileSheetActionRow(
+            icon = Icons.Rounded.PictureInPictureAlt,
+            title = "小窗画中画",
+            trailingText = if (mobileSettings.autoEnterPip) "自动小窗 · 立即开启" else "立即开启",
+            accent = CineArkGoldLight,
+            onClick = {
+                onClosePanel()
+                if (!mobileBridge.enterPip()) {
+                    onShowToast("当前无法进入画中画小窗")
+                }
+            },
+        )
+    }
+    MobileSheetActionRow(
+        icon = Icons.Rounded.Headphones,
+        title = "后台听剧（息屏继续播放）",
+        trailingText = if (mobileSettings.backgroundAudioPlayback) "已开启" else "已关闭",
+        accent = if (mobileSettings.backgroundAudioPlayback) CineArkSuccessSoft else Color.White,
+        onClick = {
+            val next = !mobileSettings.backgroundAudioPlayback
+            settingsStore?.setBackgroundAudioPlayback(next)
+            onShowToast(if (next) "已开启后台听剧（息屏不暂停）" else "已关闭后台听剧")
+        },
+    )
+    if (session.playSource != null) {
+        MobileSheetActionRow(
+            icon = Icons.AutoMirrored.Rounded.OpenInNew,
+            title = "调用外部播放器",
+            trailingText = "MPV / MX / VLC",
+            showChevron = true,
+            onClick = {
+                controller.player?.pause()
+                controller.flushPausedProgress()
+                onClosePanel()
+                val spec = buildExternalPlayerLaunchSpec(
+                    source = session.playSource,
+                    title = formatPlayerDisplayTitle(session.item),
+                    positionMs = livePosMs,
+                )
+                if (spec == null || !mobileBridge.launchExternalSpec(spec)) {
+                    onShowToast("未找到可用的外部视频播放器")
+                }
+            },
+        )
+    }
 }

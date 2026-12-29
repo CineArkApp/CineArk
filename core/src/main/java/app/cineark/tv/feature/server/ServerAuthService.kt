@@ -6,6 +6,7 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.auth.store.db.matchesIdentity
 import app.cineark.tv.core.auth.store.db.newAccountId
 import app.cineark.tv.core.data.net.RequestBackoff
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.MediaBrowserApiClient.Companion.applyMediaBrowserHeaders
 import app.cineark.tv.feature.server.emby.EmbyClient
@@ -88,6 +89,7 @@ internal class ServerAuthService(
                 serverId = newAccountId(), userId = uid, name = server.name,
                 baseUrl = cleanUrl, defaultBaseUrl = cleanUrl, accessToken = tok, type = effectiveType,
                 username = cleanUser, physicalServerId = physicalId,
+                allowInsecureHttp = server.allowInsecureHttp,
             )
             val local = rows.firstOrNull { it.serverId == server.id }
             fun matches(row: ServerAccount): Boolean =
@@ -115,6 +117,7 @@ internal class ServerAuthService(
                 accessToken = tok,
                 physicalServerId = physicalId.ifBlank { sameAccount?.physicalServerId.orEmpty() },
                 username = cleanUser.ifBlank { sameAccount?.username.orEmpty() },
+                allowInsecureHttp = server.allowInsecureHttp || (sameAccount?.allowInsecureHttp == true),
                 lastUsed = System.currentTimeMillis(),
             )
         }
@@ -134,6 +137,7 @@ internal class ServerAuthService(
     suspend fun resolveServerEndpoint(
         baseUrl: String,
         fallback: ServerType = ServerType.JELLYFIN,
+        allowInsecureHttp: Boolean = false,
     ): ServerRepository.ServerEndpointProbe {
         val urlHintsEmby = MediaBrowserApiClient.hasExplicitEmbySuffix(baseUrl)
         val effectiveFallback = if (urlHintsEmby) ServerType.EMBY else fallback
@@ -150,6 +154,7 @@ internal class ServerAuthService(
         for (candidate in candidates) {
             val pubReq = Request.Builder()
                 .url("$candidate/System/Info/Public")
+                .allowServerCleartextIf(allowInsecureHttp)
                 .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
                 .build()
             var pubResponded = false
@@ -184,6 +189,7 @@ internal class ServerAuthService(
 
             val embyReq = Request.Builder()
                 .url("$effectiveBase/emby/System/Info/Public")
+                .allowServerCleartextIf(allowInsecureHttp)
                 .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
                 .build()
             var embyFinalBase: String? = null
@@ -216,6 +222,8 @@ internal class ServerAuthService(
         private val PUBLIC_INFO_SUFFIXES = listOf("/emby/System/Info/Public", "/System/Info/Public")
         private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         private val ENDPOINT_MISMATCH_STATUS_REGEX = Regex("^(?:Emby 认证失败 HTTP |认证失败 )(403|404|405)(?:\\b|$)")
+        /** 常见 Cloudflare / 反向代理非 443 HTTPS 端口，登录探测阶段优先试 HTTPS 再回退 HTTP。 */
+        private val TLS_PROBE_PORTS = setOf(443, 2053, 2083, 2087, 2096, 8443, 8920, 9443)
 
         internal fun isEndpointMismatchAuthError(message: String?): Boolean =
             !message.isNullOrBlank() && ENDPOINT_MISMATCH_STATUS_REGEX.containsMatchIn(message)
@@ -237,14 +245,14 @@ internal class ServerAuthService(
             }
         }
 
-        /** 生成登录前探测候选地址：无 scheme 的公网域名（或 443/8920/8443 端口）优先试 https 再回退 http。 */
+        /** 生成登录前探测候选地址：无 scheme 的公网域名（或常见 HTTPS 反代端口）优先试 https 再回退 http。 */
         internal fun probeBaseUrlCandidates(rawUrl: String): List<String> {
             val cleaned = normalizeBaseUrl(rawUrl)
             if (cleaned.isBlank()) return emptyList()
             if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
                 return listOf(cleaned)
             }
-            return if (shouldPreferHttps(cleaned) || extractExplicitPort(cleaned) == 8443) {
+            return if (shouldPreferHttps(cleaned) || extractExplicitPort(cleaned) in TLS_PROBE_PORTS) {
                 listOf("https://$cleaned", "http://$cleaned")
             } else {
                 listOf("http://$cleaned")

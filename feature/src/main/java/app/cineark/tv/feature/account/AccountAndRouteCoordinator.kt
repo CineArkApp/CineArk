@@ -31,14 +31,18 @@ internal class AccountAndRouteCoordinator(
     private val clockMs: () -> Long,
     private val onServerRemoved: (MediaServer) -> Unit,
     private val onRemoveHomeCacheTimestamp: (String) -> Unit,
+    private val readLocalLastPlayedByServer: suspend () -> Map<String, Long> = { emptyMap() },
 ) {
     private var loginJob: Job? = null
     private val loginSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var profileSyncJob: Job? = null
+    private var routeTestJob: Job? = null
     private val profileSyncedAtMs = ConcurrentHashMap<String, Long>()
+    private val watchedSyncedScopes = ConcurrentHashMap.newKeySet<String>()
 
     fun clearMemoryCaches() {
         profileSyncedAtMs.clear()
+        watchedSyncedScopes.clear()
     }
 
     /** 清理添加账号/登录页自身的加载态与报错，并取消未完成的登录请求。 */
@@ -57,57 +61,121 @@ internal class AccountAndRouteCoordinator(
     suspend fun syncAllAccountProfiles(servers: List<MediaServer>, forceRefresh: Boolean = false) {
         val repo = serverRepository()
         val now = clockMs()
+        val localWatched = runCatching { readLocalLastPlayedByServer() }.getOrDefault(emptyMap())
+        if (localWatched.isNotEmpty()) {
+            updateAccount { cur ->
+                val merged = cur.serverLastWatchedMs.toMutableMap()
+                localWatched.forEach { (sid, ts) ->
+                    val prev = merged[sid] ?: 0L
+                    if (ts > prev) merged[sid] = ts
+                }
+                if (merged == cur.serverLastWatchedMs) cur else cur.copy(serverLastWatchedMs = merged)
+            }
+        }
         val changes = mutableMapOf<MediaServer, MediaServer>()
+        val remoteWatchedUpdates = mutableMapOf<String, Long>()
         for (srv in servers) {
             currentCoroutineContext().ensureActive()
             if (srv.accessToken.isNullOrBlank() || srv.userId.isNullOrBlank()) continue
             val syncKey = srv.cacheScope()
             val lastSync = profileSyncedAtMs[syncKey]
                 ?: LibraryCache.profileSyncedAt(appContext, srv.id, syncKey)?.also { profileSyncedAtMs[syncKey] = it }
+            val diskWatched = LibraryCache.profileLastWatchedAt(appContext, srv.id, syncKey)
+            if (diskWatched != null) {
+                watchedSyncedScopes.add(syncKey)
+                if (diskWatched > 0L) {
+                    remoteWatchedUpdates[srv.id] = maxOf(
+                        remoteWatchedUpdates[srv.id] ?: 0L,
+                        diskWatched,
+                        localWatched[srv.id] ?: 0L,
+                    )
+                }
+            }
             val missingName = srv.username.isNullOrBlank()
-            if (!forceRefresh && !missingName && lastSync != null &&
+            val missingWatched = syncKey !in watchedSyncedScopes &&
+                readAccount().serverLastWatchedMs[srv.id] == null &&
+                (localWatched[srv.id] ?: 0L) <= 0L
+            val inCooldown = !forceRefresh && !missingName && lastSync != null &&
                 (now - lastSync) in 0L until CachePolicy.SERVER_ACCOUNT_SYNC_COOLDOWN_MS
-            ) {
+            if (inCooldown && !missingWatched) {
                 continue
             }
-            val synced = try {
-                repo.syncAccountProfile(srv)
+            val synced = if (inCooldown) {
+                null
+            } else {
+                try {
+                    repo.syncAccountProfile(srv)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+            var watchedQueriedOk = false
+            val remoteWatched = try {
+                repo.latestRemoteWatchedAtMs(synced ?: srv).also { watchedQueriedOk = true }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
                 null
             }
+            val persistedWatchedValue = when {
+                remoteWatched != null && remoteWatched > 0L -> maxOf(remoteWatched, localWatched[srv.id] ?: 0L)
+                watchedQueriedOk -> (localWatched[srv.id]?.takeIf { it > 0L } ?: -1L)
+                else -> diskWatched
+            }
+            if (watchedQueriedOk) {
+                watchedSyncedScopes.add(syncKey)
+                synced?.let { watchedSyncedScopes.add(it.cacheScope()) }
+                if (inCooldown && lastSync != null) {
+                    LibraryCache.recordProfileSync(appContext, srv.id, syncKey, lastSync, persistedWatchedValue)
+                }
+            }
+            if (remoteWatched != null && remoteWatched > 0L) {
+                remoteWatchedUpdates[srv.id] = maxOf(remoteWatched, localWatched[srv.id] ?: 0L)
+            }
             currentCoroutineContext().ensureActive()
             if (synced != null) {
-                recordProfileSync(synced)
+                recordProfileSync(synced, persistedWatchedValue)
                 if (synced != srv) changes[srv] = synced
             }
         }
         currentCoroutineContext().ensureActive()
-        if (changes.isNotEmpty()) {
+        if (changes.isNotEmpty() || remoteWatchedUpdates.isNotEmpty()) {
             // 网络等待期间可能已切换线路、恢复账号或手动编辑资料。只替换仍匹配原快照的条目。
             updateAccount { cur ->
+                val mergedWatched = cur.serverLastWatchedMs.toMutableMap().apply {
+                    remoteWatchedUpdates.forEach { (sid, ts) ->
+                        val prev = this[sid] ?: 0L
+                        if (ts > prev) this[sid] = ts
+                    }
+                }
                 cur.copy(
-                    servers = cur.servers.map { changes[it] ?: it },
-                    activeServer = cur.activeServer?.let { changes[it] ?: it },
+                    servers = if (changes.isNotEmpty()) cur.servers.map { changes[it] ?: it } else cur.servers,
+                    activeServer = if (changes.isNotEmpty()) cur.activeServer?.let { changes[it] ?: it } else cur.activeServer,
+                    serverLastWatchedMs = mergedWatched,
                 )
             }
         }
     }
 
 
-    private suspend fun recordProfileSync(server: MediaServer) {
+    private suspend fun recordProfileSync(server: MediaServer, lastWatchedMs: Long? = null) {
         val key = server.cacheScope()
         val now = clockMs()
         profileSyncedAtMs[key] = now
-        LibraryCache.recordProfileSync(appContext, server.id, key, now)
+        LibraryCache.recordProfileSync(appContext, server.id, key, now, lastWatchedMs)
     }
 
 
     /** 进入「谁在看」时按需刷新账号资料与头像（带并发去重与按服冷却）。 */
     fun refreshAccountProfiles(forceRefresh: Boolean = false) {
-        if (readAccount().servers.isEmpty()) return
-        if (!forceRefresh && profileSyncJob?.isActive == true) return
+        val currentServers = readAccount().servers
+        if (currentServers.isEmpty()) return
+        val hasMissingWatched = currentServers.any { srv ->
+            srv.cacheScope() !in watchedSyncedScopes && readAccount().serverLastWatchedMs[srv.id] == null
+        }
+        if (!forceRefresh && !hasMissingWatched && profileSyncJob?.isActive == true) return
         profileSyncJob?.cancel()
         profileSyncJob = scope.launch {
             syncAllAccountProfiles(readAccount().servers, forceRefresh = forceRefresh)
@@ -122,6 +190,7 @@ internal class AccountAndRouteCoordinator(
             val scopeKey = server.cacheScope()
             onRemoveHomeCacheTimestamp(scopeKey)
             profileSyncedAtMs.remove(scopeKey)
+            watchedSyncedScopes.remove(scopeKey)
             runCatching { repo.removeByServerId(server.id) }
             val next = repo.servers()
             updateAccount { it.copy(servers = next) }
@@ -194,9 +263,42 @@ internal class AccountAndRouteCoordinator(
     }
 
 
-    /** 清空线路管理浮层的验证错误提示。 */
+    /** 清空线路管理浮层的验证错误提示与测速状态。 */
     fun clearRouteError() {
-        updateAccount { it.copy(routeError = null) }
+        routeTestJob?.cancel()
+        routeTestJob = null
+        updateAccount { it.copy(routeError = null, routeTesting = false, routeProbeResults = emptyMap()) }
+    }
+
+    /** 一键并发测速指定服务器账号的全部线路。 */
+    fun testServerRoutes(serverId: String) {
+        routeTestJob?.cancel()
+        routeTestJob = scope.launch {
+            updateAccount { it.copy(routeTesting = true, routeError = null) }
+            try {
+                val results = serverRepository().testServerRoutes(serverId)
+                ensureActive()
+                updateAccount { it.copy(routeTesting = false, routeProbeResults = results) }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Throwable) {
+                updateAccount {
+                    it.copy(
+                        routeTesting = false,
+                        routeError = e.message?.takeIf { m -> m.isNotBlank() } ?: "线路测速失败",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 切换指定服务器账号的「允许明文 HTTP / HTTPS→HTTP 302 直链 / 代理连接」开关。 */
+    fun setServerAllowInsecureHttp(serverId: String, enabled: Boolean) {
+        scope.launch {
+            updateAccount { it.copy(routeError = null) }
+            val updated = runCatching { serverRepository().setAllowInsecureHttp(serverId, enabled) }.getOrNull()
+            applyServerListUpdate(serverId, updated, reloadIfActive = false)
+        }
     }
 
 
@@ -346,7 +448,11 @@ internal class AccountAndRouteCoordinator(
             updateAccount { it.copy(loginLoading = true, loginError = null) }
             try {
                 val probe = try {
-                    repo.resolveServerEndpoint(server.baseUrl, server.type)
+                    repo.resolveServerEndpoint(
+                        server.baseUrl,
+                        server.type,
+                        allowInsecureHttp = server.allowInsecureHttp,
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
@@ -376,17 +482,41 @@ internal class AccountAndRouteCoordinator(
                 )
                 ensureActive()
                 val synced = try {
-                    repo.syncAccountProfile(logged)?.also { recordProfileSync(it) } ?: logged
+                    repo.syncAccountProfile(logged) ?: logged
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     logged
                 }
+                var loginWatchedQueried = false
+                val remoteWatched = try {
+                    repo.latestRemoteWatchedAtMs(synced).also {
+                        loginWatchedQueried = true
+                        watchedSyncedScopes.add(synced.cacheScope())
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    null
+                }
+                recordProfileSync(
+                    synced,
+                    when {
+                        remoteWatched != null && remoteWatched > 0L -> remoteWatched
+                        loginWatchedQueried -> -1L
+                        else -> null
+                    },
+                )
                 ensureActive()
                 val accounts = repo.servers()
                 ensureActive()
                 if (loginSeq.get() != seq) return@launch
-                updateAccount { it.copy(loginLoading = false, loginError = null, servers = accounts) }
+                updateAccount { cur ->
+                    val nextWatched = if (remoteWatched != null && remoteWatched > (cur.serverLastWatchedMs[synced.id] ?: 0L)) {
+                        cur.serverLastWatchedMs + (synced.id to remoteWatched)
+                    } else cur.serverLastWatchedMs
+                    cur.copy(loginLoading = false, loginError = null, servers = accounts, serverLastWatchedMs = nextWatched)
+                }
                 onDone(synced)
             } catch (e: CancellationException) {
                 throw e

@@ -514,12 +514,19 @@ internal fun MobileOsdActionControlsSection(
                     onClick = { onToggleOrientation(); onUserInteraction() },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                visibleFeatures.forEach { feature ->
-                    MobileCompactPortraitCell(feature = feature, modifier = Modifier.weight(1f))
+            val gridRows = if (visibleFeatures.size > 5) {
+                visibleFeatures.chunked((visibleFeatures.size + 1) / 2)
+            } else {
+                listOf(visibleFeatures)
+            }
+            gridRows.forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowItems.forEach { feature ->
+                        MobileCompactPortraitCell(feature = feature, modifier = Modifier.weight(1f))
+                    }
                 }
             }
         }

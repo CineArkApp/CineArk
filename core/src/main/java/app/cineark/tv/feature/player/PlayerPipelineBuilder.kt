@@ -121,6 +121,7 @@ internal fun buildCineArkPlayerPipeline(
     activeAudioDecoderNameProvider: () -> String? = { null },
     onAudioDecoderSelected: (mediaItemGen: Long?, decoderName: String) -> Unit = { _, _ -> },
     onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int) -> Unit = { _, _ -> },
+    subtitleOffsetMsProvider: () -> Long = { 0L },
     listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
 ): BuiltPlayerPipeline {
     PlayerDiagnosticLogger.init(context)
@@ -130,6 +131,9 @@ internal fun buildCineArkPlayerPipeline(
         primaryUrl = source.streamUrl,
         primaryHostHeaders = source.requestHeaders,
         requiredHttpHeaders = source.requiredHttpHeaders,
+        serverOriginUrl = source.serverOriginUrl,
+        serverAuthHeaders = source.serverAuthHeaders,
+        allowInsecureHttp = source.allowInsecureHttp,
     )
     val callRegistry = SessionCallRegistry()
     val bandwidthMeter = RealtimeBandwidthMeter()
@@ -177,6 +181,7 @@ internal fun buildCineArkPlayerPipeline(
         onAudioOutputRuntimeEvent = onAudioOutputRuntimeEvent,
         dvFallbackReason = dvFallbackReason,
         activeAudioDecoderNameProvider = activeAudioDecoderNameProvider,
+        subtitleOffsetMsProvider = subtitleOffsetMsProvider,
     )
     val (assParserFactory, extractorsFactory) = buildCineArkExtractorsFactory(newAssHandler, onAssIntroHints)
     val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)

@@ -25,6 +25,7 @@ import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.filterNextUpItems
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.PERSONAL_FAVORITES_TYPE_ORDER
 import app.cineark.tv.feature.state.PersonalCard
@@ -43,6 +44,7 @@ import kotlinx.coroutines.yield
 internal fun buildFallbackPersonalHistoryShelf(
     resumeItems: List<LibraryItem>,
     loading: Boolean,
+    nextUpItems: List<LibraryItem> = emptyList(),
 ): PersonalHistoryShelf {
     val unfinished = resumeItems.filter { item ->
         if (item.userDataPlayed) return@filter false
@@ -50,7 +52,8 @@ internal fun buildFallbackPersonalHistoryShelf(
         val pos = item.playbackPositionTicks ?: 0L
         run <= 0L || pos < run
     }
-    val cards = unfinished.map { PersonalCard(FallbackSingleServer, it) }
+    val merged = unfinished + filterNextUpItems(nextUpItems, unfinished)
+    val cards = merged.map { PersonalCard(FallbackSingleServer, it) }
     return PersonalHistoryShelf(
         servers = listOf(FallbackSingleServer),
         sections = if (cards.isEmpty()) emptyList() else listOf(PersonalHistoryServerSection(FallbackSingleServer, cards)),

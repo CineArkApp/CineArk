@@ -31,6 +31,7 @@ data class BackupAccount(
     val selectedUrl: String? = null,
     val defaultBaseUrl: String = "",
     val physicalServerId: String = "",
+    val allowInsecureHttp: Boolean = false,
 )
 
 /** 带类型标签的轻量设置项值。 */

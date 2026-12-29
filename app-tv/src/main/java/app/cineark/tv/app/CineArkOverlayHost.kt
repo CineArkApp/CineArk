@@ -95,6 +95,10 @@ internal fun CineArkAccountOverlaysHost(
                 nav.editingRouteAccount = null
             },
             routeError = accountState.routeError,
+            routeTesting = accountState.routeTesting,
+            routeProbeResults = accountState.routeProbeResults,
+            onTestRoutes = { vm.testServerRoutes(editRoute.id) },
+            onToggleAllowInsecureHttp = { enabled -> vm.setServerAllowInsecureHttp(editRoute.id, enabled) },
         )
     }
 }

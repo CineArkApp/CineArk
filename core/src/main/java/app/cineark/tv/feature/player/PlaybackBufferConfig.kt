@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.restrictCleartextToLan
 import android.app.ActivityManager
 import android.content.Context
@@ -177,16 +178,27 @@ fun createStreamingHttpClient(
     primaryHostHeaders: Map<String, String> = emptyMap(),
     requiredHttpHeaders: Map<String, String> = emptyMap(),
     activePlayback: Boolean = false,
+    serverOriginUrl: String? = null,
+    serverAuthHeaders: Map<String, String> = emptyMap(),
+    allowInsecureHttp: Boolean = false,
     streamingDispatcher: Dispatcher = StreamingHttpPool.sharedStreamingDispatcher,
     streamingConnectionPool: ConnectionPool = StreamingHttpPool.sharedStreamingConnectionPool,
 ): OkHttpClient {
     val primary = primaryUrl?.toHttpUrlOrNull()
+    val serverOrigin = serverOriginUrl?.toHttpUrlOrNull()
     val sanitizedRequiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(requiredHttpHeaders)
     return baseClient.newBuilder()
         .dispatcher(streamingDispatcher)
         .connectionPool(streamingConnectionPool)
         // 正在播放的媒体分段不应被海报或目录的请求冷却打断。
-        .apply { if (activePlayback) interceptors().removeAll { it is app.cineark.tv.core.data.net.RequestBackoff } }
+        .apply {
+            if (activePlayback) interceptors().removeAll { it is app.cineark.tv.core.data.net.RequestBackoff }
+            if (allowInsecureHttp) {
+                addInterceptor { chain ->
+                    chain.proceed(chain.request().newBuilder().allowServerCleartextIf(true).build())
+                }
+            }
+        }
         .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
@@ -199,29 +211,54 @@ fun createStreamingHttpClient(
             if (!MediaBrowserApiClient.allowsOriginalMediaRequest(req.url)) {
                 throw IOException("已拒绝服务器转码或动态封装地址")
             }
-            val sameOrigin = primary != null && primary.scheme == req.url.scheme &&
+            val samePrimaryOrigin = primary != null && primary.scheme == req.url.scheme &&
                 primary.host == req.url.host && primary.port == req.url.port
+            val sameServerOrigin = serverOrigin != null && serverOrigin.scheme == req.url.scheme &&
+                serverOrigin.host == req.url.host && serverOrigin.port == req.url.port
             val finalReq = req.newBuilder().apply {
-                if (sameOrigin) {
-                    primaryHostHeaders.forEach { (k, v) ->
-                        if (MediaBrowserApiClient.isSafeHeaderName(k.trim()) &&
-                            MediaBrowserApiClient.isSafeHeaderValue(v.trim()) && req.header(k.trim()) == null
-                        ) header(k.trim(), v.trim())
+                when {
+                    samePrimaryOrigin -> {
+                        primaryHostHeaders.forEach { (k, v) ->
+                            if (MediaBrowserApiClient.isSafeHeaderName(k.trim()) &&
+                                MediaBrowserApiClient.isSafeHeaderValue(v.trim()) && req.header(k.trim()) == null
+                            ) header(k.trim(), v.trim())
+                        }
+                        if (sameServerOrigin) {
+                            serverAuthHeaders.forEach { (k, v) ->
+                                if (MediaBrowserApiClient.isSafeHeaderName(k.trim()) &&
+                                    MediaBrowserApiClient.isSafeHeaderValue(v.trim()) && req.header(k.trim()) == null
+                                ) header(k.trim(), v.trim())
+                            }
+                        }
+                        sanitizedRequiredHeaders.forEach { (k, v) -> header(k, v) }
                     }
-                    sanitizedRequiredHeaders.forEach { (k, v) -> header(k, v) }
-                } else {
-                    // 包括预热请求携带的自定义头。跨源只保留无凭据的通用协商头。
-                    (SERVER_STREAM_AUTH_HEADERS + primaryHostHeaders.keys + sanitizedRequiredHeaders.keys +
-                        listOf("Cookie", "Cookie2", "Proxy-Authorization", "Referer", "Origin")).forEach {
-                        removeHeader(it.trim())
+                    sameServerOrigin -> {
+                        // 视频流指向异源 .strm / CDN 时，播放器回 Emby/Jellyfin 主站拉取外挂字幕仍需携带主站鉴权头。
+                        (primaryHostHeaders.keys + sanitizedRequiredHeaders.keys +
+                            listOf("Cookie", "Cookie2", "Proxy-Authorization", "Referer", "Origin")).forEach {
+                            removeHeader(it.trim())
+                        }
+                        serverAuthHeaders.forEach { (k, v) ->
+                            if (MediaBrowserApiClient.isSafeHeaderName(k.trim()) &&
+                                MediaBrowserApiClient.isSafeHeaderValue(v.trim()) && req.header(k.trim()) == null
+                            ) header(k.trim(), v.trim())
+                        }
                     }
-                    sanitizedRequiredHeaders.forEach { (k, v) ->
-                        if (k.lowercase() in setOf("user-agent", "accept", "accept-language")) header(k, v)
+                    else -> {
+                        // 包括预热请求携带的自定义头。跨源只保留无凭据的通用协商头。
+                        (SERVER_STREAM_AUTH_HEADERS + primaryHostHeaders.keys + serverAuthHeaders.keys +
+                            sanitizedRequiredHeaders.keys +
+                            listOf("Cookie", "Cookie2", "Proxy-Authorization", "Referer", "Origin")).forEach {
+                            removeHeader(it.trim())
+                        }
+                        sanitizedRequiredHeaders.forEach { (k, v) ->
+                            if (k.lowercase() in setOf("user-agent", "accept", "accept-language")) header(k, v)
+                        }
                     }
                 }
             }.build()
             val response = chain.proceed(finalReq)
-            if (response.isRedirect && req.url.isHttps) {
+            if (!allowInsecureHttp && response.isRedirect && req.url.isHttps) {
                 val next = response.header("Location")?.let { req.url.resolve(it) }
                 if (next != null && !next.isHttps) {
                     response.close()

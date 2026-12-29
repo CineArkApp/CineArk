@@ -98,6 +98,8 @@ internal fun formatHistoryResumeSubtitle(item: LibraryItem): String? {
     } else if (run > 0L && pos > 0L) {
         val pct = ((pos.toDouble() / run.toDouble()) * 100.0).toInt().coerceIn(1, 99)
         "已看 $pct%"
+    } else if (!item.userDataPlayed && pos <= 0L && item.type == ItemType.EPISODE) {
+        "接下来观看"
     } else {
         null
     }

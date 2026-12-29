@@ -62,6 +62,7 @@ internal data class DetailsScrollData(
     val isCompactMobile: Boolean,
     val sideMargin: Dp,
     val episodeViewMode: EpisodeViewMode,
+    val episodeDescending: Boolean = false,
     val showCardWatchIndicators: Boolean,
     val showCardRatings: Boolean,
     val cardGlowEnabled: Boolean,
@@ -105,6 +106,7 @@ internal data class DetailsScrollActions(
     val onJumpUpToHeroPlay: () -> Unit,
     val onSelectSeason: (String) -> Unit,
     val onEpisodeViewModeChange: (EpisodeViewMode) -> Unit,
+    val onEpisodeDescendingChange: (Boolean) -> Unit = {},
     val onPlayEpisode: (LibraryItem) -> Unit,
     val onLongClickEpisode: (LibraryItem) -> Unit,
     val onEpisodeRowFocusChanged: (Boolean) -> Unit,
@@ -205,6 +207,8 @@ internal fun MediaDetailsScrollContent(
                     onMoveUpOut = actions.onJumpUpToHeroPlay,
                     onUserFocusChanged = actions.onEpisodeRowFocusChanged,
                     onEpisodeFocusChanged = actions.onEpisodeFocusChanged,
+                    descendingOverride = data.episodeDescending,
+                    onDescendingChange = actions.onEpisodeDescendingChange,
                     modifier = Modifier
                         .padding(top = 6.dp)
                         .onGloballyPositioned { actions.onEpisodeSectionPositioned(it.positionInParent().y.toInt()) },

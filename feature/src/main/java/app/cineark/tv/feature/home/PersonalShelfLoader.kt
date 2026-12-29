@@ -15,6 +15,7 @@ import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.core.data.net.forEachConcurrentResult
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.filterAndSortResumeItems
+import app.cineark.tv.feature.server.filterNextUpItems
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.PERSONAL_REQUEST_TIMEOUT_MS
 import app.cineark.tv.feature.state.PERSONAL_REVISION_COALESCE_MS
@@ -108,7 +109,12 @@ internal suspend fun observePersonalHistory(
             }
             targetServers.forEachConcurrentResult(3, request = { server ->
                 fetchWithPersonalTimeout(timeoutMs) {
-                    filterAndSortResumeItems(repo.resumeItems(server, PERSONAL_RESUME_LIMIT))
+                    val resume = filterAndSortResumeItems(repo.resumeItems(server, PERSONAL_RESUME_LIMIT))
+                    val nextUp = filterNextUpItems(
+                        runCatching { repo.nextUpItems(server, 24) }.getOrDefault(emptyList()),
+                        resume,
+                    )
+                    resume to nextUp
                 }
             }) { index, result ->
                 val server = targetServers[index]
@@ -118,7 +124,8 @@ internal suspend fun observePersonalHistory(
                 updatePersonal { cur ->
                     val nextEntry = when (result) {
                         is PersonalFetchResult.Success -> PersonalServerFeedState(
-                            items = result.data,
+                            items = result.data.first,
+                            nextUpItems = result.data.second,
                             loaded = true,
                             loading = false,
                             errorMessage = null,
@@ -127,6 +134,7 @@ internal suspend fun observePersonalHistory(
                         )
                         is PersonalFetchResult.Failure -> PersonalServerFeedState(
                             items = emptyList(),
+                            nextUpItems = emptyList(),
                             loaded = true,
                             loading = false,
                             errorMessage = result.message,
@@ -170,14 +178,20 @@ internal suspend fun performRetryPersonalHistoryServer(
         )
     }
     val result = fetchWithPersonalTimeout(timeoutMs) {
-        filterAndSortResumeItems(repo.resumeItems(server, PERSONAL_RESUME_LIMIT))
+        val resume = filterAndSortResumeItems(repo.resumeItems(server, PERSONAL_RESUME_LIMIT))
+        val nextUp = filterNextUpItems(
+            runCatching { repo.nextUpItems(server, 24) }.getOrDefault(emptyList()),
+            resume,
+        )
+        resume to nextUp
     }
     val curSrv = readAccount().personalServers().firstOrNull { it.id == serverId }
     if (curSrv == null || curSrv.cacheScope() != scope) return
     updatePersonal { cur ->
         val nextEntry = when (result) {
             is PersonalFetchResult.Success -> PersonalServerFeedState(
-                items = result.data,
+                items = result.data.first,
+                nextUpItems = result.data.second,
                 loaded = true,
                 loading = false,
                 errorMessage = null,
@@ -186,6 +200,7 @@ internal suspend fun performRetryPersonalHistoryServer(
             )
             is PersonalFetchResult.Failure -> PersonalServerFeedState(
                 items = emptyList(),
+                nextUpItems = emptyList(),
                 loaded = true,
                 loading = false,
                 errorMessage = result.message,

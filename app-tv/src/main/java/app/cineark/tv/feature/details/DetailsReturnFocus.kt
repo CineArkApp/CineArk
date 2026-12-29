@@ -19,6 +19,7 @@ data class DetailsReturnFocus(
     val fallbackIndex: Int = 0,
     val scrollY: Int = 0,
     val episodeViewModeGrid: Boolean = false,
+    val episodeDescending: Boolean = false,
 )
 
 /** 演职员详情页跳离后再返回时的目标分区。 */

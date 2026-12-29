@@ -135,6 +135,29 @@ internal fun LazyListScope.dashboardHomeBodyItems(
             }
         }
     }
+    if (data.nextUpItems.isNotEmpty()) {
+        item(key = DASHBOARD_NEXT_UP_SECTION_KEY) {
+            CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {
+                DashboardNextUpRow(
+                    modifier = bodyRowNavModifier(DASHBOARD_NEXT_UP_SECTION_KEY, true),
+                    listState = rowListState(DASHBOARD_NEXT_UP_SECTION_KEY),
+                    firstCardFocusRequester = bodyRowFocusRequester(DASHBOARD_NEXT_UP_SECTION_KEY),
+                    returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == DASHBOARD_NEXT_UP_SECTION_KEY }?.itemIndex,
+                    returnCardFocusRequester = returnCardFocusRequester,
+                    items = data.nextUpItems,
+                    showCardWatchIndicators = cardAppearance.showWatchIndicators,
+                    showCardRatings = cardAppearance.showRatings,
+                    cardGlowEnabled = cardAppearance.cardGlowEnabled,
+                    cardBorderBreathingEnabled = cardAppearance.cardBorderBreathingEnabled,
+                    onItemClick = { idx, item ->
+                        onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_NEXT_UP_SECTION_KEY, item.id, idx))
+                        onItemClick(item)
+                    },
+                    onCardFocused = onBodyCardFocused,
+                )
+            }
+        }
+    }
     if (data.libraryViews.isNotEmpty()) {
         item(key = DASHBOARD_VIEWS_SECTION_KEY) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides horizontalPivotSpec) {

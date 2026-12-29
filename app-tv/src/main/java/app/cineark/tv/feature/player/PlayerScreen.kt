@@ -86,6 +86,12 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(controller, controller?.aspectMode) {
+        if (controller != null) {
+            ui.aspectMode = controller.aspectMode
+        }
+    }
+
     val isPaused = controller != null &&
         !controller.playWhenReady &&
         !controller.isWaitingForDisplaySync &&
@@ -284,7 +290,11 @@ fun PlayerScreen(
             onSetReturnToOsd = { ui.returnToOsdOnOverlayClose = it },
             onSetOsdRestoreFocusTarget = { ui.osdRestoreFocusTarget = it },
             onSetShowInfoHud = { ui.showInfoHud = it },
-            onSetAspectMode = { ui.aspectMode = it }, onShowToast = ui::showToast,
+            onSetAspectMode = {
+                ui.aspectMode = it
+                controller?.setAspectMode(it)
+            },
+            onShowToast = ui::showToast,
             onOpenPanel = ui::openPanel, onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
             onCloseSidePanelOneStep = ui::closeSidePanelOneStep,
             onSelectEpisode = handleSelectEpisode, onSelectSeason = onSelectSeason,

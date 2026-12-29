@@ -81,6 +81,7 @@ internal fun DrawerServerCard(
     onOpenLibraryView: (MediaLibraryView) -> Unit,
     onOpenAllLibraries: () -> Unit,
     onRetryLibraries: () -> Unit,
+    onManageLibraries: (() -> Unit)? = null,
 ) {
     val routeChoices = remember(server, isActive) {
         if (isActive) resolveDrawerRouteChoices(server) else emptyList()
@@ -189,8 +190,9 @@ internal fun DrawerServerCard(
                         DrawerLibraryRetryCard(onClick = onRetryLibraries)
                     }
                     libraries.views.isEmpty() -> {
+                        val allHidden = libraries.rawTotalCount > 0
                         Text(
-                            text = "暂无媒体库",
+                            text = if (allHidden) "已隐藏全部 ${libraries.rawTotalCount} 个媒体库" else "暂无媒体库",
                             style = MaterialTheme.typography.bodySmall,
                             color = ArkTextSecondary,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
@@ -242,6 +244,32 @@ internal fun DrawerServerCard(
                                 }
                             }
                         }
+                    }
+                }
+                if (onManageLibraries != null && libraries.rawTotalCount > 0) {
+                    val hiddenCount = (libraries.rawTotalCount - libraries.views.size).coerceAtLeast(0)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(DrawerRouteChipShape)
+                            .background(CineArkGlassHighlight)
+                            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.7f), DrawerRouteChipShape)
+                            .arkInteractive(onClick = onManageLibraries)
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "隐藏媒体库 / 栏目排序",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                            fontWeight = FontWeight.Medium,
+                            color = ArkTextPrimary,
+                        )
+                        Text(
+                            text = if (hiddenCount > 0) "已隐藏 $hiddenCount 个 ›" else "调整 ›",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = CineArkGoldLight,
+                        )
                     }
                 }
             }

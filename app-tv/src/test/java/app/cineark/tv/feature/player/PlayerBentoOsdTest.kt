@@ -208,4 +208,50 @@ class PlayerBentoOsdTest {
         assertEquals(null, stepBentoTabIndex(4, 3, +1))
         assertEquals(null, stepBentoTabIndex(0, 0, +1))
     }
+
+    @Test
+    fun chaptersSubPanelFocusAndPillCapabilitiesRouteCleanly() {
+        assertEquals(
+            BentoRouteFocusTarget.CHAPTERS_ROW,
+            resolveBentoRouteFocusTarget(
+                prevTab = OsdPanel.PLAYBACK,
+                prevSubRoute = PlaybackSubPanel.CHAPTERS,
+                activeTab = OsdPanel.PLAYBACK,
+                subRoute = null,
+                hasMultipleVersions = false,
+                hasChapters = true,
+            ),
+        )
+        assertEquals(
+            BentoRouteFocusTarget.FIRST_CONTENT,
+            resolveBentoRouteFocusTarget(
+                prevTab = OsdPanel.PLAYBACK,
+                prevSubRoute = PlaybackSubPanel.CHAPTERS,
+                activeTab = OsdPanel.PLAYBACK,
+                subRoute = null,
+                hasMultipleVersions = false,
+                hasChapters = false,
+            ),
+        )
+        val caps = resolvePlayerOsdCapabilities(
+            hasEpisodes = false,
+            subtitleTrackCount = 1,
+            audioTrackCount = 1,
+            danmakuSourceSetting = "仅本地",
+            danmakuLoadedCount = 0,
+            mediaVersionCount = 1,
+            hasChapters = true,
+        )
+        assertEquals(true, caps.showChapters)
+        assertEquals(
+            OsdPillTarget.CHAPTERS,
+            resolveOsdInitialPillTarget(
+                initialFocusTarget = OsdPillTarget.CHAPTERS,
+                hasActiveIntroPrompt = false,
+                hasEpisodes = false,
+                hasMultipleVersions = false,
+                hasChapters = true,
+            ),
+        )
+    }
 }

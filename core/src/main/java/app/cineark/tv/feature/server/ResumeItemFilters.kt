@@ -18,3 +18,17 @@ fun filterAndSortResumeItems(items: List<LibraryItem>): List<LibraryItem> =
         .distinctBy { it.id }
         .sortedByDescending { it.lastPlayedMs ?: Long.MIN_VALUE }
         .toList()
+
+/** 过滤并去重「接下来观看 (Next Up)」剧集：仅保留未播完的单集，并排除已在「继续观看」中出现的同 ID 条目。 */
+fun filterNextUpItems(
+    nextUp: List<LibraryItem>,
+    resumeItems: List<LibraryItem> = emptyList(),
+): List<LibraryItem> {
+    if (nextUp.isEmpty()) return emptyList()
+    val resumeIds = resumeItems.mapTo(HashSet(resumeItems.size)) { it.id }
+    return nextUp
+        .asSequence()
+        .filter { it.type == ItemType.EPISODE && isUnfinishedResumeItem(it) && it.id !in resumeIds }
+        .distinctBy { it.id }
+        .toList()
+}

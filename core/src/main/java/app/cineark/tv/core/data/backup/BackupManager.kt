@@ -94,6 +94,7 @@ object BackupManager {
                 routesJson = acc.routesJson,
                 selectedUrl = acc.selectedUrl,
                 defaultBaseUrl = acc.defaultBaseUrl,
+                allowInsecureHttp = acc.allowInsecureHttp,
             )
         }
         val settings = AppSettingsStore.deviceSettings(prefsMap).entries.associate { (k, v) -> k to toSettingValue(v) }
@@ -133,6 +134,7 @@ object BackupManager {
                 routesJson = entry.routesJson.ifBlank { "[]" },
                 selectedUrl = entry.selectedUrl?.takeIf { it.isNotBlank() },
                 defaultBaseUrl = entry.defaultBaseUrl.ifBlank { baseUrl },
+                allowInsecureHttp = entry.allowInsecureHttp,
             )
         }
         validateAccounts(accounts)
@@ -213,6 +215,7 @@ object BackupManager {
             // 写入开始后不在两种存储之间响应取消，避免只恢复其中一部分。
             withContext(NonCancellable) {
                 restoreValidated(dao, accounts, settings, prefs)
+                app.cineark.tv.feature.server.syncCleartextPolicyForAccounts(accounts)
             }
         }
         BackupResult(

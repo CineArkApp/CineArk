@@ -81,7 +81,7 @@ object CrashHandler {
         return file.absolutePath
     }
 
-    internal fun sanitizeCrashText(raw: String): String {
+    fun sanitizeCrashText(raw: String): String {
         if (raw.isEmpty()) return raw
         return raw
             .replace(URL_USERINFO_REGEX, "$1[REDACTED]@")

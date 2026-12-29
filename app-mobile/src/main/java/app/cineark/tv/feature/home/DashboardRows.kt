@@ -321,6 +321,8 @@ internal fun DashboardLibraryDirectoriesGrid(
     onCardFocused: (String?) -> Unit,
     onReturnFocusConsumed: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    totalViewsCount: Int = 0,
+    onManageLibraries: (() -> Unit)? = null,
 ) {
     if (views.isEmpty()) {
         LaunchedEffect(returnFocus, loading) {
@@ -330,15 +332,36 @@ internal fun DashboardLibraryDirectoriesGrid(
             }
         }
         Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = when {
-                    loading -> "加载媒体库…"
-                    error != null -> "加载失败：$error"
-                    else -> "暂无媒体库"
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = ArkTextSecondary,
-            )
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val allHidden = !loading && error == null && totalViewsCount > 0
+                Text(
+                    text = when {
+                        loading -> "加载媒体库…"
+                        error != null -> "加载失败：$error"
+                        allHidden -> "当前服务器的 $totalViewsCount 个媒体库已全部隐藏"
+                        else -> "暂无媒体库"
+                    },
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = ArkTextSecondary,
+                )
+                if (allHidden && onManageLibraries != null) {
+                    Box(
+                        modifier = Modifier
+                            .height(38.dp)
+                            .clip(LibraryBadgeShape)
+                            .background(CineArkGlassHighlight)
+                            .border(1.dp, CineArkPrimary.copy(alpha = 0.55f), LibraryBadgeShape)
+                            .arkInteractive(onClick = onManageLibraries)
+                            .padding(horizontal = 14.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("栏目管理 · 恢复显示", style = MaterialTheme.typography.labelLarge, color = CineArkGoldLight)
+                    }
+                }
+            }
         }
         return
     }
@@ -421,7 +444,40 @@ internal fun DashboardLibraryDirectoriesGrid(
             }
         }
     }
-    gridContent()
+    Box(modifier = Modifier.fillMaxSize()) {
+        gridContent()
+        if (!profile.isTv && onManageLibraries != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        end = dimens.pageMarginHorizontal,
+                        bottom = 86.dp + navBarBottom,
+                    ),
+                contentAlignment = Alignment.BottomEnd,
+            ) {
+                val hiddenCount = (totalViewsCount - views.size).coerceAtLeast(0)
+                val btnLabel = if (hiddenCount > 0) "栏目管理 · 隐$hiddenCount" else "栏目管理"
+                Box(
+                    modifier = Modifier
+                        .height(38.dp)
+                        .clip(ResumePillShape)
+                        .background(CineArkGlassFillStrong)
+                        .border(1.dp, CineArkPrimary.copy(alpha = 0.55f), ResumePillShape)
+                        .arkInteractive(onClick = onManageLibraries)
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = btnLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontSize = 12.5.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        color = CineArkGoldLight,
+                    )
+                }
+            }
+        }
+    }
 }
 
 internal fun collectionTypeDisplayLabel(collectionType: String?): String? =

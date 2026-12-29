@@ -78,6 +78,8 @@ internal fun DashboardContent(
     onItemClick: (LibraryItem) -> Unit,
     onOpenLibrary: (ItemType?, String?) -> Unit = { _, _ -> },
     libraryViews: List<MediaLibraryView> = emptyList(),
+    totalLibraryViewsCount: Int = 0,
+    onManageLibrariesClick: (() -> Unit)? = null,
     librarySections: List<HomeLibrarySection> = emptyList(),
     landscapePoster: Boolean = false,
     homeChartLayouts: String = "",
@@ -97,6 +99,7 @@ internal fun DashboardContent(
     loading: Boolean = false,
     error: String? = null,
     resumeItems: List<LibraryItem> = emptyList(),
+    nextUpItems: List<LibraryItem> = emptyList(),
     contentFocusRequester: FocusRequester,
     listState: LazyListState = rememberLazyListState(),
     historyListState: LazyListState = rememberLazyListState(),
@@ -194,6 +197,8 @@ internal fun DashboardContent(
     if (tab == DashboardTab.LIBRARY) {
         DashboardLibraryDirectoriesGrid(
             views = libraryViews,
+            totalViewsCount = totalLibraryViewsCount,
+            onManageLibraries = onManageLibrariesClick,
             loading = loading,
             error = error,
             cardGlowEnabled = cardAppearance.cardGlowEnabled,
@@ -268,7 +273,7 @@ internal fun DashboardContent(
     }
 
     val waitingForHero = tab == DashboardTab.HOME && !hideHomeRecommendations && heroItems.isEmpty() && loading
-    if (waitingForHero || (items.isEmpty() && homeCharts.isEmpty() && libraryViews.isEmpty() && resumeItems.isEmpty())) {
+    if (waitingForHero || (items.isEmpty() && homeCharts.isEmpty() && libraryViews.isEmpty() && resumeItems.isEmpty() && nextUpItems.isEmpty())) {
         LaunchedEffect(returnFocus, loading, waitingForHero) {
             if (!loading && !waitingForHero && returnFocus != null) {
                 onReturnFocusConsumed?.invoke()
@@ -307,6 +312,7 @@ internal fun DashboardContent(
             heroIndex = heroIndex,
             heroVisible = heroVisible,
             resumeItems = resumeItems,
+            nextUpItems = nextUpItems,
             libraryViews = libraryViews,
             homeCharts = homeCharts,
             librarySections = librarySections,

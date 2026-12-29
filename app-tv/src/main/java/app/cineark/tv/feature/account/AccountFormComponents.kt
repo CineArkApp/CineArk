@@ -361,6 +361,8 @@ internal fun AddAccountSubmitButton(
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = if (enabled) ArkFocusText else CineArkTextDim,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -402,6 +404,8 @@ internal fun AddAccountGhostPill(
             text,
             style = MaterialTheme.typography.titleSmall,
             color = if (focused) ArkFocusText else ArkTextSecondary,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

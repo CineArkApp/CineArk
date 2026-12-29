@@ -309,6 +309,46 @@ fun buildCrossServerCandidates(
     }
 }
 
+/** 判定剧季条目是否属于「特别篇 / Specials (Season 0)」。 */
+fun LibraryItem.isSpecialsSeason(): Boolean {
+    if (indexNumber != null) return indexNumber == 0
+    if (parentIndexNumber == 0) return true
+    val clean = name.trim()
+    return clean.equals("Specials", ignoreCase = true) ||
+        clean.equals("Season 0", ignoreCase = true) ||
+        clean == "特别篇" ||
+        clean == "特典" ||
+        clean == "第 0 季" ||
+        clean == "第0季" ||
+        clean == "季 0"
+}
+
+/**
+ * 智能选择剧集默认季：
+ * 1. 若服务端 NextUp 指向了某季单集，优先命中该在追季；
+ * 2. 否则跳过 `Season 0 / 特别篇`，优先选择首个尚未全部看完的正片季（跨季追剧直达在追季）；
+ * 3. 若正片季均已看完则选第 1 个正片季；仅当全剧只有特别篇时才回退特别篇。
+ */
+fun selectPreferredInitialSeason(
+    seasons: List<LibraryItem>,
+    nextUpEpisode: LibraryItem? = null,
+): LibraryItem? {
+    if (seasons.isEmpty()) return null
+    if (nextUpEpisode != null) {
+        val byId = nextUpEpisode.seasonId?.takeIf { it.isNotBlank() }?.let { sid ->
+            seasons.firstOrNull { it.id == sid }
+        }
+        if (byId != null) return byId
+        val byIdx = nextUpEpisode.parentIndexNumber?.let { sNum ->
+            seasons.firstOrNull { it.indexNumber == sNum }
+        }
+        if (byIdx != null) return byIdx
+    }
+    val regularSeasons = seasons.filterNot { it.isSpecialsSeason() }
+    val pool = regularSeasons.ifEmpty { seasons }
+    return pool.firstOrNull { !it.userDataPlayed } ?: pool.firstOrNull()
+}
+
 /** 解析详情页「当前在看」与续播目标单集：优先最新播放集，若已完播则顺延到下一未看集。 */
 fun resolveCurrentWatchingEpisode(
     episodes: List<LibraryItem>,

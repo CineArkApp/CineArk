@@ -291,7 +291,13 @@ internal fun PersonalCardActionSheet(
     if (card == null) return
     val serverName = card.serverLabel.trim().ifBlank { card.server.name.ifBlank { card.server.baseUrl } }
     val canDirectPlay = card.item.type != ItemType.SERIES && card.item.type != ItemType.SEASON
-    val primaryLabel = if (feed == PersonalFeed.RESUME) "继续播放" else "立即观看"
+    val hasResumeProgress = (card.item.playbackPositionTicks ?: 0L) > 0L
+    val canRemove = feed != PersonalFeed.RESUME || hasResumeProgress
+    val primaryLabel = when {
+        feed != PersonalFeed.RESUME -> "立即观看"
+        hasResumeProgress -> "继续播放"
+        else -> "播放下一集"
+    }
     val removeLabel = if (feed == PersonalFeed.RESUME) {
         "移出「$serverName」继续观看"
     } else {
@@ -326,15 +332,17 @@ internal fun PersonalCardActionSheet(
                 onOpenDetails(card)
             },
         )
-        PersonalSheetActionRow(
-            label = removeLabel,
-            icon = removeIcon,
-            destructive = true,
-            onClick = {
-                onDismiss()
-                onRemove(card)
-            },
-        )
+        if (canRemove) {
+            PersonalSheetActionRow(
+                label = removeLabel,
+                icon = removeIcon,
+                destructive = true,
+                onClick = {
+                    onDismiss()
+                    onRemove(card)
+                },
+            )
+        }
     }
 }
 

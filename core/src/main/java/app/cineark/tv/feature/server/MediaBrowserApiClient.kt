@@ -2,6 +2,7 @@ package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.data.net.PlaybackSetupRequest
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -49,6 +50,7 @@ abstract class MediaBrowserApiClient(
     protected open fun mutationBuilder(url: String): Request.Builder = authedBuilder(url)
     protected fun authed(url: String, forPlaybackSetup: Boolean = false): Request =
         authedBuilder(url).apply {
+            allowServerCleartextIf(server.allowInsecureHttp)
             if (forPlaybackSetup) tag(PlaybackSetupRequest::class.java, PlaybackSetupRequest)
         }.build()
 
@@ -95,6 +97,7 @@ abstract class MediaBrowserApiClient(
         if (parentId != null) sb.append("&ParentId=").append(parentId)
         if (collapseBoxSetItems) sb.append("&CollapseBoxSetItems=true")
         if (!filters.isNullOrBlank()) sb.append("&Filters=").append(filters)
+        sb.append(apiKeyParam)
         return sb.toString()
     }
 
@@ -173,6 +176,37 @@ abstract class MediaBrowserApiClient(
         val uid = userIdOrNull() ?: return emptyList()
         val url = "$apiRoot/Users/$uid/Items/Resume?Limit=$limit&Recursive=true&MediaTypes=Video&Fields=$RESUME_FIELDS$apiKeyParam"
         return parser.list(http, authed(url), 400)
+    }
+
+    /** 接下来观看接口（GET /Shows/NextUp，返回已追剧集的下一待看单集）。 */
+    suspend fun nextUpItems(limit: Int = 20, seriesId: String? = null): List<LibraryItem> {
+        val uid = userIdOrNull() ?: return emptyList()
+        val seriesPart = seriesId?.takeIf { it.isNotBlank() }?.let { "&SeriesId=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
+        val url = "$apiRoot/Shows/NextUp?UserId=$uid&Limit=$limit&Fields=$RESUME_FIELDS$seriesPart$apiKeyParam"
+        return parser.list(http, authed(url), 400, optionalEndpoint = true)
+    }
+
+    /** 播放列表子条目（GET /Playlists/{playlistId}/Items）。 */
+    suspend fun playlistItems(playlistId: String, startIndex: Int = 0, limit: Int = 100): LibraryPage {
+        val uid = userIdOrNull()
+        val uidPart = uid?.let { "&UserId=$it" }.orEmpty()
+        val url = "$apiRoot/Playlists/$playlistId/Items?StartIndex=$startIndex&Limit=$limit&Fields=$LIST_FIELDS$uidPart$apiKeyParam"
+        return http.execute(authed(url)) { resp ->
+            if (!resp.isSuccessful) throw IllegalStateException("$browseErrorPrefix${resp.code}")
+            val root = json.parseToJsonElement(resp.body!!.string()).jsonObject
+            val arr = root["Items"] as? JsonArray ?: error("播放列表响应缺少 Items")
+            val list = arr.mapNotNull { (it as? JsonObject)?.let { o -> parser.mapItem(o, imageMaxWidth = 400) } }
+            val total = root.int("TotalRecordCount") ?: list.size
+            LibraryPage(items = list, totalCount = total)
+        }
+    }
+
+    /** 查询该账号在服务器上最近一次真实播放完成/观看时间戳（毫秒），用于跨设备同步「谁在看」保号天数。 */
+    suspend fun latestRemoteWatchedAtMs(): Long? {
+        val uid = userIdOrNull() ?: return null
+        val url = "$apiRoot/Users/$uid/Items?Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=DatePlayed&SortOrder=Descending&Limit=1&Fields=UserData$apiKeyParam"
+        val latest = runCatching { parser.list(http, authed(url), width = null, optionalEndpoint = true) }.getOrNull()
+        return latest?.firstOrNull()?.lastPlayedMs
     }
 
     /** 指定媒体库分类的最新入库条目（GET /Users/{uid}/Items/Latest?ParentId=...）。 */
@@ -298,7 +332,7 @@ abstract class MediaBrowserApiClient(
             .take(limit)
     }
 
-    /** 剧集的季列表（GET /Shows/{seriesId}/Seasons）。 */
+    /** 剧集的季列表（GET /Shows/{seriesId}/Seasons，携带 UserId 时服务端自动附加各季 UserData）。 */
     suspend fun seasons(seriesId: String, forPlaybackSetup: Boolean = false): List<LibraryItem> {
         val params = buildList {
             userIdOrNull()?.let { add("UserId=$it") }
@@ -585,8 +619,9 @@ abstract class MediaBrowserApiClient(
             mediaSourceId: String?,
             externalSubtitles: List<ExternalSubtitle>,
             serverAuthHeaders: Map<String, String>,
+            allowInsecureHttp: Boolean = false,
         ): PlaySource? = MediaBrowserPlaybackParser.parsePlaybackInfoPlaySource(
-            root, itemId, baseUrl, apiRoot, token, mediaSourceId, externalSubtitles, serverAuthHeaders,
+            root, itemId, baseUrl, apiRoot, token, mediaSourceId, externalSubtitles, serverAuthHeaders, allowInsecureHttp,
         )
 
         private const val RESUME_FIELDS =
