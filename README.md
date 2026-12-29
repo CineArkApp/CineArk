@@ -15,7 +15,7 @@
   <a href="LICENSE">
     <img src="https://img.shields.io/badge/License-GPL--3.0-blue.svg" alt="License: GPL-3.0" />
   </a>
-  <img src="https://img.shields.io/badge/Platform-Android%20TV%20(API%2024%2B)-F5A623.svg" alt="Platform: Android TV" />
+  <img src="https://img.shields.io/badge/Platform-Android%20TV%20%26%20Mobile%20(API%2024%2B)-F5A623.svg" alt="Platform: Android TV & Mobile" />
 </p>
 
 **下载与升级**　[Android TV](downloads/tv.md) · [手机和平板](downloads/mobile.md)
@@ -48,7 +48,7 @@
   - 多版本片源智能优选策略与 TMDB / Bangumi 等元数据补充。
 - **TV 版**支持遥控器焦点、方向键快进、刷新率匹配、IEC61937 音频直通，以及通过局域网扫码登录、配置线路和传输备份。
 - **手机版**支持手机和平板，提供底部导航、触控手势、锁屏、旋转和系统文件选择器备份。导入电视备份时会过滤电视专属设置。
-- **应用内开源声明**：在「设置 -> 数据与关于 -> 开源许可与声明」中可直接通过遥控器浏览 GPL-3.0 与第三方组件声明。
+- **应用内开源声明**：在「设置 -> 数据与关于 -> 开源许可与声明」中可直接浏览 GPL-3.0 与第三方组件声明。
 
 ## 外置 ASS 字幕字体指南
 
@@ -83,7 +83,12 @@ CineArk 在默认状态下尽量减少不必要的外部网络请求；以下表
 
 ## 构建与测试
 
-两个应用使用独立的入口、界面、设置、资源和版本配置。手机与平板安装同一应用。数据与播放引擎在 `core`，业务状态和会话调度在 `feature`。详见[开发手册](docs/development.md)、[拆分记录](docs/device-migration.md)与[测试及发布手册](docs/testing-and-release.md)。
+本项目采用 **「TV 与手机端分开开发、公共模块共同更新」** 的四模块结构：
+
+- **`:app-tv`**（`app.cineark.tv`）与 **`:app-mobile`**（`app.cineark.app`，含平板）分别拥有独立的功能、UI、交互、资源、版本号与发布通道，互不引用、各自演进。
+- **`:core`**（播放内核、网络、数据、备份与更新校验）与 **`:feature`**（业务状态与协调器）为双端共同维护的公共模块，一次更新双端共享。
+
+详细分工、开发决策树、边界红线与精准验证命令见 [双端开发手册](docs/development.md)，架构演进与发布细则见 [拆分记录](docs/device-migration.md) 与 [测试及发布手册](docs/testing-and-release.md)。
 
 使用 JDK 17、Android SDK Platform 36 和 Build Tools 35.0.0。以下为 Windows PowerShell 命令，Linux 或 macOS 改用 `./gradlew`。
 
@@ -98,6 +103,7 @@ Debug 产物位于各应用的 `build/outputs/apk/debug/`，包名后缀为 `.de
 ### 可选本地配置
 
 - **TMDB API Key**：可在应用内设置填写，或在构建时通过 `local.properties`（`tmdb.api.key=...`）或环境变量 `TMDB_API_KEY` 注入。
+- **弹弹play 凭据（可选）**：可在应用内设置填写，或在构建时通过 `local.properties`（`dandan.app.id=...`、`dandan.app.secret=...`）或环境变量 `DANDAN_APP_ID`、`DANDAN_APP_SECRET` 注入。
 - **Release 签名**：未配置时仅生成 -unsigned.apk 文件。正式发布使用 -PrequireReleaseSigning=true 强制检查签名配置。发布正式包请在根目录创建被 `.gitignore` 忽略的 `keystore.properties`（包含 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`），或通过环境变量 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD` 传入。
 
 ## GitHub Actions CI / Release
@@ -123,6 +129,8 @@ Debug 产物位于各应用的 `build/outputs/apk/debug/`，包名后缀为 `.de
 | `RELEASE_KEY_PASSWORD` | 是 | 签名密钥密码 |
 | `RELEASE_CERT_SHA256` | 是 | 首次发布前确定的正式签名证书 SHA-256 指纹，64 位十六进制，无冒号。后续还会核对该端历史签名 |
 | `TMDB_API_KEY` | 否 | 构建时可选注入的 TMDB API Key |
+| `DANDAN_APP_ID` | 否 | 构建时可选注入的弹弹play AppId |
+| `DANDAN_APP_SECRET` | 否 | 构建时可选注入的弹弹play AppSecret |
 
 ## 开源协议与免责声明
 

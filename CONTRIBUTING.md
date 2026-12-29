@@ -9,21 +9,27 @@
 - **Gradle**: 使用仓库自带 `./gradlew`（Gradle 8.13）
 - **推荐 IDE**: Android Studio Ladybug 或更新版本
 
+## 双端协作与模块归属原则
+
+CineArk 采用 **「TV 与手机端独立演进 + 公共模块共同更新」** 的四模块结构（详见[双端开发手册](docs/development.md)与[测试与发布手册](docs/testing-and-release.md)）：
+
+- **TV 端独立开发（`:app-tv`）**：TV 专属功能、遥控交互、扫码、刷新率同步、IEC61937 直通与界面仅在 `app-tv` 内维护，不强迫改动手机端。
+- **手机与平板端独立开发（`:app-mobile`）**：触屏手势、底栏、平板分栏、系统文件备份与界面仅在 `app-mobile` 内维护，不强迫改动 TV 端。
+- **公共模块共同更新（`:core`、`:feature`）**：播放内核、网络、数据库、备份引擎、业务状态与更新协议由两端共享；改动公共模块后两端同步受益，且提交前须同时通过两端测试。
+
 ## 常用构建与测试命令
 
-请先阅读[开发手册](docs/development.md)和[测试矩阵](docs/testing-and-release.md)。两端页面、设置和设备能力分别归属 `app-tv` 与 `app-mobile`。公共业务和引擎改动需要验证两端。
-
-Linux / macOS:
-
-```bash
-chmod +x gradlew
-./gradlew testDebugUnitTest :app-tv:assembleDebug :app-mobile:assembleDebug
-```
-
-Windows PowerShell:
+Windows PowerShell（Linux / macOS 将 `.\gradlew.bat` 换为 `./gradlew`）：
 
 ```powershell
-.\gradlew.bat testDebugUnitTest :app-tv:assembleDebug :app-mobile:assembleDebug
+# 仅改 TV 端
+.\gradlew.bat :app-tv:testDebugUnitTest :app-tv:lintDebug :app-tv:assembleDebug
+
+# 仅改手机/平板端
+.\gradlew.bat :app-mobile:testDebugUnitTest :app-mobile:lintDebug :app-mobile:assembleDebug
+
+# 改动公共模块（:core / :feature）或全量验证
+.\gradlew.bat :core:testDebugUnitTest :feature:testDebugUnitTest :app-tv:testDebugUnitTest :app-mobile:testDebugUnitTest :app-tv:assembleDebug :app-mobile:assembleDebug
 ```
 
 ## 代码与设计规范
