@@ -85,6 +85,8 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
           TMDB_API_KEY: ${{ secrets.TMDB_API_KEY }}
+          DANDAN_APP_ID: ${{ secrets.DANDAN_APP_ID }}
+          DANDAN_APP_SECRET: ${{ secrets.DANDAN_APP_SECRET }}
         run: |
           set -euo pipefail
           ./gradlew :core:testDebugUnitTest :feature:testDebugUnitTest ":app-$CHANNEL:testDebugUnitTest" --max-workers=2 --no-daemon --stacktrace
@@ -95,10 +97,15 @@ jobs:
           RELEASE_CERT_SHA256: ${{ secrets.RELEASE_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           echo 'Release certificate fingerprints from generated APKs:'
           for apk in "app-$CHANNEL/build/outputs/apk/release/"*.apk; do
-            java -jar "$ANDROID_HOME/build-tools/35.0.0/lib/apksigner.jar" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256 digest):'
+            java -jar "$SDK_ROOT/build-tools/35.0.0/lib/apksigner.jar" verify --print-certs "$apk" | grep -E 'Signer #1 certificate (DN|SHA-256 digest):'
           done
+          if [ -z "${RELEASE_CERT_SHA256:-}" ]; then
+            echo "::error::Missing required GitHub secret: RELEASE_CERT_SHA256 (copy the 64-char Signer #1 SHA-256 digest printed above into repository Actions secrets)"
+            exit 1
+          fi
           args=()
           if [[ -n "${PREVIOUS:-}" ]]; then args+=("$RUNNER_TEMP/previous.json"); fi
           node .github/scripts/release.mjs "$CHANNEL" "$GITHUB_REF_NAME" --stage "${args[@]}"
@@ -140,3 +147,14 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           commit=$(node .github/scripts/channel-commit.mjs "$CHANNEL" "$GITHUB_REF_NAME" "${PREVIOUS:-}")
           git push origin "$commit:refs/heads/updates-$CHANNEL"
+
+      - name: Prune older releases for this channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [[ "$PRERELEASE" == true ]]; then
+            args+=(--prerelease)
+          fi
+          node .github/scripts/prune-packages.mjs releases "$CHANNEL" "$GITHUB_REF_NAME" "${args[@]}"

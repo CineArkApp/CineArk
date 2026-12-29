@@ -9,6 +9,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -50,6 +51,7 @@ jobs:
           ./gradlew :core:testDebugUnitTest :feature:testDebugUnitTest :core:lintDebug :feature:lintDebug :app-${{ matrix.flavor }}:testDebugUnitTest :app-${{ matrix.flavor }}:assembleDebug :app-${{ matrix.flavor }}:lintDebug --max-workers=2 --no-daemon --stacktrace
 
       - name: Upload unit test reports
+        id: upload_unit_test_reports
         if: always()
         uses: actions/upload-artifact@v7
         with:
@@ -63,15 +65,31 @@ jobs:
             app-${{ matrix.flavor }}/build/reports/lint-results-*
             app-${{ matrix.flavor }}/build/test-results/
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
 
       - name: Upload Debug APK
+        id: upload_debug_apk
         uses: actions/upload-artifact@v7
         with:
           name: CineArk-${{ matrix.flavor }}-debug-apk
           path: app-${{ matrix.flavor }}/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
+
+      - name: Prune older CI artifacts for this client
+        if: (success() || failure()) && github.event_name != 'pull_request' && (steps.upload_unit_test_reports.outputs.artifact-id != '' || steps.upload_debug_apk.outputs.artifact-id != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNIT_REPORT_ID: ${{ steps.upload_unit_test_reports.outputs.artifact-id }}
+          DEBUG_APK_ID: ${{ steps.upload_debug_apk.outputs.artifact-id }}
+        run: |
+          set -euo pipefail
+          if [ -n "$UNIT_REPORT_ID" ]; then
+            node .github/scripts/prune-packages.mjs artifacts "unit-test-reports-${{ matrix.flavor }}" "$UNIT_REPORT_ID"
+          fi
+          if [ -n "$DEBUG_APK_ID" ]; then
+            node .github/scripts/prune-packages.mjs artifacts "CineArk-${{ matrix.flavor }}-debug-apk" "$DEBUG_APK_ID"
+          fi
 
   device-tests:
     name: Android device regression (${{ matrix.flavor }})
@@ -108,9 +126,18 @@ jobs:
             adb shell wm size ${{ matrix.size }}
             adb shell wm density ${{ matrix.density }}
             ./gradlew :app-${{ matrix.flavor }}:connectedDebugAndroidTest --max-workers=2 --no-daemon --stacktrace
-      - uses: actions/upload-artifact@v7
+      - name: Upload device test reports
+        id: upload_device_test_reports
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: device-test-reports-${{ matrix.flavor }}
           path: app-${{ matrix.flavor }}/build/reports/androidTests/
-          retention-days: 14
+          retention-days: ${{ github.event_name == 'pull_request' && 1 || 14 }}
+
+      - name: Prune older device test artifacts for this client
+        if: (success() || failure()) && github.event_name != 'pull_request' && steps.upload_device_test_reports.outputs.artifact-id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEVICE_REPORT_ID: ${{ steps.upload_device_test_reports.outputs.artifact-id }}
+        run: node .github/scripts/prune-packages.mjs artifacts "device-test-reports-${{ matrix.flavor }}" "$DEVICE_REPORT_ID"

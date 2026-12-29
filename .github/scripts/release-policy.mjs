@@ -12,13 +12,35 @@ export function validateVersion(channel, packageName, versionCode, previous) {
     versionCode > previous.versionCode, 'versionCode must exceed the highest published stable code')
 }
 
+export function normalizeCertSha256(configured) {
+  if (typeof configured !== 'string') return ''
+  let text = configured.trim().replace(/^["']+|["']+$/g, '').trim()
+  if (/[\r\n]/.test(text)) {
+    const sha256Line = text
+      .split(/\r?\n/)
+      .map(line => line.trim())
+      .find(line => /sha-?256/i.test(line))
+    if (sha256Line) text = sha256Line
+  }
+  return text
+    .replace(/^Signer\s*#\d+\s+certificate\s+SHA-?256\s+digest\s*:\s*/i, '')
+    .replace(/^(?:certificate\s+)?sha-?256(?:\s+(?:digest|fingerprint))?\s*[:=]?\s*/i, '')
+    .replace(/^0x/i, '')
+    .replace(/[\s:-]+/g, '')
+    .toLowerCase()
+}
+
 export function verifySigner(output, configured, previous) {
-  const pin = configured?.replace(/[^a-f0-9]/gi, '').toLowerCase()
-  assert(pin && /^[a-f0-9]{64}$/.test(pin), 'RELEASE_CERT_SHA256 must be a 64-character SHA-256 fingerprint')
+  const pin = normalizeCertSha256(configured)
+  assert(
+    /^[a-f0-9]{64}$/.test(pin),
+    `RELEASE_CERT_SHA256 must be a 64-character SHA-256 fingerprint (got length ${pin.length} after normalization)`,
+  )
   const matches = [...output.matchAll(/^Signer #([0-9]+) certificate SHA-256 digest: ([a-f0-9]{64})\r?$/gmi)]
   assert(matches.length === 1 && matches[0][1] === '1', 'Expected one verified signer')
   assert(!/^Signer #1 certificate DN: .*CN=Android Debug\b/im.test(output), 'Debug certificate rejected')
-  assert.equal(matches[0][2].toLowerCase(), pin, 'Unexpected release signer')
+  const actual = matches[0][2].toLowerCase()
+  assert.equal(actual, pin, `Unexpected release signer (APK SHA-256: ${actual})`)
   if (previous !== undefined) assert.equal(previous.certificateSha256, pin, 'Stable signing certificate changed')
   return pin
 }

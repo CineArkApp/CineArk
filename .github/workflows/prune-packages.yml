@@ -1,0 +1,60 @@
+name: Prune older packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      clean_releases:
+        description: 'Keep only the latest Release per channel and delete older Releases'
+        type: boolean
+        required: false
+        default: true
+      clean_artifacts:
+        description: 'Keep only the latest CI Artifact per current name and delete older/legacy Artifacts'
+        type: boolean
+        required: false
+        default: true
+      dry_run:
+        description: 'Preview what would be deleted without actually deleting'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: prune-packages
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    name: Prune older Releases and Artifacts
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Run retention policy tests
+        run: node --test .github/scripts/release.test.mjs
+
+      - name: Prune older remote packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLEAN_RELEASES: ${{ inputs.clean_releases }}
+          CLEAN_ARTIFACTS: ${{ inputs.clean_artifacts }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          args=(sweep)
+          if [[ "$CLEAN_RELEASES" != "true" ]]; then
+            args+=(--no-releases)
+          fi
+          if [[ "$CLEAN_ARTIFACTS" != "true" ]]; then
+            args+=(--no-artifacts)
+          fi
+          if [[ "$DRY_RUN" == "true" ]]; then
+            args+=(--dry-run)
+          fi
+          node .github/scripts/prune-packages.mjs "${args[@]}"
