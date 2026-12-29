@@ -185,7 +185,8 @@ private fun computePersonalHistoryShelf(
     val loading = orderedServers.any { server ->
         val scope = server.cacheScope()
         val entry = historyByServer[server.id]
-        entry != null && (entry.scope.isEmpty() || entry.scope == scope) && (entry.loading || entry.retrying)
+        val scopeMatches = entry != null && (entry.scope.isEmpty() || entry.scope == scope)
+        !scopeMatches || entry.loading || entry.retrying || (!entry.loaded && entry.errorMessage == null)
     }
     return PersonalHistoryShelf(
         servers = orderedServers,
@@ -227,7 +228,8 @@ private fun computePersonalFavoritesShelf(
     val loading = orderedServers.any { server ->
         val scope = server.cacheScope()
         val entry = favoritesByServer[server.id]
-        entry != null && (entry.scope.isEmpty() || entry.scope == scope) && (entry.loading || entry.retrying)
+        val scopeMatches = entry != null && (entry.scope.isEmpty() || entry.scope == scope)
+        !scopeMatches || entry.loading || entry.retrying || (!entry.loaded && entry.errorMessage == null)
     }
     return PersonalFavoritesShelf(
         servers = orderedServers,

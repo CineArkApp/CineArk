@@ -89,7 +89,6 @@ class UpdateInstallResultReceiver : BroadcastReceiver() {
     }
 
     companion object {
-        val a = 0
         private const val EXTRA_SESSION_ID = "update_install_session_id"
         private const val EXTRA_STATUS = "android.content.pm.extra.STATUS"
         private const val EXTRA_STATUS_MESSAGE = "android.content.pm.extra.STATUS_MESSAGE"

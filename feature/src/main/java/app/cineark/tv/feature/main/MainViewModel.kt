@@ -292,6 +292,12 @@ class MainViewModel(
     val navigateToPlayer: StateFlow<Int> = _navigateToPlayer.asStateFlow()
     val playbackCompleted: StateFlow<Int> get() = playbackSessionCoordinator.playbackCompleted
 
+    fun consumeNavigateToPlayer(tick: Int) {
+        if (_navigateToPlayer.value == tick) _navigateToPlayer.value = 0
+    }
+
+    fun consumePlaybackCompleted(tick: Int) = playbackSessionCoordinator.consumePlaybackCompleted(tick)
+
     private val connectivity = app.getSystemService(android.net.ConnectivityManager::class.java)
     private val progressNetwork = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {

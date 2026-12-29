@@ -69,4 +69,22 @@ class StartupGuardTest {
             dir.deleteRecursively()
         }
     }
+
+    @Test
+    fun crashHandlerSanitizesCredentialsTokensAndUserinfoWhilePreservingStackFrames() {
+        val raw = """
+            java.io.IOException: HTTP 403 for https://alice:hunter2@emby.example.com:8920/emby/Videos/42/stream?Static=true&api_key=sec_ret_123&MediaSourceId=99
+            X-Emby-Token: tok_999888
+            Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload
+                at app.cineark.tv.feature.player.PlayerController.prepare(PlayerController.kt:142)
+        """.trimIndent()
+        val sanitized = CrashHandler.sanitizeCrashText(raw)
+        assertFalse(sanitized.contains("sec_ret_123"))
+        assertFalse(sanitized.contains("hunter2"))
+        assertFalse(sanitized.contains("tok_999888"))
+        assertFalse(sanitized.contains("eyJhbGciOiJIUzI1NiJ9.secretpayload"))
+        assertTrue(sanitized.contains("api_key=[REDACTED]"))
+        assertTrue(sanitized.contains("https://[REDACTED]@emby.example.com:8920"))
+        assertTrue(sanitized.contains("PlayerController.prepare(PlayerController.kt:142)"))
+    }
 }

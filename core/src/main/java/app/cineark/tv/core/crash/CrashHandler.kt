@@ -49,7 +49,7 @@ object CrashHandler {
         }
     }
 
-    /** 落盘 crashes/latest.json，并尽力镜像到外部私有目录便于 ADB 排查。 */
+    /** 落盘 crashes/latest.json，并尽力镜像到外部私有目录便于 ADB 排查（落盘前脱敏 URL 令牌与鉴权字段）。 */
     private fun writeCrashReport(ctx: Context, thread: Thread, e: Throwable, versionName: String): String? {
         val dir = File(ctx.filesDir, "crashes").apply { mkdirs() }
         val file = File(dir, "latest.json")
@@ -61,14 +61,16 @@ object CrashHandler {
             root = c
         }
         val device = Build.MANUFACTURER + " " + Build.MODEL
+        val safeRootCause = sanitizeCrashText(root.toString())
+        val safeStack = sanitizeCrashText(sw.toString())
         val json = buildString {
             appendLine("{")
             appendLine("  \"version\": \"${esc(versionName)}\",")
             appendLine("  \"release\": \"" + Build.VERSION.RELEASE + "\",")
             appendLine("  \"device\": \"" + esc(device) + "\",")
             appendLine("  \"thread\": \"" + esc(thread.name) + "\",")
-            appendLine("  \"rootCause\": \"" + esc(root.toString()) + "\",")
-            appendLine("  \"stack\": \"" + esc(sw.toString()) + "\"")
+            appendLine("  \"rootCause\": \"" + esc(safeRootCause) + "\",")
+            appendLine("  \"stack\": \"" + esc(safeStack) + "\"")
             appendLine("}")
         }
         file.writeText(json)
@@ -78,6 +80,32 @@ object CrashHandler {
         }
         return file.absolutePath
     }
+
+    internal fun sanitizeCrashText(raw: String): String {
+        if (raw.isEmpty()) return raw
+        return raw
+            .replace(URL_USERINFO_REGEX, "$1[REDACTED]@")
+            .replace(QUERY_SECRET_REGEX, "$1[REDACTED]")
+            .replace(HEADER_SECRET_REGEX, "$1$2[REDACTED]")
+            .replace(AUTH_SCHEME_SECRET_REGEX, "$1 [REDACTED]")
+    }
+
+    private val URL_USERINFO_REGEX = Regex(
+        """(https?://)([^/\s:@]+:[^/\s@]+)@""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val QUERY_SECRET_REGEX = Regex(
+        """((?:[?&;]|^|\b)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|x-emby-token|x-mediabrowser-token|token|password|passwd|secret|signature|sig|session[_-]?id)(?:=|%3d))([^&\s"'#]+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val HEADER_SECRET_REGEX = Regex(
+        """\b(X-Emby-Token|X-MediaBrowser-Token|Authorization|Proxy-Authorization|Set-Cookie|Cookie)(["']?\s*[:=]\s*["']?)([^\r\n"']+)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val AUTH_SCHEME_SECRET_REGEX = Regex(
+        """\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private fun esc(s: String) = s
         .replace("\\", "\\\\")

@@ -62,14 +62,16 @@ internal class LibraryBrowseCoordinator(
 
     private fun revision(serverId: String) = serverRepository.libraryRevisions.value[serverId] ?: 0L
 
-    /** 离开媒体库期间只失效缓存，回到媒体库才刷新当前筛选。 */
+    /** 离开媒体库期间只失效缓存，回到媒体库才刷新当前筛选（保留已翻页条数，避免返回后截断第 2 页以后的原焦点卡片）。 */
     suspend fun observeLibraryChanges() {
         serverRepository.libraryRevisions.collect {
             val id = readAccount().activeServer?.id ?: return@collect
             if (activeLibraryCacheViewId != null && activeRevision != revision(id)) {
+                val preserveLimit = (readLibrary().libraryViewItems?.size ?: 100).coerceIn(100, 500)
                 reloadLibraryWithOptions(
                     activeLibrarySortBy, activeLibrarySortOrder == "Descending",
                     activeLibraryCollapseBoxSet, activeLibraryFilters, activeLibraryTypeOverride,
+                    minPageSize = preserveLimit,
                 )
             }
         }
@@ -368,12 +370,14 @@ internal class LibraryBrowseCoordinator(
         collapseBoxSetItems: Boolean,
         filters: String?,
         typeOverride: ItemType? = null,
+        minPageSize: Int = 100,
     ) {
         val server = readAccount().activeServer ?: return
         val epoch = currentEpoch()
         val parentId = activeLibraryParentId
         val types = if (typeOverride != null) listOf(typeOverride) else activeLibraryTypes
         val sortOrder = if (descending) "Descending" else "Ascending"
+        val effectiveLimit = minPageSize.coerceIn(100, 500)
         val version = revision(server.id)
         activeRevision = version
         activeLibraryTypeOverride = typeOverride
@@ -388,7 +392,9 @@ internal class LibraryBrowseCoordinator(
         }
         libraryPageJob?.cancel()
         libraryReloadJob?.cancel()
-        val freshHit = cacheKey?.let(::freshCachedPage)
+        val freshHit = cacheKey?.let(::freshCachedPage)?.takeIf {
+            it.items.size >= effectiveLimit || it.items.size >= it.totalCount
+        }
         if (freshHit != null) {
             updateLibrary {
                 it.copy(
@@ -415,7 +421,7 @@ internal class LibraryBrowseCoordinator(
                     server = server,
                     parentId = parentId,
                     start = 0,
-                    limit = 100,
+                    limit = effectiveLimit,
                     types = types,
                     sortBy = sortBy,
                     sortOrder = sortOrder,

@@ -211,4 +211,30 @@ class MainStateStoreTest {
         assertEquals("ep-prev", store.detailsState.value.detailsPreviewEpisode?.id)
         assertEquals("mov-1", store.detailsState.value.currentItem?.id)
     }
+
+    @Test
+    fun autoUpdateThrottleSkipsNetworkErrorsButRecordsSuccessAndServerResponses() {
+        val netErr = app.cineark.tv.feature.update.GithubReleaseUpdater.CheckResult.Failure(
+            app.cineark.tv.feature.update.GithubReleaseUpdater.FailureReason.NETWORK_ERROR,
+        )
+        val rateLimited = app.cineark.tv.feature.update.GithubReleaseUpdater.CheckResult.Failure(
+            app.cineark.tv.feature.update.GithubReleaseUpdater.FailureReason.RATE_LIMITED,
+        )
+        val noAsset = app.cineark.tv.feature.update.GithubReleaseUpdater.CheckResult.Failure(
+            app.cineark.tv.feature.update.GithubReleaseUpdater.FailureReason.NO_COMPATIBLE_ASSET,
+        )
+        val ok = app.cineark.tv.feature.update.GithubReleaseUpdater.CheckResult.Success(
+            app.cineark.tv.feature.update.GithubReleaseUpdater.Release(
+                tag = "tv-v0.1.12",
+                apkUrl = "https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.12/CineArk-v0.1.12-tv-arm64-v8a.apk",
+                notes = "",
+                size = 1024L,
+                versionCode = 13L,
+            ),
+        )
+        assertFalse(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(netErr))
+        assertTrue(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(rateLimited))
+        assertTrue(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(noAsset))
+        assertTrue(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(ok))
+    }
 }

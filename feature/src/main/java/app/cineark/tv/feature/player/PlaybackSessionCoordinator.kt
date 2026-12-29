@@ -118,6 +118,10 @@ internal class PlaybackSessionCoordinator(
     private val _playbackCompleted = MutableStateFlow(0)
     val playbackCompleted: StateFlow<Int> = _playbackCompleted.asStateFlow()
 
+    fun consumePlaybackCompleted(tick: Int) {
+        if (_playbackCompleted.value == tick) _playbackCompleted.value = 0
+    }
+
     private val windowFocusTracker = WindowFocusPlaybackTracker()
     private val mediaPrefetcher by lazy { MediaPrefetcher(httpClient()) }
     private var playbackJob: Job? = null

@@ -428,4 +428,23 @@ class GithubReleaseUpdaterTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun android9ArchiveSignatureQueryFlagsIncludeLegacySignaturesAndFallbackWhenSigningInfoIsNull() {
+        val flags28 = UpdateCoordinator.packageSignersQueryFlags(28)
+        assertTrue((flags28 and android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES) != 0)
+        assertTrue((flags28 and android.content.pm.PackageManager.GET_SIGNATURES) != 0)
+        assertEquals(android.content.pm.PackageManager.GET_SIGNATURES, UpdateCoordinator.packageSignersQueryFlags(27))
+
+        val sig = android.content.pm.Signature(byteArrayOf(0x30, 0x03, 0x02, 0x01, 0x01))
+        val archiveInfo = android.content.pm.PackageInfo().apply {
+            signingInfo = null
+            signatures = arrayOf(sig)
+        }
+        val extracted = UpdateCoordinator.extractPackageSigners(archiveInfo, sdkInt = 28)
+        assertEquals(1, extracted.size)
+        assertTrue(extracted.single() === sig)
+        assertTrue(UpdateCoordinator.extractPackageSigners(android.content.pm.PackageInfo(), sdkInt = 28).isEmpty())
+    }
 }

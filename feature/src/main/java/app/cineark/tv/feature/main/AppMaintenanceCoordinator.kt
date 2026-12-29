@@ -83,7 +83,7 @@ internal class AppMaintenanceCoordinator(
                 nowMs = snapshotTime,
             )
         }
-        // 启动后延迟静默检查 GitHub Releases 最新正式版（12 小时节流，避免每次冷启动重复请求）。
+        // 启动后延迟静默检查 GitHub Releases 最新正式版（12 小时节流，断网/待机刚唤醒未连网时不消耗冷却窗口）。
         if (autoCheckUpdate && GithubReleaseUpdater.isConfigured()) {
             scope.launch {
                 delay(4_000)
@@ -92,10 +92,17 @@ internal class AppMaintenanceCoordinator(
                 if (nowMs - lastCheckMs < CachePolicy.AUTO_UPDATE_CHECK_INTERVAL_MS) {
                     return@launch
                 }
-                cacheMetaPrefs.edit { putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, nowMs) }
-                val rel = runCatching {
-                    GithubReleaseUpdater.latestRelease(http = httpClient())
-                }.getOrNull()
+                val result = try {
+                    GithubReleaseUpdater.checkLatestRelease(http = httpClient())
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    GithubReleaseUpdater.CheckResult.Failure(GithubReleaseUpdater.FailureReason.NETWORK_ERROR)
+                }
+                if (shouldRecordAutoUpdateThrottle(result)) {
+                    cacheMetaPrefs.edit { putLong(KEY_LAST_AUTO_UPDATE_CHECK_MS, System.currentTimeMillis()) }
+                }
+                val rel = (result as? GithubReleaseUpdater.CheckResult.Success)?.release
                 if (rel != null &&
                     rel.versionCode > clientPlatform.versionCode &&
                     readMaintenance().updateStatus == null
@@ -469,5 +476,9 @@ internal class AppMaintenanceCoordinator(
     companion object {
         private const val KEY_LAST_AUTO_UPDATE_CHECK_MS = "last_auto_update_check_at"
         private const val HEX_CHARS = "0123456789abcdef"
+
+        internal fun shouldRecordAutoUpdateThrottle(result: GithubReleaseUpdater.CheckResult): Boolean =
+            !(result is GithubReleaseUpdater.CheckResult.Failure &&
+                result.reason == GithubReleaseUpdater.FailureReason.NETWORK_ERROR)
     }
 }

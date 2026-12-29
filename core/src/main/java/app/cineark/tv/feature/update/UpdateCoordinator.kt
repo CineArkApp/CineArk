@@ -155,20 +155,38 @@ object UpdateCoordinator {
     }
 
     @Suppress("DEPRECATION")
+    @android.annotation.SuppressLint("InlinedApi")
+    internal fun packageSignersQueryFlags(sdkInt: Int = Build.VERSION.SDK_INT): Int =
+        if (sdkInt >= 28) {
+            // Android 9 (API 28) PackageManager.getPackageArchiveInfo 存在 AOSP 缺陷：
+            // 仅传 GET_SIGNING_CERTIFICATES 时未触发 collectCertificates 导致 signingInfo 为空，
+            // 需同时附带 GET_SIGNATURES 并做双路提取兜底。
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+
+    @Suppress("DEPRECATION")
+    @android.annotation.SuppressLint("NewApi")
+    internal fun extractPackageSigners(
+        info: PackageInfo,
+        sdkInt: Int = Build.VERSION.SDK_INT,
+    ): Set<android.content.pm.Signature> {
+        if (sdkInt >= 28) {
+            val modern = info.signingInfo?.apkContentsSigners?.takeIf { it.isNotEmpty() }
+            if (modern != null) return modern.toSet()
+        }
+        return info.signatures?.takeIf { it.isNotEmpty() }?.toSet().orEmpty()
+    }
+
     private fun verifyArchive(ctx: Context, file: File, release: GithubReleaseUpdater.Release) {
         val pm = ctx.packageManager
-        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES
-            else PackageManager.GET_SIGNATURES
+        val flags = packageSignersQueryFlags()
         val installed = pm.getPackageInfo(ctx.packageName, flags)
         val apk = requireNotNull(pm.getPackageArchiveInfo(file.absolutePath, flags)) { "无法读取安装包" }
-        fun signers(info: PackageInfo) = if (Build.VERSION.SDK_INT >= 28) {
-            info.signingInfo?.apkContentsSigners?.toSet().orEmpty()
-        } else {
-            info.signatures?.toSet().orEmpty()
-        }
         verifyIdentity(
-            release, ctx.packageName, PackageInfoCompat.getLongVersionCode(installed), signers(installed),
-            apk.packageName, PackageInfoCompat.getLongVersionCode(apk), apk.versionName, signers(apk),
+            release, ctx.packageName, PackageInfoCompat.getLongVersionCode(installed), extractPackageSigners(installed),
+            apk.packageName, PackageInfoCompat.getLongVersionCode(apk), apk.versionName, extractPackageSigners(apk),
             clientPlatform.flavorTag,
         )
     }

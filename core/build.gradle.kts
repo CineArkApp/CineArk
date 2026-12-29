@@ -30,7 +30,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.squareup.okhttp)
-    implementation(libs.coil.compose)
+    implementation(libs.coil.runtime)
     implementation(libs.coil.network.okhttp)
     api(libs.androidx.startup)
     api(libs.androidx.media3.exoplayer)
