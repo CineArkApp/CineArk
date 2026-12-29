@@ -63,10 +63,13 @@ internal val MobileSheetRowShape = RoundedCornerShape(14.dp)
 internal val MobileSheetTabBarShape = RoundedCornerShape(14.dp)
 internal val MobileSheetTabShape = RoundedCornerShape(10.dp)
 internal val MobileConsoleGlassBrushV2 = Brush.verticalGradient(
-    listOf(Color(0xFF0E1119).copy(alpha = 0.76f), Color(0xFF080A10).copy(alpha = 0.86f)),
+    listOf(
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ConsoleGlassV2Top,
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ConsoleGlassV2Bottom,
+    ),
 )
 internal val MobileConsoleRimV2 = Color.White.copy(alpha = 0.11f)
-internal val MobileTopOrbBg = Color(0xFF262C3A).copy(alpha = 0.78f)
+internal val MobileTopOrbBg = app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.TopOrbBg
 internal val MobileTopOrbBorder = Color.White.copy(alpha = 0.26f)
 internal val MobilePillV2Bg = Color.White.copy(alpha = 0.16f)
 internal val MobilePillV2Border = Color.White.copy(alpha = 0.22f)
@@ -82,23 +85,29 @@ internal val MobileSubSizeSteps = listOf("小", "标准", "大", "特大")
 
 internal val MobileTopScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
-        0.0f to Color(0xFF05070B).copy(alpha = 0.62f),
-        0.65f to Color(0xFF05070B).copy(alpha = 0.20f),
+        0.0f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.62f),
+        0.65f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.20f),
         1.0f to Color.Transparent,
     ),
 )
 internal val MobileBottomScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.48f to Color(0xFF05070B).copy(alpha = 0.34f),
-        1.0f to Color(0xFF05070B).copy(alpha = 0.72f),
+        0.48f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.34f),
+        1.0f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.72f),
     ),
 )
 internal val MobileCapsuleGlassBrush = Brush.verticalGradient(
-    listOf(Color(0xFF1C2130).copy(alpha = 0.88f), Color(0xFF0E111A).copy(alpha = 0.93f)),
+    listOf(
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.CapsuleGlassTop,
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.CapsuleGlassBottom,
+    ),
 )
 internal val MobileConsoleGlassBrush = Brush.verticalGradient(
-    listOf(Color(0xFF1D2231).copy(alpha = 0.89f), Color(0xFF0D1018).copy(alpha = 0.95f)),
+    listOf(
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ConsoleGlassTop,
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ConsoleGlassBottom,
+    ),
 )
 internal val MobileCapsuleBorderBrush = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.25f), Color.White.copy(alpha = 0.10f)),

@@ -62,7 +62,6 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalExpandedGridTarget
@@ -219,9 +218,7 @@ internal fun PersonalExpandedGridOverlay(
                             }
                         }
                     } else Modifier
-                    val cardModifier = Modifier
-                        .fillMaxWidth()
-                        .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow)
+                    val cardModifier = Modifier.fillMaxWidth()
                     if (isPortrait) {
                         PersonalFavoritePosterCard(
                             card = card,

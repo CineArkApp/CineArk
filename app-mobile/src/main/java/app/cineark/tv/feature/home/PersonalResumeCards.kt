@@ -94,6 +94,8 @@ internal fun PersonalResumeCard(
         cardWidth = cardWidth,
         placeholderText = mainTitle.take(1),
         optimizeMaxWidth = ArkCardMetrics.LandscapeImageMaxWidth,
+        enablePortraitInLandscapeFallback = true,
+        initialPortraitInLandscape = item.backdropUrl.isNullOrBlank(),
         played = false,
         unplayedCount = null,
         rating = item.communityRating,

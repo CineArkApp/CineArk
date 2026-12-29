@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -310,6 +312,8 @@ internal fun LibraryRightPanel(
     }
     Column(
         modifier
+            .displayCutoutPadding()
+            .navigationBarsPadding()
             .width(304.dp)
             .fillMaxHeight()
             .padding(24.dp)
@@ -356,8 +360,8 @@ internal fun LibraryPanelRow(
     val focusBrush = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF283552).copy(alpha = 0.96f),
-                Color(0xFF1D2740).copy(alpha = 0.92f),
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
             ),
         )
     }
@@ -396,7 +400,7 @@ internal fun LibraryPanelRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFFDDE5F4) else LibrarySubFg,
+                    color = if (focused) app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText else LibrarySubFg,
                     maxLines = 1,
                 )
             }
@@ -429,8 +433,8 @@ internal fun LibraryPanelToggleRow(
     val focusBrush = remember {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFF283552).copy(alpha = 0.96f),
-                Color(0xFF1D2740).copy(alpha = 0.92f),
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
+                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
             ),
         )
     }
@@ -467,7 +471,7 @@ internal fun LibraryPanelToggleRow(
                 Text(
                     subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) Color(0xFFDDE5F4) else LibrarySubFg,
+                    color = if (focused) app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText else LibrarySubFg,
                     maxLines = 1,
                 )
             }

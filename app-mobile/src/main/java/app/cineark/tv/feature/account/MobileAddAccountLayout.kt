@@ -63,7 +63,6 @@ internal fun BoxScope.DeviceAddAccountLayout(
     onCycleServerType: () -> Unit,
     onConfirmRestoreData: (suspend (app.cineark.tv.core.data.backup.BackupManager.RestoreData) -> Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult>)?,
     onRestoreBackup: () -> Unit,
-    qrUrl: String?,
     onBack: (() -> Unit)?,
 ) {
     val mobileBackup = rememberMobileBackupActions(onConfirmRestoreData)

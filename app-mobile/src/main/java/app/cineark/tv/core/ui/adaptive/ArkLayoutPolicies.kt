@@ -95,9 +95,12 @@ fun resolveLibraryDirectoryColumns(profile: ArkUiProfile): Int = when {
     else -> 4
 }
 
-/** 「谁在看」网格列数：紧凑竖屏使用 2 列网格，其余形态保持居中横排。 */
-fun resolveWhoIsWatchingColumns(profile: ArkUiProfile): Int? =
-    if (profile.isCompact) 2 else null
+/** 「谁在看」网格列数：手机竖屏 2 列、手机横屏 3 列可滚动网格（避免横屏矮窗裁切），其余大屏居中横排。 */
+fun resolveWhoIsWatchingColumns(profile: ArkUiProfile): Int? = when {
+    profile.isCompact -> 2
+    profile.isPhone -> 3
+    else -> null
+}
 
 /** 首页 Hero 背景宣传片是否自动静音播放（手机端横竖屏与窄窗默认关闭以省流量和电量）。 */
 fun resolveShouldAutoPlayHeroTrailer(profile: ArkUiProfile): Boolean =

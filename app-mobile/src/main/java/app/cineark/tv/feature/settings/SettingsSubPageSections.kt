@@ -221,7 +221,7 @@ internal fun HomeChartLayoutsSubPageContent(
                 label = chart.title, subtitle = sourceNote,
                 options = ChartCardOrientation.entries, current = current, valueLabel = { it.label },
                 description = "自动跟随数据源；横版 16:9 缺剧照自动铺底；竖版 2:3 经典海报。",
-                hint = "←→ 调档", onSelect = { store?.setHomeChartOrientation(chart, it) },
+                hint = "点击切换", onSelect = { store?.setHomeChartOrientation(chart, it) },
             )
         }
     }

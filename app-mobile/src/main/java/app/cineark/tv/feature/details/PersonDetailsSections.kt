@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,12 +42,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
@@ -337,7 +340,9 @@ internal fun PersonBioOverlay(
         Column(
             Modifier
                 .fillMaxSize()
+                .zIndex(60f)
                 .background(CineArkScrimHeavy)
+                .pointerInput(Unit) { detectTapGestures {} }
                 .horizontalDisplayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
@@ -360,15 +365,35 @@ internal fun PersonBioOverlay(
     Box(
         Modifier
             .fillMaxSize()
+            .zIndex(60f)
             .background(CineArkScrimHeavy)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            )
+            .horizontalDisplayCutoutPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 56.dp, vertical = 48.dp),
     ) {
-        Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(56.dp), verticalAlignment = Alignment.Top) {
+        Row(
+            Modifier
+                .fillMaxSize()
+                .pointerInput(Unit) { detectTapGestures {} },
+            horizontalArrangement = Arrangement.spacedBy(56.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
             Column(
                 Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
-                Text(text = name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = ArkTextPrimary)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    ArkCompactBackButton(onClick = onDismiss)
+                    Text(text = name, style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.Bold, color = ArkTextPrimary)
+                }
                 Text(text = bio, style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp), color = CineArkTextBody)
             }
             if (!avatarModel.isNullOrBlank()) {

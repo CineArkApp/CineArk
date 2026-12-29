@@ -69,10 +69,9 @@ internal fun OpenSourceLicensesSubPage(
                 核心第三方组件：
                 - AndroidX Media3 / ExoPlayer (Apache License 2.0)
                 - org.jellyfin.media3:media3-ffmpeg-decoder (GPL-3.0)
-                - FFmpeg libavformat/libavcodec/libavutil spdif muxer (LGPL-2.1+)
                 - libass / ass-media / ass-kt (MIT / ISC / LGPL-2.1+ / FTL)
                 - ExoPlayer HDR Utils / libdovi (MIT)
-                - Jetpack Compose / Kotlin / Room / OkHttp / Coil / ZXing (Apache License 2.0)
+                - Jetpack Compose / Kotlin / Room / OkHttp / Coil (Apache License 2.0)
                 - com.android.tools:desugar_jdk_libs (GPL-2.0 with Classpath Exception)
 
                 无法读取本地 THIRD_PARTY_NOTICES.txt，请参阅代码仓库根目录 LICENSE 与 THIRD_PARTY_LICENSES.md。
@@ -113,9 +112,9 @@ internal fun OpenSourceLicensesSubPage(
                             SettingInspectorInfo(
                                 section = SettingsSubPage.OPEN_SOURCE_LICENSES.title,
                                 title = "第三方开源组件声明",
-                                description = "按 ↑↓ 滚动阅读 GPL-3.0 与第三方开源组件致谢。",
+                                description = "上下滑动阅读 GPL-3.0 与第三方开源组件致谢。",
                                 valueBadge = "GPL-3.0",
-                                hint = "↑↓ 滚动 · 返回",
+                                hint = "上下滑动阅读",
                             ),
                         )
                     }

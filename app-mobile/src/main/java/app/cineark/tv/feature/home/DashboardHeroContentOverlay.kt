@@ -79,7 +79,6 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.ResumePillShape
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
 import app.cineark.tv.feature.details.buildRatingBadges
 import app.cineark.tv.feature.metadata.AggregatedMetadata
@@ -379,7 +378,6 @@ internal fun DashboardHeroThumbStrip(
                         .width(dimens.heroThumbWidth)
                         .aspectRatio(16f / 9f)
                         .zIndex(if (focused || thumbHovered) 1f else 0f)
-                        .arkHorizontalRowBoundaryTrap(isFirst = idx == 0, isLast = idx == items.lastIndex)
                         .optionalFocusRequesters(
                             if (idx == activeRequesterIdx) firstCardFocusRequester else null,
                             if (idx == returnFocusTargetIndex) returnCardFocusRequester else null,

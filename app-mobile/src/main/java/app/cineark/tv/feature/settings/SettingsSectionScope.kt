@@ -167,7 +167,7 @@ internal class SettingsSectionScope(
         valueLabel: (T) -> String = { it.toString() },
         subtitle: String? = null,
         inspectorTitle: String = label,
-        hint: String = "←→ 调档",
+        hint: String = "点击切换",
         onSelect: (T) -> Unit,
     ) = SettingStepperRow(
         label = label,

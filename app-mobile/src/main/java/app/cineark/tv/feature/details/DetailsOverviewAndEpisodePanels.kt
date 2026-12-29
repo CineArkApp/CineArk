@@ -84,6 +84,7 @@ internal fun OverviewReaderOverlay(
         Column(
             Modifier
                 .fillMaxSize()
+                .zIndex(60f)
                 .background(CineArkScrimHeavy)
                 .pointerInput(Unit) { detectTapGestures {} }
                 .horizontalDisplayCutoutPadding()
@@ -122,8 +123,11 @@ internal fun OverviewReaderOverlay(
     Box(
         Modifier
             .fillMaxSize()
+            .zIndex(60f)
             .background(CineArkScrimHeavy)
             .pointerInput(Unit) { detectTapGestures {} }
+            .horizontalDisplayCutoutPadding()
+            .navigationBarsPadding()
             .padding(horizontal = 56.dp, vertical = 48.dp),
     ) {
         Row(

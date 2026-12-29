@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,12 +79,12 @@ internal val DetailsPosterShape14 = RoundedCornerShape(14.dp)
 internal val DetailsSidePanelShape = RoundedCornerShape(18.dp)
 internal val DetailsSidePanelFocusBrush = Brush.linearGradient(
     colors = listOf(
-        Color(0xFF283552).copy(alpha = 0.96f),
-        Color(0xFF1D2740).copy(alpha = 0.92f),
+        app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
+        app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
     ),
 )
 internal val DetailsSidePanelFocusBorder = CineArkGoldLight.copy(alpha = 0.90f)
-internal val DetailsSidePanelFocusSubText = Color(0xFFDDE5F4)
+internal val DetailsSidePanelFocusSubText = app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText
 
 /** 详情页右侧毛玻璃侧栏共用壳。 */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
@@ -95,6 +97,8 @@ internal fun DetailsSidePanelShell(
 ) {
     Box(
         modifier
+            .displayCutoutPadding()
+            .navigationBarsPadding()
             .width(width)
             .fillMaxHeight()
             .padding(24.dp)

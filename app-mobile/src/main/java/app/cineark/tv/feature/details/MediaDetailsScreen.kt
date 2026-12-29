@@ -119,6 +119,7 @@ fun MediaDetailsScreen(
     val isCompactMobile = profile.isMobileLayout
     val item = detailsState.currentItem
     val md = detailsState.metadata
+    val pageKey = item?.id ?: md?.externalIds?.imdb ?: md?.externalIds?.douban ?: md?.title
     val scrollState = rememberScrollState()
 
     var showVersionPanel by remember { mutableStateOf(false) }
@@ -129,7 +130,7 @@ fun MediaDetailsScreen(
     var menuEpisodeSubVersions by remember { mutableStateOf(false) }
     var showOverviewReader by remember { mutableStateOf(false) }
     var overviewOverride by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
-    var episodeViewMode by remember { mutableStateOf(EpisodeViewMode.CARDS) }
+    var episodeViewMode by remember(pageKey) { mutableStateOf(EpisodeViewMode.CARDS) }
     var episodeRowFocused by remember { mutableStateOf(false) }
     var backdropGlowColor by remember { mutableStateOf<Color?>(null) }
     var visibleNotice by remember { mutableStateOf<String?>(null) }
@@ -274,10 +275,9 @@ fun MediaDetailsScreen(
 
     var episodeSectionTopPx by remember { mutableIntStateOf(0) }
     val episodeTopPadPx = with(LocalDensity.current) { 34.dp.toPx().roundToInt() }
-    val pageKey = item?.id ?: md?.externalIds?.imdb ?: md?.externalIds?.douban ?: md?.title
     var initialFocusHandled by remember(pageKey) { mutableStateOf(false) }
-    LaunchedEffect(pageKey, returnFocus) {
-        if (pageKey == null) return@LaunchedEffect
+    LaunchedEffect(pageKey, detailsState.loading, returnFocus) {
+        if (pageKey == null || detailsState.loading) return@LaunchedEffect
         val pending = returnFocus
         if (pending == null) {
             if (initialFocusHandled) return@LaunchedEffect
@@ -289,9 +289,23 @@ fun MediaDetailsScreen(
         initialFocusHandled = true
         restoringReturnFocus = true
         try {
+            withFrameNanos { }
             if (pending.scrollY > 0) {
-                withFrameNanos { }
+                for (waitFrame in 0 until 12) {
+                    if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
+                    withFrameNanos { }
+                }
                 scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
+            }
+            val (targetListState, targetIdx) = when (pending.section) {
+                DetailsReturnSection.CAST -> castListState to castReturnTargetIdx
+                DetailsReturnSection.TRAILER -> trailerListState to trailerReturnTargetIdx
+                DetailsReturnSection.SIMILAR -> similarListState to similarReturnTargetIdx
+                else -> null to null
+            }
+            if (targetListState != null && targetIdx != null && targetIdx > 0) {
+                withFrameNanos { }
+                runCatching { targetListState.scrollToItem(targetIdx) }
             }
             onReturnFocusConsumed?.invoke()
         } finally {

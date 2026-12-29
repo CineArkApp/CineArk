@@ -21,7 +21,6 @@ import app.cineark.tv.core.ui.theme.ArkBgDeep
 internal val AddAccountLogoShape = RoundedCornerShape(6.dp)
 internal val AddAccountFieldShape = RoundedCornerShape(12.dp)
 internal val AddAccountPillShape = RoundedCornerShape(percent = 50)
-internal val AddAccountQrShape = RoundedCornerShape(8.dp)
 internal val AddAccountScaleSpec = spring<Float>(
     dampingRatio = Spring.DampingRatioNoBouncy,
     stiffness = 700f,
@@ -38,7 +37,6 @@ fun AddAccountScreen(
     onRestoreBackup: () -> Unit = {},
     onConfirmRestoreData: (suspend (app.cineark.tv.core.data.backup.BackupManager.RestoreData) -> Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult>)? = null,
     localBackupExists: Boolean = false,
-    qrUrl: String? = null,
     onLoginWithTypeMode: ((name: String, baseUrl: String, explicitType: ServerType?, user: String, pass: String) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
@@ -86,7 +84,7 @@ fun AddAccountScreen(
             baseUrl = baseUrl, user = user, pass = pass,
             serverTypeLabel = serverTypeLabel, submitEnabled = submitEnabled,
             loginLoading = loginLoading, loginError = loginError,
-            localBackupExists = localBackupExists, qrUrl = qrUrl,
+            localBackupExists = localBackupExists,
             serverFocus = serverFocus, userFocus = userFocus,
             passFocus = passFocus, submitFocus = submitFocus,
             onBaseUrlChange = { baseUrl = it }, onUserChange = { user = it },

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -110,6 +111,8 @@ internal fun MobilePlayerSheetPanel(
     val sizingModifier = if (isLandscape) {
         Modifier
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+            .navigationBarsPadding()
+            .imePadding()
             .padding(end = 14.dp, top = 14.dp, bottom = 14.dp)
             .width(356.dp)
             .fillMaxHeight()
@@ -117,6 +120,7 @@ internal fun MobilePlayerSheetPanel(
         Modifier
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 10.dp, vertical = 10.dp)
             .fillMaxWidth()
             .wrapContentHeight()

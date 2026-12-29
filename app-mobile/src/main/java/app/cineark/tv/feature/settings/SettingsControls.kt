@@ -63,7 +63,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
 import app.cineark.tv.core.ui.theme.CineArkTextSubtle
 
-/** 高对比开关行：整行聚焦，内部 Switch 禁用独立焦点避免遥控器二次停留。 */
+/** 高对比开关行：整行点击/聚焦切换，内部 Switch 禁用独立焦点。 */
 @Composable
 internal fun SettingToggleRow(
     label: String,
@@ -103,7 +103,7 @@ internal fun SettingToggleRow(
     }
 }
 
-/** 分档步进器行：支持遥控器 ←/→ 直接调档（首项按 ← 回左栏），确定循环切换。 */
+/** 分档步进器行：点击循环切换，支持外接键盘左右键调整。 */
 @Composable
 internal fun <T> SettingStepperRow(
     label: String,
@@ -501,7 +501,7 @@ internal fun SettingCompactActionButton(
     }
 }
 
-/** 静态信息条（不可聚焦，避免遥控器在只读技术参数上空停）。 */
+/** 静态只读信息条。 */
 @Composable
 internal fun SettingInfoStrip(
     items: List<Pair<String, String>>,

@@ -58,6 +58,7 @@ import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
@@ -234,10 +235,33 @@ fun AccountMenuOverlay(
 ) {
     val profile = LocalArkUiProfile.current
     var confirmRemoval by remember(account.id) { mutableStateOf(false) }
+    ArkBackHandler(enabled = confirmRemoval) { confirmRemoval = false }
     val firstCapsuleFocus = remember { FocusRequester() }
     if (confirmRemoval) {
-        Box(modifier.fillMaxSize().background(AccountOverlayBgBrush), contentAlignment = Alignment.Center) {
-            Column(Modifier.widthIn(max = 340.dp).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(
+            modifier
+                .fillMaxSize()
+                .background(AccountOverlayBgBrush)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { confirmRemoval = false },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                Modifier
+                    .widthIn(max = 340.dp)
+                    .horizontalDisplayCutoutPadding()
+                    .navigationBarsPadding()
+                    .padding(20.dp)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
                 Text("移除 ${account.userName}？", color = ArkTextPrimary, style = MaterialTheme.typography.titleLarge)
                 Text("同时清除此账号在本机的播放记录和手动片头片尾标记。服务器上的记录会保留。", color = ArkTextPrimary)
                 AccountMenuCapsule("取消", onClick = { confirmRemoval = false }, focusRequester = firstCapsuleFocus)
@@ -300,35 +324,53 @@ fun AccountMenuOverlay(
     Box(
         modifier
             .fillMaxSize()
-            .background(AccountOverlayBgBrush),
+            .background(AccountOverlayBgBrush)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onDismiss,
+            ),
+        contentAlignment = Alignment.Center,
     ) {
-        AccountAvatarStage(
-            account = account,
+        Row(
             modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 140.dp),
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .offset(x = 516.dp)
-                .width(248.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .fillMaxWidth()
+                .horizontalDisplayCutoutPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 36.dp, vertical = 32.dp)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                ),
+            horizontalArrangement = Arrangement.spacedBy(44.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            AccountMenuActions.forEachIndexed { index, (label, action) ->
-                AccountMenuCapsule(
-                    text = label,
-                    onClick = { if (action == AccountMenuAction.REMOVE) confirmRemoval = true else onAction(action) },
-                    focusRequester = if (index == 0) firstCapsuleFocus else null,
-                )
+            AccountAvatarStage(
+                account = account,
+                modifier = Modifier.widthIn(max = 260.dp),
+            )
+            Column(
+                modifier = Modifier
+                    .widthIn(min = 220.dp, max = 280.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                AccountMenuActions.forEachIndexed { index, (label, action) ->
+                    AccountMenuCapsule(
+                        text = label,
+                        onClick = { if (action == AccountMenuAction.REMOVE) confirmRemoval = true else onAction(action) },
+                        focusRequester = if (index == 0) firstCapsuleFocus else null,
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * 共用胶囊按钮（支持单行/双行副标题、前导图标、尾标 ✓ 与 TV 遥控器长按确定键）：
- * 使用绘制层 `graphicsLayer` 缩放动画（零组合态帧重组）与 `arkInteractive` 长按保护。
+ * 共用胶囊按钮（支持单行/双行副标题、前导图标、尾标 ✓ 与触屏长按）：
+ * 使用绘制层 `graphicsLayer` 缩放动画（零组合态帧重组）与 `arkInteractive` 交互反馈。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable

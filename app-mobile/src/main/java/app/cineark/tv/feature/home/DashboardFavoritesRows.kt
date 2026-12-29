@@ -41,7 +41,6 @@ import app.cineark.tv.core.ui.theme.ArkSectionTitle
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.PersonalCard
@@ -221,8 +220,7 @@ internal fun FavoriteTypeRowItem(
                     Box(
                         modifier = Modifier
                             .zIndex(if (itemFocused) 1f else 0f)
-                            .onFocusChanged { itemFocused = it.hasFocus }
-                            .arkHorizontalRowBoundaryTrap(isFirst = cardIdx == 0, isLast = !hasOverflow && cardIdx == visibleCards.lastIndex),
+                            .onFocusChanged { itemFocused = it.hasFocus },
                     ) {
                         PersonalFavoritePosterCard(
                             card = card,
@@ -249,8 +247,7 @@ internal fun FavoriteTypeRowItem(
                         Box(
                             modifier = Modifier
                                 .zIndex(if (tailFocused) 1f else 0f)
-                                .onFocusChanged { tailFocused = it.hasFocus }
-                                .arkHorizontalRowBoundaryTrap(isFirst = visibleCards.isEmpty(), isLast = true),
+                                .onFocusChanged { tailFocused = it.hasFocus },
                         ) {
                             PersonalViewAllCard(
                                 label = "全部 ›",

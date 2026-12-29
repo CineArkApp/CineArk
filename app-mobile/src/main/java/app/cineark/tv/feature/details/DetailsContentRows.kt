@@ -69,7 +69,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Trailer
@@ -352,11 +351,7 @@ internal fun DetailsTrailerRow(
                                 Modifier.focusRequester(returnFocusRequester)
                             } else Modifier,
                         )
-                        .onFocusChanged { if (it.isFocused || it.hasFocus) onCardFocused?.invoke(item.key) }
-                        .arkHorizontalRowBoundaryTrap(
-                            isFirst = idx == 0,
-                            isLast = idx == items.lastIndex,
-                        ),
+                        .onFocusChanged { if (it.isFocused || it.hasFocus) onCardFocused?.invoke(item.key) },
                 )
             }
         }

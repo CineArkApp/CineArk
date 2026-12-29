@@ -201,7 +201,7 @@ internal fun Modifier.dashboardSectionVerticalNav(
 
 /**
  * 计算相邻离屏行进入 LazyColumn 组合树所需的最小滚动像素。
- * 避免仅轻推 4px 无法越过当前边缘行底部/顶部溢出量导致目标行始终未进入组合树、方向键卡死。
+ * 避免仅轻推 4px 无法越过当前边缘行底部/顶部溢出量导致目标行始终未进入组合树。
  */
 internal fun computeAdjacentSectionRevealScrollPx(
     goingDown: Boolean,
@@ -294,42 +294,16 @@ internal suspend fun restoreDashboardSectionReturnFocus(
     returnCardFocusRequester: FocusRequester,
     isTargetFocused: (() -> Boolean)? = null,
 ): Boolean {
-    // 至少等待一帧，确保外部复用的 LazyListState 已完成重新挂载后的首次测量与子组合。
+    // 移动端触屏环境不轮询 TV 焦点，仅在首帧检查一次目标是否已被滚出视口，避免 600ms 循环抢拉用户手势滑动。
     awaitComposeFrameOrYield()
-    for (attempt in 0 until 36) {
-        val visibleRows = verticalListState.layoutInfo.visibleItemsInfo
-        if (visibleRows.isEmpty()) {
-            awaitComposeFrameOrYield()
-            if (attempt >= 12) delay(16)
-            continue
-        }
-        val visibleRow = visibleRows.firstOrNull { it.index == target.columnIndex }
-        if (visibleRow == null) {
-            verticalListState.scrollToItem(target.columnIndex, 0)
-            awaitComposeFrameOrYield()
-            continue
-        }
-        val visibleCards = horizontalListState.layoutInfo.visibleItemsInfo
-        if (visibleCards.isEmpty()) {
-            awaitComposeFrameOrYield()
-            if (attempt >= 12) delay(16)
-            continue
-        }
-        if (visibleCards.none { it.index == target.itemIndex }) {
-            horizontalListState.scrollToItem(target.itemIndex)
-            awaitComposeFrameOrYield()
-            continue
-        }
-        val requested = runCatching { returnCardFocusRequester.requestFocus() }.isSuccess
+    val visibleRows = verticalListState.layoutInfo.visibleItemsInfo
+    if (visibleRows.isNotEmpty() && visibleRows.none { it.index == target.columnIndex }) {
+        verticalListState.scrollToItem(target.columnIndex, 0)
         awaitComposeFrameOrYield()
-        if (requested && (isTargetFocused == null || isTargetFocused())) {
-            // 再跨一帧确认焦点稳驻，避免返回切换尾帧把焦点拉回顶栏或首项。
-            awaitComposeFrameOrYield()
-            if (isTargetFocused == null || isTargetFocused()) {
-                return true
-            }
-        }
-        if (attempt >= 12) delay(16)
     }
-    return false
+    val visibleCards = horizontalListState.layoutInfo.visibleItemsInfo
+    if (visibleCards.isNotEmpty() && visibleCards.none { it.index == target.itemIndex }) {
+        horizontalListState.scrollToItem(target.itemIndex)
+    }
+    return true
 }

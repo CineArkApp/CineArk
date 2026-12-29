@@ -10,7 +10,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -24,6 +27,7 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.feature.server.MediaLibraryView
 
@@ -139,7 +143,15 @@ internal fun SettingsMultiPaneLayout(
 ) {
     val hPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 36.dp else 24.dp
     val vPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 16.dp else 14.dp
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = hPad, vertical = vPad)) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .horizontalDisplayCutoutPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = hPad, vertical = vPad),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

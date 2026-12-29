@@ -31,7 +31,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.PersonalCard
@@ -214,8 +213,7 @@ internal fun MultiServerHistoryContent(
                                     Box(
                                         modifier = Modifier
                                             .zIndex(if (itemFocused) 1f else 0f)
-                                            .onFocusChanged { itemFocused = it.hasFocus }
-                                            .arkHorizontalRowBoundaryTrap(isFirst = isFirst, isLast = isLast),
+                                            .onFocusChanged { itemFocused = it.hasFocus },
                                     ) {
                                         PersonalResumeCard(
                                             card = card,
@@ -249,8 +247,7 @@ internal fun MultiServerHistoryContent(
                                         Box(
                                             modifier = Modifier
                                                 .zIndex(if (tailFocused) 1f else 0f)
-                                                .onFocusChanged { tailFocused = it.hasFocus }
-                                                .arkHorizontalRowBoundaryTrap(isFirst = visibleCards.isEmpty(), isLast = true),
+                                                .onFocusChanged { tailFocused = it.hasFocus },
                                         ) {
                                             PersonalViewAllCard(
                                                 label = "查看全部 ›",

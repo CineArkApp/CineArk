@@ -45,4 +45,19 @@ class AppNavigationControllerTest {
         assertEquals(DashboardTab.HOME, startupDashboardTab("首页"))
         assertTrue(NavState().active(hasServers = false) == Route.AddAccount)
     }
+
+    @Test
+    fun duplicateSameRoutePushAndColdStartDeepLinkPreserveCleanBackStack() {
+        val singlePush = NavState()
+            .push(Route.Details, hasServers = true)
+            .push(Route.Details, hasServers = true, allowSameRoute = false)
+        assertEquals(Route.Details, singlePush.active(hasServers = true))
+        assertEquals(listOf(Route.Dashboard), singlePush.backStack)
+
+        val coldDeepLinkFromWhoIsWatching = NavState()
+            .reset(startupRoute("谁在看"))
+            .push(Route.Player, hasServers = true)
+        assertEquals(Route.Player, coldDeepLinkFromWhoIsWatching.active(hasServers = true))
+        assertEquals(listOf(Route.WhoIsWatching), coldDeepLinkFromWhoIsWatching.backStack)
+    }
 }

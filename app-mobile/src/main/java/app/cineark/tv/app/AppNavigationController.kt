@@ -163,6 +163,7 @@ internal class AppNavigationController(
         openBlock: () -> Unit,
     ) {
         val cur = navState.active(hasServers)
+        if (cur == Route.Details && !allowSameRoute) return
         if (cur == Route.Details || Route.Details in navState.backStack) {
             vm.pushDetailSnapshot()
             detailsReturnStack.addLast(detailsReturnFocus)
@@ -174,7 +175,8 @@ internal class AppNavigationController(
 
     fun openPerson(hasServers: Boolean, member: CastMember) {
         val cur = navState.active(hasServers)
-        if (cur == Route.PersonDetails || Route.PersonDetails in navState.backStack) {
+        if (cur == Route.PersonDetails) return
+        if (Route.PersonDetails in navState.backStack) {
             vm.pushPersonSnapshot()
             personReturnStack.addLast(personReturnFocus)
         }

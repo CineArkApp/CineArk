@@ -62,9 +62,7 @@ internal fun <T> cycleNext(current: T, options: List<T>): T {
 }
 
 /**
- * 遥控器分档步进工具。
- * - 左移（delta < 0）在首项时返回 consumed = false，使焦点自然回到左侧分类栏；
- * - 右移（delta > 0）即使到达末项也返回 consumed = true，避免焦点意外跑出中栏。
+ * 设置分档步进工具。
  */
 internal fun <T> stepOption(current: T, options: List<T>, delta: Int): Pair<T, Boolean> {
     if (options.isEmpty() || delta == 0) return current to false

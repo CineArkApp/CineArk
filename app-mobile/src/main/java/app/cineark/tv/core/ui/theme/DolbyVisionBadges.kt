@@ -240,7 +240,7 @@ fun DolbyVisionSplitBadge(
     }
 }
 
-/** 版本列表行内嵌杜比视界 Profile 微标（自动适配暗底静息态与白底遥控器聚焦态）。 */
+/** 版本列表行内嵌杜比视界 Profile 微标（自动适配暗底静息态与浅底高亮态）。 */
 @Composable
 fun DvInlineMicroChip(
     label: String,

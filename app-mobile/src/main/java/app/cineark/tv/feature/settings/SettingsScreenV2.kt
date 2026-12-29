@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
+import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.SettingsBackAction
 import app.cineark.tv.core.ui.adaptive.resolveSettingsBackAction
@@ -98,7 +99,7 @@ fun SettingsScreenV2(
         mode = layoutMode,
         hasSubPage = activeSubPage != null,
         compactDetailOpen = compactDetailOpen,
-        middlePaneFocused = middlePaneFocused,
+        middlePaneFocused = middlePaneFocused && profile.inputMode != ArkInputMode.TOUCH,
     )
     ArkBackHandler(enabled = !backup.modalOpen && backAction != SettingsBackAction.EXIT_SCREEN) {
         when (backAction) {
@@ -118,11 +119,11 @@ fun SettingsScreenV2(
             title = page.title,
             description = page.subtitle,
             hint = when (page) {
-                SettingsSubPage.OPEN_SOURCE_LICENSES -> "↑↓ 滚动 · 返回"
+                SettingsSubPage.OPEN_SOURCE_LICENSES -> "上下滑动阅读"
                 SettingsSubPage.HOME_CHART_LAYOUTS,
                 SettingsSubPage.VIDEO_VERSION_POLICY,
-                -> "←→ 调档 · 确定套用 · 返回"
-                else -> "确定勾选 · 返回"
+                -> "点击切换"
+                else -> "点击勾选"
             },
         )
     }

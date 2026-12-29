@@ -282,7 +282,6 @@ internal fun AddAccountRouteHost(
     AddAccountScreen(
         loginLoading = accountState.loginLoading,
         loginError = accountState.loginError,
-        qrUrl = rememberLoginUrl(context, vm, nav),
         onAdd = { name, base, type -> vm.addServer(name, base, type) { nav.resetTo(Route.ServerPicker) } },
         onLogin = { name, base, type, user, pass ->
             val cleanBase = base.trim().trimEnd('/')

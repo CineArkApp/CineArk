@@ -122,9 +122,22 @@ fun PersonDetailsScreen(
     LaunchedEffect(personState?.loading, returnFocus) {
         val pending = returnFocus ?: return@LaunchedEffect
         if (personState == null || personState.loading) return@LaunchedEffect
+        withFrameNanos { }
         if (pending.scrollY > 0) {
-            withFrameNanos { }
+            for (waitFrame in 0 until 12) {
+                if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
+                withFrameNanos { }
+            }
             scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
+        }
+        val (targetListState, targetIdx) = when (pending.section) {
+            PersonReturnSection.WORK -> worksListState to workReturnIdx
+            PersonReturnSection.TMDB_CREDIT -> tmdbListState to tmdbReturnIdx
+            PersonReturnSection.EPISODE -> episodesListState to episodeReturnIdx
+        }
+        if (targetIdx != null && targetIdx > 0) {
+            withFrameNanos { }
+            runCatching { targetListState.scrollToItem(targetIdx) }
         }
         onReturnFocusConsumed?.invoke()
     }

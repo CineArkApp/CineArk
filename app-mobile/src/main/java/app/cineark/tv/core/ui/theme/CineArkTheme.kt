@@ -147,6 +147,23 @@ object CineArkPalette {
         val DefaultGlow = Color(0xFFD99B3C)
         val PersonDefault = Color(0xFF4A3528)
     }
+
+    object SidePanelFocus {
+        val GradientStart = Color(0xFF283552).copy(alpha = 0.96f)
+        val GradientEnd = Color(0xFF1D2740).copy(alpha = 0.92f)
+        val SubtitleText = Color(0xFFDDE5F4)
+    }
+
+    object MobilePlayerChrome {
+        val ConsoleGlassV2Top = Color(0xFF0E1119).copy(alpha = 0.76f)
+        val ConsoleGlassV2Bottom = Color(0xFF080A10).copy(alpha = 0.86f)
+        val TopOrbBg = Color(0xFF262C3A).copy(alpha = 0.78f)
+        val ScrimBase = Color(0xFF05070B)
+        val CapsuleGlassTop = Color(0xFF1C2130).copy(alpha = 0.88f)
+        val CapsuleGlassBottom = Color(0xFF0E111A).copy(alpha = 0.93f)
+        val ConsoleGlassTop = Color(0xFF1D2231).copy(alpha = 0.89f)
+        val ConsoleGlassBottom = Color(0xFF0D1018).copy(alpha = 0.95f)
+    }
 }
 
 private val CineArkTypography = Typography(

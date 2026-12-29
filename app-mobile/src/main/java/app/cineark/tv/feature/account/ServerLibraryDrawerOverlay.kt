@@ -271,6 +271,8 @@ internal fun ServerLibraryDrawerPanel(
     } else {
         Modifier
             .fillMaxHeight()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Start))
+            .navigationBarsPadding()
             .padding(start = 18.dp, top = 18.dp, bottom = 18.dp)
             .width(384.dp)
             .clip(panelShape)

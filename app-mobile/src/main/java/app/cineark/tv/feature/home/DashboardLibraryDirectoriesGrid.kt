@@ -59,7 +59,6 @@ import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkPrimary
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 
@@ -325,12 +324,7 @@ fun DashboardLibraryDirectoriesGrid(
                                     onMoveUp = if (idx < cols) moveUpFromFirstRow else null,
                                     blockDown = isLastRow,
                                     onClick = { onOpenLibraryView(server, view) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .arkHorizontalRowBoundaryTrap(
-                                            isFirst = isFirstInRow,
-                                            isLast = isLastInRow,
-                                        ),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
                         }

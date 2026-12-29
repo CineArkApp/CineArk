@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
@@ -69,6 +70,7 @@ internal fun MobileSheetDanmakuPickerSubTab(
     var pickedAnime by remember(session.item.id, subRoute) {
         mutableStateOf<DanmakuCandidateAnime?>(null)
     }
+    ArkBackHandler(enabled = pickedAnime != null) { pickedAnime = null }
     val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(session.item.id, subRoute) {

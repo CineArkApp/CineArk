@@ -56,11 +56,7 @@ import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 
-/**
- * 两段式 TV 输入框：
- * - 浏览态（光标落在此处）：仅聚焦外层容器，不触发输入法；显示高亮白描边与「按确认键输入」提示。
- * - 编辑态（按确认键/点击后）：切入 BasicTextField 并主动唤起输入法；按返回/上下键/完成退出并隐藏键盘。
- */
+/** 移动端密码输入框（支持显隐切换与系统输入法联动）。 */
 @Composable
 internal fun AccountPasswordField(
     value: String,

@@ -81,7 +81,6 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
 import app.cineark.tv.feature.server.MediaLibraryView
 import coil3.compose.AsyncImage
@@ -417,9 +416,7 @@ internal fun DashboardLibraryDirectoriesGrid(
                     onNavigateUpToTopBar = if (idx < dirCols) onNavigateUpToTopBar else null,
                     onCardFocused = onCardFocused,
                     onClick = { onViewClick(idx, view) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow),
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }

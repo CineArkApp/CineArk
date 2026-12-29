@@ -130,8 +130,20 @@ fun LibraryScreen(
         else LibraryQuery.apply(sourceItems, sortBy, descending, statusFilter, typeFilter)
     }
 
+    val scopeKey = remember(titleOverride, activeLibraryViewId, activeServer?.id) {
+        Triple(titleOverride, activeLibraryViewId, activeServer?.id)
+    }
     val internalGridState = rememberLazyGridState()
     val gridState = externalGridState ?: internalGridState
+    // 仅在用户主动切换排序/方向/筛选/合集折叠时滚回顶部；跳过首次挂载，避免从详情页返回时丢失原浏览位置。
+    var didInitOptions by remember(scopeKey) { mutableStateOf(false) }
+    LaunchedEffect(sortBy, descending, statusFilter, typeFilter, collapseCollections) {
+        if (!didInitOptions) {
+            didInitOptions = true
+        } else {
+            gridState.scrollToItem(0)
+        }
+    }
     val nearBottom by remember(displayed.size, libraryState.libraryHasMore) {
         derivedStateOf {
             val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
@@ -155,9 +167,6 @@ fun LibraryScreen(
         if (parts.isEmpty()) "筛选" else "筛选：${parts.joinToString("·")}"
     }
 
-    val scopeKey = remember(titleOverride, activeLibraryViewId, activeServer?.id) {
-        Triple(titleOverride, activeLibraryViewId, activeServer?.id)
-    }
     val headerFirstFocus = remember { FocusRequester() }
 
     Box(modifier.fillMaxSize().background(LibraryBg)) {

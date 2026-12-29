@@ -1,7 +1,7 @@
 # Preserve surviving app class names for readable crash stack traces.
 -keepnames class app.cineark.tv.**
 
-# Keep native bridge classes for Media3 FFmpeg audio decoder, spdif IEC61937 muxer, and ass-media libass renderer.
+# Keep native bridge classes for Media3 FFmpeg audio decoder, libdovi, and ass-media libass renderer.
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
 -keep class com.suyashbelekar.exoplayerhdrutils.libdovi.** { *; }
 -keep class androidx.media3.decoder.SimpleDecoderOutputBuffer {

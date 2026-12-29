@@ -103,12 +103,22 @@ internal fun CineArkAppHost(
     }
 
     val navTick by vm.navigateToPlayer.collectAsState()
-    LaunchedEffect(navTick) {
-        if (navTick > 0) nav.navigateTo(Route.Player, hasServers)
+    LaunchedEffect(navTick, accountState.serversLoaded) {
+        if (navTick > 0 && accountState.serversLoaded) {
+            if (nav.navState.current == null && hasServers) {
+                nav.dashboardTab = startupDashboardTab(appSettings.startupPage)
+                nav.resetTo(configuredStartRoute)
+            }
+            vm.consumeNavigateToPlayer(navTick)
+            nav.navigateTo(Route.Player, hasServers || vm.currentSession.value != null)
+        }
     }
     val completedTick by vm.playbackCompleted.collectAsState()
     LaunchedEffect(completedTick) {
-        if (completedTick > 0) nav.exitPlayerOnComplete(hasServers, vm.detailsState.value.currentItem)
+        if (completedTick > 0) {
+            vm.consumePlaybackCompleted(completedTick)
+            nav.exitPlayerOnComplete(hasServers, vm.detailsState.value.currentItem)
+        }
     }
 
     if (!accountState.serversLoaded) {

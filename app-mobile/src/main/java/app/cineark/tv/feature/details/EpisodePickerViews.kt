@@ -63,7 +63,6 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
-import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
@@ -166,8 +165,7 @@ internal fun EpisodeCardsStrip(
                 Column(
                     modifier = Modifier
                         .width(cardWidth)
-                        .zIndex(if (focused) 1f else 0f)
-                        .arkHorizontalRowBoundaryTrap(isFirst = idx == 0, isLast = idx == slice.lastIndex),
+                        .zIndex(if (focused) 1f else 0f),
                 ) {
                     Box(
                         modifier = Modifier

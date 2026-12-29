@@ -62,7 +62,7 @@ import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
  * 服务器多线路管理浮层：
  * - 左栏圆形头像 + 昵称/服务器名。
  * - 右栏：默认线路 ✓ + 自定义线路胶囊列表（右侧带 ✓，长按编辑或删除）+ 「+ 添加线路」入口。
- * - 点击「+ 添加线路」或编辑线路进入与 `AddAccountScreen` 同构的双栏扫码添加/编辑页（支持手机扫码填写 + 电视端手动填写）。
+ * - 点击「+ 添加线路」或编辑线路进入移动端表单添加/编辑页。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -196,14 +196,20 @@ fun AccountServerRouteOverlay(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 80.dp, vertical = 48.dp),
+                    .horizontalDisplayCutoutPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 36.dp, vertical = 36.dp),
+                horizontalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterHorizontally),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AccountAvatarStage(account = account)
-                Spacer(Modifier.width(96.dp))
+                AccountAvatarStage(
+                    account = account,
+                    modifier = Modifier.widthIn(max = 240.dp),
+                )
                 Column(
                     modifier = Modifier
-                        .width(340.dp)
+                        .weight(1f, fill = false)
+                        .widthIn(min = 260.dp, max = 360.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
@@ -269,7 +275,12 @@ fun AccountServerRouteOverlay(
             Box(
                 Modifier
                     .fillMaxSize()
-                    .background(CineArkScrimMedium),
+                    .background(CineArkScrimMedium)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { actionRouteTarget = null },
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Column(
@@ -277,6 +288,11 @@ fun AccountServerRouteOverlay(
                         .fillMaxWidth(0.90f).widthIn(max = 320.dp)
                         .clip(RouteDialogShape)
                         .background(PanelBg)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {},
+                        )
                         .padding(24.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {

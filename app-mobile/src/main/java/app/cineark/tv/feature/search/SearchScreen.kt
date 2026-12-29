@@ -141,7 +141,16 @@ fun SearchScreen(
         val trimmed = query.trim()
         if (trimmed.isNotEmpty()) { keyboardController?.hide(); onSearch(trimmed) }
     }
-    LaunchedEffect(query.trim()) { onQueryEdited(query) }
+    val hasInitialResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
+    // 从详情页返回重建且已有搜索结果时，跳过首次挂载自动触发的 onQueryEdited，避免 320ms 后误重搜重置列表。
+    var skippedInitialRemountSearch by remember { mutableStateOf(false) }
+    LaunchedEffect(query.trim()) {
+        if (!skippedInitialRemountSearch) {
+            skippedInitialRemountSearch = true
+            if (query.trim().isNotEmpty() && hasInitialResults) return@LaunchedEffect
+        }
+        onQueryEdited(query)
+    }
     DisposableEffect(Unit) { onDispose { onCancelSearch() } }
     Box(modifier.fillMaxSize().background(ArkBgDeep)) {
         Column(Modifier.fillMaxSize()) {
