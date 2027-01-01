@@ -18,7 +18,9 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.app.CineArkApplication
+import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveSettingsLayoutMode
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.theme.CineArkTheme
@@ -33,6 +35,7 @@ class MobileSettingsRegressionTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
+    private var singlePaneDrilldown = true
     private val host = object : ArkBackHandlerHost {
         @Composable
         override fun Register(enabled: Boolean, onBack: () -> Unit) {
@@ -48,6 +51,7 @@ class MobileSettingsRegressionTest {
                 windowWidthDp = config.screenWidthDp,
                 windowHeightDp = config.screenHeightDp,
             )
+            singlePaneDrilldown = resolveSettingsLayoutMode(profile) == ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN
             CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
                 CineArkTheme(profile = profile) {
                     content()
@@ -92,20 +96,24 @@ class MobileSettingsRegressionTest {
         assertFalse("手机端不应展示卡片光晕", exists(hasText("卡片光晕")))
         assertFalse("手机端不应展示焦点边框呼吸", exists(hasText("焦点边框呼吸")))
         assertFalse("手机端不应展示焦点自由移动", exists(hasText("焦点自由移动")))
-        back()
-        waitFor(displayCat)
+        if (singlePaneDrilldown) {
+            back()
+            waitFor(displayCat)
+        }
 
         val playbackCat = hasText("播放与解码") and hasClickAction()
         waitFor(playbackCat)
         compose.onAllNodes(playbackCat).onFirst().performTouchInput { click() }
-        waitFor(hasText("默认视频版本"))
+        waitFor(hasText("默认片源"))
         assertFalse("手机端不应展示 IEC 源码直通", exists(hasText("IEC 源码直通")))
         assertFalse("手机端不应展示 IEC 直通", exists(hasText("IEC 直通")))
         assertFalse("手机端不应展示显示与刷新率分组", exists(hasText("显示与刷新率")))
         assertFalse("手机端不应展示自动匹配视频帧率", exists(hasText("自动匹配视频帧率")))
         assertFalse("手机端不应展示切换黑屏延迟起播", exists(hasText("切换黑屏延迟起播")))
-        back()
-        waitFor(displayCat)
+        if (singlePaneDrilldown) {
+            back()
+            waitFor(displayCat)
+        }
 
         val controlsCat = hasText("播控与跳过") and hasClickAction()
         waitFor(controlsCat)
@@ -113,8 +121,10 @@ class MobileSettingsRegressionTest {
         waitFor(hasText("返回键二次确认退出"))
         assertFalse("手机端不应展示快进 / 快退步长", exists(hasText("快进 / 快退步长")))
         assertFalse("手机端不应展示跳转确认延迟", exists(hasText("跳转确认延迟")))
-        back()
-        waitFor(displayCat)
+        if (singlePaneDrilldown) {
+            back()
+            waitFor(displayCat)
+        }
     }
 
     @Test

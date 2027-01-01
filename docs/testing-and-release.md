@@ -38,9 +38,9 @@ adb devices
 
 同时试升 Activity 和 Lifecycle 使实际解析的 Compose UI 从 1.7.5 变为 1.9.2，增加 81 条界面提示，包括窗口尺寸 40 条、Modifier 参数 40 条和资源读取 1 条。已撤回这两组试升。后续整体升级 Compose 时，需复验平板分栏、窗口尺寸变化、遥控焦点和硬件返回。
 
-`MediaNetworkPolicy` 在写出 HTTP 请求前逐跳核对连接对端。只允许直连的回环、链路本地、IPv4 私网和 IPv6 ULA 地址。公网或代理地址填写完整的 HTTPS URL。即使在内网，HTTP 仍会明文传送请求，请优先使用 HTTPS。不要仅凭域名后缀判定局域网。
+`MediaNetworkPolicy` 在写出 HTTP 请求与每次重定向前逐跳核对目标主机与标签授权：固定更新、元数据及弹幕域名（`github.com`、`githubusercontent.com`、`themoviedb.org`、`tmdb.org`、`douban.com`、`doubanio.com`、`imdb.com`、`dandanplay.net`）在 Android `network_security_config.xml` 与拦截器层双重强制 HTTPS；未标记请求仅允许直连回环、链路本地、IPv4 私网、CGNAT（`100.64.0.0/10`）与 IPv6 ULA 地址；无协议公网域名登录探测仅尝试 `https://`，绝不静默降级为 HTTP。用户显式填写的 `http://` 服务器地址仅通过 `AllowServerCleartextTag` 授权其原始 Origin（禁止控制面从 HTTPS 重定向降级至 HTTP）；流媒体播放（`AllowStreamingCleartextTag`）与外部图床 302 跳转在跨源时自动剥离全部认证头与同值服务器令牌。
 
-复测时运行 `MediaNetworkPolicyTest`、`DeviceUpdateFeedTest` 及两端的 `NetworkConfigTest`。新建网络入口应复用 AppGraph 的受限客户端，或显式应用 `restrictCleartextToLan()`。系统默认配置仍允许未列出的 HTTP 域名，绕开应用网络层会丢失直连地址检查。
+复测时运行 `MediaNetworkPolicyTest`、`ServerAuthHardeningTest`、`DeviceUpdateFeedTest`、两端的 `NetworkConfigTest` 以及 `HttpSecurityEmulatorEndToEndTest`。新建网络入口应复用 AppGraph 的受限客户端，或显式应用 `restrictCleartextToLan()`。系统默认配置仍允许未列出的 HTTP 域名，绕开应用网络层会丢失逐跳检查与跨源凭据剥离保护。
 
 ## 2　回归用例和设备矩阵
 
@@ -59,7 +59,7 @@ adb devices
 
 **测试环境。** 沿用 CI 的 API 35 x86_64，TV 用 1920×1080、240 dpi，手机用 1080×2400、420 dpi。另覆盖最短边至少 600dp 的平板、手机横屏和最低支持的 API 24。正式包覆盖 `arm64-v8a` 与 `armeabi-v7a`。通过模拟器不能代替 TV 音频和刷新率实机结论。
 
-`SeekReviewTest`、`TvFormReviewTest`、`SettingsTvFocusRegressionTest` 和 `ServerDrawerTvFocusRegressionTest` 归属 TV 模块；`TabletFormReviewTest`、`MobilePlayerInteractionTest`、`MobileSeekReviewTest`、`MobileSettingsRegressionTest` 和 `MobileServerDrawerRegressionTest` 归属手机模块。`testing/src` 仅保留双端共享的回归用例。
+`SeekReviewTest`、`TvFormReviewTest`、`SettingsTvFocusRegressionTest` 和 `TvRound2RuntimeVerificationTest` 归属 TV 模块；`TabletFormReviewTest`、`MobilePlayerInteractionTest`、`MobileSeekReviewTest`、`MobileSettingsRegressionTest`、`MobileServerDrawerRegressionTest`、`MobilePipRuntimeVerificationTest` 和 `MobileRound2RuntimeVerificationTest` 归属手机模块。`testing/src` 仅保留双端共享的回归用例（含 `HttpSecurityEmulatorEndToEndTest`）。
 
 ## 3　检查最终 APK 是否混入对方能力
 

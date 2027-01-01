@@ -78,11 +78,11 @@
 | 领域 | 公共层（`:core` / `:feature`） | TV 专属（`:app-tv`） | 手机与平板专属（`:app-mobile`） |
 |---|---|---|---|
 | **应用入口与路由** | `feature`: `app/AppGraph.kt`、`feature/main/MainViewModel.kt` | `app/MainActivity.kt`、`CineArkAppHost.kt`、`DeviceLogin.kt`、`InstalledClient.kt` | `app/MainActivity.kt`、`CineArkAppHost.kt`、`InstalledClient.kt` |
-| **自适应与主题** | — | `core/ui/adaptive/ArkUiProfile.kt`（恒定 `TV`）、`core/ui/theme/TvFocus.kt`、`TvInputGestures.kt`、`TvDeferredTextField.kt` | `core/ui/adaptive/ArkUiProfile.kt`（`PHONE`/`TABLET`/`DESKTOP`）、`core/ui/theme/ArkMobileControls.kt`、`ArkSurfaceTokens.kt` |
-| **首页与导航** | `feature`: `feature/home/*`、`feature/state/*` | `feature/home/TvNavigation.kt`、`TvDashboardTopBar.kt`、`TvHistoryCards.kt` | `feature/home/MobileNavigation.kt`、`DashboardMobileChrome.kt`、`MobileHistoryCards.kt` |
-| **账号与线路** | `core`: `core/auth/*`<br>`feature`: `feature/account/AccountAndRouteCoordinator.kt` | `feature/account/TvAddAccountLayout.kt`、`QrLoginServer.kt`、`QrAddRouteServer.kt` | `feature/account/MobileAddAccountLayout.kt`、`MobileEditProfile.kt` |
-| **设置与备份** | `core`: `core/settings/AppSettingsStore.kt`、`AudioOutputMode.kt`、`core/data/backup/BackupManager.kt` | `feature/settings/TvSettingsStore.kt`、`TvSettingsLayout.kt`、`TvControls.kt`、`BackupQrOverlay.kt`、`core/data/backup/BackupTransferServer.kt` | `feature/settings/MobileSettingsLayout.kt`、`DocumentBackup.kt`、`MobileBackupFlow.kt`、`core/data/backup/MobileBackupFiles.kt` |
-| **播放器与音视频** | `core`: `feature/player/PlayerController.kt`、`PlayerRendererFactory.kt`、`dv/*`、`ass/*`<br>`feature`: `feature/player/PlaybackSessionCoordinator.kt`、`PlaybackSourceResolver.kt` | `feature/player/TvPlaybackControls.kt`、`TvVideoInput.kt`、`PlayerBentoOsdPanel.kt`、`TvDisplaySync.kt`、`DisplayRefreshRateController.kt`、`TvAudioSink.kt`、`audio/SpdifMuxer.kt` | `feature/player/MobilePlaybackControls.kt`、`MobilePlaybackInteraction.kt`、`PlayerTouchGestureLayer.kt`、`MobilePlayerOsdOverlay.kt`、`MobilePlayerSheetPanel.kt`、`MobileAudioSink.kt` |
+| **自适应与主题** | — | `core/ui/adaptive/ArkUiProfile.kt`（恒定 `TV`）、`core/ui/theme/ArkCinemaGlass.kt`、`TvFocus.kt`、`TvInputGestures.kt`、`TvDeferredTextField.kt` | `core/ui/adaptive/ArkUiProfile.kt`（`PHONE`/`TABLET`/`DESKTOP`）、`ArkDimens.kt`、`core/ui/theme/ArkCinemaGlass.kt`、`ArkMobileControls.kt`、`ArkSurfaceTokens.kt` |
+| **首页、媒体库与导航** | `feature`: `feature/home/*`、`feature/library/*`、`feature/state/*` | `feature/home/TvNavigation.kt`、`TvDashboardTopBar.kt`、`TvHistoryCards.kt`、`feature/library/LibraryFilterPanels.kt`、`LibraryFilterControls.kt` | `feature/home/MobileNavigation.kt`、`DashboardMobileChrome.kt`、`MobileHistoryCards.kt`、`MobileServerLibraryLayout.kt`、`feature/library/LibraryFilterPanels.kt`、`LibraryFilterControls.kt` |
+| **账号与线路** | `core`: `core/auth/*`<br>`feature`: `feature/account/AccountAndRouteCoordinator.kt` | `feature/account/TvAddAccountLayout.kt`、`TvEditProfile.kt`、`QrLoginServer.kt`、`QrAddRouteServer.kt` | `feature/account/MobileAddAccountLayout.kt`、`MobileEditProfile.kt` |
+| **设置与备份** | `core`: `core/settings/AppSettingsStore.kt`、`AudioOutputMode.kt`、`core/data/backup/BackupManager.kt` | `feature/settings/TvSettingsStore.kt`、`TvSettingsLayout.kt`、`TvControls.kt`、`BackupQrOverlay.kt`、`core/data/backup/BackupTransferServer.kt` | `feature/settings/MobileSettingsStore.kt`、`MobileSettingsLayout.kt`、`DocumentBackup.kt`、`MobileBackupFlow.kt`、`core/data/backup/MobileBackupFiles.kt` |
+| **播放器与音视频** | `core`: `feature/player/PlayerController.kt`、`PlayerRendererFactory.kt`、`dv/*`、`ass/*`<br>`feature`: `feature/player/PlaybackSessionCoordinator.kt`、`PlaybackSourceResolver.kt` | `feature/player/TvPlaybackControls.kt`、`TvVideoInput.kt`、`PlayerBentoOsdPanel.kt`、`TvDisplaySync.kt`、`DisplayRefreshRateController.kt`、`TvAudioSink.kt`、`audio/SpdifMuxer.kt` | `feature/player/MobilePipSupport.kt`、`MobilePlaybackControls.kt`、`MobilePlaybackInteraction.kt`、`PlayerTouchGestureLayer.kt`、`MobilePlayerOsdOverlay.kt`、`MobilePlayerSheetPanel.kt`、`MobileAudioSink.kt` |
 | **更新与崩溃保护** | `core`: `feature/update/*`、`core/crash/StartupGuard.kt`、`CrashHandler.kt`<br>`feature`: `feature/main/AppMaintenanceCoordinator.kt` | `core/crash/CrashReportActivity.kt`、`RecoveryActivity.kt`、`AndroidManifest.xml` | `core/crash/CrashReportActivity.kt`、`RecoveryActivity.kt`、`AndroidManifest.xml` |
 
 ---
@@ -105,8 +105,8 @@
    * 升级任意数据库表结构时，必须在 `:core` 中递增版本号、编写完整 Room `Migration` 并补充升级单测，确保 TV 与手机老用户覆盖安装均无损迁移。
    * `cineark_device_identity` 严禁进入备份导出，防止跨设备恢复引发账号互踢。
 5. **敏感信息与日志脱敏**：
-   * 播放器诊断统一使用 `PlayerDiagnosticLogger`（只记错误码、异常类名与精简堆栈，绝不拼入异常原文、播放 URL、Token 或 Cookie）。
-   * 任何公共网络请求统一复用 `AppGraph` 的受限客户端或 `MediaNetworkPolicy.restrictCleartextToLan()`，固定公网域名禁止明文 HTTP。
+   * 播放器诊断统一使用 `PlayerDiagnosticLogger`（只记错误码、异常类名与精简堆栈，绝不拼入异常原文、播放 URL、Token 或 Cookie）；`CrashHandler` 统一脱敏 API 密钥与云存储签名参数。
+   * 公共网络请求统一复用 `AppGraph` 受限客户端或 `MediaNetworkPolicy.restrictCleartextToLan()`：固定更新/元数据/弹幕域名强制 HTTPS；用户显式配置的 `http://` 媒体服务器通过 `AllowServerCleartextTag` 仅放行其原始 Origin（严禁 API 控制面 HTTPS→HTTP 降级）；流媒体直链与网盘跨协议 302 跳转统一走 `AllowStreamingCleartextTag` 并在跨源时剥离认证头及泄露的服务器令牌。
 6. **公共改动强制双端验证**：
    * 只要修改了 `core/`、`feature/`、`testing/`、`gradle/libs.versions.toml` 或 `.github/`，提交前必须同时通过 TV 与手机两端的编译、单元测试与 Lint。
 
@@ -136,7 +136,7 @@
   * 交互以点击、长按、滑动为主，文本输入直接使用标准系统输入法联动。
   * **严禁引入 TV 专属交互**（如两段式输入框、D-Pad 长按守卫、`arkHorizontalRowBoundaryTrap` 边界焦点陷阱、遥控器键位提示文案 `↑↓`/`←→`）。外接键盘仅保留标准浏览与激活，不得切换为 TV 形态。
 * **手机专属设置与备份**：
-  * 若后续需要新增**手机专属设置**（如手势灵敏度、默认横屏方向等），参照 TV 模式在 `app-mobile` 中新建 `MobileSettingsStore` 与 `SCHEMA` 并通过 `app-mobile/.../InstalledClient.kt` 注册给 `ClientPlatform.deviceSettingsSchema`，不要把手机专属键塞进公共 `AppSettingsStore`。
+  * 新增**手机专属设置**（如画中画自动小窗 `mobile_auto_enter_pip`、按服媒体库布局 `mobile_server_library_layouts` 等）时，统一写入 `app-mobile/.../feature/settings/MobileSettingsStore.kt` 与 `MobileSettingsStore.SCHEMA`（已通过 `app-mobile/.../InstalledClient.kt` 注册给 `ClientPlatform.deviceSettingsSchema`，并通过 `rememberMobileSettings(store)` 响应式订阅），不要把手机专属键塞进公共 `AppSettingsStore`。
   * 备份导入导出统一走系统 SAF（`MobileBackupFlow` / `MobileBackupFiles`），严禁引入局域网 HTTP 扫码传输服务或 `ZXing`。
 * **纯净度与开源声明**：
   * 严禁在 `app-mobile/build.gradle.kts` 中引入 `zxing-core`、`libcineark_spdif.so` 或任何 TV 专属依赖。
@@ -148,6 +148,46 @@
 
 * **产品设计分化时**：直接按本端最佳体验自由修改，**不必为了“代码长得像”而迁就另一端**。
 * **修补双端共有的 UI 逻辑 Bug 时**：在提交前用 `batch_search` 确认另一端是否也有同源实现；若两端均受影响，在同一 PR 或紧随其后的独立提交中一并修复并各自验证。
+
+### 5.4 统一 UI 色彩与焦点设计语言（双端强制红线）
+
+> **最高原则**：`:app-tv` 与 `:app-mobile` 必须严格遵循同一套 **「暖曜石影院 · 暗色提亮 + 琥珀金边」** 视觉设计语言。后续新增任何页面、弹窗、卡片、按钮或筛选控件时，**一律复用现有语义令牌与公共组件，严禁另起炉灶搞第二套色彩或焦点风格**。
+
+#### 1. 严禁清单（Code Review 一票否决）
+1. **禁止大面积反白焦点**：严禁将大卡片、列表行、筛选面板、设置行、媒体信息卡或播放器 OSD 获焦底色设为纯白/浅灰（如 `Color.White`、`CineArkOnDark`、`0xFFF6F1E2`），避免暗室观影刺眼闪屏与次要文案发灰。
+2. **禁止自造独立色板**：严禁在业务文件内硬编码局部冷蓝/杂色焦点背景（如旧版 `0xFF283552`）或绕开 `CineArkTheme` / `ArkCinemaGlass` 另写私有配色。
+3. **禁止焦点逻辑倒挂**：严禁出现主操作按钮「未获焦高亮实心橙 → 获焦反白变淡」的反向反馈。
+4. **禁止「边框套娃」**：`CinemaGlassCard` 等外层玻璃容器已有统一描边时，容器内部**未获焦列表行默认不加边框**（仅获焦或激活态显边）；单个危险操作行（如「移除账号」）直接渲染为单层独立暗红卡，严禁再套一层 `CinemaGlassCard(danger = true)`。
+5. **禁止混用亮/暗字令牌**：`ArkFocusText` / `CineArkFocusText` 仅用于暗色提亮焦点底（`#F4F6FA`）；实心琥珀金底（`CinemaGoldButtonBrush`、`CineArkGoldBrush`、`CineArkPrimary` 徽章）必须使用 `ArkTextOnGold`（`#0B0D12`）。
+
+#### 2. 唯一事实来源令牌表（`CineArkTheme.kt` / `TvFocus.kt` / `ArkSurfaceTokens.kt` / `ArkCinemaGlass.kt`）
+
+| 语义角色 | 标准令牌 / 画刷 | 数值 / 规范 | 适用范围 |
+| :--- | :--- | :--- | :--- |
+| 画布与基础卡片 | `CineArkBg` / `CinemaGlassCardBrush` | `#0B0D12` / `#1A1E2A → #121620` | 全站深色画布与毛玻璃卡片 |
+| 常规获焦 / 激活底（大面积） | `CineArkFocusSurface` / `TvCinemaFocusGlassBrush` | `#2D271F → #201E24`（暖曜石微金提亮） | 大卡片、列表行、设置行、详情侧边栏、筛选行 |
+| 强对比获焦 / 激活底（小控件） | `CineArkFocusSurfaceStrong`（`ArkFocusBg` / `FocusFillBg`） | `#352E23` | 顶栏胶囊、Tab、筛选芯片、播放器 OSD、搜索标签 |
+| 常规获焦描边 | `CineArkFocusBorder`（`ArkFocusBorder` / `TvCinemaFocusBorder`） | `CineArkGoldLight` (`#FFD166`), `2.dp` | TV 所有常规获焦控件统一金边；海报卡走 `Modifier.arkCardFocus` 暗缝金环 |
+| 常规获焦主字 / 副字 | `CineArkFocusText`（`ArkFocusText`）/ `CineArkFocusSubText`（`ArkFocusSubText`） | `#F4F6FA` / `#D6DCE6` | 暗色提亮获焦底上的高对比主/次文案 |
+| 实心金底深字（专用） | `ArkTextOnGold`（`CineArkTextOnAccent`） | `#0B0D12` | 实心琥珀金 CTA、杜比/评分/当前章节金底徽章、排序激活行 |
+| 主 CTA 闲置 / 点亮 | `CinemaGlassWarmBrush` + `CinemaGlassWarmBorder` → `CinemaGoldButtonBrush` + `CinemaPrimaryFocusBorder` | TV 闲置暖金玻璃、获焦才点亮实心琥珀金；Mobile 默认实心琥珀金 | `TvCinemaPrimaryButton`、`CinemaPrimaryButton`、详情播放主按钮 |
+| 危险项闲置 / 点亮 | `CinemaGlassDangerBrush` + `CinemaGlassDangerBorder` → `CinemaDangerFocusBg` + `CinemaDangerFocusBorder` | 闲置单层暗红 (`#2E171D`) + 柔红字；点亮实心珊瑚红 (`#D9383A`) + 纯白粗字 | 移除账号、确认删除、移出继续观看、长按危险操作 |
+| 外层容器未获焦描边 | `CineArkGlassBorder` / `CineArkGlassBorderStrong` | `CineArkOnDark` 的 `9%` / `18%` | 玻璃卡片/面板克制外框，严禁调高到与焦点抢戏 |
+| TV 右下角提示安全边距 | `TvHintSafeEndPadding` / `TvHintSafeBottomPadding` | `48.dp` / `28.dp` | 全站 `GlobalHintText` 统一边距，避开电视 Overscan |
+
+#### 3. TV 与 Mobile 双端等价映射规则
+
+| 控件类型 | TV（`:app-tv`，D-Pad 常驻焦点） | Mobile（`:app-mobile`，Touch 选中 / 按压） |
+| :--- | :--- | :--- |
+| **普通卡片 / 列表行** | 闲置无内框 → 获焦：暖曜石微金底 + `2.dp` 琥珀金边 + 轻缩放 | 闲置无内框（细分割线）→ 激活/选中：暖曜石微金底 + `1.dp` 金边；按压：轻缩并暖金提亮 |
+| **主操作按钮（CTA）** | **「焦点即点亮」**：闲置暖金半透玻璃 + 暖金字 → 获焦实心琥珀金渐变 + `ArkTextOnGold` 粗字 | **默认实心琥珀金渐变** + `ArkTextOnGold` 粗字（与 TV 获焦态一致）；按压轻缩 `0.97f` + 亮金高光边 |
+| **次级按钮** | 闲置灰玻璃 → 获焦暖曜石微金底 + `2.dp` 金边 + 金色图标 | 闲置灰玻璃 → `warm=true`/按压切换暖曜石微金底 + 金边 + 金色图标 |
+| **危险操作** | 闲置单层暗红卡 → 获焦实心珊瑚红 + 纯白粗字 | 列表入口单层暗红卡 + 柔红字；二次确认按钮实心珊瑚红 + 纯白粗字 |
+| **彩色图标与状态徽章** | 获焦时**必须保留** `CinemaIconBadge` 与状态胶囊的原始语义色，禁止退化成灰黑 | 与 TV 保持一致，不因选中态去色 |
+
+#### 4. 布局、交互与自动化守卫
+* **TV 10-foot 布局约束**：单/少量条目列表（如服务器选择页）应限宽居中或使用卡片网格，禁止将手机列表行拉满 100% 电视宽屏；多账号操作菜单仅在 `accounts.size > 1` 时显示「移动」，危险操作行不显示右侧 `>` 导航箭头。
+* **自动化测试红线**：修改主题或焦点令牌后，必须同时通过 `TvFocusPaletteAliasesTest`（校验焦点底亮度 `< 0.12f`、玻璃描边 `alpha <= 0.10f`、`SidePanelFocus` 同步暖曜石）以及共享 `CineArkThemePaletteTest`（双端令牌一致绑定），**严禁为了绕过报错而放宽断言**。
 
 ---
 

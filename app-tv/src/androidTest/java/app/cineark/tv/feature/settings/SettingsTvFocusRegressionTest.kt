@@ -201,9 +201,19 @@ class SettingsTvFocusRegressionTest {
             key(Key.DirectionDown)
             waitFor(dataRail and isFocused())
             key(Key.DirectionRight)
-            compose.waitUntil(3_000) {
-                exists(isFocused() and hasClickAction()) && !exists(dataRail and isFocused())
-            }
+            val exportQrRow = hasText("扫码导出备份") and hasClickAction()
+            waitFor(exportQrRow and isFocused())
+            compose.onAllNodes(dataRail).onFirst().assertIsNotFocused()
+
+            val crashLogRow = hasText("最近崩溃日志") and hasClickAction()
+            waitFor(crashLogRow)
+            compose.onAllNodes(crashLogRow).onFirst().performScrollTo()
+            compose.onAllNodes(crashLogRow).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            waitFor(crashLogRow and isFocused())
+            key(Key.DirectionDown)
+            assertFalse("末行按 ↓ 不得逃逸回左栏", exists(dataRail and isFocused()))
+            compose.onAllNodes(crashLogRow).onFirst().assertIsFocused()
+
             key(Key.DirectionLeft)
             waitFor(dataRail and isFocused())
             assertEquals("首页推荐", store.state.value.startupPage)

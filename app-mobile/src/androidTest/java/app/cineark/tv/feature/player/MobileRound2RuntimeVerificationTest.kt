@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
@@ -22,12 +23,14 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
+import androidx.compose.ui.test.swipeUp
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import app.cineark.tv.app.CineArkApplication
@@ -39,12 +42,14 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.backup.BackupManager
 import app.cineark.tv.core.data.net.restrictCleartextToLan
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
 import app.cineark.tv.core.ui.platform.NoOpArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkTheme
+import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.home.DashboardScreen
 import app.cineark.tv.feature.home.ServerLibraryLayoutConfig
 import app.cineark.tv.feature.home.applyServerLibraryLayout
@@ -54,12 +59,18 @@ import app.cineark.tv.feature.home.filterHomeItemsForLibraryLayout
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.server.MediaSubtitleTrack
+import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.settings.MobileSettingsStore
 import app.cineark.tv.feature.state.DashboardTab
+import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PlayerSession
+import kotlin.math.abs
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -117,7 +128,7 @@ class MobileRound2RuntimeVerificationTest {
     }
 
     @Test
-    fun mobileChapterSheetAutoScrollsToActiveChapterFromBothPillAndMoreMenu() {
+    fun mobileChapterDrawerAutoScrollsToActiveChapterFromPill() {
         val wav = buildSilentWav(120)
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
@@ -193,31 +204,28 @@ class MobileRound2RuntimeVerificationTest {
                 pillNode.performScrollTo()
             }
             pillNode.performTouchInput { click() }
+            waitFor(hasText("章节 · 共 20 章"))
 
-            val ch15Matcher = hasText("15. 章节标题15", substring = true)
+            val ch15Matcher = hasText("章节标题15", substring = true)
             waitFor(ch15Matcher)
             compose.waitForIdle()
 
             val rootBounds = compose.onRoot().getBoundsInRoot()
             val ch15Bounds = compose.onNode(ch15Matcher).assertIsDisplayed().getBoundsInRoot()
             assertTrue(
-                "第 15 章应自动滚入抽屉可视区域内: ch15Bounds=$ch15Bounds, root=$rootBounds",
-                ch15Bounds.top.value >= 0f && ch15Bounds.bottom.value <= rootBounds.bottom.value,
+                "第 15 章卡片应自动横向滚入抽屉可视区域内: ch15Bounds=$ch15Bounds, root=$rootBounds",
+                ch15Bounds.left.value >= 0f && ch15Bounds.right.value <= rootBounds.right.value &&
+                    ch15Bounds.top.value >= 0f && ch15Bounds.bottom.value <= rootBounds.bottom.value,
             )
 
-            // 点击第 16 章（75s），验证立即快跳并自动收起抽屉
-            val ch16Matcher = hasText("16. 章节标题16", substring = true)
+            // 点击第 16 章卡片（75s），验证立即快跳并自动收起底部横向章节抽屉
+            val ch16Matcher = hasText("章节标题16", substring = true)
             compose.onNode(ch16Matcher).performTouchInput { click() }
-            compose.waitUntil(5_000L) { !exists(hasText("章节快跳（共 20 章）")) }
+            compose.waitUntil(5_000L) { !exists(hasText("章节 · 共 20 章")) }
             val jumpedPos = compose.runOnUiThread { ctrl.player!!.currentPosition }
             assertTrue("点击第 16 章应跳转至 75000ms 附近，实际=${jumpedPos}ms", jumpedPos in 74_500L..75_500L)
 
-            // 路径 B：将播放进度切回 2s（第 1 章），从顶栏「更多选项与详情」向下滚动点击「章节列表」，验证自动滚回顶部显示第 1 章
-            compose.runOnUiThread {
-                ctrl.player!!.seekTo(2_000L)
-                ctrl.player!!.pause()
-            }
-            compose.waitForIdle()
+            // 打开顶栏「更多选项与详情」，验证精简后的「更多」保留「画面比例」且不重复展示「章节列表」「小窗画中画」「影片详情」
             val moreBtn = hasContentDescription("更多选项与详情")
             if (!exists(moreBtn)) {
                 compose.onRoot().performTouchInput { click() }
@@ -225,18 +233,10 @@ class MobileRound2RuntimeVerificationTest {
             waitFor(moreBtn)
             compose.onNode(moreBtn).performTouchInput { click() }
 
-            val moreChaptersEntry = hasText("章节列表", substring = true) and hasClickAction()
-            waitFor(moreChaptersEntry)
-            val entryNode = compose.onAllNodes(moreChaptersEntry).onFirst()
-            if (exists(moreChaptersEntry and hasAnyAncestor(hasScrollAction()))) {
-                entryNode.performScrollTo()
-            }
-            entryNode.performTouchInput { click() }
-
-            val ch1Matcher = hasText("1. 章节标题1")
-            waitFor(ch1Matcher)
-            compose.waitForIdle()
-            compose.onNode(ch1Matcher).assertIsDisplayed()
+            waitFor(hasText("画面比例"))
+            assertFalse("更多抽屉不应重复展示章节列表", exists(hasText("章节列表", substring = true)))
+            assertFalse("更多抽屉不应重复展示小窗画中画", exists(hasText("小窗画中画", substring = true)))
+            assertFalse("更多抽屉不应重复展示影片详情", exists(hasText("影片详情", substring = true)))
         } finally {
             instrumentation.runOnMainSync { ctrl.release() }
         }
@@ -333,6 +333,11 @@ class MobileRound2RuntimeVerificationTest {
             loading = false
         }
         waitFor(hasText("动漫置顶大片", substring = true))
+        var swipes = 0
+        while (!exists(hasText("番剧动漫", substring = true)) && swipes++ < 6) {
+            compose.onRoot().performTouchInput { swipeUp() }
+            compose.waitForIdle()
+        }
         waitFor(hasText("番剧动漫", substring = true))
         compose.waitForIdle()
 
@@ -410,7 +415,6 @@ class MobileRound2RuntimeVerificationTest {
                 prefsMap = mapOf(
                     "skip_intro" to false,
                     MobileSettingsStore.K_AUTO_ENTER_PIP to false,
-                    MobileSettingsStore.K_BACKGROUND_AUDIO to true,
                     MobileSettingsStore.K_SERVER_LIBRARY_LAYOUTS to """{"srv-allow-http":{"hiddenIds":["v-hide"]}}""",
                 ),
             )
@@ -426,10 +430,13 @@ class MobileRound2RuntimeVerificationTest {
             httpClient.newCall(Request.Builder().url("http://line2-emby.example:8097/Items").build()).execute().use { resp ->
                 assertEquals(200, resp.code)
             }
+            httpClient.newCall(Request.Builder().url("http://unauth-line.example:8098/Items").build()).execute().use { resp ->
+                assertEquals(200, resp.code)
+            }
             assertTrue(
-                "未开启 allowInsecureHttp 的服务器明文线路必须继续被拦截",
+                "未在账号中配置的陌生公网明文域名必须继续被拦截",
                 runCatching {
-                    httpClient.newCall(Request.Builder().url("http://unauth-line.example:8098/Items").build())
+                    httpClient.newCall(Request.Builder().url("http://other-unlisted.example:8099/Items").build())
                         .execute().close()
                 }.exceptionOrNull() is ProtocolException,
             )
@@ -437,7 +444,6 @@ class MobileRound2RuntimeVerificationTest {
             val store = AppSettingsStore(isolatedPrefs)
             val restoredMobile = MobileSettingsStore.read(store)
             assertFalse(restoredMobile.autoEnterPip)
-            assertTrue(restoredMobile.backgroundAudioPlayback)
             assertTrue(restoredMobile.serverLibraryLayouts.contains("v-hide"))
             assertFalse("移动端恢复备份时应自动剔除 TV 专属设置键", isolatedPrefs.contains("seek_delay_sec"))
         } finally {
@@ -452,6 +458,242 @@ class MobileRound2RuntimeVerificationTest {
             db.close()
             context.deleteSharedPreferences(prefName)
             runCatching { proxyBackend.shutdown() }
+        }
+    }
+
+    @Test
+    fun mobileUiEnhancementsDetailsPlayerAndSettingsAcceptance() {
+        val graph = (context.applicationContext as CineArkApplication).graph
+        val wav = buildSilentWav(120)
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").header("Content-Type", "audio/wav")
+                .header("Content-Length", wav.size.toString()).body(wav.toResponseBody()).build()
+        }.build()
+
+        val srv = MediaServer(
+            id = "s-mob-acc",
+            name = "公益服 Alpha",
+            baseUrl = "https://emby.example",
+            type = ServerType.EMBY,
+            accessToken = "tok",
+            userId = "u1",
+        )
+        val v1 = MediaVersion(
+            id = "v-4k-dv",
+            name = "4K Web-DL DoVi",
+            fileName = "Frieren.S01E05.2160p.WEB-DL.DV.P81.x265-Ark.mkv",
+            filePath = "/mnt/media/anime/Frieren.S01E05.2160p.WEB-DL.DV.P81.x265-Ark.mkv",
+            container = "mkv",
+            sizeBytes = 4_510_000_000L,
+            bitrate = 38_600_000L,
+            resolution = "4K",
+            videoCodec = "HEVC",
+            videoProfile = "Main 10",
+            videoWidth = 3840,
+            videoHeight = 2160,
+            videoFrameRate = 23.976f,
+            videoBitDepth = 10,
+            videoRange = "DOVI",
+            dvProfile = "7.6",
+            audioTracks = listOf(
+                MediaAudioTrack(1, 0, "jpn", "日语 FLAC 5.1", "FLAC", "5.1", 6, isDefault = true, sampleRate = 48_000, bitrate = 1_800_000L),
+            ),
+            subtitleTracks = listOf(
+                MediaSubtitleTrack(2, "chi", "简日内封", "ASS", isExternal = false, isDefault = true),
+                MediaSubtitleTrack(3, "chi", "繁日外挂", "SRT", isExternal = true),
+            ),
+        )
+        val v2 = MediaVersion(id = "v-1080p", name = "1080p HEVC", resolution = "1080P", videoCodec = "HEVC")
+
+        val episodes = (1..16).map { idx ->
+            LibraryItem(
+                id = "ep-$idx",
+                name = "第${idx}集测试标题",
+                type = ItemType.EPISODE,
+                seriesId = "ser-frieren",
+                seriesName = "葬送的芙莉莲",
+                seasonId = "sea-1",
+                parentIndexNumber = 1,
+                indexNumber = idx,
+                runTicks = 1_440_000L * 10_000L,
+                playbackPositionTicks = if (idx == 5) 1_122_000L * 10_000L else null,
+                overview = "第 $idx 集完整剧情与多流媒体规格简介。",
+                mediaVersions = listOf(v1, v2),
+            )
+        }
+        val ep5 = episodes[4]
+        val series = LibraryItem(
+            id = "ser-frieren",
+            name = "葬送的芙莉莲",
+            type = ItemType.SERIES,
+            year = 2023,
+            overview = "芙莉莲与同伴踏上旅途的简介。",
+            mediaVersions = listOf(v1, v2),
+        )
+        val season1 = LibraryItem(id = "sea-1", name = "第 1 季", type = ItemType.SEASON, indexNumber = 1)
+        val season2 = LibraryItem(id = "sea-2", name = "第 2 季", type = ItemType.SEASON, indexNumber = 2)
+
+        lateinit var ctrl: PlayerController
+        instrumentation.runOnMainSync {
+            ctrl = PlayerController(context, graph.danmakuRepository, graph.introRepository, baseHttpClient = client)
+            ctrl.prepare(PlaySource(ep5.id, "https://example.test/mob_acc.wav", "wav", true))
+            ctrl.player!!.pause()
+        }
+
+        var stage by mutableIntStateOf(0)
+        var playFromStartCount = 0
+        var openDetailsCount = 0
+
+        try {
+            compose.setContent {
+                val profile = if (stage == 0) {
+                    resolveArkUiProfile(isTvDevice = false, windowWidthDp = 390, windowHeightDp = 844)
+                } else {
+                    resolveArkUiProfile(isTvDevice = false, windowWidthDp = 844, windowHeightDp = 390)
+                }
+                CompositionLocalProvider(
+                    LocalArkUiProfile provides profile,
+                    LocalArkBackHandlerHost provides backHost,
+                ) {
+                    CineArkTheme(profile = profile) {
+                        CompositionLocalProvider(LocalArkWindowChrome provides NoOpArkWindowChrome) {
+                            if (stage == 0) {
+                                MediaDetailsScreen(
+                                    detailsState = DetailsUiState(
+                                        detailServer = srv,
+                                        currentItem = series,
+                                        lastPlayedEpisodeId = ep5.id,
+                                        detailsPreviewEpisode = ep5,
+                                        seasons = listOf(season1, season2),
+                                        selectedSeasonId = season1.id,
+                                        episodes = episodes,
+                                    ),
+                                    servers = listOf(srv),
+                                    activeServer = srv,
+                                    onPlay = { _, _ -> },
+                                    onPlayFromStart = { _, _ -> playFromStartCount++ },
+                                    onBack = {},
+                                )
+                            } else {
+                                PlayerScreen(
+                                    session = PlayerSession(item = ep5, server = srv, activeVersionId = v1.id),
+                                    controller = ctrl,
+                                    settingsStore = graph.settingsStore,
+                                    episodes = episodes,
+                                    onOpenItemDetails = { openDetailsCount++ },
+                                    onBack = {},
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 1. 手机竖屏详情页验收：双行清爽操作区（主按钮单行不折行 + 次级四钮同排对齐）、选集季数与视图切换同排、长按剧集卡片打开简介
+            val playPill = hasText("继续播放 S1:E5 · 18:42") and hasClickAction()
+            waitFor(playPill)
+            val playBounds = compose.onNode(playPill).assertIsDisplayed().getBoundsInRoot()
+            val playHeightDp = playBounds.bottom.value - playBounds.top.value
+            assertTrue("手机竖屏主播放按钮必须单行显示且高度紧凑，实际=${playHeightDp}dp", playHeightDp <= 64f)
+
+            val replayBtn = hasContentDescription("从头播放") and hasClickAction()
+            val crossBtn = hasContentDescription("其它片源") and hasClickAction()
+            waitFor(replayBtn)
+            waitFor(crossBtn)
+            val replayBounds = compose.onNode(replayBtn).assertIsDisplayed().getBoundsInRoot()
+            val crossBounds = compose.onNode(crossBtn).assertIsDisplayed().getBoundsInRoot()
+            assertTrue(
+                "手机次级操作四钮应整齐位于同一水平行: replay=$replayBounds, cross=$crossBounds",
+                abs(replayBounds.top.value - crossBounds.top.value) < 6f,
+            )
+            compose.onNode(replayBtn).performTouchInput { click() }
+            compose.waitForIdle()
+            assertEquals(1, playFromStartCount)
+
+            val seasonNode = compose.onAllNodes(hasText("第 1 季")).onFirst()
+            seasonNode.performScrollTo()
+            compose.waitForIdle()
+            val seasonBounds = seasonNode.getBoundsInRoot()
+            val stillBounds = compose.onAllNodes(hasText("剧照")).onFirst().getBoundsInRoot()
+            assertTrue(
+                "手机选集头部季选择与正序/视图切换应合并于同一水平行: season=$seasonBounds, view=$stillBounds",
+                abs((seasonBounds.top.value + seasonBounds.bottom.value) / 2f - (stillBounds.top.value + stillBounds.bottom.value) / 2f) < 20f,
+            )
+            // 点击季下拉按钮应就地展开选季下拉卡片并可通过返回键收起
+            seasonNode.performTouchInput { click() }
+            waitFor(hasText("第 2 季"))
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5_000L) { !exists(hasText("第 2 季")) }
+
+            val episodeCard = hasText("E5") and hasClickAction()
+            waitFor(episodeCard)
+            compose.onNode(episodeCard).performScrollTo().assertIsDisplayed().performTouchInput { longClick() }
+            waitFor(hasText("查看简介"))
+            compose.onAllNodes(hasText("查看简介") and hasClickAction()).onFirst().performTouchInput { click() }
+
+            // 卡片摘要也带有“第 5 集 · 时长”，必须精确匹配阅读器标题。
+            val readerTitle = hasText("第 5 集 · ${ep5.name}")
+            waitFor(readerTitle)
+            assertFalse("剧情简介浮层默认不应混入片源与轨道信息", exists(hasText("片源与轨道信息", substring = true)))
+            val readerBack = hasContentDescription("返回") and hasClickAction()
+            waitFor(readerBack)
+            compose.onAllNodes(readerBack).onFirst().performTouchInput { click() }
+            compose.waitUntil(5_000L) { !exists(readerTitle) }
+            compose.onNode(episodeCard).assertIsDisplayed()
+
+            // 2. 手机横屏播放页验收：顶栏片名点击直达详情、更多抽屉精简且完整保留「画面比例 / 片源 / 杜比视界 P7 兼容 / 片头片尾标记」、字幕与弹幕新增调节项
+            compose.runOnUiThread { stage = 1 }
+            compose.waitUntil(12_000L) {
+                compose.runOnUiThread { (ctrl.player?.duration ?: 0L) > 110_000L }
+            }
+            val topTitleAction = hasText("葬送的芙莉莲", substring = true) and hasClickAction()
+            if (!exists(topTitleAction)) {
+                compose.onRoot().performTouchInput { click() }
+            }
+            waitFor(topTitleAction)
+            compose.onAllNodes(topTitleAction).onFirst().performTouchInput { click() }
+            compose.waitForIdle()
+            assertEquals(1, openDetailsCount)
+
+            val moreBtn = hasContentDescription("更多选项与详情")
+            if (!exists(moreBtn)) {
+                compose.onRoot().performTouchInput { click() }
+            }
+            waitFor(moreBtn)
+            compose.onNode(moreBtn).performTouchInput { click() }
+
+            waitFor(hasText("画面比例"))
+            waitFor(hasText("片源"))
+            waitFor(hasText("共 2 个"))
+            waitFor(hasText("杜比视界 P7 兼容"))
+            waitFor(hasText("原生直出"))
+            val introEntry = hasText("片头片尾标记")
+            if (exists(introEntry and hasAnyAncestor(hasScrollAction()))) {
+                compose.onAllNodes(introEntry).onFirst().performScrollTo()
+            }
+            waitFor(introEntry)
+            assertFalse("更多抽屉不应重复展示小窗画中画", exists(hasText("小窗画中画", substring = true)))
+            assertFalse("更多抽屉不应重复展示章节列表", exists(hasText("章节列表", substring = true)))
+            assertFalse("更多抽屉不应重复展示影片详情", exists(hasText("影片详情", substring = true)))
+
+            compose.onAllNodes(hasText("字幕") and hasClickAction()).onFirst().performTouchInput { click() }
+            waitFor(hasText("位置"))
+            waitFor(hasText("颜色"))
+
+            compose.onAllNodes(hasText("弹幕") and hasClickAction()).onFirst().performTouchInput { click() }
+            val densityLabel = hasText("同屏密度")
+            if (exists(densityLabel and hasAnyAncestor(hasScrollAction()))) {
+                compose.onAllNodes(densityLabel).onFirst().performScrollTo()
+            }
+            waitFor(densityLabel)
+            val blockTopChip = hasText("禁顶部")
+            if (exists(blockTopChip and hasAnyAncestor(hasScrollAction()))) {
+                compose.onAllNodes(blockTopChip).onFirst().performScrollTo()
+            }
+            waitFor(blockTopChip)
+        } finally {
+            instrumentation.runOnMainSync { ctrl.release() }
         }
     }
 }

@@ -1,11 +1,31 @@
 package app.cineark.tv.feature.player
 
+import app.cineark.tv.core.ui.theme.TvCinemaFocusGlassBrush
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlayerBentoOsdTest {
+
+    @Test
+    fun bentoTileFocusBrushStaysAlignedToUnifiedWarmObsidianFocusToken() {
+        assertSame(TvCinemaFocusGlassBrush, BentoTileFocusBrush)
+        assertSame(TvCinemaFocusGlassBrush, BentoTileActiveFocusBrush)
+    }
+
+    @Test
+    fun bentoPanelWidthStaysCompactAndSubtitleInsetMatchesExactly() {
+        assertTrue(
+            "TV Bento panel should stay compact (<= 364dp), got $BENTO_TV_PANEL_WIDTH_DP",
+            BENTO_TV_PANEL_WIDTH_DP <= 364,
+        )
+        assertEquals(
+            BENTO_TV_PANEL_WIDTH_DP + BENTO_TV_PANEL_END_PADDING_DP,
+            BENTO_TV_SUBTITLE_END_INSET_DP,
+        )
+    }
 
     @Test
     fun stepBentoOpacityClampsAndStepsCleanly() {
@@ -210,29 +230,7 @@ class PlayerBentoOsdTest {
     }
 
     @Test
-    fun chaptersSubPanelFocusAndPillCapabilitiesRouteCleanly() {
-        assertEquals(
-            BentoRouteFocusTarget.CHAPTERS_ROW,
-            resolveBentoRouteFocusTarget(
-                prevTab = OsdPanel.PLAYBACK,
-                prevSubRoute = PlaybackSubPanel.CHAPTERS,
-                activeTab = OsdPanel.PLAYBACK,
-                subRoute = null,
-                hasMultipleVersions = false,
-                hasChapters = true,
-            ),
-        )
-        assertEquals(
-            BentoRouteFocusTarget.FIRST_CONTENT,
-            resolveBentoRouteFocusTarget(
-                prevTab = OsdPanel.PLAYBACK,
-                prevSubRoute = PlaybackSubPanel.CHAPTERS,
-                activeTab = OsdPanel.PLAYBACK,
-                subRoute = null,
-                hasMultipleVersions = false,
-                hasChapters = false,
-            ),
-        )
+    fun chaptersPillCapabilitiesRouteCleanly() {
         val caps = resolvePlayerOsdCapabilities(
             hasEpisodes = false,
             subtitleTrackCount = 1,

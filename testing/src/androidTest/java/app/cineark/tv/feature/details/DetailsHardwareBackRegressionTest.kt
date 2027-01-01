@@ -40,6 +40,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -310,7 +311,7 @@ class DetailsHardwareBackRegressionTest {
             }
         }
 
-        val crossServerButton = hasContentDescription("搜索其它版本") and hasClickAction()
+        val crossServerButton = hasContentDescription(if (tv) "搜索其它片源" else "其它片源") and hasClickAction()
         waitFor(crossServerButton)
         if (tv) {
             compose.onAllNodes(crossServerButton).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
@@ -319,11 +320,11 @@ class DetailsHardwareBackRegressionTest {
         } else {
             compose.onAllNodes(crossServerButton).onFirst().performTouchInput { click() }
         }
-        waitFor(hasText("搜索其它版本"))
+        waitFor(hasText("搜索其它片源"))
 
         // 第一次硬件返回关闭右侧面板并保持详情页内仍有焦点，仍停留在详情页
         pressHardwareBack()
-        compose.waitUntil(4_000) { !exists(hasText("未找到其它版本")) && !exists(hasText("共 0 个")) }
+        compose.waitUntil(4_000) { !exists(hasText("未找到其它片源")) && !exists(hasText("共 0 个")) }
         assertEquals(Route.Details, nav.active(true))
         if (tv) {
             waitFor(isFocused())
@@ -366,17 +367,17 @@ class DetailsHardwareBackRegressionTest {
         if (tv) {
             val searchField = hasText("搜索电影、剧集...") and hasClickAction()
             val searchPill = hasText("搜索") and hasClickAction()
-            val favoritesPill = hasText("收藏") and hasClickAction()
+            val hubPill = hasText("影库") and hasClickAction()
             waitFor(searchField)
             waitFor(searchPill)
-            // 先聚焦搜索输入框，再按 ↑ 进入顶栏「搜索」胶囊，再按 ← 到「收藏」胶囊
+            // 先聚焦搜索输入框，再按 ↑ 进入顶栏「搜索」胶囊，再按 ← 到「影库」胶囊
             compose.onAllNodes(searchField).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
             waitFor(searchField and isFocused())
             key(Key.DirectionUp)
             waitFor(searchPill and isFocused())
             key(Key.DirectionLeft)
-            waitFor(favoritesPill and isFocused())
-            compose.onAllNodes(favoritesPill).onFirst().assertIsFocused()
+            waitFor(hubPill and isFocused())
+            compose.onAllNodes(hubPill).onFirst().assertIsFocused()
         } else {
             waitFor(hasText("搜索电影、剧集...", substring = true))
         }
@@ -413,7 +414,7 @@ class DetailsHardwareBackRegressionTest {
         }
 
         val homeTab = hasText("首页") and hasClickAction()
-        val historyTab = hasText("历史") and hasClickAction()
+        val secondTab = hasText("影库") and hasClickAction()
         waitFor(homeTab)
 
         if (tv) {
@@ -422,7 +423,7 @@ class DetailsHardwareBackRegressionTest {
             compose.waitUntil(3_000) { focusedIndex == TOPBAR_IDX_HOME }
 
             key(Key.DirectionRight)
-            waitFor(historyTab and isFocused())
+            waitFor(secondTab and isFocused())
             compose.waitUntil(3_000) { focusedIndex == TOPBAR_IDX_HISTORY }
 
             pressHardwareBack()
@@ -430,7 +431,7 @@ class DetailsHardwareBackRegressionTest {
             assertEquals(1, backCount)
             assertTrue("单次返回被宿主捕获后状态应保持一致", focusedIndex == TOPBAR_IDX_HISTORY)
         } else {
-            compose.onAllNodes(historyTab).onFirst().performTouchInput { click() }
+            compose.onAllNodes(secondTab).onFirst().performTouchInput { click() }
             compose.waitUntil(3_000) { selectedTab == DashboardTab.HISTORY }
             pressHardwareBack()
             compose.waitUntil(3_000) { backCount == 1 }
@@ -439,39 +440,27 @@ class DetailsHardwareBackRegressionTest {
     }
 
     @Test
-    fun detailsMultiAudioPanelScrollsFocusedTrackIntoViewAndRetainsFocus() {
-        val tracks = (0 until 12).map { idx ->
-            MediaAudioTrack(
-                streamIndex = idx + 1,
-                audioOrderIndex = idx,
-                language = "zh",
-                title = "测试音轨-${idx + 1}",
-                codec = "AAC",
-                channels = 2,
-                channelLayout = "2.0",
-                isDefault = idx == 0,
+    fun detailsMultiVersionPanelScrollsFocusedSourceIntoViewAndRetainsFocus() {
+        val versions = (0 until 12).map { idx ->
+            MediaVersion(
+                id = "v-multi-$idx",
+                name = "测试片源-${idx + 1}",
+                resolution = if (!tv && idx == 11) "1080P" else "4K",
+                videoRange = "HDR",
             )
         }
-        val multiAudioMovie = LibraryItem(
-            id = "movie-multi-audio",
-            name = "多音轨测试片",
+        val multiSourceMovie = LibraryItem(
+            id = "movie-multi-source",
+            name = "多片源测试片",
             type = ItemType.MOVIE,
             year = 2026,
-            mediaVersions = listOf(
-                MediaVersion(
-                    id = "v-multi",
-                    name = "4K HDR",
-                    resolution = "4K",
-                    videoRange = "HDR",
-                    audioTracks = tracks,
-                ),
-            ),
+            mediaVersions = versions,
         )
         screen {
             MediaDetailsScreen(
                 detailsState = DetailsUiState(
                     detailServer = server,
-                    currentItem = multiAudioMovie,
+                    currentItem = multiSourceMovie,
                 ),
                 servers = listOf(server),
                 activeServer = server,
@@ -480,43 +469,100 @@ class DetailsHardwareBackRegressionTest {
             )
         }
 
-        val audioCapsule = hasText(formatAudioTrackCapsuleLabel(tracks.first())) and hasClickAction()
-        waitFor(audioCapsule)
+        val versionCapsule = (if (tv) hasText("4K · HDR") else hasContentDescription("选择片源")) and hasClickAction()
+        waitFor(versionCapsule)
         if (tv) {
-            compose.onAllNodes(audioCapsule).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-            waitFor(audioCapsule and isFocused())
+            compose.onAllNodes(versionCapsule).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            waitFor(versionCapsule and isFocused())
             key(Key.Enter)
         } else {
-            compose.onAllNodes(audioCapsule).onFirst().performTouchInput { click() }
+            compose.onAllNodes(versionCapsule).onFirst().performTouchInput { click() }
         }
-        waitFor(hasText("选择音轨"))
-
         if (!tv) {
+            // 手机端是就地展开的规格列表。滚动至末项并确认选中后胶囊同步变化。
+            val lastOption = hasText("1080P") and hasClickAction()
+            waitFor(lastOption)
+            compose.onNode(lastOption).performScrollTo().assertIsDisplayed().performTouchInput { click() }
+            waitFor(versionCapsule and hasText("1080P"))
+            compose.onNode(versionCapsule).performTouchInput { click() }
+            val alternate = hasText("4K") and hasClickAction()
+            waitFor(alternate)
             pressHardwareBack()
-            compose.waitUntil(4_000) { !exists(hasText("选择音轨")) }
+            compose.waitUntil(4_000) { !exists(alternate) }
+            compose.onNode(versionCapsule and hasText("1080P")).assertIsDisplayed()
             return
         }
+        waitFor(hasText("选择片源"))
 
-        val firstTrack = hasText("测试音轨-1 · 默认轨") and hasClickAction()
-        val lastTrack = hasText("测试音轨-12") and hasClickAction()
-        waitFor(firstTrack and isFocused())
+        val firstSource = hasText("测试片源-1", substring = true) and hasClickAction()
+        val lastSource = hasText("测试片源-12", substring = true) and hasClickAction()
+        waitFor(firstSource and isFocused())
 
-        // 连续按 ↓ 翻到第 12 条音轨：侧栏必须自动滚动将焦点行带入可视区，绝不因主屏 LocalBringIntoViewSpec 被禁用而失踪。
-        repeat(tracks.lastIndex) {
+        // 连续按 ↓ 翻到第 12 个片源：侧栏必须自动滚动将焦点行带入可视区，绝不因主屏 LocalBringIntoViewSpec 被禁用而失踪。
+        repeat(versions.lastIndex) {
             key(Key.DirectionDown)
         }
-        waitFor(lastTrack and isFocused())
-        compose.onAllNodes(lastTrack).onFirst().assertIsFocused()
-        compose.onAllNodes(lastTrack).onFirst().assertIsDisplayed()
+        waitFor(lastSource and isFocused())
+        compose.onAllNodes(lastSource).onFirst().assertIsFocused()
+        compose.onAllNodes(lastSource).onFirst().assertIsDisplayed()
 
         // 到达底部继续按 ↓，焦点必须稳定停留在末项而非逃逸失踪。
         key(Key.DirectionDown)
-        compose.onAllNodes(lastTrack).onFirst().assertIsFocused()
-        compose.onAllNodes(lastTrack).onFirst().assertIsDisplayed()
+        compose.onAllNodes(lastSource).onFirst().assertIsFocused()
+        compose.onAllNodes(lastSource).onFirst().assertIsDisplayed()
 
         // 硬件返回关闭面板并保留详情页焦点。
         pressHardwareBack()
-        compose.waitUntil(4_000) { !exists(hasText("选择音轨")) }
+        compose.waitUntil(4_000) { !exists(hasText("选择片源")) }
         waitFor(isFocused())
+    }
+
+    @Test
+    fun mobileMultiAudioDropdownSelectsTrackAndDismissesOnBack() {
+        if (tv) return
+        val audioTracks = listOf(
+            MediaAudioTrack(streamIndex = 1, audioOrderIndex = 0, title = "国语", language = "chi", codec = "AAC", isDefault = true),
+            MediaAudioTrack(streamIndex = 2, audioOrderIndex = 1, title = "粤语", language = "yue", codec = "EAC3"),
+        )
+        val multiAudioMovie = LibraryItem(
+            id = "movie-multi-audio",
+            name = "多音轨测试片",
+            type = ItemType.MOVIE,
+            year = 2026,
+            mediaVersions = listOf(
+                MediaVersion(id = "v-audio-1", name = "蓝光原盘", resolution = "4K", videoRange = "HDR", audioTracks = audioTracks),
+            ),
+        )
+        var playedAudioOrder: Int? = null
+        screen {
+            MediaDetailsScreen(
+                detailsState = DetailsUiState(
+                    detailServer = server,
+                    currentItem = multiAudioMovie,
+                ),
+                servers = listOf(server),
+                activeServer = server,
+                onPlay = { _, audio -> playedAudioOrder = audio?.audioOrderIndex },
+                onBack = {},
+            )
+        }
+
+        val audioCapsule = hasContentDescription("选择音轨") and hasClickAction()
+        waitFor(audioCapsule)
+        compose.onAllNodes(audioCapsule).onFirst().performTouchInput { click() }
+        val mandarinOption = hasText("国语", substring = true) and hasClickAction()
+        val cantoneseOption = hasText("粤语", substring = true) and hasClickAction()
+        waitFor(cantoneseOption)
+        compose.onAllNodes(cantoneseOption).onFirst().performTouchInput { click() }
+        compose.waitUntil(4_000) { !exists(mandarinOption) }
+        waitFor(audioCapsule and hasText("粤语", substring = true))
+
+        // 重新打开后硬件返回应关闭下拉且保留已选音轨，点击播放必须透传该音轨。
+        compose.onAllNodes(audioCapsule).onFirst().performTouchInput { click() }
+        waitFor(mandarinOption)
+        pressHardwareBack()
+        compose.waitUntil(4_000) { !exists(mandarinOption) }
+        compose.onAllNodes(hasText("立即观看") and hasClickAction()).onFirst().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(1, playedAudioOrder) }
     }
 }

@@ -21,7 +21,10 @@ import app.cineark.tv.feature.danmaku.DanmakuCandidateEpisode
 import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.SettingsBackAction
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveSettingsBackAction
+import app.cineark.tv.core.ui.adaptive.resolveSettingsLayoutMode
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.theme.CineArkTheme
@@ -49,6 +52,7 @@ import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
 class InteractionRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val tv = clientPlatform.isTv
+    private var singlePaneSettings = false
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context get() = instrumentation.targetContext
     private val host = object : ArkBackHandlerHost {
@@ -61,6 +65,12 @@ class InteractionRegressionTest {
         compose.setContent {
             val config = LocalConfiguration.current
             val profile = resolveArkUiProfile(tv, windowWidthDp = config.screenWidthDp, windowHeightDp = config.screenHeightDp)
+            singlePaneSettings = resolveSettingsBackAction(
+                mode = resolveSettingsLayoutMode(profile),
+                hasSubPage = false,
+                compactDetailOpen = true,
+                middlePaneFocused = false,
+            ) == SettingsBackAction.BACK_TO_CATEGORY_LIST
             CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
                 CineArkTheme(profile = profile) {
                     check(LocalArkUiProfile.current.isTv == tv)
@@ -101,13 +111,13 @@ class InteractionRegressionTest {
     @Test
     fun settingsSubpagesRestoreParentAndLicensesScroll() {
         screen { SettingsScreenV2(onBack = { fail("子页返回不应退出设置") }) }
-        if (!tv) activate(hasText("界面与视觉") and hasClickAction())
+        if (singlePaneSettings) activate(hasText("界面与视觉") and hasClickAction())
         val rating = hasText("评分来源") and hasClickAction()
         activate(rating)
         waitFor(hasText("豆瓣") and hasClickAction())
         back()
         waitFor(rating)
-        if (tv) compose.onNode(rating).assertIsFocused() else back()
+        if (tv) compose.onNode(rating).assertIsFocused() else if (singlePaneSettings) back()
         activate(hasText("数据与关于") and hasClickAction())
         waitFor(hasText(if (tv) "扫码导出备份" else "导出备份"))
         assertFalse(exists(hasText(if (tv) "选择 JSON / GZ 备份文件" else "扫码恢复备份")))
@@ -136,24 +146,61 @@ class InteractionRegressionTest {
         var searches = 0
         screen {
             MediaDetailsScreen(
-                detailsState = DetailsUiState(currentItem = movie.copy(mediaVersions = versions)),
+                detailsState = DetailsUiState(
+                    currentItem = movie.copy(
+                        // 手机只有摘要实际截断时才提供展开入口。
+                        overview = "回归影片完整剧情简介".repeat(if (tv) 1 else 50),
+                        mediaVersions = versions,
+                    ),
+                ),
                 onPlay = { _, _ -> fail("面板不应触发播放") },
                 onBack = { fail("仍有面板时不应退出") },
                 onSearchCrossServerVersions = { searches++ },
             )
         }
-        val panels = listOf(
-            (hasText("蓝光甲") or hasText("蓝光乙")) to "选择视频版本",
-            hasText(formatAudioTrackCapsuleLabel(audio.first())) to "选择音轨",
-            hasContentDescription("搜索其它版本") to "搜索其它版本",
-        )
-        for ((control, title) in panels) {
-            activate(control and hasClickAction())
-            waitFor(hasText(title))
-            back()
-            compose.waitUntil(4000) { !exists(hasText(title)) }
+        val panels = buildList {
+            if (tv) {
+                add((hasText("蓝光甲") or hasText("蓝光乙")) to hasText("选择片源"))
+            } else {
+                add(hasContentDescription("选择片源") to (hasText("蓝光乙") and hasClickAction()))
+            }
+            if (tv) {
+                add(hasText(formatAudioTrackCapsuleLabel(audio.first())) to hasText("选择音轨"))
+            } else {
+                add(hasContentDescription("选择音轨") to (hasText("粤语") and hasClickAction()))
+            }
+            add(hasContentDescription(if (tv) "搜索其它片源" else "其它片源") to hasText("搜索其它片源"))
         }
+        for ((control, titleMatcher) in panels) {
+            activate(control and hasClickAction())
+            waitFor(titleMatcher)
+            back()
+            compose.waitUntil(4000) { !exists(titleMatcher) }
+        }
+        // 全文简介浮层开启时正文节点增加，返回关闭后恢复原数量（底层 Hero 仍保留摘要节点）。
+        val overviewText = hasText("回归影片完整剧情简介", substring = true)
+        val baselineOverviewNodes = compose.onAllNodes(overviewText).fetchSemanticsNodes().size
+        activate(hasText("展开全文 ›", substring = true) and hasClickAction())
+        compose.waitUntil(4000) { compose.onAllNodes(overviewText).fetchSemanticsNodes().size > baselineOverviewNodes }
+        back()
+        compose.waitUntil(4000) { compose.onAllNodes(overviewText).fetchSemanticsNodes().size == baselineOverviewNodes }
         assertEquals(1, searches)
+    }
+
+    @Test
+    fun mobileShortOverviewHidesExpandButton() {
+        if (tv) return
+        screen {
+            MediaDetailsScreen(
+                detailsState = DetailsUiState(
+                    currentItem = movie.copy(overview = "简短单行简介"),
+                ),
+                onPlay = { _, _ -> },
+                onBack = {},
+            )
+        }
+        waitFor(hasText("简短单行简介"))
+        assertFalse("未发生视觉截断的短简介不应展示「展开全文 ›」", exists(hasText("展开全文 ›", substring = true)))
     }
 
     @Test
@@ -386,12 +433,23 @@ class InteractionRegressionTest {
                 onPlay = { _, _ -> fail("长按不应起播") }, onBack = { fail("子菜单尚未关闭") },
             )
         }
-        longPress(hasAnyAncestor(hasScrollAction()))
+        val episode = if (tv) hasAnyAncestor(hasScrollAction()) else hasText("E1")
+        longPress(episode)
         val overview = hasText("查看简介")
         activate(overview and hasClickAction())
+        val title = hasText("第 1 集 · 首集")
+        if (!tv) waitFor(title)
         waitFor(hasText("第一集的完整简介", substring = true))
         back()
-        waitFor(overview)
+        if (tv) {
+            waitFor(overview)
+        } else {
+            // 手机的长按菜单在选中操作时收起，阅读器返回后应直接回到分集列表。
+            compose.waitUntil(4000) { !exists(title) && !exists(overview) }
+            compose.onNode(episode and hasClickAction()).assertIsDisplayed()
+            longPress(episode)
+            waitFor(overview)
+        }
         back()
         compose.waitUntil(4000) { !exists(overview) }
     }

@@ -146,7 +146,9 @@ class ArkLayoutPoliciesTest {
         assertEquals(4, resolveLibraryDirectoryColumns(desktopWide))
 
         // Who is watching
-        assertEquals(2, resolveWhoIsWatchingColumns(phonePortrait))
+        assertEquals(1, resolveWhoIsWatchingColumns(phonePortrait))
+        assertEquals(2, resolveWhoIsWatchingColumns(phoneLandscape))
+        assertNull(resolveWhoIsWatchingColumns(tabletPortrait))
         assertNull(resolveWhoIsWatchingColumns(desktopWide))
 
         // Auto trailer

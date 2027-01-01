@@ -95,11 +95,14 @@ const mapping = readFileSync('app-' + channel + '/build/outputs/mapping/release/
 const tvTypes = ['app.cineark.tv.feature.player.audio.SpdifMuxer', 'app.cineark.tv.feature.account.QrLoginServer',
   'app.cineark.tv.feature.player.DisplayRefreshRateController', 'com.google.zxing.qrcode.QRCodeWriter',
   'app.cineark.tv.core.ui.theme.TvFocusKt', 'app.cineark.tv.core.ui.theme.TvButtonsAndCardsKt',
-  'app.cineark.tv.core.ui.theme.TvScrollAndBadgesKt', 'app.cineark.tv.feature.settings.TvSettingsStore']
+  'app.cineark.tv.core.ui.theme.TvScrollAndBadgesKt', 'app.cineark.tv.feature.settings.TvSettingsStore',
+  'app.cineark.tv.feature.account.TvAddAccountLayoutKt', 'app.cineark.tv.feature.account.TvEditProfileKt',
+  'app.cineark.tv.feature.home.TvServerLibraryLayoutOverlayKt']
 const mobileTypes = ['app.cineark.tv.feature.player.PlayerTouchGestureLayerKt',
   'app.cineark.tv.feature.player.MobilePlayerOsdOverlayKt', 'app.cineark.tv.core.data.backup.MobileBackupFiles',
   'app.cineark.tv.core.ui.theme.ArkSurfaceTokensKt', 'app.cineark.tv.core.ui.theme.ArkMobileControlsKt',
-  'app.cineark.tv.core.ui.theme.ArkCardDecorationsKt']
+  'app.cineark.tv.core.ui.theme.ArkCardDecorationsKt', 'app.cineark.tv.feature.settings.MobileSettingsStore',
+  'app.cineark.tv.feature.player.MobilePipSupportKt', 'app.cineark.tv.feature.home.MobileServerLibraryLayoutKt']
 for (const name of tv ? mobileTypes : tvTypes) {
   assert(!mapping.includes('\n' + name + ' -> '), 'Unexpected opposite client class: ' + name)
 }

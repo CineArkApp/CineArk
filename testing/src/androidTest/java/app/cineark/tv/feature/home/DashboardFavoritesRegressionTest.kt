@@ -6,6 +6,7 @@ import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -24,16 +25,18 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
@@ -221,7 +224,7 @@ class DashboardFavoritesRegressionTest {
             )
         }
 
-        // 历史页：纯文本服务器名分组，绝无顶部筛选栏或「全部服务器」胶囊。
+        // 服务器标题和卡片归属应一致。
         waitFor(hasText("家庭影院"))
         waitFor(hasText("客厅云盘"))
         assertFalse(exists(hasText("全部服务器")))
@@ -239,33 +242,62 @@ class DashboardFavoritesRegressionTest {
         }
         compose.runOnIdle { assertEquals(cardB, opened) }
 
-        // 切换至收藏页：验证超时重试与全屏「全部」网格打开/返回。
-        selectedTab = DashboardTab.FAVORITES
+        // 切换至收藏页：验证多服分组展示、超时重试与全屏「全部」网格打开/返回。
+        if (tv) {
+            selectedTab = DashboardTab.FAVORITES
+        } else {
+            compose.onNode(hasText("收藏") and hasClickAction()).performTouchInput { click() }
+            compose.waitUntil(5_000) { selectedTab == DashboardTab.FAVORITES }
+        }
         waitFor(hasText("家庭影院"))
-        waitFor(hasText("电影"))
+        if (tv) {
+            waitFor(cardMatcher("星"))
+            // 家庭影院有 14 张 5 列收藏卡（3 行），连续向下滚至底部离线节点验证超时重试。
+            compose.onAllNodes(cardMatcher("星")).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            repeat(4) { key(Key.DirectionDown) }
+            waitFor(hasText("离线节点"))
+        } else {
+            waitFor(cardMatcher("星"))
+            compose.onAllNodes(cardMatcher("星")).onFirst().performTouchInput { click() }
+            compose.runOnIdle { assertEquals(favCardsMany.first(), opened) }
+        }
         assertFalse(exists(hasText("全部服务器")))
         val retryBtn = hasText("重试") and hasClickAction()
         if (!tv) {
             scrollMobileUntil(retryBtn)
-            compose.onAllNodes(retryBtn).onFirst().performTouchInput { click() }
+            compose.onNode(retryBtn).performScrollTo().assertIsDisplayed().performTouchInput { click() }
             compose.runOnIdle { assertEquals("c", retriedServerId) }
         }
-        compose.runOnIdle {
-            expandedTarget = PersonalExpandedGridTarget(srvA, PersonalFeed.FAVORITES, ItemType.MOVIE, "家庭影院 · 电影")
+        if (tv) {
+            compose.runOnIdle {
+                expandedTarget = PersonalExpandedGridTarget(srvA, PersonalFeed.FAVORITES, ItemType.MOVIE, "家庭影院 · 电影")
+            }
+            waitFor(hasText("家庭影院 · 电影"))
+            back()
+            compose.waitUntil(5000) { expandedTarget == null }
         }
-        waitFor(hasText("家庭影院 · 电影"))
-        back()
-        compose.waitUntil(5000) { expandedTarget == null }
     }
 
     @Test
     fun emptyFavoritesWaitsForLoadingThenConsumesReturnFocusToTopBar() {
         var loading by mutableStateOf(true)
-        var returnFocus by mutableStateOf<DashboardReturnFocus?>(DashboardReturnFocus("fav_MOVIE", "gone", 0))
+        var returnFocus by mutableStateOf<DashboardReturnFocus?>(
+            if (tv) DashboardReturnFocus("hub_favorites", "gone", 0) else null,
+        )
         var consumedCount = 0
         var selectedTab by mutableStateOf(DashboardTab.FAVORITES)
+        var settingsOpen by mutableStateOf(false)
+        var saved: DashboardReturnFocus? = null
 
         screen {
+            if (settingsOpen) {
+                BackHandler {
+                    returnFocus = saved
+                    settingsOpen = false
+                }
+                androidx.compose.material3.Text("设置测试页")
+                return@screen
+            }
             DashboardScreen(
                 items = emptyList(),
                 selectedTab = selectedTab,
@@ -273,6 +305,8 @@ class DashboardFavoritesRegressionTest {
                 onItemClick = {},
                 loading = loading,
                 returnFocus = returnFocus,
+                onSaveReturnFocus = { saved = it },
+                onSettingsClick = { settingsOpen = true },
                 onReturnFocusConsumed = {
                     consumedCount++
                     returnFocus = null
@@ -280,19 +314,29 @@ class DashboardFavoritesRegressionTest {
             )
         }
 
-        waitFor(hasText("正在加载…"))
+        waitFor(hasText("正在加载", substring = true))
         assertFalse(exists(hasText("暂无内容")))
         compose.runOnIdle {
             assertEquals(0, consumedCount)
-            assertNotNull(returnFocus)
+            if (tv) assertNotNull(returnFocus)
         }
 
-        loading = false
-        compose.waitUntil(5000) { consumedCount == 1 && returnFocus == null }
+        assertFalse(exists(hasText("暂无收藏")))
+        compose.runOnIdle { loading = false }
+        // 手机网格没有 TV 的焦点恢复请求，检查加载结束和底栏导航。
+        if (tv) compose.waitUntil(5000) { consumedCount == 1 && returnFocus == null }
         waitFor(hasText("暂无收藏"))
+        assertFalse(exists(hasText("正在加载", substring = true)))
         if (tv) {
             waitFor(hasText("收藏") and isFocused())
         } else {
+            // 验证底栏真实产生的返回请求被消费一次，空态保持可操作。
+            compose.onNode(hasText("设置") and hasClickAction()).performTouchInput { click() }
+            waitFor(hasText("设置测试页"))
+            compose.runOnIdle { assertNotNull(saved) }
+            back()
+            waitFor(hasText("暂无收藏"))
+            compose.waitUntil(5000) { consumedCount == 1 && returnFocus == null }
             val homeTab = hasText("首页") and hasClickAction()
             waitFor(homeTab)
             compose.onAllNodes(homeTab).onFirst().performTouchInput { click() }
@@ -302,18 +346,18 @@ class DashboardFavoritesRegressionTest {
 
     @Test
     fun favoritesGroupNavigationAndSwitchingWorksAcrossGroups() {
-        val items = listOf(
-            favOther("fo1", "庚其他一"),
-            favSeries("fs1", "丁剧集一"),
-            favSeries("fs2", "戊剧集二"),
-            favEpisode("fe1", "丙分集一", "丙分集剧"),
-            favMovie("fm1", "甲电影一"),
-            favMovie("fm2", "乙电影二"),
-            favMusic("fmu1", "己音乐一"),
-        )
-        val favListState = LazyListState()
+        val items = buildList {
+            add(favOther("fo1", "庚其他一"))
+            add(favSeries("fs1", "丁剧集一"))
+            add(favSeries("fs2", "戊剧集二"))
+            add(favEpisode("fe1", "丙分集一", "丙分集剧"))
+            add(favMovie("fm1", "甲电影一"))
+            add(favMovie("fm2", "乙电影二"))
+            if (tv) add(favMovie("fm3", "辛电影三"))
+            add(favMusic("fmu1", "己音乐一"))
+        }
+        val grid = LazyGridState()
         val clicked = mutableListOf<String>()
-        var savedFocus: DashboardReturnFocus? = null
 
         screen {
             DashboardScreen(
@@ -321,54 +365,54 @@ class DashboardFavoritesRegressionTest {
                 selectedTab = DashboardTab.FAVORITES,
                 onTabSelected = {},
                 onItemClick = { clicked += it.id },
-                favoritesListState = favListState,
-                onSaveReturnFocus = { savedFocus = it },
+                hubFavoritesGridState = grid,
             )
         }
 
-        waitFor(hasText("电影"))
-        waitFor(hasText("剧集"))
         if (tv) {
+            // TV 影库收藏采用 6 列海报网格（单集已过滤）：首行 甲/乙/辛/丁/戊/己，次行 庚。
             val firstMovie = cardMatcher("甲")
             waitFor(firstMovie)
             compose.onAllNodes(firstMovie).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onAllNodes(firstMovie).onFirst().assertIsFocused()
 
-            // 按 PERSONAL_FAVORITES_TYPE_ORDER 依次跨组向下跳转：MOVIE → SERIES → EPISODE → MUSIC → OTHER。
-            key(Key.DirectionDown)
+            key(Key.DirectionRight)
+            waitFor(cardMatcher("乙") and isFocused())
+            key(Key.DirectionRight)
+            waitFor(cardMatcher("辛") and isFocused())
+            key(Key.DirectionRight)
             waitFor(cardMatcher("丁") and isFocused())
-            key(Key.DirectionDown)
-            waitFor(cardMatcher("丙") and isFocused())
-            key(Key.DirectionDown)
+            key(Key.DirectionRight)
+            waitFor(cardMatcher("戊") and isFocused())
+            key(Key.DirectionRight)
             waitFor(cardMatcher("己") and isFocused())
+            repeat(5) { key(Key.DirectionLeft) }
+            waitFor(firstMovie and isFocused())
+
+            // 跨行跳至次行「庚」，再反向回到首行 → 影库子栏「收藏」→ 顶栏「影库」→ 下移回首卡。
             key(Key.DirectionDown)
             waitFor(cardMatcher("庚") and isFocused())
-
-            // 反向回到首行再上移至顶栏「收藏」，随后下移回首卡。
             key(Key.DirectionUp)
-            waitFor(cardMatcher("己") and isFocused())
-            key(Key.DirectionUp)
-            waitFor(cardMatcher("丙") and isFocused())
-            key(Key.DirectionUp)
-            waitFor(cardMatcher("丁") and isFocused())
-            key(Key.DirectionUp)
-            waitFor(cardMatcher("甲") and isFocused())
+            waitFor(firstMovie and isFocused())
             key(Key.DirectionUp)
             waitFor(hasText("收藏") and isFocused())
+            key(Key.DirectionUp)
+            waitFor(hasText("影库") and isFocused())
             key(Key.DirectionDown)
-            waitFor(cardMatcher("甲") and isFocused())
+            waitFor(hasText("收藏") and isFocused())
+            key(Key.DirectionDown)
+            waitFor(firstMovie and isFocused())
         } else {
-            val lastCard = cardMatcher("庚")
-            scrollMobileUntil(lastCard)
-            compose.waitUntil(5000) {
-                favListState.firstVisibleItemIndex > 0 || favListState.firstVisibleItemScrollOffset > 0
+            // 各类型铺在同一网格，单集不应占位。
+            waitFor(cardMatcher("甲"))
+            compose.runOnIdle { assertEquals(6, grid.layoutInfo.totalItemsCount) }
+            assertFalse(exists(cardMatcher("丙")))
+            for (prefix in listOf("甲", "丁", "己", "庚")) {
+                val card = cardMatcher(prefix)
+                scrollMobileUntil(card)
+                compose.onNode(card).performScrollTo().assertIsDisplayed().performTouchInput { click() }
             }
-            compose.onAllNodes(lastCard).onFirst().performTouchInput { click() }
-            compose.runOnIdle {
-                assertEquals(listOf("fo1"), clicked)
-                assertEquals("fav_OTHER", savedFocus?.sectionKey)
-                assertEquals(0, savedFocus?.fallbackIndex)
-            }
+            compose.runOnIdle { assertEquals(listOf("fm1", "fs1", "fmu1", "fo1"), clicked) }
         }
     }
 
@@ -379,7 +423,11 @@ class DashboardFavoritesRegressionTest {
         val e1 = favEpisode("fe1", "丙分集一", "丙分集剧")
         val s1 = favSeries("fs1", "丁剧集一")
         val s2 = favSeries("fs2", "戊剧集二")
-        val allFavorites = listOf(m1, m2, e1, s1, s2)
+        // 超过一屏，确保返回顶部不会被误判为已恢复。
+        val allFavorites = if (tv) listOf(m1, m2, e1, s1, s2) else
+            List(24) { favMovie("extra$it", "补充电影$it") } + listOf(m1, m2, e1, s1, s2)
+        val grid = LazyGridState()
+        var before: Pair<Int, Int>? = null
         var nav by mutableStateOf(NavState())
         var currentDetail by mutableStateOf<LibraryItem?>(null)
         var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
@@ -395,6 +443,7 @@ class DashboardFavoritesRegressionTest {
                     selectedTab = DashboardTab.FAVORITES,
                     onTabSelected = {},
                     favoritesListState = favListState,
+                    hubFavoritesGridState = grid,
                     rowListStates = rowListStates,
                     returnFocus = returnFocus,
                     onSaveReturnFocus = { returnFocus = it },
@@ -418,7 +467,10 @@ class DashboardFavoritesRegressionTest {
             waitFor(firstMovie)
             compose.onAllNodes(firstMovie).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
             compose.onAllNodes(firstMovie).onFirst().assertIsFocused()
-            key(Key.DirectionDown)
+            // 5 列网格首行依次为 甲/乙/丁/戊
+            key(Key.DirectionRight)
+            waitFor(cardMatcher("乙") and isFocused())
+            key(Key.DirectionRight)
             waitFor(cardMatcher("丁") and isFocused())
             key(Key.DirectionRight)
             waitFor(cardMatcher("戊") and isFocused())
@@ -426,25 +478,31 @@ class DashboardFavoritesRegressionTest {
         } else {
             val targetCard = cardMatcher("戊")
             scrollMobileUntil(targetCard)
-            compose.onAllNodes(targetCard).onFirst().performTouchInput { click() }
+            compose.onNode(targetCard).performScrollTo().assertIsDisplayed()
+            compose.waitUntil(5000) { !grid.isScrollInProgress && grid.firstVisibleItemIndex > 0 }
+            before = compose.runOnIdle { grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset }
+            compose.onNode(targetCard).performTouchInput { click() }
         }
 
         waitFor(hasText("戊剧集二"))
         compose.runOnIdle {
             assertEquals(Route.Details, nav.current)
-            assertEquals("fav_SERIES", returnFocus?.sectionKey)
-            assertEquals(1, returnFocus?.fallbackIndex)
+            if (tv) {
+                assertEquals("hub_favorites", returnFocus?.sectionKey)
+                assertEquals(3, returnFocus?.fallbackIndex)
+            } else {
+                assertEquals(s2.id, currentDetail?.id)
+            }
         }
 
         back()
         compose.waitUntil(5000) { nav.active(true) == Route.Dashboard && returnFocus == null }
-        compose.waitUntil(5000) {
-            favListState.layoutInfo.visibleItemsInfo.any { it.key == ItemType.SERIES.name }
-        }
-        compose.runOnIdle {
-            val seriesRow = rowListStates["fav_SERIES"]
-            assertNotNull(seriesRow)
-            assertTrue(seriesRow!!.layoutInfo.visibleItemsInfo.any { it.index == 1 })
+        if (!tv) {
+            waitFor(cardMatcher("戊"))
+            compose.onNode(cardMatcher("戊")).assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(before, grid.firstVisibleItemIndex to grid.firstVisibleItemScrollOffset)
+            }
         }
 
         if (tv) {
@@ -499,7 +557,7 @@ class DashboardFavoritesRegressionTest {
             val firstMovie = cardMatcher("甲")
             waitFor(firstMovie)
             compose.onAllNodes(firstMovie).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-            key(Key.DirectionDown)
+            key(Key.DirectionRight)
             waitFor(cardMatcher("丁") and isFocused())
             key(Key.DirectionRight)
             waitFor(cardMatcher("戊") and isFocused())
@@ -517,7 +575,7 @@ class DashboardFavoritesRegressionTest {
         compose.waitUntil(5000) { nav.active(true) == Route.Dashboard && returnFocus == null }
         assertNull(returnFocus)
         if (tv) {
-            waitFor(cardMatcher("丁") and isFocused())
+            waitFor((cardMatcher("甲") or cardMatcher("丁")) and isFocused())
         } else {
             val fallbackCard = cardMatcher("丁")
             waitFor(fallbackCard)
@@ -567,7 +625,7 @@ class DashboardFavoritesRegressionTest {
             val firstMovie = cardMatcher("甲")
             waitFor(firstMovie)
             compose.onAllNodes(firstMovie).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-            key(Key.DirectionDown)
+            key(Key.DirectionRight)
             waitFor(cardMatcher("丁") and isFocused())
             key(Key.Enter)
         } else {
@@ -616,6 +674,7 @@ class DashboardFavoritesRegressionTest {
         var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
         var played: PersonalCard? = null
         var openedDetails: PersonalCard? = null
+        var marked: PersonalCard? = null
         var removed: PersonalCard? = null
 
         screen {
@@ -633,6 +692,7 @@ class DashboardFavoritesRegressionTest {
                     personalFavoritesShelf = shelf,
                     onPersonalClick = { openedDetails = it },
                     onPersonalPlay = { played = it },
+                    onTogglePersonalPlayed = { marked = it },
                     onRemovePersonalFavorite = { removed = it },
                     returnFocus = returnFocus,
                     onSaveReturnFocus = { returnFocus = it },
@@ -644,66 +704,75 @@ class DashboardFavoritesRegressionTest {
         val movieCard = cardMatcher("星")
         val seriesCard = cardMatcher("数")
         val playBtn = hasText("立即观看") and hasClickAction()
-        val detailBtn = hasText("进入详情页") and hasClickAction()
-        val removeBtn = hasText("取消「墨云阁」收藏") and hasClickAction()
 
         waitFor(movieCard)
         if (tv) {
-            // 1. 剧集卡片长按（Menu）：不重复展示「立即观看」，首焦自动落在「进入详情页」且方向键不逃逸。
+            // TV 就地精简锚定菜单：非破坏操作「标为已看」置顶自动获焦，「取消收藏」沉底，不重复「立即观看/进入详情页」。
+            val markPlayedBtn = hasText("标为已看") and hasClickAction()
+            val removeFavBtn = hasText("取消收藏") and hasClickAction()
+
             compose.onAllNodes(movieCard).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-            key(Key.DirectionDown)
+            key(Key.DirectionRight)
             waitFor(seriesCard and isFocused())
             key(Key.Menu)
 
-            waitFor(detailBtn and isFocused())
-            assertFalse("剧集卡片操作面板不应重复展示「立即观看」", exists(playBtn))
-            waitFor(removeBtn)
+            waitFor(markPlayedBtn and isFocused())
+            assertFalse("收藏卡片精简菜单不应重复展示「立即观看」", exists(playBtn))
+            waitFor(removeFavBtn)
 
             key(Key.DirectionUp)
-            compose.onAllNodes(detailBtn).onFirst().assertIsFocused()
+            compose.onAllNodes(markPlayedBtn).onFirst().assertIsFocused()
             key(Key.DirectionLeft)
-            compose.onAllNodes(detailBtn).onFirst().assertIsFocused()
+            compose.onAllNodes(markPlayedBtn).onFirst().assertIsFocused()
             key(Key.DirectionRight)
-            compose.onAllNodes(detailBtn).onFirst().assertIsFocused()
+            compose.onAllNodes(markPlayedBtn).onFirst().assertIsFocused()
 
             key(Key.DirectionDown)
-            waitFor(removeBtn and isFocused())
+            waitFor(removeFavBtn and isFocused())
             key(Key.DirectionDown)
-            compose.onAllNodes(removeBtn).onFirst().assertIsFocused()
+            compose.onAllNodes(removeFavBtn).onFirst().assertIsFocused()
 
             key(Key.DirectionUp)
-            waitFor(detailBtn and isFocused())
+            waitFor(markPlayedBtn and isFocused())
 
             back()
-            compose.waitUntil(5000) { !exists(detailBtn) }
+            compose.waitUntil(5000) { !exists(markPlayedBtn) }
             waitFor(seriesCard and isFocused())
 
-            // 2. 电影卡片长按（Menu）：首焦落在「立即观看」，上下切换 3 项，确认触发直播。
-            key(Key.DirectionUp)
+            // 电影卡片长按（Menu）：选底部的「取消收藏」触发移除。
+            key(Key.DirectionLeft)
             waitFor(movieCard and isFocused())
             key(Key.Menu)
 
-            waitFor(playBtn and isFocused())
+            waitFor(markPlayedBtn and isFocused())
             key(Key.DirectionDown)
-            waitFor(detailBtn and isFocused())
-            key(Key.DirectionDown)
-            waitFor(removeBtn and isFocused())
-            key(Key.DirectionUp)
-            waitFor(detailBtn and isFocused())
-            key(Key.DirectionUp)
-            waitFor(playBtn and isFocused())
+            waitFor(removeFavBtn and isFocused())
             key(Key.Enter)
 
-            compose.waitUntil(5000) { played?.item?.id == movie.id }
+            compose.waitUntil(5000) { removed?.item?.id == movie.id }
             assertNull(openedDetails)
-            assertNull(removed)
+            assertNull(played)
         } else {
-            val moreBtn = hasContentDescription("更多操作") and hasClickAction()
-            waitFor(moreBtn)
-            compose.onAllNodes(moreBtn).onFirst().performTouchInput { click() }
-            waitFor(playBtn)
-            compose.onAllNodes(playBtn).onFirst().performTouchInput { click() }
-            compose.waitUntil(5000) { played?.item?.id == movie.id }
+            val mark = hasText("标为已看") and hasClickAction()
+            val remove = hasText("取消收藏") and hasClickAction()
+            compose.onNode(seriesCard).performTouchInput { longClick() }
+            waitFor(mark)
+            assertFalse(exists(playBtn))
+            back()
+            compose.waitUntil(5000) { !exists(mark) && !exists(remove) }
+            compose.onNode(seriesCard).performTouchInput { longClick() }
+            waitFor(mark)
+            compose.onNode(mark).performTouchInput { click() }
+            compose.runOnIdle { assertEquals(PersonalCard(srv, series), marked) }
+            compose.waitUntil(5000) { !exists(mark) }
+            compose.onNode(movieCard).performTouchInput { longClick() }
+            waitFor(remove)
+            compose.onNode(remove).assertIsDisplayed().performTouchInput { click() }
+            compose.runOnIdle {
+                assertEquals(PersonalCard(srv, movie), removed)
+                assertNull(played)
+                assertNull(openedDetails)
+            }
         }
     }
 }

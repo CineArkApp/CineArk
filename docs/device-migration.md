@@ -27,10 +27,11 @@ v0.1.10 仅作为代码对照。首个正式发布版本建立各端的升级基
 | `seek_step_ms`、`seek_delay_sec` | TV | 手机不读取遥控器步长，双击和拖动保持原触屏行为。 |
 | `card_glow_enabled`、`card_border_breathing`、`exp_unpin_focus` | TV | 手机端不显示、不应用、不导出。 |
 | `auto_match_frame_rate`、`refresh_rate_switch_delay_ms` | TV | 手机播放器不得启动刷新率控制器。 |
+| `tv_auto_play_hero_trailer`、`tv_server_library_layouts` | TV | 收口于 `app-tv` 的 `TvSettingsStore`，手机端不显示、不应用、导入备份时自动过滤。 |
 | `audio_output_mode` | 公共键，按端限定可选值 | 手机过滤 IEC61937，使用原移动端支持的默认值。不得丢弃其他兼容设置。 |
-| 触屏手势、方向和本地文件入口 | 手机 | 保留现有行为，此次不新增未实现的设置项。 |
+| `mobile_auto_enter_pip`、`mobile_server_library_layouts`、触屏手势与本地文件入口 | 手机 | 收口于 `app-mobile` 的 `MobileSettingsStore`，TV 端不显示、不应用、导入备份时自动过滤。 |
 
-两个包沿用各自的 `cineark_settings`。公共 `AppSettingsStore` 仅保留公共设置键与状态流，七个 TV 专属键的定义、默认值、校验与读写全部收口在 `app-tv` 的 `feature/settings/TvSettingsStore.kt`，并通过 `ClientPlatform.deviceSettingsSchema` 注入公共 `BackupManager`。手机端不声明任何 TV 专属设置键，导出时仅输出公共键与端侧支持值；恢复 v1 备份时先按本端 schema 排除不适用的键并过滤不支持的 `audio_output_mode`，再严格校验本端类型。公共项损坏时拒绝恢复。写入失败沿用数据库事务及偏好补偿。备份不迁移本机 `cineark_device_identity`。
+两个包沿用各自的 `cineark_settings`。公共 `AppSettingsStore` 仅保留公共设置键与状态流，九个 TV 专属键收口在 `app-tv` 的 `feature/settings/TvSettingsStore.kt`，两个移动端专属键（`mobile_auto_enter_pip`、`mobile_server_library_layouts`）收口在 `app-mobile` 的 `feature/settings/MobileSettingsStore.kt`，各自通过 `ClientPlatform.deviceSettingsSchema` 注入公共 `BackupManager`。各端导出时仅输出公共键与本端支持值；恢复 v1 备份时先按本端 schema 排除对端专属键并过滤不支持的 `audio_output_mode`，再严格校验本端类型。公共项损坏时拒绝恢复。写入失败沿用数据库事务及偏好补偿。备份不迁移本机 `cineark_device_identity`。
 
 保留 `auth.db` 版本 5、`playback_state.db` 版本 4 与原迁移路径。TV 账号线路用遥控短按、长按和菜单，退出页面释放扫码服务。手机使用点击、长按和普通文本框，外接键盘不改变应用形态。
 

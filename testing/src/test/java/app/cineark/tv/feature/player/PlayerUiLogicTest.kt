@@ -220,10 +220,10 @@ class PlayerUiLogicTest {
     }
 
     @Test
-    fun resolveEpisodeHeaderUpTargetPrioritizesBucketSeasonToggleThenExit() {
+    fun resolveEpisodeHeaderUpTargetPrioritizesBucketSeasonThenExit() {
         assertEquals(EpisodeHeaderFocusTarget.BUCKET, resolveEpisodeHeaderUpTarget(bucketCount = 3, seasonCount = 2, episodeCount = 60))
         assertEquals(EpisodeHeaderFocusTarget.SEASON, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 2, episodeCount = 24))
-        assertEquals(EpisodeHeaderFocusTarget.VIEW_MODE, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 1, episodeCount = 16))
+        assertEquals(EpisodeHeaderFocusTarget.MOVE_UP_OUT, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 1, episodeCount = 16))
         assertEquals(EpisodeHeaderFocusTarget.MOVE_UP_OUT, resolveEpisodeHeaderUpTarget(bucketCount = 1, seasonCount = 1, episodeCount = 12))
     }
 

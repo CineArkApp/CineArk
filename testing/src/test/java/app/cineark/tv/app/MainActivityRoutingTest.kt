@@ -377,12 +377,11 @@ class MainActivityRoutingTest {
         val indices = listOf(
             app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT,
             app.cineark.tv.feature.home.TOPBAR_IDX_HOME,
-            app.cineark.tv.feature.home.TOPBAR_IDX_LIBRARY,
-            app.cineark.tv.feature.home.TOPBAR_IDX_FAVORITES,
+            app.cineark.tv.feature.home.TOPBAR_IDX_HUB,
             app.cineark.tv.feature.home.TOPBAR_IDX_SEARCH,
             app.cineark.tv.feature.home.TOPBAR_IDX_SETTINGS,
         )
-        assertEquals(listOf(0, 1, 2, 3, 4, 5), indices)
+        assertEquals(listOf(0, 1, 2, 3, 4), indices)
         assertEquals(app.cineark.tv.feature.home.TOPBAR_ITEM_COUNT, indices.size)
     }
 

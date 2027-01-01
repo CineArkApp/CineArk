@@ -21,6 +21,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
@@ -43,6 +44,7 @@ import app.cineark.tv.app.NavState
 import app.cineark.tv.app.Route
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveShouldShowHeroThumbStrip
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.theme.CineArkTheme
@@ -64,6 +66,7 @@ import app.cineark.tv.feature.state.DashboardTab
 class DashboardHomeRegressionTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private val tv = clientPlatform.isTv
+    private var showHeroThumbStrip = false
     private val host = object : ArkBackHandlerHost {
         @Composable override fun Register(enabled: Boolean, onBack: () -> Unit) {
             BackHandler(enabled, onBack)
@@ -82,6 +85,7 @@ class DashboardHomeRegressionTest {
             }
             val config = LocalConfiguration.current
             val profile = resolveArkUiProfile(tv, windowWidthDp = config.screenWidthDp, windowHeightDp = config.screenHeightDp)
+            showHeroThumbStrip = resolveShouldShowHeroThumbStrip(profile)
             CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
                 CineArkTheme(profile = profile) {
                     check(LocalArkUiProfile.current.isTv == tv)
@@ -109,6 +113,19 @@ class DashboardHomeRegressionTest {
                 timeout,
             )
         }
+    }
+
+    /** 最后一行可能已预加载却仍在屏幕外。滑到列表底部，避开底部导航再点卡片。 */
+    private fun tapLastSectionCard(state: LazyListState, card: SemanticsMatcher) {
+        var swipes = 0
+        while (state.canScrollForward && swipes++ < 6) {
+            compose.onRoot().performTouchInput {
+                swipe(Offset(center.x, height * 0.72f), Offset(center.x, height * 0.22f), 450)
+            }
+            compose.waitUntil(5000) { !state.isScrollInProgress }
+        }
+        waitFor(card)
+        compose.onNode(card).assertIsDisplayed().performTouchInput { click() }
     }
 
     private fun cardMatcher(prefix: String): SemanticsMatcher = hasText(prefix) and hasClickAction()
@@ -234,7 +251,7 @@ class DashboardHomeRegressionTest {
     @Test
     fun homeHeroInitialFocusTopBarRoundTripMultiRowNavAndBackToHero() {
         val h1 = movie("h1", "推荐首片")
-        val h2 = movie("h2", "推荐次片")
+        val h2 = movie("h2", "精选次片")
         val r1 = movie("r1", "续播影片")
         val v1 = MediaLibraryView("lv1", "影视库")
         val m1 = movie("m1", "甲电影一")
@@ -326,26 +343,26 @@ class DashboardHomeRegressionTest {
             compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
             waitFor(isFocused())
         } else {
-            val server = hasText("家庭影院")
-            val settings = hasContentDescription("设置")
-            waitFor(server)
+            val hub = hasText("影库") and hasClickAction()
+            val settings = hasText("设置") and hasClickAction()
+            waitFor(hub)
             waitFor(settings)
-            val second = hasContentDescription("推荐海报 2/2")
+            val second = if (showHeroThumbStrip) cardMatcher("精") else hasContentDescription("推荐海报 2/2")
+            waitFor(second)
             compose.onNode(second).performTouchInput { click() }
             compose.waitUntil(5000) { heroIndex == 1 }
-            compose.onNode(second).assertIsSelected()
+            if (showHeroThumbStrip) {
+                waitFor(hasText("精选次片"))
+            } else {
+                compose.onNode(second).assertIsSelected()
+            }
 
-            // 向上浏览时，顶栏不再拦截正文；稍微反向滑动就能切换服务器。
+            // 首页顶栏已移除。滚动后底部导航仍可打开设置，返回时保留正文位置。
             compose.onRoot().performTouchInput {
                 swipe(center, center - Offset(0f, height * 0.28f), durationMillis = 600)
             }
-            compose.waitUntil(5000) { !exists(server) && !exists(settings) }
-            waitFor(hasText("收藏") and hasClickAction())
-            compose.onRoot().performTouchInput {
-                swipe(center, center + Offset(0f, height * 0.10f), durationMillis = 600)
-            }
-            waitFor(server)
-            waitFor(settings)
+            compose.onNode(hub).assertIsDisplayed()
+            compose.onNode(settings).assertIsDisplayed()
             compose.waitUntil(5000) { !listState.isScrollInProgress }
             val position = compose.runOnIdle {
                 assertTrue(listState.canScrollBackward)
@@ -354,22 +371,20 @@ class DashboardHomeRegressionTest {
             compose.onNode(settings).performTouchInput { click() }
             waitFor(hasText("设置测试页"))
             back()
-            waitFor(server)
+            waitFor(hub)
             compose.runOnIdle {
                 assertEquals(null, restoring)
                 assertEquals(position, listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset)
             }
-            val lowerCard = cardMatcher("丙")
-            scrollMobileUntil(lowerCard)
-            compose.waitUntil(5000) { listState.firstVisibleItemIndex > 0 }
-            compose.onAllNodes(lowerCard).onFirst().performTouchInput { click() }
+            tapLastSectionCard(listState, cardMatcher("丙"))
             compose.runOnIdle {
                 assertEquals(listOf("s1"), clicked)
                 assertEquals(DashboardReturnFocus("sec_v2", "s1", 0), savedFocus)
             }
             back()
             compose.waitUntil(5000) { listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0 }
-            waitFor(server)
+            waitFor(hub)
+            compose.onNode(second).assertIsDisplayed()
         }
     }
 
@@ -404,7 +419,15 @@ class DashboardHomeRegressionTest {
             key(Key.DirectionUp)
             waitFor(hasText("首页") and isFocused())
             key(Key.DirectionRight)
-            waitFor(hasText("历史") and isFocused())
+            waitFor(hasText("影库") and isFocused())
+            key(Key.Enter)
+            compose.waitUntil(5000) { selectedTab == DashboardTab.HISTORY }
+
+            // 影库二级子栏：观看记录 → 媒体库 → 收藏
+            key(Key.DirectionDown)
+            waitFor(hasText("观看记录") and isFocused())
+            key(Key.DirectionRight)
+            waitFor(hasText("媒体库") and isFocused())
             key(Key.DirectionRight)
             waitFor(hasText("收藏") and isFocused())
             key(Key.Enter)
@@ -415,8 +438,8 @@ class DashboardHomeRegressionTest {
             waitFor(cardMatcher("甲") and isFocused())
             key(Key.DirectionUp)
             waitFor(hasText("收藏") and isFocused())
-            key(Key.DirectionLeft)
-            waitFor(hasText("历史") and isFocused())
+            key(Key.DirectionUp)
+            waitFor(hasText("影库") and isFocused())
             key(Key.DirectionLeft)
             waitFor(hasText("首页") and isFocused())
             key(Key.Enter)
@@ -425,6 +448,11 @@ class DashboardHomeRegressionTest {
                 homeListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key == DASHBOARD_RETURN_HERO_SECTION
             }
         } else {
+            val hub = hasText("影库") and hasClickAction()
+            waitFor(hub)
+            compose.onNode(hub).performTouchInput { click() }
+            compose.waitUntil(5000) { selectedTab == DashboardTab.HISTORY }
+            waitFor(hasText("观看记录") and hasClickAction())
             val favTab = hasText("收藏") and hasClickAction()
             waitFor(favTab)
             compose.onAllNodes(favTab).onFirst().performTouchInput { click() }
@@ -502,9 +530,8 @@ class DashboardHomeRegressionTest {
             waitFor(cardMatcher("丁") and isFocused())
             key(Key.Enter)
         } else {
-            val targetCard = cardMatcher("丁")
-            scrollMobileUntil(targetCard)
-            compose.onAllNodes(targetCard).onFirst().performTouchInput { click() }
+            tapLastSectionCard(listState, cardMatcher("丁"))
+            compose.runOnIdle { assertEquals(s2.id, currentDetail?.id) }
         }
 
         waitFor(hasText("丁剧集二"))

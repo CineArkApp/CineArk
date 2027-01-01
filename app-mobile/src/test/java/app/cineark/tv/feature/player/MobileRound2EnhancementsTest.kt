@@ -15,20 +15,16 @@ import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
-import app.cineark.tv.feature.server.PlaySource
 import app.cineark.tv.feature.settings.MobileSettingsStore
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MobileRound2EnhancementsTest {
 
-    // [F12] 画中画宽高比夹紧、自动进入小窗与后台听剧保活规则
+    // [F12] 画中画宽高比夹紧与自动进入小窗保活规则
     @Test
     fun pipAspectRatioClampingAndBackgroundPlaybackLifecycleRules() {
         assertEquals(16 to 9, computeClampedPipAspectRatio(0, 0))
@@ -76,53 +72,32 @@ class MobileRound2EnhancementsTest {
             ),
         )
 
-        // PiP 模式中不因失焦/onPause 暂停播放
-        assertTrue(
+        // Android 可见 PiP 处于 STARTED/onPause（不会触发 onStop）；onStop 仅在锁屏/熄屏或退出 PiP 时触发，必须一律暂停。
+        assertFalse(
             shouldKeepPlaybackAliveInBackground(
                 isInPipMode = true,
                 isFinishing = false,
-                isOnPlayerRoute = true,
-                hasActiveSession = true,
-                backgroundAudioEnabled = false,
             ),
         )
-        // 息屏/切后台时仅当开启「后台听剧」才继续播放音频
+        // 普通切后台/锁屏（非 PiP）必须立即暂停
         assertFalse(
             shouldKeepPlaybackAliveInBackground(
                 isInPipMode = false,
                 isFinishing = false,
-                isOnPlayerRoute = true,
-                hasActiveSession = true,
-                backgroundAudioEnabled = false,
             ),
         )
-        assertTrue(
-            shouldKeepPlaybackAliveInBackground(
-                isInPipMode = false,
-                isFinishing = false,
-                isOnPlayerRoute = true,
-                hasActiveSession = true,
-                backgroundAudioEnabled = true,
-            ),
-        )
-        // Activity 销毁退出时即使开了后台听剧也必须停止
+        // Activity 销毁退出时必须停止
         assertFalse(
             shouldKeepPlaybackAliveInBackground(
                 isInPipMode = true,
                 isFinishing = true,
-                isOnPlayerRoute = true,
-                hasActiveSession = true,
-                backgroundAudioEnabled = true,
             ),
         )
-        // 用户点击 PiP 小窗关闭按钮 (X) 时，即使开了后台听剧也必须立即暂停
+        // 用户点击 PiP 小窗关闭按钮 (X) 时必须立即暂停
         assertFalse(
             shouldKeepPlaybackAliveInBackground(
                 isInPipMode = false,
                 isFinishing = false,
-                isOnPlayerRoute = true,
-                hasActiveSession = true,
-                backgroundAudioEnabled = true,
                 dismissedFromPip = true,
             ),
         )
@@ -133,7 +108,6 @@ class MobileRound2EnhancementsTest {
                 isFinishing = false,
                 isOnPlayerRoute = true,
                 hasActiveSession = true,
-                backgroundAudioEnabled = false,
                 isPipSupported = true,
                 autoEnterPipEnabled = true,
             ),
@@ -144,87 +118,10 @@ class MobileRound2EnhancementsTest {
                 isFinishing = false,
                 isOnPlayerRoute = true,
                 hasActiveSession = true,
-                backgroundAudioEnabled = false,
                 isPipSupported = true,
                 autoEnterPipEnabled = false,
             ),
         )
-    }
-
-    // [F12] 外部播放器调用规格构造（MIME、鉴权 Header 展平与续播毫秒进度）
-    @Test
-    fun externalPlayerSpecResolvesMimeHeadersAndResumePosition() {
-        assertNull(buildExternalPlayerLaunchSpec(null, "测试"))
-        assertNull(
-            buildExternalPlayerLaunchSpec(
-                PlaySource(itemId = "m1", streamUrl = "   ", container = "mkv", directPlay = true, playSessionId = null),
-                "测试",
-            ),
-        )
-
-        val src = PlaySource(
-            itemId = "ep-12",
-            streamUrl = "https://cdn.emby.example/videos/12/stream.mkv?api_key=abc",
-            container = "mkv",
-            directPlay = true,
-            playSessionId = "ps-1",
-            requestHeaders = linkedMapOf(
-                "X-Emby-Token" to "tok-secret",
-                "User-Agent" to "CineArk/1.0",
-            ),
-        )
-        val spec = buildExternalPlayerLaunchSpec(src, "葬送的芙莉莲 · S1:E12", positionMs = 425_000L)
-        assertNotNull(spec)
-        assertEquals("video/x-matroska", spec!!.mimeType)
-        assertEquals("葬送的芙莉莲 · S1:E12", spec.title)
-        assertEquals(425_000L, spec.positionMs)
-        assertArrayEquals(
-            arrayOf("X-Emby-Token", "tok-secret", "User-Agent", "CineArk/1.0"),
-            spec.flatHeaders,
-        )
-
-        // 异源 .strm / 302 CDN 直链（requestHeaders 为空，RequiredHttpHeaders 含专属 UA / Referer）必须透传给外部播放器
-        val strmSrc = PlaySource(
-            itemId = "m-strm",
-            streamUrl = "https://alist.cdn.example/d/Movies/Dune.mkv",
-            container = "mkv",
-            directPlay = true,
-            playSessionId = "ps-2",
-            requestHeaders = linkedMapOf("user-agent" to "CineArk/1.0"),
-            requiredHttpHeaders = linkedMapOf(
-                "User-Agent" to "PanDownload/2.0",
-                "Referer" to "https://alist.cdn.example/",
-            ),
-        )
-        val strmSpec = buildExternalPlayerLaunchSpec(strmSrc, "沙丘")
-        assertNotNull(strmSpec)
-        assertFalse("异源 CDN 直链严禁拼接主站 api_key", strmSpec!!.streamUrl.contains("api_key"))
-        assertArrayEquals(
-            arrayOf("User-Agent", "PanDownload/2.0", "Referer", "https://alist.cdn.example/"),
-            strmSpec.flatHeaders,
-        )
-
-        // Jellyfin 同源直链默认将 Token 放在 Header 中，导出给 VLC 等外部播放器时自动补齐同源 api_key 防 401
-        val jfSameOriginSrc = PlaySource(
-            itemId = "jf-1",
-            streamUrl = "https://jf.home.example:8443/Videos/jf-1/stream?static=true",
-            container = "mkv",
-            directPlay = true,
-            playSessionId = "ps-jf",
-            requestHeaders = linkedMapOf("X-Emby-Token" to "jf-secret-tok"),
-            serverOriginUrl = "https://jf.home.example:8443",
-            serverAuthHeaders = linkedMapOf("X-Emby-Token" to "jf-secret-tok"),
-        )
-        val jfSpec = buildExternalPlayerLaunchSpec(jfSameOriginSrc, "Jellyfin 原盘")
-        assertNotNull(jfSpec)
-        assertEquals(
-            "https://jf.home.example:8443/Videos/jf-1/stream?static=true&api_key=jf-secret-tok",
-            jfSpec!!.streamUrl,
-        )
-
-        assertEquals("application/x-mpegURL", resolveExternalPlayerMimeType("https://a.test/live/master.m3u8?token=1", null))
-        assertEquals("video/mp4", resolveExternalPlayerMimeType("https://a.test/stream", "mp4"))
-        assertEquals("video/*", resolveExternalPlayerMimeType("https://a.test/direct/302", null))
     }
 
     // [F13] 按服务器隐藏指定媒体库 & 自定义首页栏目排序（多服隔离、新库追加与 Hero 防穿透）
@@ -311,24 +208,22 @@ class MobileRound2EnhancementsTest {
     fun mobileSettingsSchemaValidatesTypesAndSheetRoutesChaptersUnderMore() {
         val defaults = MobileSettingsStore.decode(emptyMap<String, Any?>())
         assertTrue(defaults.autoEnterPip)
-        assertFalse(defaults.backgroundAudioPlayback)
         assertEquals("", defaults.serverLibraryLayouts)
 
         val decoded = MobileSettingsStore.decode(
             mapOf(
                 MobileSettingsStore.K_AUTO_ENTER_PIP to false,
-                MobileSettingsStore.K_BACKGROUND_AUDIO to true,
                 MobileSettingsStore.K_SERVER_LIBRARY_LAYOUTS to "{\"s1\":{\"hiddenIds\":[\"v1\"]}}",
             ),
             strict = true,
         )
         assertFalse(decoded.autoEnterPip)
-        assertTrue(decoded.backgroundAudioPlayback)
         assertEquals(setOf("v1"), resolveServerLibraryLayout(decoded.serverLibraryLayouts, "s1").hiddenIds)
 
         assertThrows(IllegalArgumentException::class.java) {
             MobileSettingsStore.SCHEMA.validate(MobileSettingsStore.K_AUTO_ENTER_PIP, "not_bool")
         }
-        assertEquals(MobileSheetTab.MORE, resolveMobileSheetTab(OsdPanel.PLAYBACK, PlaybackSubPanel.CHAPTERS))
+        assertEquals(MobileSheetTab.SPEED, resolveMobileSheetTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED))
+        assertEquals(MobileSheetTab.MORE, resolveMobileSheetTab(OsdPanel.PLAYBACK, PlaybackSubPanel.INTRO_MARKS))
     }
 }

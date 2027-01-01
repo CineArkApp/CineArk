@@ -1,7 +1,10 @@
 package app.cineark.tv.core.ui.theme
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -196,5 +199,65 @@ class TvFocusTest {
         // 末卡仅拦向右，防止短行（如 3 张继续观看卡）按右键跳入顶栏搜索/设置；向左放行。
         assertFalse(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = true, isDirectionRight = false, isFirst = false, isLast = true))
         assertTrue(shouldConsumeHorizontalRowBoundaryKey(isKeyDown = true, isDirectionLeft = false, isDirectionRight = true, isFirst = false, isLast = true))
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    @Test
+    fun overlayReturnFocusGateRedirectsDirectlyToAttachedTargetWithoutFlicker() {
+        val gate = OverlayReturnFocusGate()
+        val target = TrackedFocusRequester()
+        gate.setReturnTargetProvider { target }
+
+        // 正常浏览态：直接放行 Default
+        assertFalse(gate.isAwaitingReturn)
+        assertSame(FocusRequester.Default, gate.resolveEnter(isOverlayOpen = false))
+
+        // 浮窗打开：拦截底层进入，提交后武装回焦门控
+        assertSame(FocusRequester.Cancel, gate.resolveEnter(isOverlayOpen = true))
+        gate.onCommittedOverlayState(isOverlayOpen = true)
+        assertTrue(gate.isAwaitingReturn)
+
+        // 浮窗关闭当帧（目标已挂载）：直接返回目标 FocusRequester，避免闪到首焦点
+        target.attachment.count = 1
+        assertSame(target.requester, gate.resolveEnter(isOverlayOpen = false))
+
+        // 目标离屏/已卸载时：返回 Cancel 阻止误落首焦点，待异步滚回或兜底
+        target.attachment.count = 0
+        assertSame(FocusRequester.Cancel, gate.resolveEnter(isOverlayOpen = false))
+
+        // 恢复完成后按代次解除门控，恢复 Default
+        val epoch = gate.currentEpoch()
+        gate.onCommittedOverlayState(isOverlayOpen = false)
+        gate.disarmReturn(epoch)
+        assertFalse(gate.isAwaitingReturn)
+        assertSame(FocusRequester.Default, gate.resolveEnter(isOverlayOpen = false))
+    }
+
+    @Test
+    fun overlayReturnFocusGateEpochPreventsStaleDisarmFromClearingReopenedOverlay() {
+        val gate = OverlayReturnFocusGate()
+        val target = TrackedFocusRequester().apply { attachment.count = 1 }
+        gate.setReturnTargetProvider { target }
+
+        // 第 1 次打开 → 关闭
+        gate.onCommittedOverlayState(isOverlayOpen = true)
+        val firstEpoch = gate.currentEpoch()
+        gate.onCommittedOverlayState(isOverlayOpen = false)
+
+        // 在旧协程 finally 执行前迅速打开第 2 次浮窗
+        gate.onCommittedOverlayState(isOverlayOpen = true)
+        val secondEpoch = gate.currentEpoch()
+        assertTrue(secondEpoch > firstEpoch)
+
+        // 旧协程取消触发 disarmReturn(firstEpoch) 不得误清第 2 次浮窗的武装态
+        gate.disarmReturn(firstEpoch)
+        assertTrue(gate.isAwaitingReturn)
+        assertSame(target.requester, gate.resolveEnter(isOverlayOpen = false))
+
+        // 第 2 次浮窗关闭后按 secondEpoch 正常解除
+        gate.onCommittedOverlayState(isOverlayOpen = false)
+        gate.disarmReturn(secondEpoch)
+        assertFalse(gate.isAwaitingReturn)
+        assertSame(FocusRequester.Default, gate.resolveEnter(isOverlayOpen = false))
     }
 }

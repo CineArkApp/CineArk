@@ -22,11 +22,12 @@ class DeviceIsolationTest {
                 "exp_unpin_focus",
                 "auto_match_frame_rate",
                 "refresh_rate_switch_delay_ms",
+                "tv_auto_play_hero_trailer",
+                "tv_server_library_layouts",
             )
         } else {
             setOf(
                 "mobile_auto_enter_pip",
-                "mobile_background_audio",
                 "mobile_server_library_layouts",
             )
         }
@@ -41,15 +42,20 @@ class DeviceIsolationTest {
             "feature.settings.SettingsPreviewPaneKt", "feature.settings.TvControlsKt",
             "feature.settings.TvSettingsStore",
             "feature.home.TvDashboardTopBarKt", "feature.home.TvHistoryCardsKt",
+            "feature.home.TvServerLibraryLayoutOverlayKt",
+            "feature.account.TvAddAccountLayoutKt", "feature.account.TvEditProfileKt",
             "feature.player.PlayerBentoOsdPanelKt", "feature.player.PlayerOsdBottomBarKt",
             "feature.player.DisplayRefreshRateController", "feature.player.audio.SpdifMuxer",
         )
         val mobileClasses = listOf(
             "core.ui.theme.ArkSurfaceTokensKt", "core.ui.theme.ArkMobileControlsKt", "core.ui.theme.ArkCardDecorationsKt",
-            "feature.home.DashboardMobileChromeKt", "feature.home.MobileHistoryListCardKt",
-            "feature.account.MobileAddAccountLayoutKt", "feature.settings.MobileBackupFlowKt",
+            "feature.home.DashboardMobileChromeKt", "feature.home.MobileNavigationKt",
+            "feature.home.MobileServerLibraryLayoutKt",
+            "feature.account.MobileAddAccountLayoutKt", "feature.account.MobileEditProfileKt",
+            "feature.settings.MobileBackupFlowKt",
             "core.data.backup.MobileBackupFiles", "feature.player.MobilePlayerOsdOverlayKt",
             "feature.player.MobilePlayerSheetPanelKt", "feature.player.PlayerTouchGestureLayerKt",
+            "feature.player.MobilePipSupportKt",
             "feature.settings.MobileSettingsStore",
         )
         for (name in tvClasses + mobileClasses) {

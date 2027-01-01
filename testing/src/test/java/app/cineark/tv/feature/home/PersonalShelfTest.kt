@@ -64,6 +64,7 @@ import app.cineark.tv.feature.server.isUnfinishedResumeItem
 import app.cineark.tv.feature.server.filterAndSortResumeItems
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.resolveFavoriteTargetItem
 import app.cineark.tv.feature.state.PersonalServerFeedState
 import app.cineark.tv.feature.state.PersonalState
 import app.cineark.tv.feature.state.PersonalExpandedGridTarget
@@ -291,6 +292,7 @@ class PersonalShelfTest {
             when (req.url.host) {
                 "a.test" -> 200 to """{"Items":[
                     {"Id":"s1","Name":"剧集甲","Type":"Series"},
+                    {"Id":"e1","Name":"第 1 集","Type":"Episode"},
                     {"Id":"m1","Name":"电影甲","Type":"Movie"},
                     {"Id":"m2","Name":"电影乙","Type":"Movie"}
                 ]}"""
@@ -301,7 +303,7 @@ class PersonalShelfTest {
                         200 to """{"Items":[{"Id":"bs1","Name":"云端剧集","Type":"Series"}]}"""
                     }
                 }
-                else -> 200 to """{"Items":[]}"""
+                else -> 200 to """{"Items":[{"Id":"ce1","Name":"仅分集收藏","Type":"Episode"}]}"""
             }
         }, clockMs = { nowMs })
         val store = MainStateStore(MainUiState(servers = listOf(serverB, serverA, serverC), activeServer = serverA))
@@ -353,6 +355,30 @@ class PersonalShelfTest {
         } finally {
             job.cancelAndJoin()
         }
+    }
+
+    @Test
+    fun resolveFavoriteTargetPromotesEpisodeToParentSeries() {
+        val episode = LibraryItem(
+            id = "ep-1",
+            name = "第 1 集",
+            type = ItemType.EPISODE,
+            seriesId = "series-99",
+            seriesName = "药屋少女的呢喃",
+            parentIndexNumber = 1,
+            indexNumber = 1,
+            playbackPositionTicks = 120_000_000L,
+            runTicks = 1_440_000_000L,
+        )
+        val promoted = resolveFavoriteTargetItem(episode)
+        assertEquals("series-99", promoted.id)
+        assertEquals(ItemType.SERIES, promoted.type)
+        assertEquals("药屋少女的呢喃", promoted.name)
+        assertEquals(null, promoted.seriesId)
+        assertEquals(null, promoted.playbackPositionTicks)
+
+        val movie = LibraryItem(id = "mov-1", name = "奥本海默", type = ItemType.MOVIE)
+        assertEquals(movie, resolveFavoriteTargetItem(movie))
     }
 
     @Test

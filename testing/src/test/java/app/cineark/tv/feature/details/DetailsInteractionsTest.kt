@@ -351,7 +351,7 @@ class DetailsInteractionsTest {
     }
 
     @Test
-    fun resolveDetailsPlayButtonLabelOmitsEpisodeNumberSuffix() {
+    fun resolveDetailsPlayButtonLabelFormatsEpisodeAndResumeTimestamp() {
         val epInProgress = LibraryItem(
             id = "e5",
             name = "第5集",
@@ -360,12 +360,25 @@ class DetailsInteractionsTest {
             userDataPlayed = false,
             playbackPositionTicks = 12_000_000L,
         )
+        val epWithSeason = epInProgress.copy(
+            parentIndexNumber = 2,
+            playbackPositionTicks = 37_230_000_000L,
+        )
+        val movieInProgress = LibraryItem(
+            id = "m-resume",
+            name = "续播电影",
+            type = ItemType.MOVIE,
+            userDataPlayed = false,
+            playbackPositionTicks = 450_000_000L,
+        )
         val series = LibraryItem(id = "s1", name = "示例剧集", type = ItemType.SERIES)
         val unstarted = LibraryItem(id = "m1", name = "新电影", type = ItemType.MOVIE, userDataPlayed = false)
 
         assertEquals("暂无片源", resolveDetailsPlayButtonLabel(null, null, null))
-        assertEquals("继续播放", resolveDetailsPlayButtonLabel(epInProgress, epInProgress, null))
-        assertEquals("继续播放", resolveDetailsPlayButtonLabel(series, epInProgress, null))
+        assertEquals("继续播放 E5 · 00:01", resolveDetailsPlayButtonLabel(epInProgress, epInProgress, null))
+        assertEquals("继续播放 E5 · 00:01", resolveDetailsPlayButtonLabel(series, epInProgress, null))
+        assertEquals("继续播放 S2:E5 · 01:02:03", resolveDetailsPlayButtonLabel(series, epWithSeason, null))
+        assertEquals("继续播放 · 00:45", resolveDetailsPlayButtonLabel(movieInProgress, null, null))
         assertEquals("立即观看", resolveDetailsPlayButtonLabel(unstarted, null, null))
     }
 
@@ -385,7 +398,7 @@ class DetailsInteractionsTest {
         assertEquals(27_481_450_000L, merged.runTicks)
 
         val series = LibraryItem(id = "ser1", name = "示例剧集", type = ItemType.SERIES)
-        assertEquals("继续播放", resolveDetailsPlayButtonLabel(series, merged, null))
+        assertEquals("继续播放 E3 · 00:19", resolveDetailsPlayButtonLabel(series, merged, null))
 
         // 服务端已有非零进度时保留服务端值
         val srvWithProgress = srvEpZero.copy(playbackPositionTicks = 500_000_000L)

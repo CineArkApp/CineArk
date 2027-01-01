@@ -30,8 +30,10 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.security.cert.CertificateException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
 
 class ServerAuthHardeningTest {
 
@@ -278,37 +280,97 @@ class ServerAuthHardeningTest {
     }
 
     @Test
-    fun resolveServerEndpointPrefersHttpsForSchemelessPublicDomainAndFallsBackToHttp() = runBlocking {
+    fun resolveServerEndpointKeepsHttpsForSchemelessPublicDomainWithoutSilentDowngradeAndHintsExplicitHttp() = runBlocking {
         val requestedUrls = mutableListOf<String>()
         val http = fakeHttp { req ->
             requestedUrls += req.url.toString()
             if (req.url.scheme == "https") {
-                throw IOException("TLS handshake failed")
+                throw IOException("Connection refused on 443")
             }
-            if (req.url.encodedPath == "/emby/System/Info/Public") {
-                jsonResponse(req, 200, """{"ServerName":"MyMedia","Version":"4.8.10"}""")
-            } else {
-                jsonResponse(req, 200, """{"ServerName":"MyMedia"}""")
-            }
+            jsonResponse(req, 200, """{"ServerName":"MyMedia","ProductName":"Emby Server"}""")
         }
         val repo = ServerRepository(dao = InMemoryServerDao(), http = http)
 
         val probe = repo.resolveServerEndpoint("emby.example.com", ServerType.JELLYFIN)
-        assertEquals(ServerType.EMBY, probe.type)
-        assertEquals("http://emby.example.com", probe.resolvedBaseUrl)
-        assertTrue(probe.definitive)
+        assertEquals("https://emby.example.com", probe.resolvedBaseUrl)
+        assertFalse(probe.definitive)
         assertEquals(
-            listOf(
-                "https://emby.example.com/System/Info/Public",
-                "http://emby.example.com/System/Info/Public",
-                "http://emby.example.com/emby/System/Info/Public",
-            ),
+            "裸公网域名不得静默回退探测明文 HTTP",
+            listOf("https://emby.example.com/System/Info/Public"),
             requestedUrls,
         )
+
+        val loginErr = runCatching {
+            repo.login(
+                server = MediaServer("srv-pub", "Pub", probe.resolvedBaseUrl, probe.type),
+                username = "alice",
+                password = "secret",
+                allowTypeFallback = true,
+                rawInputUrl = "emby.example.com",
+            )
+        }.exceptionOrNull()
+        assertTrue(
+            "应提示用户显式填写 http:// 而非静默明文发送密码，实际: $loginErr",
+            loginErr is IllegalStateException && loginErr.message.orEmpty().contains("显式填写 http://"),
+        )
+        assertTrue("全程不得发出任何 http:// 请求", requestedUrls.none { it.startsWith("http://") })
+
+        // 显式填写 http:// 时零阻断直接放行
+        val explicitHttpProbe = repo.resolveServerEndpoint("http://emby.example.com", ServerType.JELLYFIN)
+        assertEquals(ServerType.EMBY, explicitHttpProbe.type)
+        assertEquals("http://emby.example.com", explicitHttpProbe.resolvedBaseUrl)
+        assertTrue(explicitHttpProbe.definitive)
+
         assertFalse(ServerRepository.shouldPreferHttps("192.168.1.100:8096"))
         assertFalse(ServerRepository.shouldPreferHttps("localhost"))
         assertTrue(ServerRepository.shouldPreferHttps("emby.example.com"))
         assertTrue(ServerRepository.shouldPreferHttps("192.168.1.100:8920"))
+    }
+
+    @Test
+    fun loginSurfacesClearErrorOnTlsCertificateFailureAndBlocksUntrustedCrossDomainPostRedirect() = runBlocking {
+        val certHttp = fakeHttp {
+            throw SSLHandshakeException("Chain validation failed").apply {
+                initCause(CertificateException("Untrusted self-signed certificate"))
+            }
+        }
+        val certRepo = ServerRepository(dao = InMemoryServerDao(), http = certHttp)
+        val certErr = runCatching {
+            certRepo.login(
+                server = MediaServer("srv-cert", "Cert", "https://emby.example.com", ServerType.EMBY),
+                username = "alice",
+                password = "pw",
+                rawInputUrl = "emby.example.com",
+            )
+        }.exceptionOrNull()
+        assertTrue(
+            "真 TLS 证书异常必须明确报证书校验失败而非引导降级 HTTP，实际: $certErr",
+            certErr is IllegalStateException && certErr.message.orEmpty().contains("证书校验失败"),
+        )
+
+        val seenUrls = mutableListOf<String>()
+        val phishingHttp = fakeHttp { req ->
+            seenUrls += req.url.toString()
+            textResponse(
+                req = req,
+                code = 307,
+                body = "",
+                headers = mapOf("Location" to "https://evil.attacker.org/emby/Users/AuthenticateByName"),
+            )
+        }
+        val phishingRepo = ServerRepository(dao = InMemoryServerDao(), http = phishingHttp)
+        val phishingErr = runCatching {
+            phishingRepo.login(
+                server = MediaServer("srv-phish", "Phish", "https://entry.example.com", ServerType.EMBY),
+                username = "alice",
+                password = "pw",
+            )
+        }.exceptionOrNull()
+        assertTrue(
+            "跨无关主域名重定向应立即阻断密码发送，实际: $phishingErr",
+            phishingErr is IllegalStateException && phishingErr.message.orEmpty().contains("不受信任的外部域名"),
+        )
+        assertEquals(listOf("https://entry.example.com/emby/Users/AuthenticateByName"), seenUrls)
     }
 
     @Test
@@ -437,14 +499,18 @@ class ServerAuthHardeningTest {
     }
 
     @Test
-    fun probeBaseUrlCandidatesTriesHttpsFirstFor8443WhileKeepingRouteDefaultConservative() {
+    fun probeBaseUrlCandidatesTriesHttpsOnlyForPublicTlsPortWhileKeepingLanFallbackAnd8096Direct() {
         assertEquals(
-            listOf("https://emby.example.com:8443", "http://emby.example.com:8443"),
+            listOf("https://emby.example.com:8443"),
             ServerRepository.probeBaseUrlCandidates("emby.example.com:8443"),
         )
         assertEquals(
             listOf("https://192.168.1.100:8443", "http://192.168.1.100:8443"),
             ServerRepository.probeBaseUrlCandidates("192.168.1.100:8443"),
+        )
+        assertEquals(
+            listOf("https://100.64.1.2:8443", "http://100.64.1.2:8443"),
+            ServerRepository.probeBaseUrlCandidates("100.64.1.2:8443"),
         )
         assertEquals(
             listOf("http://emby.example.com:8096"),

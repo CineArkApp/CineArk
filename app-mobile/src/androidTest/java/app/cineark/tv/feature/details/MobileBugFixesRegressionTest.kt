@@ -189,12 +189,11 @@ class MobileBugFixesRegressionTest {
         compose.waitForIdle()
         assertFalse("点击简介浮层不得穿透触发底层加入收藏", favToggled)
 
-        // 第一次返回仅关闭简介，保留单集菜单抽屉；第二次返回才关闭单集菜单
+        // 点击「查看简介」时同步收起单集浮窗，返回简介后直接回到详情页不再重新弹出浮窗
         back()
         compose.waitUntil(5_000) { !exists(epOverviewTitle) }
-        waitFor(viewOverviewRow)
-        back()
-        compose.waitUntil(5_000) { !exists(viewOverviewRow) }
+        compose.waitForIdle()
+        assertFalse("从单集简介返回后不应重新弹出长按浮窗", exists(viewOverviewRow))
     }
 
     @Test

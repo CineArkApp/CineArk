@@ -173,8 +173,8 @@ class TvNavigationReturnFocusRegressionTest {
     @Test
     fun homeTopBarSettingsAndResumeLongPressReturnToExactOrigin() {
         val h1 = movie("h1", "推荐首片")
-        val r1 = movie("r1", "甲续播一")
-        val r2 = movie("r2", "乙续播二")
+        val r1 = movie("r1", "甲续播一").copy(playbackPositionTicks = 120_000_000L, runTicks = 600_000_000L)
+        val r2 = movie("r2", "乙续播二").copy(playbackPositionTicks = 180_000_000L, runTicks = 600_000_000L)
         val sections = listOf(HomeLibrarySection(MediaLibraryView("v1", "电影库"), listOf(movie("m1", "丙电影一"))))
         var nav by mutableStateOf(NavState())
         var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
@@ -237,7 +237,8 @@ class TvNavigationReturnFocusRegressionTest {
         val secondResume = hasText("乙") and hasClickAction()
         waitFor(secondResume and isFocused())
         key(Key.Menu)
-        waitFor(hasText("移出继续观看") and isFocused())
+        waitFor(hasText("收藏") and isFocused())
+        waitFor(hasText("移出继续观看"))
         back()
         compose.waitUntil(6_000) { !exists(hasText("移出继续观看")) }
         waitFor(secondResume and isFocused())
@@ -800,28 +801,16 @@ class TvNavigationReturnFocusRegressionTest {
             }
         }
 
-        // 在收藏页打开行末「全部 ›」
+        // 1. 影库收藏网格内选中第 4 张卡（丁）→ 打开详情页 → 验证选集第 5 集起播返回 + 跨服版本起播返回 → 返回影库收藏精确回到第 4 张卡（丁）
         val firstFav = hasText("甲") and hasClickAction()
+        val card4 = hasText("丁") and hasClickAction()
         waitFor(firstFav)
         compose.onAllNodes(firstFav).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-        repeat(12) { key(Key.DirectionRight) }
-        val viewAllCard = hasText("全部 ›") and hasClickAction()
-        waitFor(viewAllCard and isFocused())
-        key(Key.Enter)
-        waitFor(hasText("电影"))
-
-        // 全屏网格内长按第 4 张卡（丁）→ 进入详情页 → 在详情页内验证选集第 5 集起播返回 + 跨服版本起播返回
-        val card4 = hasText("丁") and hasClickAction()
         waitFor(firstFav and isFocused())
         key(Key.DirectionRight)
         key(Key.DirectionRight)
         key(Key.DirectionRight)
         waitFor(card4 and isFocused())
-        key(Key.Menu)
-        waitFor(hasText("立即观看") and hasClickAction() and isFocused())
-        key(Key.DirectionDown)
-        val openDetailsRow = hasText("进入详情页") and hasClickAction()
-        waitFor(openDetailsRow and isFocused())
         key(Key.Enter)
         waitFor(hasText("立即观看") and isFocused())
 
@@ -838,8 +827,8 @@ class TvNavigationReturnFocusRegressionTest {
         waitFor(ep5Card and isFocused())
         compose.onAllNodes(ep5Card).onFirst().assertIsFocused()
 
-        // 3. 详情页点击「搜索其它版本」→ 选候选源起播 → 返回后精确落焦「搜索其它版本」按钮
-        val crossBtn = hasContentDescription("搜索其它版本") and hasClickAction()
+        // 3. 详情页点击「其它片源」→ 选候选源起播 → 返回后精确落焦「其它片源」按钮
+        val crossBtn = hasContentDescription("其它片源") and hasClickAction()
         compose.onAllNodes(crossBtn).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         waitFor(crossBtn and isFocused())
         key(Key.Enter)
@@ -852,16 +841,11 @@ class TvNavigationReturnFocusRegressionTest {
         waitFor(crossBtn and isFocused())
         compose.onAllNodes(crossBtn).onFirst().assertIsFocused()
 
-        // 4. 从详情页返回全屏网格：必须回到长按的第 4 张卡（丁），再按返回关闭网格：必须回到「全部 ›」
+        // 4. 从详情页返回影库收藏网格：必须精确回到第 4 张卡（丁）
         back()
-        compose.waitUntil(6_000) { nav.active(true) == Route.Dashboard && expandedReturnKey == null }
+        compose.waitUntil(6_000) { nav.active(true) == Route.Dashboard && dashboardReturn == null }
         waitFor(card4 and isFocused())
         compose.onAllNodes(card4).onFirst().assertIsFocused()
-
-        back()
-        compose.waitUntil(6_000) { expandedGrid == null && dashboardReturn == null }
-        waitFor(viewAllCard and isFocused())
-        compose.onAllNodes(viewAllCard).onFirst().assertIsFocused()
     }
 
     @Test
@@ -1072,8 +1056,8 @@ class TvNavigationReturnFocusRegressionTest {
         var selectedTab by mutableStateOf(DashboardTab.HISTORY)
         var retryingSrv4 by mutableStateOf(false)
         var retryClicks by mutableIntStateOf(0)
-        val historyListState = LazyListState()
-        val favListState = LazyListState()
+        val historyGridState = LazyGridState()
+        val favGridState = LazyGridState()
 
         val favShelf = PersonalFavoritesShelf(
             servers = listOf(srv1, srv2),
@@ -1120,12 +1104,12 @@ class TvNavigationReturnFocusRegressionTest {
                     retryClicks++
                     retryingSrv4 = true
                 },
-                historyListState = historyListState,
-                favoritesListState = favListState,
+                historyGridState = historyGridState,
+                hubFavoritesGridState = favGridState,
             )
         }
 
-        fun assertHeaderUnclipped(label: String, topBarBottom: Float, minYExclusive: Float? = null): Float {
+        fun assertHeaderUnclipped(label: String, minTopBound: Float, minYExclusive: Float? = null): Float {
             waitFor(hasText(label))
             val nodes = compose.onAllNodes(hasText(label)).fetchSemanticsNodes()
             val node = if (minYExclusive != null) {
@@ -1138,11 +1122,11 @@ class TvNavigationReturnFocusRegressionTest {
             val bounds = node.boundsInRoot
             val fullHeight = node.size.height.toFloat()
             assertTrue(
-                "标题「$label」应完整位于顶栏下方，实测 posTop=$posTop topBarBottom=$topBarBottom",
-                posTop >= topBarBottom + 4f,
+                "标题「$label」应完整位于子栏下方，实测 posTop=$posTop minTopBound=$minTopBound",
+                posTop >= minTopBound + 2f,
             )
             assertTrue(
-                "标题「$label」顶部被列表容器裁切，实测 posTop=$posTop boundsTop=${bounds.top}",
+                "标题「$label」顶部被网格容器裁切，实测 posTop=$posTop boundsTop=${bounds.top}",
                 bounds.top - posTop <= 1.5f,
             )
             assertTrue(
@@ -1152,17 +1136,18 @@ class TvNavigationReturnFocusRegressionTest {
             return posTop
         }
 
-        fun waitListSettled(state: LazyListState) {
+        fun waitGridSettled(state: LazyGridState) {
             compose.waitUntil(5_000) { !state.isScrollInProgress }
             compose.waitForIdle()
             compose.waitUntil(5_000) { !state.isScrollInProgress }
         }
 
-        val topBarHistory = hasText("历史") and hasClickAction()
-        waitFor(topBarHistory)
-        val topBarBottom = compose.onAllNodes(topBarHistory).onFirst().fetchSemanticsNode().boundsInRoot.bottom
+        val subBarHistory = hasText("观看记录") and hasClickAction()
+        waitFor(hasText("影库") and hasClickAction())
+        waitFor(subBarHistory)
+        val subBarBottom = compose.onAllNodes(subBarHistory).onFirst().fetchSemanticsNode().boundsInRoot.bottom
 
-        // 1. 多服历史：依次向下翻页 4 个服务器，每一行标题必须完整展示且不被顶栏/列表裁切
+        // 1. 多服观看记录：依次向下翻页 4 个服务器，每一行标题必须完整展示且不被子栏/网格裁切
         val card1 = hasText("甲") and hasClickAction()
         val card2 = hasText("丙") and hasClickAction()
         val card3 = hasText("戊") and hasClickAction()
@@ -1172,23 +1157,23 @@ class TvNavigationReturnFocusRegressionTest {
         waitFor(card1)
         compose.onAllNodes(card1).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         waitFor(card1 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("家庭NAS", topBarBottom)
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("家庭NAS", subBarBottom)
 
         key(Key.DirectionDown)
         waitFor(card2 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("云端Emby", topBarBottom)
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("云端Emby", subBarBottom)
 
         key(Key.DirectionDown)
         waitFor(card3 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("朋友媒体库", topBarBottom)
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("朋友媒体库", subBarBottom)
 
         key(Key.DirectionDown)
         waitFor(retryBtn and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("离线节点", topBarBottom)
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("离线节点", subBarBottom)
 
         // 2. 超时服重试按钮：左右键不得逃逸到顶栏；点击进入 retrying 状态后焦点不丢失
         key(Key.DirectionLeft)
@@ -1204,35 +1189,40 @@ class TvNavigationReturnFocusRegressionTest {
         waitFor(retryBtn and isFocused())
 
         // 3. 反向向上翻页回到第 3 → 第 2 → 第 1 个服务器，标题同样不得被遮挡或裁切
-        key(Key.DirectionUp)
-        waitFor(card3 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("朋友媒体库", topBarBottom)
+        // （「重试」位于行右侧，向上二维寻焦可能落在同组右卡，因此允许命中该服任意卡片）
+        val card1b = hasText("乙") and hasClickAction()
+        val card2b = hasText("丁") and hasClickAction()
+        val card3b = hasText("己") and hasClickAction()
 
         key(Key.DirectionUp)
-        waitFor(card2 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("云端Emby", topBarBottom)
+        waitFor((card3 or card3b) and isFocused())
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("朋友媒体库", subBarBottom)
 
         key(Key.DirectionUp)
+        waitFor((card2 or card2b) and isFocused())
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("云端Emby", subBarBottom)
+
+        key(Key.DirectionUp)
+        waitFor((card1 or card1b) and isFocused())
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("家庭NAS", subBarBottom)
+
+        // 4. 滚离首行后回到影库子栏，按向下键必须自动滚回首行并正确落焦且标题完整
+        key(Key.DirectionDown)
+        waitFor((card2 or card2b) and isFocused())
+        key(Key.DirectionDown)
+        waitFor((card3 or card3b) and isFocused())
+        waitGridSettled(historyGridState)
+        compose.onAllNodes(subBarHistory).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFor(subBarHistory and isFocused())
+        key(Key.DirectionDown)
         waitFor(card1 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("家庭NAS", topBarBottom)
+        waitGridSettled(historyGridState)
+        assertHeaderUnclipped("家庭NAS", subBarBottom)
 
-        // 4. 滚离首行后回到顶栏，按向下键必须自动滚回首行并正确落焦且标题完整
-        key(Key.DirectionDown)
-        waitFor(card2 and isFocused())
-        key(Key.DirectionDown)
-        waitFor(card3 and isFocused())
-        waitListSettled(historyListState)
-        compose.onAllNodes(topBarHistory).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
-        waitFor(topBarHistory and isFocused())
-        key(Key.DirectionDown)
-        waitFor(card1 and isFocused())
-        waitListSettled(historyListState)
-        assertHeaderUnclipped("家庭NAS", topBarBottom)
-
-        // 5. 多服收藏：上下翻页跨服务器与子类型，服务器名 + 「电影/剧集」子标题均不得被遮挡或裁切
+        // 5. 多服收藏网格：上下翻页跨服务器分组，服务器标题均不得被遮挡或裁切
         compose.runOnIdle { selectedTab = DashboardTab.FAVORITES }
         val fav1 = hasText("甲") and hasClickAction()
         val fav2 = hasText("乙") and hasClickAction()
@@ -1242,41 +1232,19 @@ class TvNavigationReturnFocusRegressionTest {
         waitFor(fav1)
         compose.onAllNodes(fav1).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         waitFor(fav1 and isFocused())
-        waitListSettled(favListState)
-        val srv1FavY = assertHeaderUnclipped("家庭NAS", topBarBottom)
-        assertHeaderUnclipped("电影", topBarBottom, minYExclusive = srv1FavY)
+        waitGridSettled(favGridState)
+        assertHeaderUnclipped("家庭NAS", subBarBottom)
 
-        key(Key.DirectionDown)
+        key(Key.DirectionRight)
         waitFor(fav2 and isFocused())
-        waitListSettled(favListState)
-        assertHeaderUnclipped("剧集", topBarBottom)
-
         key(Key.DirectionDown)
-        waitFor(fav3 and isFocused())
-        waitListSettled(favListState)
-        val srv2FavY = assertHeaderUnclipped("云端Emby", topBarBottom)
-        assertHeaderUnclipped("电影", topBarBottom, minYExclusive = srv2FavY)
-
-        key(Key.DirectionDown)
-        waitFor(fav4 and isFocused())
-        waitListSettled(favListState)
-        assertHeaderUnclipped("剧集", topBarBottom)
+        waitFor((fav3 or fav4) and isFocused())
+        waitGridSettled(favGridState)
+        assertHeaderUnclipped("云端Emby", subBarBottom)
 
         key(Key.DirectionUp)
-        waitFor(fav3 and isFocused())
-        waitListSettled(favListState)
-        val srv2FavBackY = assertHeaderUnclipped("云端Emby", topBarBottom)
-        assertHeaderUnclipped("电影", topBarBottom, minYExclusive = srv2FavBackY)
-
-        key(Key.DirectionUp)
-        waitFor(fav2 and isFocused())
-        waitListSettled(favListState)
-        assertHeaderUnclipped("剧集", topBarBottom)
-
-        key(Key.DirectionUp)
-        waitFor(fav1 and isFocused())
-        waitListSettled(favListState)
-        val srv1FavBackY = assertHeaderUnclipped("家庭NAS", topBarBottom)
-        assertHeaderUnclipped("电影", topBarBottom, minYExclusive = srv1FavBackY)
+        waitFor((fav1 or fav2) and isFocused())
+        waitGridSettled(favGridState)
+        assertHeaderUnclipped("家庭NAS", subBarBottom)
     }
 }

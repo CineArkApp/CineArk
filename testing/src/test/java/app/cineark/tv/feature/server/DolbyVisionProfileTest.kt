@@ -5,6 +5,7 @@ import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.model.DvProfileRisk
 import app.cineark.tv.core.model.classifyDvProfileRisk
 import app.cineark.tv.core.model.extractDvProfileFromCodecs
+import app.cineark.tv.core.model.formatDetailedDynamicRangeLabel
 import app.cineark.tv.core.model.formatDynamicRangeLabel
 import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.core.model.parseDvProfileFromText
@@ -232,6 +233,13 @@ class DolbyVisionProfileTest {
         assertEquals(DvProfileRisk.NONE, classifyDvProfileRisk(null))
 
         assertEquals("DV", formatDynamicRangeLabel("DV", null))
+        assertEquals("DV", formatDynamicRangeLabel("DV+HDR10", null))
+        assertEquals("DV", formatDynamicRangeLabel("DV+HLG", null))
+        assertEquals("Dolby Vision P8.1", formatDetailedDynamicRangeLabel("DV+HDR10", "8.1"))
+        assertEquals("DV (HDR10 兼容)", formatDetailedDynamicRangeLabel("DV+HDR10", null))
+        assertEquals("DV (HLG 兼容)", formatDetailedDynamicRangeLabel("DV+HLG", null))
+        assertEquals("Dolby Vision", formatDetailedDynamicRangeLabel("DV", null))
+        assertEquals("HDR10+", formatDetailedDynamicRangeLabel("HDR10+", null))
         assertEquals("5", normalizeDvProfile("5.0"))
         assertEquals("7.6", normalizeDvProfile("P07.06"))
     }
@@ -256,7 +264,25 @@ class DolbyVisionProfileTest {
             audioSummary = "DD+ 5.1",
             bitrate = 22_000_000L,
         )
+        val vDvNoProfile = MediaVersion(
+            id = "v-dv-noprofile",
+            name = "UHD DV",
+            resolution = "4K",
+            videoRange = "DV+HDR10",
+            dvProfile = null,
+            audioSummary = "DD+ 5.1",
+            bitrate = 24_500_000L,
+        )
         assertEquals("4K · DV P7.6 · 68.4 Mbps", formatVersionCapsuleLabel(vP76))
+        assertEquals("4K · DV · 24.5 Mbps", formatVersionCapsuleLabel(vDvNoProfile))
+        val noProfileInfo = formatDetailsMediaInfo(
+            LibraryItem(id = "m-np", name = "Test", type = ItemType.MOVIE, mediaVersions = listOf(vDvNoProfile)),
+            vDvNoProfile,
+        )
+        assertEquals(
+            "DV (HDR10 兼容)",
+            noProfileInfo?.videoTiles?.firstOrNull { it.label == "动态范围" }?.value,
+        )
 
         val item = LibraryItem(
             id = "m1",

@@ -15,6 +15,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -27,8 +28,8 @@ import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.theme.CineArkTheme
-import app.cineark.tv.feature.home.DashboardLibraryDirectoriesGrid
-import app.cineark.tv.feature.home.DashboardReturnFocus
+import app.cineark.tv.feature.home.HubServerLibrariesSection
+import app.cineark.tv.feature.settings.SettingsScreenV2
 import app.cineark.tv.feature.home.DashboardScreen
 import app.cineark.tv.feature.library.LibraryScreen
 import app.cineark.tv.feature.server.ItemType
@@ -37,8 +38,8 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.LibraryUiState
-import kotlinx.coroutines.delay
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
@@ -81,6 +82,7 @@ class MobileServerDrawerRegressionTest {
 
     private enum class TestScreen {
         DASHBOARD,
+        SETTINGS,
         LIBRARY,
         WHO_IS_WATCHING,
         ADD_ACCOUNT,
@@ -128,142 +130,125 @@ class MobileServerDrawerRegressionTest {
     }
 
     @Test
-    fun mobileDrawerDefaultsCollapsedAndNavigatesAcrossEntries() {
+    fun mobileHubOpensChosenLibraryAndSettingsOpensAccounts() {
+        var tab by mutableStateOf(DashboardTab.HOME)
         var screen by mutableStateOf(TestScreen.DASHBOARD)
-        var drawerVisible by mutableStateOf(false)
-        var allLibrariesServer by mutableStateOf<MediaServer?>(null)
-        var returnFocus by mutableStateOf<DashboardReturnFocus?>(null)
-        var libraryState by mutableStateOf(LibraryUiState(libraryViewItems = emptyList()))
-        var libraryLoading by mutableStateOf(true)
-        var activeViewId by mutableStateOf<String?>(null)
-        var activeTitle by mutableStateOf<String?>(null)
-
+        var opened by mutableStateOf<Pair<MediaServer, MediaLibraryView>?>(null)
         setAppContent {
-            LaunchedEffect(screen, activeViewId) {
-                if (screen == TestScreen.LIBRARY && activeViewId != null) {
-                    libraryLoading = true
-                    libraryState = libraryState.copy(libraryViewItems = emptyList())
-                    delay(80)
-                    libraryLoading = false
-                    libraryState = libraryState.copy(libraryViewItems = sampleLibraryItems)
-                }
-            }
-            val hasRootOverlay = screen == TestScreen.DASHBOARD && (drawerVisible || allLibrariesServer != null)
-            Box(Modifier.fillMaxSize()) {
-                when (screen) {
-                    TestScreen.DASHBOARD -> DashboardScreen(
-                        items = sampleLibraryItems,
-                        selectedTab = DashboardTab.HISTORY,
-                        onTabSelected = {},
-                        onItemClick = {},
-                        onAccountClick = { drawerVisible = true },
-                        accountLabel = server.name,
-                        hasExternalOverlay = hasRootOverlay,
-                        returnFocus = returnFocus,
-                        onSaveReturnFocus = { returnFocus = it },
-                        onReturnFocusConsumed = { returnFocus = null },
-                    )
-                    TestScreen.LIBRARY -> LibraryScreen(
-                        libraryState = libraryState,
-                        activeServer = server,
-                        loading = libraryLoading,
+            when (screen) {
+                TestScreen.DASHBOARD -> DashboardScreen(
+                    items = sampleLibraryItems,
+                    selectedTab = tab,
+                    onTabSelected = { tab = it },
+                    onItemClick = {},
+                    hubServers = listOf(server),
+                    activeServerId = server.id,
+                    hubServerLibraries = listOf(HubServerLibrariesSection(server, libraryViews)),
+                    onOpenServerLibraryView = { srv, view ->
+                        opened = srv to view
+                        screen = TestScreen.LIBRARY
+                    },
+                    onSettingsClick = { screen = TestScreen.SETTINGS },
+                )
+                TestScreen.LIBRARY -> {
+                    val (srv, view) = checkNotNull(opened)
+                    BackHandler { screen = TestScreen.DASHBOARD }
+                    LibraryScreen(
+                        libraryState = LibraryUiState(libraryViewItems = sampleLibraryItems),
+                        activeServer = srv,
+                        loading = false,
                         onItemClicked = {},
                         onBack = { screen = TestScreen.DASHBOARD },
-                        titleOverride = activeTitle,
-                        activeLibraryViewId = activeViewId,
+                        titleOverride = view.name,
+                        activeLibraryViewId = view.id,
                     )
-                    TestScreen.WHO_IS_WATCHING -> WhoIsWatchingScreen(
-                        accounts = listOf(
-                            WatchAccount(
-                                id = server.id,
-                                userName = server.username ?: "jacker",
-                                serverName = server.name,
-                                serverType = server.type,
-                            ),
+                }
+                TestScreen.SETTINGS -> SettingsScreenV2(
+                    onBack = { screen = TestScreen.DASHBOARD },
+                    activeServerLabel = server.name,
+                    activeAccountLabel = server.username,
+                    onSwitchServerClick = { screen = TestScreen.WHO_IS_WATCHING },
+                )
+                TestScreen.WHO_IS_WATCHING -> WhoIsWatchingScreen(
+                    accounts = listOf(
+                        WatchAccount(
+                            id = server.id,
+                            userName = requireNotNull(server.username),
+                            serverName = server.name,
+                            serverType = server.type,
                         ),
-                        onAccountChosen = { screen = TestScreen.DASHBOARD },
-                        onAddAccount = { screen = TestScreen.ADD_ACCOUNT },
-                    )
-                    TestScreen.ADD_ACCOUNT -> AddAccountScreen(
-                        loginLoading = false,
-                        loginError = null,
-                        onAdd = { _, _, _ -> },
-                        onLogin = { _, _, _, _, _ -> },
-                        onDone = { screen = TestScreen.DASHBOARD },
-                        onBack = { screen = TestScreen.DASHBOARD },
-                    )
-                }
-                val allSrv = allLibrariesServer
-                if (allSrv != null && screen == TestScreen.DASHBOARD) {
-                    DashboardLibraryDirectoriesGrid(
-                        server = allSrv,
-                        views = libraryViews,
-                        onOpenLibraryView = { _, view ->
-                            allLibrariesServer = null
-                            activeViewId = view.id
-                            activeTitle = view.name
-                            screen = TestScreen.LIBRARY
-                        },
-                        onBack = { allLibrariesServer = null },
-                    )
-                }
-                if (screen == TestScreen.DASHBOARD) {
-                    ServerLibraryDrawerOverlay(
-                        visible = drawerVisible,
-                        servers = listOf(server),
-                        activeServerId = server.id,
-                        librariesForServer = { DrawerServerLibraries(views = libraryViews) },
-                        onSelectServer = { drawerVisible = false },
-                        onSelectRoute = { _, _ -> },
-                        onOpenLibraryView = { _, view ->
-                            drawerVisible = false
-                            activeViewId = view.id
-                            activeTitle = view.name
-                            screen = TestScreen.LIBRARY
-                        },
-                        onOpenAllLibraries = { srv ->
-                            drawerVisible = false
-                            allLibrariesServer = srv
-                        },
-                        onRetryServerLibraries = {},
-                        onAddServer = {
-                            drawerVisible = false
-                            screen = TestScreen.ADD_ACCOUNT
-                        },
-                        onManageAccounts = {
-                            drawerVisible = false
-                            screen = TestScreen.WHO_IS_WATCHING
-                        },
-                        onDismiss = { drawerVisible = false },
+                    ),
+                    onAccountChosen = {},
+                    onAddAccount = {},
+                )
+                else -> error("意外页面 $screen")
+            }
+        }
+
+        tapNode(hasText("影库") and hasClickAction())
+        tapNode(hasText("媒体库") and hasClickAction())
+        tapNode(hasText("动画电影") and hasClickAction())
+        waitFor(hasText("千与千寻"))
+        compose.runOnIdle { assertEquals(server to libraryViews.first(), opened) }
+        back()
+        waitFor(hasText("动画电影"))
+        tapNode(hasText("设置") and hasClickAction())
+        tapNode(hasContentDescription("切换服务器") and hasClickAction())
+        waitFor(hasText("谁在看？"))
+    }
+
+    @Test
+    fun tabletSettingsMultiPaneShowsBackAndSwitchServerEntry() {
+        var switched = false
+        var backed = false
+        compose.setContent {
+            val tabletProfile = resolveArkUiProfile(
+                isTvDevice = false,
+                windowWidthDp = 1024,
+                windowHeightDp = 768,
+            )
+            CompositionLocalProvider(LocalArkBackHandlerHost provides host) {
+                CineArkTheme(profile = tabletProfile) {
+                    SettingsScreenV2(
+                        onBack = { backed = true },
+                        activeServerLabel = server.name,
+                        activeAccountLabel = server.username,
+                        onSwitchServerClick = { switched = true },
                     )
                 }
             }
         }
 
-        tapNode(hasText("墨云阁") and hasClickAction())
-        waitFor(hasText("服务器与媒体库"))
-        assertFalse("媒体库默认应为折叠状态", exists(hasText("动画电影")))
+        waitFor(hasContentDescription("返回") and hasClickAction())
+        tapNode(hasContentDescription("切换服务器") and hasClickAction())
+        compose.runOnIdle { assertTrue("平板设置页应可直接点击切换服务器", switched) }
 
-        tapNode(hasText("媒体库") and hasClickAction())
-        waitFor(hasText("动画电影"))
-        tapNode(hasText("动画电影") and hasClickAction())
-        waitFor(hasText("千与千寻"))
+        tapNode(hasContentDescription("返回") and hasClickAction())
+        compose.runOnIdle { assertTrue("平板设置页左上角应展示返回键并响应返回", backed) }
+    }
 
-        compose.runOnIdle { screen = TestScreen.DASHBOARD }
-        compose.waitForIdle()
+    @Test
+    fun mobileHubLibrariesShowsPerServerManageAction() {
+        val serverB = server.copy(id = "srv-2", name = "星空影院", baseUrl = "http://127.0.0.1:8097")
+        var managedServer by mutableStateOf<MediaServer?>(null)
+        setAppContent {
+            DashboardScreen(
+                items = sampleLibraryItems,
+                selectedTab = DashboardTab.LIBRARY,
+                onTabSelected = {},
+                onItemClick = {},
+                hubServers = listOf(server, serverB),
+                activeServerId = server.id,
+                hubServerLibraries = listOf(
+                    HubServerLibrariesSection(server, libraryViews.take(2), rawViewsCount = 2),
+                    HubServerLibrariesSection(serverB, libraryViews.drop(2).take(2), rawViewsCount = 2),
+                ),
+                onManageServerLibraries = { managedServer = it },
+            )
+        }
 
-        tapNode(hasText("墨云阁") and hasClickAction())
-        waitFor(hasText("服务器与媒体库"))
-        assertFalse("重新打开抽屉后媒体库仍应默认折叠", exists(hasText("动画电影")))
-        tapNode(hasText("媒体库") and hasClickAction())
-        waitFor(hasText("其余 2 个 ›"))
-        tapNode(hasText("其余 2 个 ›") and hasClickAction())
-        waitFor(hasText("墨云阁 · 媒体库 (7)"))
-
-        back()
-        tapNode(hasText("墨云阁") and hasClickAction())
-        waitFor(hasText("服务器与媒体库"))
-        tapNode(hasText("管理全部账号") and hasClickAction())
-        waitFor(hasText("谁在看？"))
+        waitFor(hasText("墨云阁"))
+        tapNode(hasText("管理") and hasClickAction())
+        compose.runOnIdle { assertEquals(server.id, managedServer?.id) }
     }
 }

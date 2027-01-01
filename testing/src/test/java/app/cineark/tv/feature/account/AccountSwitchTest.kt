@@ -622,7 +622,7 @@ class AccountSwitchTest {
             val active = AtomicInteger()
             val peak = AtomicInteger()
             val hits = AtomicInteger()
-            val ready = CountDownLatch(6)
+            val ready = CountDownLatch(8)
             fun measured(client: OkHttpClient) = client.newBuilder().addInterceptor { chain ->
                 hits.incrementAndGet()
                 peak.accumulateAndGet(active.incrementAndGet(), ::maxOf)
@@ -639,12 +639,12 @@ class AccountSwitchTest {
             assertEquals(1, preview.dispatcher.maxRequestsPerHost)
             assertSame(api.connectionPool, preview.connectionPool)
             assertEquals(3, api.dispatcher.maxRequestsPerHost)
-            assertEquals(2, images.dispatcher.maxRequestsPerHost)
+            assertEquals(4, images.dispatcher.maxRequestsPerHost)
             val req = Request.Builder().url("https://jf.test/").build()
             List(32) { index ->
                 async { listOf(api, images, preview)[index % 3].execute(req) { it.code } }
             }.awaitAll()
-            assertEquals(6, peak.get())
+            assertEquals(8, peak.get())
             assertEquals(429, images.execute(req.newBuilder().url("https://jf.test/busy").build()) { it.code })
             assertTrue(runCatching { images.execute(req) { it.code } }.isFailure)
             assertEquals(200, api.execute(req) { it.code })
@@ -709,7 +709,7 @@ class AccountSwitchTest {
                     request.url.encodedPath.endsWith("/Resume") && failResume -> 503 to "{}"
                     request.url.encodedPath.endsWith("/Views") -> 200 to
                         """{"Items":[{"Id":"v1","Name":"A","CollectionType":"movies"},{"Id":"v2","Name":"B","CollectionType":"movies"}]}"""
-                    else -> 200 to """{"Items":[{"Id":"m","Name":"M","Type":"Movie"}]}"""
+                    else -> 200 to """{"Items":[{"Id":"m","Name":"M","Type":"Movie","UserData":{"PlaybackPositionTicks":600000000}}]}"""
                 }
             }
             val repo = ServerRepository(InMemoryServerDao(), http)
@@ -831,6 +831,8 @@ class AccountSwitchTest {
                 when {
                     path.endsWith("/Users/u1") -> 200 to """{"Name":"alice","PrimaryImageTag":"tag1"}"""
                     path.endsWith("/System/Info/Public") -> 200 to """{"ServerName":"HomeJF"}"""
+                    // 成功的空观看列表才应命中冷却。缺少 Items 属于无效响应，下一次需单独补拉。
+                    path.endsWith("/Users/u1/Items") -> 200 to """{"Items":[],"TotalRecordCount":0}"""
                     else -> 200 to "{}"
                 }
             }
@@ -903,7 +905,7 @@ class AccountSwitchTest {
 
             val http = mockHttp { req ->
                 if (req.url.encodedPath.endsWith("/Users/u1/Items/Resume")) {
-                    200 to """{"Items":[{"Id":"ep-1","Name":"Episode 1","Type":"Episode"}]}"""
+                    200 to """{"Items":[{"Id":"ep-1","Name":"Episode 1","Type":"Episode","UserData":{"PlaybackPositionTicks":600000000}}]}"""
                 } else {
                     200 to """{"Items":[]}"""
                 }
@@ -1400,6 +1402,7 @@ class AccountSwitchTest {
                 currentEpoch = { 1L },
             )
             var reloaded = false
+            val removedCallbacksDone = AtomicInteger(0)
             val homeCoordinator = testHomeCoordinator(
                 appContext = testApp(tempDir),
                 serverRepository = { repo },
@@ -1410,7 +1413,10 @@ class AccountSwitchTest {
                 store = store,
                 onReloadServerHome = { reloaded = true },
                 reportError = { _, e -> e.message.orEmpty() },
-                onServerRemoved = { removed -> searchCoordinator.onServerRemoved(removed.id) },
+                onServerRemoved = { removed ->
+                    searchCoordinator.onServerRemoved(removed.id)
+                    removedCallbacksDone.incrementAndGet()
+                },
             )
 
             // 1) A 与 B 均命中跨服搜索，移除非当前账号 B 后，仅保留 A 的结果且不误重刷 A 首页
@@ -1423,12 +1429,11 @@ class AccountSwitchTest {
             assertEquals(listOf("srv-a", "srv-b"), store.value.crossServerSearchGroups.map { it.server.id })
 
             homeCoordinator.removeServer(srvB)
+            // 等待账号移除与 onServerRemoved（含 updateSearch + updateDetails）完整执行完毕
             kotlinx.coroutines.withTimeout(3000L) {
-                while (store.value.servers.any { it.id == "srv-b" }) delay(10)
-            }
-            // 等待 onServerRemoved 回调完成状态清理
-            kotlinx.coroutines.withTimeout(3000L) {
-                while (store.value.crossServerSearchGroups.any { it.server.id == "srv-b" }) delay(10)
+                while (store.value.servers.any { it.id == "srv-b" } || removedCallbacksDone.get() < 1) {
+                    delay(10)
+                }
             }
             val afterRemove1 = store.value
             assertFalse("移除非当前账号不应触发当前账号首页重载", reloaded)
@@ -1452,7 +1457,7 @@ class AccountSwitchTest {
 
             homeCoordinator.removeServer(srvB)
             kotlinx.coroutines.withTimeout(3000L) {
-                while (store.value.serverSearchResults.isNotEmpty() || store.value.lastSearchQuery.isNotEmpty()) {
+                while (store.value.servers.any { it.id == "srv-b" } || removedCallbacksDone.get() < 2) {
                     delay(10)
                 }
             }

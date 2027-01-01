@@ -10,14 +10,22 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
+import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
 import app.cineark.tv.core.ui.platform.ArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
+import app.cineark.tv.feature.library.LibraryScreen
+import app.cineark.tv.feature.library.LibraryStatusFilter
+import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaServer
+import app.cineark.tv.feature.state.LibraryUiState
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -123,6 +131,39 @@ class TabletFormReviewTest {
         compose.onNodeWithTag("login_submit_button").performScrollTo().performClick()
         compose.runOnIdle {
             assertEquals(Triple("https://server.test:8096", "tester", "secret"), loginSubmitted)
+        }
+    }
+
+    @Test
+    fun tabletLibraryRightPanelConsumesInteriorTaps() {
+        val profile = resolveArkUiProfile(false, windowWidthDp = 900, windowHeightDp = 650)
+        val server = MediaServer("srv-1", "墨云影院", "http://192.168.1.2:8096", type = ServerType.EMBY)
+        val sampleItems = listOf(
+            LibraryItem("m1", "星际穿越", ItemType.MOVIE, year = 2014, communityRating = 9.3, userDataPlayed = true),
+            LibraryItem("m2", "千与千寻", ItemType.MOVIE, year = 2001, communityRating = 9.4, userDataPlayed = false),
+        )
+        var selectedStatus = LibraryStatusFilter.ALL
+        compose.setContent {
+            CompositionLocalProvider(LocalArkUiProfile provides profile, LocalArkBackHandlerHost provides backHost) {
+                Box(Modifier.requiredSize(900.dp, 650.dp)) {
+                    LibraryScreen(
+                        libraryState = LibraryUiState(libraryViewItems = sampleItems, libraryTotalCount = sampleItems.size),
+                        activeServer = server,
+                        onItemClicked = {},
+                        onBack = {},
+                        onOptionsChanged = { _, _, status, _, _ -> selectedStatus = status },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithText("筛选").performClick()
+        compose.waitForIdle()
+        // Tapping interior non-interactive header text inside tablet side panel must NOT fall through to scrim dismiss
+        compose.onNodeWithText("媒体库选项").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("已播放").performClick()
+        compose.runOnIdle {
+            assertEquals(LibraryStatusFilter.PLAYED, selectedStatus)
         }
     }
 }

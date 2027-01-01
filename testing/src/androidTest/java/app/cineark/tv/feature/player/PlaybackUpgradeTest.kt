@@ -44,8 +44,11 @@ class PlaybackUpgradeTest {
                 db.version = 1
             }
             val auth = Room.databaseBuilder(context, AuthDatabase::class.java, name)
-                .addMigrations(AuthDatabase.MIGRATION_1_2, AuthDatabase.MIGRATION_2_3,
-                    AuthDatabase.MIGRATION_3_4, AuthDatabase.MIGRATION_4_5).build()
+                .addMigrations(
+                    AuthDatabase.MIGRATION_1_2, AuthDatabase.MIGRATION_2_3,
+                    AuthDatabase.MIGRATION_3_4, AuthDatabase.MIGRATION_4_5,
+                    AuthDatabase.MIGRATION_5_6,
+                ).build()
             try {
                 val dao = auth.serverAccountDao()
                 val rows = dao.all()
@@ -81,7 +84,10 @@ class PlaybackUpgradeTest {
                 db.version = 3
             }
             val db = Room.databaseBuilder(context, PlaybackStateDatabase::class.java, name)
-                .addMigrations(PlaybackStateDatabase.MIGRATION_3_4).build()
+                .addMigrations(
+                    PlaybackStateDatabase.MIGRATION_3_4,
+                    PlaybackStateDatabase.MIGRATION_4_5,
+                ).build()
             try {
                 val dao = db.playbackPositionDao()
                 assertEquals(PlaybackPosition("42", "a", 48123, 90000, 101), dao.get("a", "42"))
@@ -140,8 +146,10 @@ class PlaybackUpgradeTest {
                 assertEquals("POST", host.takeRequest(2, TimeUnit.SECONDS)!!.method)
                 assertEquals("DELETE", host.takeRequest(2, TimeUnit.SECONDS)!!.method)
                 assertTrue(dao.pending().single().playedChangePending)
+                host.enqueue(MockResponse().setBody("""{"Id":"movie","Type":"Movie","UserData":{"Played":true}}"""))
                 host.enqueue(MockResponse().setResponseCode(204))
                 assertTrue(restarted.progressSync.replayPending())
+                assertEquals("GET", host.takeRequest(2, TimeUnit.SECONDS)!!.method)
                 assertEquals("DELETE", host.takeRequest(2, TimeUnit.SECONDS)!!.method)
                 assertTrue(dao.pending().isEmpty())
 
@@ -157,8 +165,10 @@ class PlaybackUpgradeTest {
                 assertTrue(host.takeRequest(2, TimeUnit.SECONDS)!!.path!!.endsWith("/PlayedItems/movie"))
                 val completed = dao.pending().single()
                 assertTrue(completed.watched && completed.playedChangePending)
+                host.enqueue(MockResponse().setBody("""{"Id":"movie","Type":"Movie","UserData":{"Played":false}}"""))
                 host.enqueue(MockResponse().setResponseCode(204))
                 assertTrue(progress.replayPending())
+                assertEquals("GET", host.takeRequest(2, TimeUnit.SECONDS)!!.method)
                 val retry = host.takeRequest(2, TimeUnit.SECONDS)!!
                 assertEquals("POST", retry.method)
                 assertTrue(retry.path!!.endsWith("/PlayedItems/movie"))

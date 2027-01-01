@@ -254,7 +254,12 @@ class DeviceRegressionTest {
                 db.version = 1
             }
             val db = Room.databaseBuilder(context, PlaybackStateDatabase::class.java, name)
-                .addMigrations(PlaybackStateDatabase.MIGRATION_1_2, PlaybackStateDatabase.MIGRATION_2_3, PlaybackStateDatabase.MIGRATION_3_4)
+                .addMigrations(
+                    PlaybackStateDatabase.MIGRATION_1_2,
+                    PlaybackStateDatabase.MIGRATION_2_3,
+                    PlaybackStateDatabase.MIGRATION_3_4,
+                    PlaybackStateDatabase.MIGRATION_4_5,
+                )
                 .build()
             try {
                 val dao = db.playbackPositionDao()

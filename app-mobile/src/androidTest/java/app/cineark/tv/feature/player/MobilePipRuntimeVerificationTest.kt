@@ -19,7 +19,6 @@ import app.cineark.tv.app.MainActivity
 import app.cineark.tv.app.Route
 import app.cineark.tv.feature.settings.MobileSettingsStore
 import app.cineark.tv.feature.settings.setAutoEnterPip
-import app.cineark.tv.feature.settings.setBackgroundAudioPlayback
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -32,7 +31,7 @@ import org.junit.Test
 /**
  * 移动端 MainActivity 系统级画中画（PiP）真机/模拟器运行验证：
  * 覆盖进入系统小窗、小窗 RemoteAction 广播暂停/恢复、小窗展开回全屏前台（验证 wasInPipBeforeStop 清除），
- * 以及回前台后再次切回系统桌面（CREATED / onStop）时的后台听剧保活与关闭后台听剧自动暂停。
+ * 以及关闭自动画中画后切回桌面自动暂停。
  */
 @OptIn(ExperimentalTestApi::class)
 class MobilePipRuntimeVerificationTest {
@@ -58,7 +57,7 @@ class MobilePipRuntimeVerificationTest {
     }
 
     @Test
-    fun pipEnterRemoteToggleExpandToForegroundAndSubsequentBackgroundAudio() {
+    fun pipEnterRemoteToggleExpandToForegroundAndPauseOnBackground() {
         val graph = (context.applicationContext as CineArkApplication).graph
         val savedSettings = MobileSettingsStore.read(graph.settingsStore)
         val wavBytes = buildSilentWav(60)
@@ -90,7 +89,6 @@ class MobilePipRuntimeVerificationTest {
             instr.runOnMainSync {
                 pipSupported = isDevicePipSupported(act)
                 act.vmForTest.settingsStore.setAutoEnterPip(true)
-                act.vmForTest.settingsStore.setBackgroundAudioPlayback(false)
                 act.vmForTest.playExternal(wavUrl)
                 act.navForTest.navigateTo(Route.Player, hasServers = true)
                 activeCtrl = act.vmForTest.controller.value
@@ -145,6 +143,34 @@ class MobilePipRuntimeVerificationTest {
                 resumed
             }
 
+            // 2b. 模拟点击系统小窗三键控制中的快进 10 秒 / 快退 10 秒 RemoteAction 广播
+            var posBeforeSeek = 0L
+            instr.runOnMainSync {
+                posBeforeSeek = act.vmForTest.controller.value?.player?.currentPosition ?: 0L
+            }
+            context.sendBroadcast(Intent(ACTION_PIP_SEEK_FORWARD).setPackage(context.packageName))
+            compose.waitUntil(5_000L) {
+                var advanced = false
+                instr.runOnMainSync {
+                    val cur = act.vmForTest.controller.value?.player?.currentPosition ?: 0L
+                    advanced = cur >= posBeforeSeek + 8_000L
+                }
+                advanced
+            }
+            var posAfterForward = 0L
+            instr.runOnMainSync {
+                posAfterForward = act.vmForTest.controller.value?.player?.currentPosition ?: 0L
+            }
+            context.sendBroadcast(Intent(ACTION_PIP_SEEK_BACK).setPackage(context.packageName))
+            compose.waitUntil(5_000L) {
+                var rewound = false
+                instr.runOnMainSync {
+                    val cur = act.vmForTest.controller.value?.player?.currentPosition ?: 0L
+                    rewound = cur <= posAfterForward - 5_000L
+                }
+                rewound
+            }
+
             // 3. 将小窗展开恢复至全屏前台（验证 onResume + onPictureInPictureModeChanged(false) 复位 wasInPipBeforeStop）
             val bringFrontIntent = Intent(context, MainActivity::class.java).addFlags(
                 Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -173,68 +199,34 @@ class MobilePipRuntimeVerificationTest {
             }
             waitFor(pipBtn)
 
-            // 4. 开启「后台继续听剧」（关闭自动小窗并同步给 WindowManager），按 Home 切回真实系统桌面触发完整 onStop（CREATED）
+            // 4. 关闭自动小窗后按 Home 切回桌面触发完整 onStop（CREATED），确认正常自动暂停
             val homeIntent = Intent(Intent.ACTION_MAIN)
                 .addCategory(Intent.CATEGORY_HOME)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
             instr.runOnMainSync {
                 act.vmForTest.settingsStore.setAutoEnterPip(false)
-                act.vmForTest.settingsStore.setBackgroundAudioPlayback(true)
             }
             compose.waitForIdle()
             context.startActivity(homeIntent)
 
-            val deadline1 = SystemClock.uptimeMillis() + 10_000L
-            var reachedStopped1 = false
-            while (SystemClock.uptimeMillis() < deadline1) {
+            val deadline = SystemClock.uptimeMillis() + 10_000L
+            var reachedStopped = false
+            while (SystemClock.uptimeMillis() < deadline) {
                 instr.runOnMainSync {
-                    reachedStopped1 = !act.isInPictureInPictureMode &&
+                    reachedStopped = !act.isInPictureInPictureMode &&
                         act.lifecycle.currentState == Lifecycle.State.CREATED
                 }
-                if (reachedStopped1) break
+                if (reachedStopped) break
                 SystemClock.sleep(100L)
             }
-            assertTrue("切回系统桌面后 MainActivity 应进入 CREATED (onStop)", reachedStopped1)
+            assertTrue("切回系统桌面后 MainActivity 应进入 CREATED (onStop)", reachedStopped)
 
-            var aliveInBackground = false
+            var pausedInBackground = false
             instr.runOnMainSync {
-                aliveInBackground = activeCtrl?.player?.playWhenReady == true
+                pausedInBackground = activeCtrl?.player?.playWhenReady == false
             }
-            assertTrue("小窗展开回前台后再切后台听剧（onStop），播放器不得被误判为关闭小窗而暂停", aliveInBackground)
-
-            // 5. 重新切回前台 RESUMED，再关闭「后台继续听剧」按 Home 退至桌面（onStop），确认此时正常暂停
-            context.startActivity(bringFrontIntent)
-            compose.waitUntil(10_000L) {
-                var resumedAgain = false
-                instr.runOnMainSync {
-                    resumedAgain = act.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-                }
-                resumedAgain
-            }
-            instr.runOnMainSync {
-                act.vmForTest.settingsStore.setBackgroundAudioPlayback(false)
-            }
-            compose.waitForIdle()
-            context.startActivity(homeIntent)
-
-            val deadline2 = SystemClock.uptimeMillis() + 10_000L
-            var reachedStopped2 = false
-            while (SystemClock.uptimeMillis() < deadline2) {
-                instr.runOnMainSync {
-                    reachedStopped2 = !act.isInPictureInPictureMode &&
-                        act.lifecycle.currentState == Lifecycle.State.CREATED
-                }
-                if (reachedStopped2) break
-                SystemClock.sleep(100L)
-            }
-            assertTrue("第二次切回系统桌面后 MainActivity 应进入 CREATED (onStop)", reachedStopped2)
-
-            var pausedWhenBgAudioOff = false
-            instr.runOnMainSync {
-                pausedWhenBgAudioOff = activeCtrl?.player?.playWhenReady == false
-            }
-            assertTrue("关闭后台听剧且未进小窗时切后台（onStop）应自动暂停", pausedWhenBgAudioOff)
+            assertTrue("关闭自动小窗且未进小窗时切后台（onStop）应自动暂停", pausedInBackground)
         } finally {
             instr.runOnMainSync {
                 runCatching { act.vmForTest.stopPlayback() }
@@ -244,7 +236,6 @@ class MobilePipRuntimeVerificationTest {
             }
             instr.waitForIdleSync()
             graph.settingsStore.setAutoEnterPip(savedSettings.autoEnterPip)
-            graph.settingsStore.setBackgroundAudioPlayback(savedSettings.backgroundAudioPlayback)
             runCatching { mockServer.shutdown() }
         }
     }
