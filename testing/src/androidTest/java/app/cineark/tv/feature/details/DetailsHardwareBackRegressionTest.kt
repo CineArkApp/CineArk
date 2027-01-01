@@ -311,7 +311,7 @@ class DetailsHardwareBackRegressionTest {
             }
         }
 
-        val crossServerButton = hasContentDescription(if (tv) "搜索其它片源" else "其它片源") and hasClickAction()
+        val crossServerButton = hasContentDescription("其它片源") and hasClickAction()
         waitFor(crossServerButton)
         if (tv) {
             compose.onAllNodes(crossServerButton).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
@@ -469,7 +469,7 @@ class DetailsHardwareBackRegressionTest {
             )
         }
 
-        val versionCapsule = (if (tv) hasText("4K · HDR") else hasContentDescription("选择片源")) and hasClickAction()
+        val versionCapsule = hasContentDescription("选择片源") and hasClickAction()
         waitFor(versionCapsule)
         if (tv) {
             compose.onAllNodes(versionCapsule).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)

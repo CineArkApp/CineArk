@@ -16,7 +16,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -501,7 +504,15 @@ class TvAuditVerificationTest {
             val audioCapsuleFocus = rememberTrackedFocusRequester()
             val crossServerButtonFocus = rememberTrackedFocusRequester()
             val overviewBoxFocus = rememberTrackedFocusRequester()
-            LaunchedEffect(Unit) { playFocus.requester.requestFocus() }
+            var playFocused by remember { mutableStateOf(false) }
+            val latestPlayFocused by rememberUpdatedState(playFocused)
+            LaunchedEffect(Unit) {
+                for (attempt in 0 until 8) {
+                    withFrameNanos { }
+                    if (latestPlayFocused) break
+                    runCatching { playFocus.requester.requestFocus() }
+                }
+            }
             Box(Modifier.size(960.dp, 540.dp)) {
                 DetailsHeroSection(
                     item = movie,
@@ -531,6 +542,7 @@ class TvAuditVerificationTest {
                     crossServerButtonFocus = crossServerButtonFocus,
                     overviewBoxFocus = overviewBoxFocus,
                     onHeroFocusChanged = {},
+                    onPlayButtonFocusChanged = { playFocused = it },
                     onOpenMediaInfo = { mediaInfoOpened++ },
                     onOpenOverviewReader = {},
                     onOpenVersionPanel = { versionOpened++ },

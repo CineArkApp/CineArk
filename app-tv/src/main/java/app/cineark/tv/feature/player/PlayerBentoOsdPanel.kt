@@ -32,7 +32,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -116,6 +118,7 @@ internal fun PlayerBentoOsdPanel(
     val listScrollState = rememberScrollState()
     val tabBodyScrollState = rememberScrollState()
     var panelHasFocus by remember { mutableStateOf(false) }
+    val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
     var initialFocusSettled by remember { mutableStateOf(false) }
     var prevActiveTab by remember { mutableStateOf(activeTab) }
     var prevSubRoute by remember { mutableStateOf(subRoute) }
@@ -141,8 +144,15 @@ internal fun PlayerBentoOsdPanel(
 
     LaunchedEffect(Unit) {
         try {
-            if (profile.isTv && !panelHasFocus) {
+            if (profile.isTv && !latestPanelHasFocus) {
                 requestFocusAfterAttach(firstContentFocus.requester)
+                for (attempt in 0 until 6) {
+                    if (latestPanelHasFocus) break
+                    withFrameNanos { }
+                    if (!latestPanelHasFocus) {
+                        runCatching { firstContentFocus.requester.requestFocus() }
+                    }
+                }
             }
         } finally {
             initialFocusSettled = true

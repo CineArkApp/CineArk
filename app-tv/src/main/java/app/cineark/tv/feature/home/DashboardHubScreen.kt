@@ -4,6 +4,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -42,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -98,6 +100,7 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
 import app.cineark.tv.core.ui.theme.arkVerticalEdgeFade
+import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.core.ui.theme.CineArkSurface
 import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
 import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
@@ -601,6 +604,7 @@ internal fun TvDashboardHubContent(
 
             Spacer(Modifier.height(10.dp))
 
+            val hubGridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
             Box(
                 modifier = Modifier
                     .weight(1f)
@@ -611,6 +615,7 @@ internal fun TvDashboardHubContent(
                         showTopFade = activeGridStateForSubTab.canScrollBackward,
                     ),
             ) {
+            CompositionLocalProvider(LocalBringIntoViewSpec provides hubGridPivotSpec) {
             when (selectedSubTab) {
                 DashboardTab.HISTORY -> TvHubHistoryGrid(
                     shelf = historyShelf,
@@ -692,6 +697,7 @@ internal fun TvDashboardHubContent(
                     onCardKeyFocused = { key -> lastFocusedHubCardKey = key },
                     modifier = Modifier.fillMaxSize(),
                 )
+            }
             }
             }
         }

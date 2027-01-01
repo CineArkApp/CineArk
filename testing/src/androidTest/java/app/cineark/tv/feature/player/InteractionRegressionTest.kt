@@ -169,7 +169,7 @@ class InteractionRegressionTest {
             } else {
                 add(hasContentDescription("选择音轨") to (hasText("粤语") and hasClickAction()))
             }
-            add(hasContentDescription(if (tv) "搜索其它片源" else "其它片源") to hasText("搜索其它片源"))
+            add(hasContentDescription("其它片源") to hasText("搜索其它片源"))
         }
         for ((control, titleMatcher) in panels) {
             activate(control and hasClickAction())
