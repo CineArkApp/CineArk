@@ -19,6 +19,8 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.util.Logger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
 import okio.Path.Companion.toOkioPath
 import java.io.File
 
@@ -30,11 +32,13 @@ class CineArkApplication : Application(), SingletonImageLoader.Factory {
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =
         ImageLoader.Builder(context)
+            .fetcherCoroutineContext(Dispatchers.IO.limitedParallelism(3))
+            .decoderCoroutineContext(Dispatchers.Default.limitedParallelism(2))
             .components {
                 add(MediaImageCacheKeyInterceptor())
                 add(EmojiAvatarFetcher.Factory())
                 add(OkHttpNetworkFetcherFactory(callFactory = { graph.imageHttpClient }))
-                add(BitmapFactoryDecoder.Factory())
+                add(BitmapFactoryDecoder.Factory(Semaphore(2)))
             }
             .memoryCache {
                 MemoryCache.Builder()

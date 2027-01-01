@@ -114,6 +114,7 @@ internal class PlaybackSessionCoordinator(
     private val shouldTrimImageMemoryCache: () -> Boolean = ::isJvmHeapPressuredForImageTrim,
     private val startupBackgroundDeferMs: Long = STARTUP_BACKGROUND_DEFER_MS,
     private val seriesPlaybackPrefDao: () -> SeriesPlaybackPrefDao? = { null },
+    private val elapsedRealtimeMsProvider: () -> Long = android.os.SystemClock::elapsedRealtime,
 ) {
     private val _currentSession = MutableStateFlow<PlayerSession?>(null)
     val currentSession: StateFlow<PlayerSession?> = _currentSession.asStateFlow()
@@ -136,6 +137,7 @@ internal class PlaybackSessionCoordinator(
     private var deferredStartupJob: Job? = null
     private var deferredDanmakuJob: Job? = null
     private var pendingVersionSwitchResumeMs: Long? = null
+    private var lastActivityStoppedElapsedMs: Long = Long.MIN_VALUE
     @Volatile
     private var episodeSessionGen: Long = 0L
 
@@ -492,8 +494,20 @@ internal class PlaybackSessionCoordinator(
         }
     }
 
+    fun onActivityStart() {
+        val stoppedAt = lastActivityStoppedElapsedMs
+        lastActivityStoppedElapsedMs = Long.MIN_VALUE
+        if (stoppedAt == Long.MIN_VALUE) return
+        val ctrl = _controller.value ?: return
+        val bgMs = (elapsedRealtimeMsProvider() - stoppedAt).coerceAtLeast(0L)
+        ctrl.onForegroundAfterBackground(bgMs)
+    }
+
     fun onActivityStop() {
         val ctrl = _controller.value ?: return
+        if (lastActivityStoppedElapsedMs == Long.MIN_VALUE) {
+            lastActivityStoppedElapsedMs = elapsedRealtimeMsProvider()
+        }
         val p = ctrl.player
         if (p != null && p.playWhenReady) {
             windowFocusTracker.onFocusLost(true)
@@ -507,6 +521,7 @@ internal class PlaybackSessionCoordinator(
     }
 
     fun stopPlayback() {
+        lastActivityStoppedElapsedMs = Long.MIN_VALUE
         pendingVersionSwitchResumeMs = null
         if (playbackJob?.isActive == true) updateDetails { it.copy(loading = false) }
         playbackJob?.cancel()

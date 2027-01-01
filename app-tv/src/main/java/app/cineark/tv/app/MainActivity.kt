@@ -137,6 +137,11 @@ class MainActivity : ComponentActivity() {
         vm.onWindowFocus(hasFocus)
     }
 
+    override fun onStart() {
+        super.onStart()
+        vm.onActivityStart()
+    }
+
     override fun onStop() {
         super.onStop()
         vm.onActivityStop()

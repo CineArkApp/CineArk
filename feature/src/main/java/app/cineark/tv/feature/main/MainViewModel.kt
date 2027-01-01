@@ -622,6 +622,7 @@ class MainViewModel(
     fun clearManualIntroMark(item: LibraryItem, durationMs: Long) = playbackSessionCoordinator.clearManualIntroMark(item, durationMs)
     fun onWindowFocus(hasFocus: Boolean) = playbackSessionCoordinator.onWindowFocus(hasFocus)
     fun resumeIfPausedByWindowFocus() = playbackSessionCoordinator.resumeIfPausedByWindowFocus()
+    fun onActivityStart() = playbackSessionCoordinator.onActivityStart()
     fun onActivityStop() = playbackSessionCoordinator.onActivityStop()
     fun flushPlaybackProgress() = playbackSessionCoordinator.flushPlaybackProgress()
 

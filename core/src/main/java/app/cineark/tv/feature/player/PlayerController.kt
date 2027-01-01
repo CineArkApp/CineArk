@@ -44,6 +44,33 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
+internal const val LONG_BACKGROUND_REBUILD_THRESHOLD_MS = 15L * 60L * 1000L
+
+/**
+ * 判定 TV 端播放页从长时间退后台/屏保切回前台时是否应自动重建整套播放管线：
+ * - 短暂停（< 15 分钟）保留既有 ExoPlayer + 内存 backBuffer，由 Surface 重建后的 `seekTo` 秒恢复画面；
+ * - 超长退后台（>= 15 分钟）自动干净重建 ExoPlayer、AudioTrack 直通句柄与上游 HTTP 连接，
+ *   避免过夜级长暂停后出现音频直通时钟陈旧或网络长连接过期断流；
+ * - 移动端保持 `false`，直播流、已结束、报错或刷新率同步中跳过重建。
+ */
+internal fun shouldRebuildPipelineAfterBackground(
+    isTv: Boolean,
+    backgroundDurationMs: Long,
+    hasActiveSource: Boolean,
+    playbackEnded: Boolean,
+    hasError: Boolean,
+    isWaitingForDisplaySync: Boolean,
+    isLive: Boolean,
+    thresholdMs: Long = LONG_BACKGROUND_REBUILD_THRESHOLD_MS,
+): Boolean = isTv &&
+    thresholdMs > 0L &&
+    backgroundDurationMs >= thresholdMs &&
+    hasActiveSource &&
+    !playbackEnded &&
+    !hasError &&
+    !isWaitingForDisplaySync &&
+    !isLive
+
 /**
  * 判定 TV 端视频 Surface 销毁后重建时是否应执行当前位置关键帧重同步：
  * - 配合 TV 端 Surface 丢失即释放硬解策略，避免回到暂停态黑屏或恢复播放时因停在 GOP 中段黑屏等待下个 IDR；
@@ -868,6 +895,39 @@ class PlayerController(
     fun configureInitialDanmaku(enabled: Boolean, load: () -> Unit) = introDanmaku.configureInitialDanmaku(enabled, load)
     fun setDanmakuEnabled(enabled: Boolean) = introDanmaku.setDanmakuEnabled(enabled)
     fun isDanmakuEnabled(): Boolean = introDanmaku.isDanmakuEnabled()
+
+    fun onForegroundAfterBackground(backgroundDurationMs: Long): Boolean {
+        val current = player
+        val isLive = current?.isCurrentMediaItemLive == true
+        if (!shouldRebuildPipelineAfterBackground(
+                isTv = clientPlatform.isTv,
+                backgroundDurationMs = backgroundDurationMs,
+                hasActiveSource = res.lastSource != null,
+                playbackEnded = playbackEnded,
+                hasError = playerError != null,
+                isWaitingForDisplaySync = isWaitingForDisplaySync,
+                isLive = isLive,
+            )
+        ) {
+            return false
+        }
+        val posMs = (current?.currentPosition?.takeIf { it != C.TIME_UNSET } ?: progressReporter.lastPosMs)
+            .coerceAtLeast(0L)
+        PlayerDiagnosticLogger.i(
+            PlayerDiagnosticLogger.TAG_PLAYER,
+            "long_background_rebuild bgMs=$backgroundDurationMs posMs=$posMs playWhenReady=${current?.playWhenReady}",
+        )
+        rebuildKeepingSelection(
+            curPos = posMs,
+            forceDvP81 = res.retriedWithDvP81Fallback,
+            forceDv = res.retriedWithDvFallback,
+            forceFfmpeg = res.retriedWithFfmpegFallback,
+            resetFfmpeg = false,
+            resetDv = false,
+            speed = playbackSpeedState,
+        )
+        return true
+    }
 
     fun onVideoSurfaceRecreatedAfterDestroy(expectedPlayer: ExoPlayer) {
         if (!shouldResyncAfterVideoSurfaceRecreated(

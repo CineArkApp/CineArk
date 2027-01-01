@@ -168,4 +168,119 @@ class DvSurfaceLossRecoveryTest {
             ),
         )
     }
+
+    @Test
+    fun longBackgroundRebuildOnlyTriggersOnTvVodAfterThreshold() {
+        assertTrue(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = LONG_BACKGROUND_REBUILD_THRESHOLD_MS,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertTrue(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 63L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = LONG_BACKGROUND_REBUILD_THRESHOLD_MS - 1L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = false,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = false,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = true,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = true,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = true,
+                isLive = false,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = true,
+            ),
+        )
+        assertFalse(
+            shouldRebuildPipelineAfterBackground(
+                isTv = true,
+                backgroundDurationMs = 60L * 60L * 1000L,
+                hasActiveSource = true,
+                playbackEnded = false,
+                hasError = false,
+                isWaitingForDisplaySync = false,
+                isLive = false,
+                thresholdMs = 0L,
+            ),
+        )
+    }
 }
