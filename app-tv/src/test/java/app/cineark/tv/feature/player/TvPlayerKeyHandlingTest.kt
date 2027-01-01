@@ -107,4 +107,57 @@ class TvPlayerKeyHandlingTest {
         assertEquals(listOf("e2"), selectedEpisodes)
         assertEquals(1, backCalls)
     }
+
+    @Test
+    fun tvBlocksFastForwardRewindAndMenuWhenPanelOrErrorOverlayIsActive() {
+        var openedPanel = 0
+        var closedPanel = 0
+        val seekDirs = mutableListOf<Int>()
+
+        // Bento 面板打开时，快进/快退键不得在背后触发自动快进
+        assertFalse(
+            handlePlayerGlobalKey(
+                key = Key.MediaFastForward, controller = null, displayRateController = null,
+                episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
+                currentItemId = ep1.id, panelOpen = true, hasError = false,
+                onHandleBack = {}, onTriggerSeekStep = { seekDirs += it },
+                onSelectEpisode = {}, onClosePanel = { closedPanel++ },
+                onOpenPlaybackPanel = { openedPanel++ }, onToggleInfoHud = {},
+            ),
+        )
+        assertFalse(
+            handlePlayerGlobalKey(
+                key = Key.MediaRewind, controller = null, displayRateController = null,
+                episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
+                currentItemId = ep1.id, panelOpen = true, hasError = false,
+                onHandleBack = {}, onTriggerSeekStep = { seekDirs += it },
+                onSelectEpisode = {}, onClosePanel = { closedPanel++ },
+                onOpenPlaybackPanel = { openedPanel++ }, onToggleInfoHud = {},
+            ),
+        )
+        // 播放报错浮层激活时，快进与 Menu 打开面板均须被屏蔽
+        assertFalse(
+            handlePlayerGlobalKey(
+                key = Key.MediaFastForward, controller = null, displayRateController = null,
+                episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
+                currentItemId = ep1.id, panelOpen = false, hasError = true,
+                onHandleBack = {}, onTriggerSeekStep = { seekDirs += it },
+                onSelectEpisode = {}, onClosePanel = { closedPanel++ },
+                onOpenPlaybackPanel = { openedPanel++ }, onToggleInfoHud = {},
+            ),
+        )
+        assertFalse(
+            handlePlayerGlobalKey(
+                key = Key.Menu, controller = null, displayRateController = null,
+                episodeDrawerVisible = false, nextEpisode = ep2, episodes = listOf(ep1, ep2),
+                currentItemId = ep1.id, panelOpen = false, canOpenPlaybackPanel = true, hasError = true,
+                onHandleBack = {}, onTriggerSeekStep = { seekDirs += it },
+                onSelectEpisode = {}, onClosePanel = { closedPanel++ },
+                onOpenPlaybackPanel = { openedPanel++ }, onToggleInfoHud = {},
+            ),
+        )
+        assertTrue(seekDirs.isEmpty())
+        assertEquals(0, openedPanel)
+        assertEquals(0, closedPanel)
+    }
 }

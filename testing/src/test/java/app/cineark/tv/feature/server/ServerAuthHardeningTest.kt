@@ -614,7 +614,9 @@ class ServerAuthHardeningTest {
             deviceId = "dev-1",
         )
         assertTrue(missingIdRes.reachable)
-        assertTrue(missingIdRes.identityMismatch)
+        assertFalse(missingIdRes.identityMismatch)
+        assertTrue(missingIdRes.identityUnverified)
+        assertFalse(missingIdRes.eligibleForFailover)
 
         val validHttp = fakeHttp { req -> jsonResponse(req, 200, """{"Id":"srv-1","ProductName":"Jellyfin Server"}""") }
         val validRes = ServerRouteFailover.probeRouteIdentity(

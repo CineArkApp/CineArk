@@ -548,7 +548,7 @@ class OverlayZeroFlickerFocusRegressionTest {
             id = "ser-1",
             name = "零闪烁测试剧",
             type = ItemType.SERIES,
-            overview = "这是一段用于验证详情页剧情简介全文弹窗关闭零闪烁与选集排序切换零闪烁的长简介文本。",
+            overview = "这是一段用于验证详情页剧情简介全文弹窗关闭零闪烁与选集排序切换零闪烁的长简介文本。".repeat(6),
         )
         val detailsState = DetailsUiState(
             detailServer = serverA,

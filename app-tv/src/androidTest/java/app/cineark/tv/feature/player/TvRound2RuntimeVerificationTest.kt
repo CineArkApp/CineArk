@@ -456,7 +456,7 @@ class TvRound2RuntimeVerificationTest {
                                 servers = listOf(srv),
                                 activeServer = srv,
                                 onPlay = { _, _ -> },
-                                onPlayFromStart = { playFromStartCount++ },
+                                onPlayFromStart = { _, _ -> playFromStartCount++ },
                                 onBack = {},
                             )
                             1 -> PlayerScreen(

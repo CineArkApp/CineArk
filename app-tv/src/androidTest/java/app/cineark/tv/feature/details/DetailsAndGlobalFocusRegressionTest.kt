@@ -68,6 +68,7 @@ import app.cineark.tv.feature.state.PersonalHistoryServerSection
 import app.cineark.tv.feature.state.PersonalHistoryShelf
 import app.cineark.tv.feature.state.SearchUiState
 import kotlinx.coroutines.delay
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -588,6 +589,118 @@ class DetailsAndGlobalFocusRegressionTest {
             compose.waitUntil(4_000) { !exists(resetBtn) }
             // 按钮自卸载且列表按默认顺序重排后，焦点必须稳落在默认首项「电影库」
             waitFor(movieRow and isFocused())
+        } finally {
+            settingsStore.setTvServerLibraryLayouts(prevRaw)
+        }
+    }
+
+    @Test
+    fun searchTopBarFocusDwellDoesNotEjectUserFromSearch() {
+        var tabSwitched = false
+        val srv = MediaServer("s-search-dwell", "测试服", "https://s.test", ServerType.EMBY, "tok", "u1")
+        tvScreen {
+            SearchScreen(
+                searchState = SearchUiState(),
+                accountState = AccountUiState(servers = listOf(srv), activeServer = srv),
+                onSearch = {},
+                onQueryEdited = {},
+                onCancelSearch = {},
+                onPickLibraryItem = {},
+                onPick = {},
+                onBack = {},
+                onTabSelected = { tabSwitched = true },
+            )
+        }
+        val homeTab = hasText("首页") and hasClickAction()
+        waitFor(homeTab)
+        compose.onAllNodes(homeTab).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFor(homeTab and isFocused())
+        // 停留超过 400ms 焦点自动切页阈值，搜索页顶栏不得擅自切走
+        Thread.sleep(650L)
+        compose.waitForIdle()
+        assertFalse("搜索页顶栏聚焦「首页」超过 400ms 时不得自动退出搜索页", tabSwitched)
+    }
+
+    @Test
+    fun externalChartDetailsPressingUpFromCastDoesNotTrapFocus() {
+        val srv = MediaServer("s-chart-up", "测试服", "https://s.test", ServerType.EMBY, "tok", "u1")
+        val md = AggregatedMetadata(
+            title = "豆瓣榜单影片",
+            overview = "简短简介。",
+            cast = listOf(
+                CastMember(name = "张译", character = "主演", tmdbPersonId = 1L),
+                CastMember(name = "于和伟", character = "主演", tmdbPersonId = 2L),
+            ),
+        )
+        tvScreen {
+            MediaDetailsScreen(
+                detailsState = DetailsUiState(
+                    detailServer = srv,
+                    currentItem = null,
+                    metadata = md,
+                ),
+                servers = listOf(srv),
+                activeServer = srv,
+                onPlay = { _, _ -> },
+                onBack = {},
+            )
+        }
+        val castCard = hasText("张译", substring = true) and hasClickAction()
+        waitFor(castCard)
+        compose.onAllNodes(castCard).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+        waitFor(castCard and isFocused())
+        // 按上键应安全离开演职员行回到顶部「其它片源」按钮，绝不得被禁用的主播放键死锁
+        key(Key.DirectionUp)
+        compose.waitUntil(4_000) {
+            compose.onAllNodes(castCard and isFocused()).fetchSemanticsNodes().isEmpty() &&
+                exists(isFocused())
+        }
+    }
+
+    @Test
+    fun libraryLayoutOverlayAsyncServerOptionsUpdatePreservesSelectedServer() {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as CineArkApplication
+        val settingsStore = app.graph.settingsStore
+        val srvA = "srv-async-a"
+        val srvB = "srv-async-b"
+        var serverOptions by mutableStateOf(
+            listOf(
+                TvLibraryLayoutServerOption(srvA, "主服A", listOf(MediaLibraryView("a1", "主服电影"))),
+                TvLibraryLayoutServerOption(srvB, "备服B", listOf(MediaLibraryView("b1", "备服剧集"))),
+            ),
+        )
+        val prevRaw = TvSettingsStore.read(settingsStore).serverLibraryLayouts
+        settingsStore.setTvServerLibraryLayouts("")
+        try {
+            tvScreen {
+                TvServerLibraryLayoutOverlay(
+                    visible = true,
+                    serverOptions = serverOptions,
+                    initialServerId = srvA,
+                    settingsStore = settingsStore,
+                    onDismiss = {},
+                )
+            }
+            val srvBTab = hasText("备服B") and hasClickAction()
+            waitFor(srvBTab)
+            compose.onAllNodes(srvBTab).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            key(Key.Enter)
+            waitFor(hasText("备服剧集"))
+
+            // 模拟异步 loadAllServerLibraries() 完成，新增备服 B 的第二个栏目
+            compose.runOnIdle {
+                serverOptions = listOf(
+                    TvLibraryLayoutServerOption(srvA, "主服A", listOf(MediaLibraryView("a1", "主服电影"))),
+                    TvLibraryLayoutServerOption(
+                        srvB,
+                        "备服B",
+                        listOf(MediaLibraryView("b1", "备服剧集"), MediaLibraryView("b2", "备服动漫")),
+                    ),
+                )
+            }
+            waitFor(hasText("备服动漫"))
+            assertTrue("异步刷新 serverOptions 后应保持在用户选中的备服B，不得重置回主服A", exists(hasText("备服剧集")))
+            assertFalse("不得被弹回主服A的栏目列表", exists(hasText("主服电影")))
         } finally {
             settingsStore.setTvServerLibraryLayouts(prevRaw)
         }

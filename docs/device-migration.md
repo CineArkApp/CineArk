@@ -33,7 +33,7 @@ v0.1.10 仅作为代码对照。首个正式发布版本建立各端的升级基
 
 两个包沿用各自的 `cineark_settings`。公共 `AppSettingsStore` 仅保留公共设置键与状态流，九个 TV 专属键收口在 `app-tv` 的 `feature/settings/TvSettingsStore.kt`，两个移动端专属键（`mobile_auto_enter_pip`、`mobile_server_library_layouts`）收口在 `app-mobile` 的 `feature/settings/MobileSettingsStore.kt`，各自通过 `ClientPlatform.deviceSettingsSchema` 注入公共 `BackupManager`。各端导出时仅输出公共键与本端支持值；恢复 v1 备份时先按本端 schema 排除对端专属键并过滤不支持的 `audio_output_mode`，再严格校验本端类型。公共项损坏时拒绝恢复。写入失败沿用数据库事务及偏好补偿。备份不迁移本机 `cineark_device_identity`。
 
-保留 `auth.db` 版本 5、`playback_state.db` 版本 4 与原迁移路径。TV 账号线路用遥控短按、长按和菜单，退出页面释放扫码服务。手机使用点击、长按和普通文本框，外接键盘不改变应用形态。
+保留现有数据库平滑升级基线（`auth.db` 版本 6、`playback_state.db` 版本 5）与完整 Room 迁移路径。TV 账号线路用遥控短按、长按和菜单，退出页面释放扫码服务。手机使用点击、长按和普通文本框，外接键盘不改变应用形态。
 
 ## 4　页面与链接
 

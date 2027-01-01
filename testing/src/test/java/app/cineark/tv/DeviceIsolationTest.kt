@@ -41,7 +41,7 @@ class DeviceIsolationTest {
             "core.data.backup.BackupTransferServer", "feature.settings.BackupQrOverlayKt",
             "feature.settings.SettingsPreviewPaneKt", "feature.settings.TvControlsKt",
             "feature.settings.TvSettingsStore",
-            "feature.home.TvDashboardTopBarKt", "feature.home.TvHistoryCardsKt",
+            "feature.home.TvDashboardTopBarKt",
             "feature.home.TvServerLibraryLayoutOverlayKt",
             "feature.account.TvAddAccountLayoutKt", "feature.account.TvEditProfileKt",
             "feature.player.PlayerBentoOsdPanelKt", "feature.player.PlayerOsdBottomBarKt",

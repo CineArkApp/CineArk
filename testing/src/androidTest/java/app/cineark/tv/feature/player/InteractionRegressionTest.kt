@@ -148,8 +148,8 @@ class InteractionRegressionTest {
             MediaDetailsScreen(
                 detailsState = DetailsUiState(
                     currentItem = movie.copy(
-                        // 手机只有摘要实际截断时才提供展开入口。
-                        overview = "回归影片完整剧情简介".repeat(if (tv) 1 else 50),
+                        // TV 与手机均仅在摘要实际截断溢出时提供「展开全文 ›」入口。
+                        overview = "回归影片完整剧情简介".repeat(50),
                         mediaVersions = versions,
                     ),
                 ),
@@ -189,7 +189,6 @@ class InteractionRegressionTest {
 
     @Test
     fun mobileShortOverviewHidesExpandButton() {
-        if (tv) return
         screen {
             MediaDetailsScreen(
                 detailsState = DetailsUiState(
