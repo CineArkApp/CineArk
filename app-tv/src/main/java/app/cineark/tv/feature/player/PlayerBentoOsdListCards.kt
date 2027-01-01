@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
@@ -345,6 +346,13 @@ internal fun BentoDanmakuSearchField(
         if (restoreFocusTick > 0 && isTv && !editing) {
             focusRequester?.let { requestFocusAfterAttach(it) }
         }
+    }
+
+    ArkBackHandler(enabled = isTv && editing) {
+        awaitingInnerFocus = false
+        editing = false
+        keyboard?.hide()
+        restoreFocusTick += 1
     }
 
     Box(

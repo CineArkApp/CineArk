@@ -106,6 +106,15 @@ fun LibraryScreen(
 ) {
     val isPlaylistContainer = libraryState.activeContainerIsPlaylist
     val isBoxSetContainer = libraryState.activeContainerIsBoxSet
+    val scopeKey = remember(
+        titleOverride,
+        activeLibraryViewId,
+        activeServer?.id,
+        isPlaylistContainer,
+        isBoxSetContainer,
+    ) {
+        listOf(titleOverride, activeLibraryViewId, activeServer?.id, isPlaylistContainer, isBoxSetContainer)
+    }
     val (initialSort, initialDesc) = remember(
         defaultSortSetting,
         isPlaylistContainer,
@@ -119,11 +128,11 @@ fun LibraryScreen(
             else -> LibrarySortBy.fromSetting(defaultSortSetting)
         }
     }
-    var localSortBy by remember(defaultSortSetting, initialSort, initialDesc) { mutableStateOf(initialSort) }
-    var localDescending by remember(defaultSortSetting, initialSort, initialDesc) { mutableStateOf(initialDesc) }
-    var localStatusFilter by remember { mutableStateOf(LibraryStatusFilter.ALL) }
-    var localTypeFilter by remember(initialTypeFilter) { mutableStateOf(initialTypeFilter) }
-    var localCollapseCollections by remember { mutableStateOf(false) }
+    var localSortBy by remember(scopeKey, defaultSortSetting, initialSort, initialDesc) { mutableStateOf(initialSort) }
+    var localDescending by remember(scopeKey, defaultSortSetting, initialSort, initialDesc) { mutableStateOf(initialDesc) }
+    var localStatusFilter by remember(scopeKey) { mutableStateOf(LibraryStatusFilter.ALL) }
+    var localTypeFilter by remember(scopeKey, initialTypeFilter) { mutableStateOf(initialTypeFilter) }
+    var localCollapseCollections by remember(scopeKey) { mutableStateOf(false) }
     val sortBy = externalSortBy ?: localSortBy
     val descending = externalDescending ?: localDescending
     val statusFilter = externalStatusFilter ?: localStatusFilter
@@ -162,7 +171,16 @@ fun LibraryScreen(
 
     val internalGridState = rememberLazyGridState()
     val gridState = externalGridState ?: internalGridState
-    val nearBottom by remember(displayed.size, libraryState.libraryHasMore) {
+    // 仅在用户主动切换排序/方向/筛选/合集折叠时滚回顶部；跳过首次挂载，避免从详情页返回时丢失原浏览位置。
+    var didInitOptions by remember(scopeKey) { mutableStateOf(false) }
+    LaunchedEffect(scopeKey, sortBy, descending, statusFilter, typeFilter, collapseCollections) {
+        if (!didInitOptions) {
+            didInitOptions = true
+        } else {
+            gridState.scrollToItem(0)
+        }
+    }
+    val nearBottom by remember(gridState, displayed.size, libraryState.libraryHasMore) {
         derivedStateOf {
             val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
             libraryState.libraryHasMore && displayed.isNotEmpty() && lastVisible >= displayed.size - 12
@@ -188,10 +206,7 @@ fun LibraryScreen(
     val filterActive = statusFilter != LibraryStatusFilter.ALL || typeFilter != null
     val optionsHighlighted = collapseCollections
     val canReset = filterActive || collapseCollections || sortBy != initialSort || descending != initialDesc
-
-    val scopeKey = remember(titleOverride, activeLibraryViewId, activeServer?.id) {
-        Triple(titleOverride, activeLibraryViewId, activeServer?.id)
-    }
+    val displayTotalCount = libraryState.libraryTotalCount?.takeIf { it >= displayed.size } ?: displayed.size
     var screenHasFocus by remember { mutableStateOf(false) }
     var gridHasFocus by remember { mutableStateOf(false) }
     val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
@@ -284,7 +299,7 @@ fun LibraryScreen(
                 filterLabel = filterSummary,
                 sortLabel = "排序：${sortBy.label}",
                 descending = descending,
-                itemCount = displayed.size,
+                itemCount = displayTotalCount,
                 filterActive = filterActive,
                 optionsHighlighted = optionsHighlighted,
                 hintText = if (gridHasFocus && openPanel == null) "长按确定更多选项" else null,
@@ -374,7 +389,7 @@ fun LibraryScreen(
                 statusFilter = statusFilter,
                 typeFilter = typeFilter,
                 collapseCollections = collapseCollections,
-                itemCount = displayed.size,
+                itemCount = displayTotalCount,
                 canReset = canReset,
                 isPlaylistContainer = isPlaylistContainer,
                 playlistLocalSortTruncated = libraryState.playlistLocalSortTruncated,

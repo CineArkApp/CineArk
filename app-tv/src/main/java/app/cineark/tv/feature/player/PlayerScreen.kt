@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -78,6 +79,10 @@ fun PlayerScreen(
 
     LaunchedEffect(currentPlaybackIdentity) {
         ui.resetSeekStateForIdentityChange(currentPlaybackIdentity)
+        ui.chapterDrawerVisible = false
+        ui.episodeDrawerVisible = false
+        ui.returnToOsdOnOverlayClose = false
+        ui.osdRestoreFocusTarget = null
     }
 
     LaunchedEffect(controller, ui.canvasSize) {
@@ -158,12 +163,18 @@ fun PlayerScreen(
             playbackIdentity = resolvePlaybackSeekIdentity(latestSession, liveCtrl),
         )
     }
+    val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val handleBack: () -> Unit = {
         ui.handleBack(
             settings = settings,
             showSkipPill = showSkipPill,
+            showAutoNextCard = showAutoNextCard,
             promptSegKey = promptSegKey,
             videoFocusRequester = videoFocusRequester,
+            onDismissAutoNext = {
+                autoNextCancelledForId = true
+                session?.item?.id?.let(onCancelAutoNext)
+            },
             onDismissSkipPrompt = { dismissedSkipSegmentKey = it },
             onBack = onBack,
             currentPlaybackIdentity = currentPlaybackIdentity,
@@ -215,12 +226,13 @@ fun PlayerScreen(
                     episodes = episodes,
                     currentItemId = session?.item?.id,
                     panelOpen = ui.panel != null,
-                    onHandleBack = handleBack,
+                    hasError = hasError,
+                    onHandleBack = { backDispatcher?.onBackPressed() ?: handleBack() },
                     onTriggerSeekStep = triggerSeekStep,
                     onSelectEpisode = handleSelectEpisode,
                     onClosePanel = { ui.resetPanelState() },
                     onOpenPlaybackPanel = {
-                        if (controller != null) ui.openPanel(OsdPanel.PLAYBACK, null, false, null)
+                        if (controller != null && !hasError) ui.openPanel(OsdPanel.PLAYBACK, null, false, null)
                     },
                     onToggleInfoHud = { ui.showInfoHud = !ui.showInfoHud },
                 )
@@ -251,7 +263,7 @@ fun PlayerScreen(
             onTriggerSeekStep = triggerSeekStep,
         )
 
-        if (!isPaused) {
+        if (!isPaused || ui.panel == OsdPanel.DANMAKU) {
             controller?.let { DanmakuOverlay(it) }
         }
 

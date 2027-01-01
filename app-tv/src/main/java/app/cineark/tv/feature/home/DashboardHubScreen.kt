@@ -117,8 +117,10 @@ import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalFavoritesServerSection
 import app.cineark.tv.feature.state.PersonalFavoritesShelf
 import app.cineark.tv.feature.state.PersonalFeed
+import app.cineark.tv.feature.state.PersonalHistoryServerSection
 import app.cineark.tv.feature.state.PersonalHistoryShelf
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.delay
@@ -364,7 +366,30 @@ internal fun TvDashboardHubContent(
         val returnEpoch = modalReturnGate?.currentEpoch() ?: 0
         try {
             withFrameNanos { }
-            val targetGridIdx = target.fallbackIndex.coerceAtLeast(0)
+            val showSectionHeaders = showServerDropdown && effectiveFilterId == null
+            val targetGridIdx = when (selectedSubTab) {
+                DashboardTab.HISTORY -> resolveHubHistoryReturnFlatIndex(
+                    sections = historyShelf.sections,
+                    effectiveFilterId = effectiveFilterId,
+                    showSectionHeaders = showSectionHeaders,
+                    targetKey = target.itemKey,
+                    fallbackIndex = target.fallbackIndex,
+                )
+                DashboardTab.LIBRARY -> resolveHubLibraryReturnFlatIndex(
+                    sections = librarySections,
+                    effectiveFilterId = effectiveFilterId,
+                    showSectionHeaders = showSectionHeaders,
+                    targetKey = target.itemKey,
+                    fallbackIndex = target.fallbackIndex,
+                )
+                else -> resolveHubFavoritesReturnFlatIndex(
+                    sections = favoritesShelf.sections,
+                    effectiveFilterId = effectiveFilterId,
+                    showSectionHeaders = showSectionHeaders,
+                    targetKey = target.itemKey,
+                    fallbackIndex = target.fallbackIndex,
+                )
+            }.coerceAtLeast(0)
             var landed = false
             for (attempt in 0 until 24) {
                 val totalItems = activeGridState.layoutInfo.totalItemsCount
@@ -1490,6 +1515,91 @@ private fun TvHubFavoritesGrid(
             }
         }
     }
+}
+
+internal fun resolveHubHistoryReturnFlatIndex(
+    sections: List<PersonalHistoryServerSection>,
+    effectiveFilterId: String?,
+    showSectionHeaders: Boolean,
+    targetKey: String,
+    fallbackIndex: Int,
+): Int {
+    val visibleSections = filterHubServerSections(
+        sections = sections,
+        effectiveServerId = effectiveFilterId,
+        serverIdOf = { it.server.id },
+        isEmptyNonError = { it.cards.isEmpty() && !it.isError },
+    )
+    var cursor = 0
+    visibleSections.forEach { sec ->
+        if (showSectionHeaders || sec.isError) cursor += 1
+        sec.cards.forEach { card ->
+            if (card.key == targetKey) return cursor
+            cursor += 1
+        }
+    }
+    return fallbackIndex.coerceAtLeast(0)
+}
+
+internal fun resolveHubLibraryReturnFlatIndex(
+    sections: List<HubServerLibrariesSection>,
+    effectiveFilterId: String?,
+    showSectionHeaders: Boolean,
+    targetKey: String,
+    fallbackIndex: Int,
+): Int {
+    val visibleSections = filterHubServerSections(
+        sections = sections,
+        effectiveServerId = effectiveFilterId,
+        serverIdOf = { it.server.id },
+        isEmptyNonError = { it.views.isEmpty() && it.error.isNullOrBlank() && !it.loading },
+    )
+    var cursor = 0
+    visibleSections.forEach { sec ->
+        if (showSectionHeaders || !sec.error.isNullOrBlank()) cursor += 1
+        if (sec.loading && sec.views.isEmpty()) {
+            cursor += 1
+        } else {
+            sec.views.forEach { view ->
+                if ("${sec.server.id}:${view.id}" == targetKey) return cursor
+                cursor += 1
+            }
+        }
+    }
+    return fallbackIndex.coerceAtLeast(0)
+}
+
+internal fun resolveHubFavoritesReturnFlatIndex(
+    sections: List<PersonalFavoritesServerSection>,
+    effectiveFilterId: String?,
+    showSectionHeaders: Boolean,
+    targetKey: String,
+    fallbackIndex: Int,
+): Int {
+    val visibleSections = filterHubServerSections(
+        sections = sections,
+        effectiveServerId = effectiveFilterId,
+        serverIdOf = { it.server.id },
+        isEmptyNonError = { section ->
+            section.rows.none { r ->
+                r.type != app.cineark.tv.feature.server.ItemType.EPISODE &&
+                    r.cards.any { c -> c.item.type != app.cineark.tv.feature.server.ItemType.EPISODE }
+            } && !section.isError
+        },
+    )
+    var cursor = 0
+    visibleSections.forEach { sec ->
+        val cards = sec.rows
+            .filterNot { it.type == app.cineark.tv.feature.server.ItemType.EPISODE }
+            .flatMap { it.cards }
+            .filterNot { it.item.type == app.cineark.tv.feature.server.ItemType.EPISODE }
+        if (showSectionHeaders || sec.isError) cursor += 1
+        cards.forEach { card ->
+            if (card.key == targetKey) return cursor
+            cursor += 1
+        }
+    }
+    return fallbackIndex.coerceAtLeast(0)
 }
 
 @Composable

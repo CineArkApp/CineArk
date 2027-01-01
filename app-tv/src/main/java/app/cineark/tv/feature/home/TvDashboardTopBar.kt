@@ -74,8 +74,8 @@ internal fun DashboardTopBar(
     var focusedDockIdx by remember { mutableStateOf<Int?>(null) }
     val latestOnTabSelected by rememberUpdatedState(onTabSelected)
 
-    LaunchedEffect(focusedDockIdx, canFocus, selectedTab, hubTargetTab) {
-        if (!canFocus) return@LaunchedEffect
+    LaunchedEffect(focusedDockIdx, canFocus, selectedTab, searchSelected, hubTargetTab) {
+        if (!canFocus || searchSelected || selectedTab == null) return@LaunchedEffect
         val idx = focusedDockIdx ?: return@LaunchedEffect
         val needsSwitch = when (idx) {
             TOPBAR_IDX_HOME -> selectedTab != DashboardTab.HOME
@@ -332,51 +332,6 @@ internal fun DashboardArkNavTab(
                         .background(CineArkBeamBrush),
                 )
             }
-        }
-    }
-}
-
-/** 顶栏右侧：CineArk 磨砂「搜索」按钮（聚焦实心琥珀金，搜索页选中呈暖金玻璃舱）。 */
-@Composable
-internal fun DashboardSearchChip(
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    canFocus: Boolean = true,
-    onClick: () -> Unit,
-) {
-    DashboardTopBarGlassPill(
-        onClick = onClick,
-        canFocus = canFocus,
-        focusedScale = 1.06f,
-        selected = selected,
-        selectedBorderAlpha = 0.60f,
-        modifier = modifier.height(36.dp),
-    ) { focused ->
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Search,
-                contentDescription = "搜索",
-                tint = CineArkGoldLight,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = "搜索",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 13.sp,
-                    lineHeight = 16.sp,
-                ),
-                fontWeight = if (focused || selected) FontWeight.Bold else FontWeight.Medium,
-                color = when {
-                    focused -> ArkFocusText
-                    selected -> CineArkGoldLight
-                    else -> ArkTextPrimary
-                },
-                maxLines = 1,
-            )
         }
     }
 }

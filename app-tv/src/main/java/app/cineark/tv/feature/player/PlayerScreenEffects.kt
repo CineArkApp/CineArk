@@ -209,6 +209,7 @@ internal fun executePlayerBackAction(
     onCloseInfoHud: () -> Unit,
     onCancelSeekPreview: () -> Unit,
     onHideOsd: () -> Unit,
+    onDismissAutoNext: () -> Unit = {},
     onDismissSkipPrompt: (String?) -> Unit,
     onShowExitHint: () -> Unit,
     onClearExitHintAndExit: () -> Unit,
@@ -239,6 +240,11 @@ internal fun executePlayerBackAction(
         PlayerBackAction.HIDE_OSD -> {
             onHideOsd()
             doubleBackGuard.reset()
+        }
+        PlayerBackAction.DISMISS_AUTO_NEXT -> {
+            onDismissAutoNext()
+            doubleBackGuard.reset()
+            runCatching { videoFocusRequester.requestFocus() }
         }
         PlayerBackAction.DISMISS_SKIP_PROMPT -> {
             onDismissSkipPrompt(promptSegKey)

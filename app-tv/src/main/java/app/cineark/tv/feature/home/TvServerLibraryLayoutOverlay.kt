@@ -150,12 +150,18 @@ fun TvServerLibraryLayoutOverlay(
     val tvSettings = rememberTvSettings(settingsStore)
     val rawLayouts = tvSettings.serverLibraryLayouts
 
-    var selectedServerId by remember(visible, initialServerId, serverOptions) {
+    var selectedServerId by remember(visible, initialServerId) {
         mutableStateOf(
             serverOptions.firstOrNull { it.serverId == initialServerId }?.serverId
                 ?: serverOptions.firstOrNull()?.serverId
                 ?: initialServerId.orEmpty(),
         )
+    }
+    LaunchedEffect(visible, serverOptions) {
+        if (visible && serverOptions.isNotEmpty() && serverOptions.none { it.serverId == selectedServerId }) {
+            selectedServerId = serverOptions.firstOrNull { it.serverId == initialServerId }?.serverId
+                ?: serverOptions.first().serverId
+        }
     }
     val currentServer = serverOptions.firstOrNull { it.serverId == selectedServerId }
         ?: serverOptions.firstOrNull()
@@ -595,7 +601,7 @@ private fun TvLibraryLayoutItemRow(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
-            text = String.format("%02d", index + 1),
+            text = String.format(java.util.Locale.ROOT, "%02d", index + 1),
             style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
             fontWeight = FontWeight.Bold,
             color = when {

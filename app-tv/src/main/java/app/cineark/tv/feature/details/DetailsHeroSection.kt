@@ -328,7 +328,7 @@ internal fun DetailsHeroSection(
     onJumpDownToEpisodes: () -> Unit,
     onPrepareLeaveHeroDown: () -> Unit = {},
     crossServerOriginLabel: String? = null,
-    onPlayFromStart: (MediaVersion?) -> Unit = { ver -> onPlay(ver, null) },
+    onPlayFromStart: (MediaVersion?, MediaAudioTrack?) -> Unit = { ver, audio -> onPlay(ver, audio) },
 ) {
     val profile = LocalArkUiProfile.current
     val context = LocalContext.current
@@ -481,56 +481,68 @@ internal fun DetailsHeroSection(
                 )
             }
 
-            // 剧情简介（聚焦暖曜石描边，按确认展开全文；按 ↓ 落到活规格栏或主播放键）
+            // 剧情简介（仅在 3 行实际截断溢出时允许聚焦并展示「展开全文 ›」，避免短简介产生无效焦点停靠）
+            var overviewTruncated by remember(overview) { mutableStateOf(false) }
             if (overview != null) {
                 Spacer(Modifier.height(10.dp))
-                var ovFocused by remember { mutableStateOf(false) }
+                var ovFocused by remember(overview) { mutableStateOf(false) }
                 Column(
                     modifier = Modifier
                         .clip(DetailsCardShape10)
-                        .background(if (ovFocused) ArkFocusBg else Color.Transparent)
+                        .background(if (overviewTruncated && ovFocused) ArkFocusBg else Color.Transparent)
                         .border(
-                            width = if (ovFocused) 2.dp else 0.dp,
-                            color = if (ovFocused) CineArkGoldLight else Color.Transparent,
+                            width = if (overviewTruncated && ovFocused) 2.dp else 0.dp,
+                            color = if (overviewTruncated && ovFocused) CineArkGoldLight else Color.Transparent,
                             shape = DetailsCardShape10,
                         )
-                        .trackedFocusRequester(overviewBoxFocus)
-                        .onFocusChanged { f -> ovFocused = f.isFocused || f.hasFocus }
-                        .onPreviewKeyEvent { ev ->
-                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when (ev.key) {
-                                Key.DirectionDown -> {
-                                    val target = firstLiveSpecFocusTarget ?: playFocus.requester
-                                    runCatching { target.requestFocus() }.isSuccess
-                                }
-                                else -> false
-                            }
-                        }
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { onOpenOverviewReader() }
-                        .padding(horizontal = if (ovFocused) 10.dp else 0.dp, vertical = 4.dp),
+                        .then(
+                            if (overviewTruncated) {
+                                Modifier
+                                    .trackedFocusRequester(overviewBoxFocus)
+                                    .onFocusChanged { f -> ovFocused = f.isFocused || f.hasFocus }
+                                    .onPreviewKeyEvent { ev ->
+                                        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                        when (ev.key) {
+                                            Key.DirectionDown -> {
+                                                val target = firstLiveSpecFocusTarget
+                                                    ?: if (item != null) playFocus.requester else crossServerButtonFocus.requester
+                                                runCatching { target.requestFocus() }.isSuccess
+                                            }
+                                            else -> false
+                                        }
+                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) { onOpenOverviewReader() }
+                            } else {
+                                Modifier
+                            },
+                        )
+                        .padding(horizontal = if (overviewTruncated && ovFocused) 10.dp else 0.dp, vertical = 4.dp),
                 ) {
                     Text(
                         text = overview,
                         style = MaterialTheme.typography.bodyMedium.copy(
                             lineHeight = 20.sp,
-                            shadow = if (ovFocused) null else DetailsReadableTextShadow,
+                            shadow = if (overviewTruncated && ovFocused) null else DetailsReadableTextShadow,
                         ),
-                        color = if (ovFocused) Color.White else ArkTextPrimary.copy(alpha = 0.90f),
+                        color = if (overviewTruncated && ovFocused) Color.White else ArkTextPrimary.copy(alpha = 0.90f),
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
+                        onTextLayout = { result -> overviewTruncated = result.hasVisualOverflow },
                     )
-                    Text(
-                        text = "展开全文 ›",
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 12.sp,
-                            shadow = if (ovFocused) null else DetailsReadableTextShadow,
-                        ),
-                        color = if (ovFocused) CineArkGoldLight else CineArkTextBody,
-                        modifier = Modifier.padding(top = 2.dp),
-                    )
+                    if (overviewTruncated) {
+                        Text(
+                            text = "展开全文 ›",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 12.sp,
+                                shadow = if (ovFocused) null else DetailsReadableTextShadow,
+                            ),
+                            color = if (ovFocused) CineArkGoldLight else CineArkTextBody,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
 
@@ -540,7 +552,7 @@ internal fun DetailsHeroSection(
                 val specUpDownHandler = Modifier.onPreviewKeyEvent { ev ->
                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                     when (ev.key) {
-                        Key.DirectionUp -> if (overview != null) {
+                        Key.DirectionUp -> if (overview != null && overviewTruncated) {
                             runCatching { overviewBoxFocus.requester.requestFocus() }.isSuccess
                         } else false
                         Key.DirectionDown -> runCatching { playFocus.requester.requestFocus() }.isSuccess
@@ -679,7 +691,7 @@ internal fun DetailsHeroSection(
                                 true
                             } else {
                                 val upTarget = firstLiveSpecFocusTarget
-                                    ?: overviewBoxFocus.requester.takeIf { overview != null }
+                                    ?: overviewBoxFocus.requester.takeIf { overview != null && overviewTruncated }
                                 if (upTarget != null) {
                                     runCatching { upTarget.requestFocus() }.isSuccess
                                 } else false
@@ -710,7 +722,7 @@ internal fun DetailsHeroSection(
                         icon = Icons.Rounded.Replay,
                         contentDescription = "从头播放",
                         focusTooltip = "从头播放",
-                        onClick = { onPlayFromStart(activeVersion) },
+                        onClick = { onPlayFromStart(activeVersion, if (hasExplicitAudioSelection) activeAudio else null) },
                     )
                 }
                 DetailsIconButton(

@@ -63,6 +63,7 @@ internal data class DashboardHomeData(
     val heroMetadata: AggregatedMetadata?,
     val heroTrailerUrl: String?,
     val heroMetadataFlow: StateFlow<AggregatedMetadata?>?,
+    val heroMetadataItemIdFlow: StateFlow<String?>? = null,
     val heroTrailerUrlFlow: StateFlow<String?>?,
     val heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     val heroTrailerAuthUrl: String? = null,
@@ -70,7 +71,7 @@ internal data class DashboardHomeData(
     val autoPlayHeroTrailer: Boolean = true,
     val trailerAudioEnabled: Boolean = false,
     val trailerImmersiveAllowed: Boolean = true,
-    val trailerUserActivityTick: Long = 0L,
+    val trailerUserActivityTickFlow: StateFlow<Long>? = null,
     val showHero: Boolean,
     val heroIndex: Int,
     val heroVisible: Boolean,
@@ -96,7 +97,8 @@ internal data class DashboardHomeDisplayConfig(
 
 internal const val HOME_INITIAL_PREFETCH_LIBRARY_LIMIT = 5
 internal const val HOME_INITIAL_PREFETCH_ROW_LIMIT = 7
-internal const val HOME_INITIAL_PREFETCH_DELAY_MS = 350L
+internal const val HOME_INITIAL_PREFETCH_DELAY_MS = 650L
+internal const val HOME_INITIAL_PREFETCH_STEP_DELAY_MS = 60L
 
 /**
  * 收集首页 Hero 下方首屏可见的前 2 行卡片降采样图片 URL（与 AsyncImage 缓存键完全一致，总计 <= 12 张）：
@@ -242,7 +244,8 @@ internal fun DashboardHomeList(
         val loader = appContext.imageLoader
         val targetWidth = if (display.landscapePoster) ArkCardMetrics.LandscapeImageMaxWidth else ArkCardMetrics.PortraitImageMaxWidth
         val targetHeight = if (display.landscapePoster) 360 else 510
-        initialPrefetchUrls.forEach { url ->
+        initialPrefetchUrls.forEachIndexed { idx, url ->
+            if (idx > 0) delay(HOME_INITIAL_PREFETCH_STEP_DELAY_MS)
             loader.enqueue(
                 ImageRequest.Builder(appContext)
                     .data(url)
@@ -392,15 +395,12 @@ internal fun DashboardHomeList(
         }
     }
     val firstRowRequester: FocusRequester = firstSectionKey?.let(::bodyRowFocusRequester) ?: contentFocusRequester
-    var homeListFocused by remember { mutableStateOf(false) }
-    var focusedHomeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var lastFocusedDynamicCard by remember { mutableStateOf<Pair<String, String>?>(null) }
-    val latestHomeListFocused by rememberUpdatedState(homeListFocused)
-    val latestFocusedHomeTarget by rememberUpdatedState(focusedHomeTarget)
-    LaunchedEffect(focusedHomeTarget) {
-        val cur = focusedHomeTarget
-        if (cur != null && (cur.first == DASHBOARD_RESUME_SECTION_KEY || cur.first == DASHBOARD_NEXT_UP_SECTION_KEY)) {
-            lastFocusedDynamicCard = cur
+    // 非 Compose 状态焦点追踪器：避免每次卡片间移动焦点触发整棵 DashboardHomeList 二次重组。
+    val focusTracker = remember {
+        object {
+            var homeListFocused: Boolean = false
+            var focusedTarget: Pair<String, String>? = null
+            var lastFocusedDynamicCard: Pair<String, String>? = null
         }
     }
     // 异步操作（如长按菜单点击「标为已看 / 移出继续观看」在菜单关闭后才回包删除卡片）导致当前获焦卡片卸载时自动补焦。
@@ -409,7 +409,7 @@ internal fun DashboardHomeList(
     }
     LaunchedEffect(dynamicSectionIds) {
         if (returnFocus != null || modalReturnGate?.isAwaitingReturn == true) return@LaunchedEffect
-        val tracked = lastFocusedDynamicCard ?: return@LaunchedEffect
+        val tracked = focusTracker.lastFocusedDynamicCard ?: return@LaunchedEffect
         val (secKey, itemId) = tracked
         val stillPresent = when (secKey) {
             DASHBOARD_RESUME_SECTION_KEY -> itemId in dynamicSectionIds.first
@@ -417,9 +417,9 @@ internal fun DashboardHomeList(
             else -> true
         }
         if (stillPresent) return@LaunchedEffect
-        lastFocusedDynamicCard = null
+        focusTracker.lastFocusedDynamicCard = null
         withFrameNanos { }
-        if (latestHomeListFocused) return@LaunchedEffect
+        if (focusTracker.homeListFocused) return@LaunchedEffect
         val fallbackReq = when {
             homeSectionEntries.any { it.sectionKey == secKey } -> bodyRowFocusRequester(secKey)
             hasBodyRows -> firstRowRequester
@@ -428,7 +428,7 @@ internal fun DashboardHomeList(
         for (attempt in 0 until 6) {
             val ok = runCatching { fallbackReq.requestFocus() }.isSuccess
             withFrameNanos { }
-            if (ok && latestHomeListFocused) break
+            if (ok && focusTracker.homeListFocused) break
             if (attempt >= 2) delay(16)
         }
     }
@@ -460,8 +460,8 @@ internal fun DashboardHomeList(
                 if (data.heroIndex != target.itemIndex) onHeroIndexChange(target.itemIndex)
                 if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0, 0)
             }
-            val alreadyHit = latestHomeListFocused &&
-                (desiredItemKey == null || latestFocusedHomeTarget == (target.sectionKey to desiredItemKey))
+            val alreadyHit = focusTracker.homeListFocused &&
+                (desiredItemKey == null || focusTracker.focusedTarget == (target.sectionKey to desiredItemKey))
             val focusedOk = if (alreadyHit) {
                 true
             } else {
@@ -471,8 +471,8 @@ internal fun DashboardHomeList(
                     target = target,
                     returnCardFocusRequester = returnCardFocusRequester,
                     isTargetFocused = {
-                        latestHomeListFocused &&
-                            (desiredItemKey == null || latestFocusedHomeTarget == (target.sectionKey to desiredItemKey))
+                        focusTracker.homeListFocused &&
+                            (desiredItemKey == null || focusTracker.focusedTarget == (target.sectionKey to desiredItemKey))
                     },
                 )
             }
@@ -496,8 +496,8 @@ internal fun DashboardHomeList(
         LazyColumn(
             state = listState,
             modifier = modifier.onFocusChanged {
-                homeListFocused = it.hasFocus
-                if (!it.hasFocus) focusedHomeTarget = null
+                focusTracker.homeListFocused = it.hasFocus
+                if (!it.hasFocus) focusTracker.focusedTarget = null
             },
             contentPadding = PaddingValues(
                 top = if (data.showHero) 0.dp else if (display.isCompactChrome) compactTopSafe + 56.dp else 92.dp,
@@ -536,8 +536,14 @@ internal fun DashboardHomeList(
                 onBodyCardFocused = onBodyCardFocused,
                 onCardTargetFocusChanged = { secKey, itemKey, nowFocused ->
                     val pair = secKey to itemKey
-                    if (nowFocused) focusedHomeTarget = pair
-                    else if (focusedHomeTarget == pair) focusedHomeTarget = null
+                    if (nowFocused) {
+                        focusTracker.focusedTarget = pair
+                        if (secKey == DASHBOARD_RESUME_SECTION_KEY || secKey == DASHBOARD_NEXT_UP_SECTION_KEY) {
+                            focusTracker.lastFocusedDynamicCard = pair
+                        }
+                    } else if (focusTracker.focusedTarget == pair) {
+                        focusTracker.focusedTarget = null
+                    }
                 },
                 onNavigateUpToTopBar = onNavigateUpToTopBar,
                 navigateDownFromHero = navigateDownFromHero,

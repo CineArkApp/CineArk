@@ -49,6 +49,7 @@ internal fun rememberPlayerDisplayRateController(
         displayRateController.onSessionItemChanged(
             itemId = currentSession.item.id,
             metadataFps = activeVersion?.videoFrameRate,
+            versionId = activeVersion?.id ?: currentSession.activeVersionId,
         )
     }
     LaunchedEffect(displayRateController, controller?.mediaStats?.videoFps, tvSettings.autoMatchFrameRate) {

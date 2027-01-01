@@ -498,7 +498,7 @@ internal fun DetailsCrossServerVersionPanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(candidates.isEmpty(), candidates.size) {
+    LaunchedEffect(candidates.isNotEmpty()) {
         for (attempt in 0 until 8) {
             withFrameNanos { }
             if (runCatching { firstFocus.requestFocus() }.isSuccess) break

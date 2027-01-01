@@ -51,7 +51,7 @@ internal fun DetailsRouteHost(
         favorites = personalState.favorites,
         loading = detailsState.loading,
         onPlay = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio); nav.navigateTo(Route.Player, hasServers) },
-        onPlayFromStart = { ver -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
+        onPlayFromStart = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         onLoadExternal = { vm.loadExternalVideos() },
         onPlayExternal = { url -> vm.playExternal(url); nav.navigateTo(Route.Player, hasServers) },
@@ -72,6 +72,10 @@ internal fun DetailsRouteHost(
         onPlayEpisode = { ep -> vm.play(ep); nav.navigateTo(Route.Player, hasServers) },
         onPlayEpisodeFromStart = { ep -> vm.play(ep, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
         onPlayEpisodeVersion = { ep, ver -> vm.play(ep, ver); nav.navigateTo(Route.Player, hasServers) },
+        onPlayEpisodeWithOptions = { ep, ver, audio, fromStart ->
+            vm.play(ep, ver, audio, startFromBeginning = fromStart)
+            nav.navigateTo(Route.Player, hasServers)
+        },
         onToggleEpisodeFavorite = { ep -> vm.toggleItemFavorite(ep) },
         onToggleEpisodePlayed = { ep -> vm.toggleItemPlayed(ep) },
         onPersonClick = { member -> nav.openPerson(hasServers, member) },
@@ -180,7 +184,9 @@ internal fun SettingsRouteHost(
     val maintenanceState by vm.maintenanceState.collectAsStateWithLifecycle()
     val homeState by vm.homeState.collectAsStateWithLifecycle()
     val personalState by vm.personalState.collectAsStateWithLifecycle()
-    val localBackupExists = remember(activeRoute) { BackupManager.defaultBackupFile(context).exists() }
+    val localBackupExists = remember(activeRoute, maintenanceState.backupStatus) {
+        BackupManager.defaultBackupFile(context).exists()
+    }
     val settingsUiProfile = LocalArkUiProfile.current
     val layoutServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
         accountState.personalServers()

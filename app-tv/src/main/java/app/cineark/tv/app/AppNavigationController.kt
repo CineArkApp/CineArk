@@ -194,6 +194,8 @@ internal class AppNavigationController(
                     dashboardListState = LazyListState()
                     historyListState = LazyListState()
                     historyGridState = LazyGridState()
+                    hubLibraryGridState = LazyGridState()
+                    hubFavoritesGridState = LazyGridState()
                     favoritesListState = LazyListState()
                     personalExpandedGridState = LazyGridState()
                     personalExpandedReturnCardKey = null

@@ -116,7 +116,13 @@ internal fun BoxScope.PlayerPanelHost(
         )
     }
 
-    if (chapterDrawerVisible && controller != null && hasNavigableChapters(session.item.chapters)) {
+    val hasChapters = hasNavigableChapters(session.item.chapters)
+    LaunchedEffect(chapterDrawerVisible, controller == null, hasChapters) {
+        if (chapterDrawerVisible && (controller == null || !hasChapters)) {
+            onCloseChapterDrawer()
+        }
+    }
+    if (chapterDrawerVisible && controller != null && hasChapters) {
         PlayerChapterDrawerOverlay(
             session = session,
             controller = controller,

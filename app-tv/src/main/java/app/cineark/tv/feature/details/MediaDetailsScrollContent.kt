@@ -110,7 +110,7 @@ internal data class DetailsScrollActions(
     val onOpenAudioPanel: () -> Unit,
     val onOpenSeasonPanel: () -> Unit = {},
     val onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
-    val onPlayFromStart: (MediaVersion?) -> Unit = { ver -> onPlay(ver, null) },
+    val onPlayFromStart: (MediaVersion?, MediaAudioTrack?) -> Unit = { ver, audio -> onPlay(ver, audio) },
     val onToggleFavorite: () -> Unit,
     val onTogglePlayed: () -> Unit,
     val onOpenCrossServer: () -> Unit,

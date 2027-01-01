@@ -122,93 +122,107 @@ internal fun rememberHeroTrailerPlayer(
             trailerActive = false
         }
     }
+    val latestEffectiveHeroVisible by rememberUpdatedState(effectiveHeroVisible)
     val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
-    val activeTrailerSession = remember(heroId, hasTrailers, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
-        if (hasTrailers && trailerActive) {
-            val initialUrls = latestTrailers
-            val callRegistry = SessionCallRegistry()
-            val player = runCatching {
-                val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
-                    ?: fallbackHttpClientLazy.value
-                val trailerHttp = createStreamingHttpClient(
-                    baseClient = baseHttp,
-                    primaryUrl = heroTrailerAuthUrl,
-                    primaryHostHeaders = heroTrailerAuthHeaders,
-                    serverOriginUrl = heroTrailerAuthUrl,
-                    serverAuthHeaders = heroTrailerAuthHeaders,
+    var activeTrailerSession by remember {
+        mutableStateOf<Triple<ExoPlayer, SessionCallRegistry, androidx.media3.exoplayer.trackselection.DefaultTrackSelector?>?>(null)
+    }
+    DisposableEffect(heroId, hasTrailers, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
+        if (!hasTrailers || !trailerActive) {
+            activeTrailerSession = null
+            trailerReady = false
+            return@DisposableEffect onDispose {}
+        }
+        val initialUrls = latestTrailers
+        val callRegistry = SessionCallRegistry()
+        val player = runCatching {
+            val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
+                ?: fallbackHttpClientLazy.value
+            val trailerHttp = createStreamingHttpClient(
+                baseClient = baseHttp,
+                primaryUrl = heroTrailerAuthUrl,
+                primaryHostHeaders = heroTrailerAuthHeaders,
+                serverOriginUrl = heroTrailerAuthUrl,
+                serverAuthHeaders = heroTrailerAuthHeaders,
+            )
+            val httpFactory = buildSessionTrackedHttpDataSourceFactory(
+                streamingClient = trailerHttp,
+                userAgent = "CineArk/${BuildConfig.VERSION_NAME}",
+                sessionCallRegistry = callRegistry,
+            )
+            val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 2_500,
+                    /* maxBufferMs = */ 15_000,
+                    /* bufferForPlaybackMs = */ 1_200,
+                    /* bufferForPlaybackAfterRebufferMs = */ 2_000,
                 )
-                val httpFactory = buildSessionTrackedHttpDataSourceFactory(
-                    streamingClient = trailerHttp,
-                    userAgent = "CineArk/${BuildConfig.VERSION_NAME}",
-                    sessionCallRegistry = callRegistry,
-                )
-                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
-                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
+            val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
+                parameters = buildUponParameters()
+                    .setMaxVideoSize(1920, 1080)
+                    .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, !latestTrailerAudioEnabled)
                     .build()
-                val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(
-                        /* minBufferMs = */ 2_500,
-                        /* maxBufferMs = */ 15_000,
-                        /* bufferForPlaybackMs = */ 1_200,
-                        /* bufferForPlaybackAfterRebufferMs = */ 2_000,
-                    )
-                    .setPrioritizeTimeOverSizeThresholds(false)
-                    .build()
-                val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
-                    parameters = buildUponParameters()
-                        .setMaxVideoSize(1920, 1080)
-                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, !latestTrailerAudioEnabled)
-                        .build()
-                }
-                val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
-                    .setEnableDecoderFallback(true)
-                ExoPlayer.Builder(context, renderersFactory)
-                    .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
-                    .setTrackSelector(trackSelector)
-                    .setLoadControl(loadControl)
-                    .setAudioAttributes(audioAttrs, latestTrailerAudioEnabled)
-                    .build()
-                    .apply {
-                        volume = if (latestTrailerAudioEnabled) 1f else 0f
-                        repeatMode = Player.REPEAT_MODE_ALL
-                        addListener(object : Player.Listener {
-                            override fun onRenderedFirstFrame() {
-                                trailerReady = true
-                            }
-                            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                                currentIndex = currentMediaItemIndex.coerceAtLeast(0)
-                                totalCount = mediaItemCount.coerceAtLeast(0)
-                            }
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                app.cineark.tv.feature.player.PlayerDiagnosticLogger.w(
-                                    app.cineark.tv.feature.player.PlayerDiagnosticLogger.TAG_PLAYER,
-                                    "hero_trailer_error code=${error.errorCodeName} (${error.errorCode})",
-                                    error,
-                                )
-                                val failedUrl = currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
-                                    ?: currentMediaItem?.localConfiguration?.uri?.toString()
-                                    ?: latestTrailers.firstOrNull()
-                                trailerReady = false
-                                if (!failedUrl.isNullOrBlank()) {
-                                    latestOnTrailerError(failedUrl)
-                                }
-                            }
-                        })
-                        setMediaItems(initialUrls.map { url -> MediaItem.Builder().setMediaId(url).setUri(url).build() })
-                        currentIndex = 0
-                        totalCount = initialUrls.size
-                        prepare()
-                        playWhenReady = effectiveHeroVisible
-                    }
-            }.getOrNull()
-            if (player != null) {
-                Triple(player, callRegistry, player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)
-            } else {
-                callRegistry.cancelAll()
-                null
             }
-        } else null
+            val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+                .setEnableDecoderFallback(true)
+            ExoPlayer.Builder(context, renderersFactory)
+                .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
+                .setTrackSelector(trackSelector)
+                .setLoadControl(loadControl)
+                .setAudioAttributes(audioAttrs, latestTrailerAudioEnabled)
+                .build()
+                .apply {
+                    volume = if (latestTrailerAudioEnabled) 1f else 0f
+                    repeatMode = Player.REPEAT_MODE_ALL
+                    addListener(object : Player.Listener {
+                        override fun onRenderedFirstFrame() {
+                            trailerReady = true
+                        }
+                        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                            currentIndex = currentMediaItemIndex.coerceAtLeast(0)
+                            totalCount = mediaItemCount.coerceAtLeast(0)
+                        }
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            app.cineark.tv.feature.player.PlayerDiagnosticLogger.w(
+                                app.cineark.tv.feature.player.PlayerDiagnosticLogger.TAG_PLAYER,
+                                "hero_trailer_error code=${error.errorCodeName} (${error.errorCode})",
+                                error,
+                            )
+                            val failedUrl = currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                                ?: currentMediaItem?.localConfiguration?.uri?.toString()
+                                ?: latestTrailers.firstOrNull()
+                            trailerReady = false
+                            if (!failedUrl.isNullOrBlank()) {
+                                latestOnTrailerError(failedUrl)
+                            }
+                        }
+                    })
+                    setMediaItems(initialUrls.map { url -> MediaItem.Builder().setMediaId(url).setUri(url).build() })
+                    currentIndex = 0
+                    totalCount = initialUrls.size
+                    prepare()
+                    playWhenReady = latestEffectiveHeroVisible
+                }
+        }.getOrNull()
+        val createdSession = if (player != null) {
+            Triple(player, callRegistry, player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)
+        } else {
+            callRegistry.cancelAll()
+            null
+        }
+        activeTrailerSession = createdSession
+        onDispose {
+            activeTrailerSession = null
+            trailerReady = false
+            callRegistry.cancelAll()
+            runCatching { player?.release() }
+        }
     }
     val activeTrailerPlayer = activeTrailerSession?.first
     val activeTrackSelector = activeTrailerSession?.third
@@ -286,12 +300,6 @@ internal fun rememberHeroTrailerPlayer(
                 p.setAudioAttributes(audioAttrs, trailerAudioEnabled)
                 p.volume = if (trailerAudioEnabled) 1f else 0f
             }
-        }
-    }
-    DisposableEffect(activeTrailerSession) {
-        onDispose {
-            activeTrailerSession?.second?.cancelAll()
-            runCatching { activeTrailerSession?.first?.release() }
         }
     }
     return HeroTrailerPlaybackState(

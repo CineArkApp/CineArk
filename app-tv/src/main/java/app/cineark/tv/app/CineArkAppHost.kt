@@ -87,6 +87,7 @@ internal fun CineArkAppHost(
             accountOverlayActive && nav.editingProfileAccount != null -> nav.editingProfileAccount = null
             accountOverlayActive && nav.editingRouteAccount != null -> {
                 vm.clearRouteError()
+                vm.dismissPendingRouteConfirmation()
                 nav.editingRouteAccount = null
             }
             accountOverlayActive && nav.menuAccount != null -> nav.menuAccount = null

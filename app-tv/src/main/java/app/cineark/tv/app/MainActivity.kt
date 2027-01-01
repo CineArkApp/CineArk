@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
             app = application,
             graph = graph,
             disableExoFrameRateSwitching = { TvSettingsStore.read(graph.settingsStore).autoMatchFrameRate },
+            autoPlayHeroTrailerProvider = { TvSettingsStore.read(graph.settingsStore).autoPlayHeroTrailer },
         )
     }
     private val keyState = TvKeyState()

@@ -77,7 +77,7 @@ internal fun LibraryPosterGridSection(
     gridFocusSettled: Boolean,
     returnFocusItemId: String?,
     loading: Boolean = false,
-    scopeKey: Triple<String?, String?, String?>,
+    scopeKey: Any,
     loadingMore: Boolean,
     showCardWatchIndicators: Boolean,
     showCardRatings: Boolean,

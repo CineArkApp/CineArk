@@ -103,7 +103,7 @@ fun MediaDetailsScreen(
     favorites: List<LibraryItem> = emptyList(),
     loading: Boolean = false,
     onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
-    onPlayFromStart: (MediaVersion?) -> Unit = { ver -> onPlay(ver, null) },
+    onPlayFromStart: (MediaVersion?, MediaAudioTrack?) -> Unit = { ver, audio -> onPlay(ver, audio) },
     onBack: () -> Unit,
     onLoadExternal: () -> Unit = {},
     onPlayExternal: (String) -> Unit = {},
@@ -115,6 +115,7 @@ fun MediaDetailsScreen(
     onPlayEpisode: (LibraryItem) -> Unit = {},
     onPlayEpisodeFromStart: (LibraryItem) -> Unit = onPlayEpisode,
     onPlayEpisodeVersion: (LibraryItem, MediaVersion) -> Unit = { ep, _ -> onPlayEpisode(ep) },
+    onPlayEpisodeWithOptions: ((LibraryItem, MediaVersion?, MediaAudioTrack?, Boolean) -> Unit)? = null,
     onToggleEpisodeFavorite: (LibraryItem) -> Unit = {},
     onToggleEpisodePlayed: (LibraryItem) -> Unit = {},
     onPersonClick: (CastMember) -> Unit = {},
@@ -504,6 +505,7 @@ fun MediaDetailsScreen(
             if (pending.section == DetailsReturnSection.EPISODE) {
                 if (pending.itemKey.isNotBlank()) lastMenuEpisodeId = pending.itemKey
                 episodeViewMode = if (pending.episodeViewModeGrid) EpisodeViewMode.GRID else EpisodeViewMode.CARDS
+                episodeDescending = pending.episodeDescending
             }
             if (pending.scrollY > 0) {
                 // 等待底部行（演职员/预告片/更多类似的）完成测量撑开 scrollState.maxValue，避免沿用上一级短详情页的旧高度被截断。
@@ -934,9 +936,9 @@ fun MediaDetailsScreen(
                     onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.PLAY, "", 0, 0))
                     onPlay(ver, audio)
                 },
-                onPlayFromStart = { ver ->
+                onPlayFromStart = { ver, audio ->
                     onSaveReturnFocus?.invoke(DetailsReturnFocus(DetailsReturnSection.PLAY, "", 0, 0))
-                    onPlayFromStart(ver)
+                    onPlayFromStart(ver, audio)
                 },
                 onToggleFavorite = onToggleFavorite,
                 onTogglePlayed = onTogglePlayed,
@@ -957,11 +959,19 @@ fun MediaDetailsScreen(
                     heroUpGuardUntilMs = SystemClock.uptimeMillis() + 200L
                     coroutineScope.launch {
                         scrollState.animateScrollTo(0)
+                        val canFocusPlay = item != null
                         for (attempt in 0 until 10) {
                             withFrameNanos { }
-                            val ok = runCatching { playFocus.requester.requestFocus() }.isSuccess
-                            withFrameNanos { }
-                            if (ok && latestPlayButtonFocused) break
+                            if (canFocusPlay) {
+                                val ok = runCatching { playFocus.requester.requestFocus() }.isSuccess
+                                withFrameNanos { }
+                                if (ok && latestPlayButtonFocused) break
+                            } else {
+                                val ok = runCatching { crossServerButtonFocus.requester.requestFocus() }.isSuccess ||
+                                    runCatching { overviewBoxFocus.requester.requestFocus() }.isSuccess
+                                withFrameNanos { }
+                                if (ok && latestHeroHasFocus) break
+                            }
                             if (attempt >= 4) delay(16)
                         }
                     }
@@ -987,6 +997,10 @@ fun MediaDetailsScreen(
                 onEpisodeViewModeChange = { episodeViewMode = it },
                 onEpisodeDescendingChange = { episodeDescending = it },
                 onPlayEpisode = { ep ->
+                    val matchingVer = activeVersion?.takeIf { v ->
+                        selectedVersionId != null && mediaOwner?.id == ep.id && ep.mediaVersions.any { it.id == v.id }
+                    }
+                    val matchingAudio = if (selectedAudioOrder != null && mediaOwner?.id == ep.id) activeAudio else null
                     onSaveReturnFocus?.invoke(
                         DetailsReturnFocus(
                             section = DetailsReturnSection.EPISODE,
@@ -997,7 +1011,13 @@ fun MediaDetailsScreen(
                             episodeDescending = episodeDescending,
                         ),
                     )
-                    onPlayEpisode(ep)
+                    if (onPlayEpisodeWithOptions != null) {
+                        onPlayEpisodeWithOptions(ep, matchingVer, matchingAudio, false)
+                    } else if (matchingVer != null) {
+                        onPlayEpisodeVersion(ep, matchingVer)
+                    } else {
+                        onPlayEpisode(ep)
+                    }
                 },
                 onLongClickEpisode = { ep ->
                     episodeMenuAnchorRect = episodeAnchorRegistry.snapshotLocalAnchor()
@@ -1106,6 +1126,10 @@ fun MediaDetailsScreen(
                 onPlay(ver, audio)
             },
             onPlayEpisode = { ep ->
+                val matchingVer = activeVersion?.takeIf { v ->
+                    selectedVersionId != null && mediaOwner?.id == ep.id && ep.mediaVersions.any { it.id == v.id }
+                }
+                val matchingAudio = if (selectedAudioOrder != null && mediaOwner?.id == ep.id) activeAudio else null
                 onSaveReturnFocus?.invoke(
                     DetailsReturnFocus(
                         section = DetailsReturnSection.EPISODE,
@@ -1113,11 +1137,22 @@ fun MediaDetailsScreen(
                         fallbackIndex = 0,
                         scrollY = scrollState.value,
                         episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                        episodeDescending = episodeDescending,
                     ),
                 )
-                onPlayEpisode(ep)
+                if (onPlayEpisodeWithOptions != null) {
+                    onPlayEpisodeWithOptions(ep, matchingVer, matchingAudio, false)
+                } else if (matchingVer != null) {
+                    onPlayEpisodeVersion(ep, matchingVer)
+                } else {
+                    onPlayEpisode(ep)
+                }
             },
             onPlayEpisodeFromStart = { ep ->
+                val matchingVer = activeVersion?.takeIf { v ->
+                    selectedVersionId != null && mediaOwner?.id == ep.id && ep.mediaVersions.any { it.id == v.id }
+                }
+                val matchingAudio = if (selectedAudioOrder != null && mediaOwner?.id == ep.id) activeAudio else null
                 onSaveReturnFocus?.invoke(
                     DetailsReturnFocus(
                         section = DetailsReturnSection.EPISODE,
@@ -1125,9 +1160,14 @@ fun MediaDetailsScreen(
                         fallbackIndex = 0,
                         scrollY = scrollState.value,
                         episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                        episodeDescending = episodeDescending,
                     ),
                 )
-                onPlayEpisodeFromStart(ep)
+                if (onPlayEpisodeWithOptions != null) {
+                    onPlayEpisodeWithOptions(ep, matchingVer, matchingAudio, true)
+                } else {
+                    onPlayEpisodeFromStart(ep)
+                }
             },
             onPlayEpisodeVersion = { ep, ver ->
                 onSaveReturnFocus?.invoke(
@@ -1137,6 +1177,7 @@ fun MediaDetailsScreen(
                         fallbackIndex = 0,
                         scrollY = scrollState.value,
                         episodeViewModeGrid = episodeViewMode == EpisodeViewMode.GRID,
+                        episodeDescending = episodeDescending,
                     ),
                 )
                 onPlayEpisodeVersion(ep, ver)

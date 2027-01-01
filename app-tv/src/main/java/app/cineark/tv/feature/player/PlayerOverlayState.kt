@@ -263,6 +263,8 @@ internal class PlayerOverlayUiState {
         onDismissSkipPrompt: (String?) -> Unit,
         onBack: () -> Unit,
         currentPlaybackIdentity: PlaybackSeekIdentity? = seekPreviewIdentity,
+        showAutoNextCard: Boolean = false,
+        onDismissAutoNext: () -> Unit = {},
     ) {
         executePlayerBackAction(
             action = resolvePlayerBackAction(
@@ -276,6 +278,7 @@ internal class PlayerOverlayUiState {
                 skipPromptVisible = showSkipPill,
                 screenLocked = false,
                 chapterDrawerVisible = chapterDrawerVisible,
+                autoNextCardVisible = showAutoNextCard,
             ),
             doubleBackGuard = doubleBackGuard,
             doubleBackToExitPlayer = settings.doubleBackToExitPlayer,
@@ -302,6 +305,7 @@ internal class PlayerOverlayUiState {
                 returnToOsdOnOverlayClose = false
                 osdRestoreFocusTarget = null
             },
+            onDismissAutoNext = onDismissAutoNext,
             onDismissSkipPrompt = onDismissSkipPrompt,
             onShowExitHint = {
                 exitHintVisible = true

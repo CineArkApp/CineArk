@@ -48,6 +48,9 @@ internal fun DashboardRouteHost(
 ) {
     val homeState by vm.homeState.collectAsStateWithLifecycle()
     val personalState by vm.personalState.collectAsStateWithLifecycle()
+    val favoriteOverrides by remember(vm) {
+        vm.detailsState.map { it.itemFavoriteOverrides }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = emptyMap())
     val hubServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
         accountState.personalServers()
     }
@@ -130,23 +133,28 @@ internal fun DashboardRouteHost(
         },
         onRemoveResume = { item -> vm.removeFromResume(item) },
         isResumeItemFavorite = { item ->
-            val targetId = app.cineark.tv.feature.state.resolveFavoriteTargetItem(item).id
-            val serverFavs = accountState.activeServer?.id?.let { personalState.personal.favoritesByServer[it]?.items }
-            if (serverFavs != null) {
-                serverFavs.any { it.id == targetId }
-            } else {
-                personalState.favorites.any { it.id == targetId }
+            val target = app.cineark.tv.feature.state.resolveFavoriteTargetItem(item)
+            val serverId = accountState.activeServer?.id
+            val override = serverId?.let { favoriteOverrides[it to target.id] }
+            val serverFavs = serverId?.let { personalState.personal.favoritesByServer[it]?.items }
+            when {
+                override != null -> override
+                serverFavs != null -> serverFavs.any { it.id == target.id }
+                personalState.favorites.any { it.id == target.id } -> true
+                else -> target.userDataFavorite
             }
         },
         onToggleResumeFavorite = { item -> accountState.activeServer?.let { vm.toggleItemFavorite(item, it) } },
         onToggleResumePlayed = { item -> accountState.activeServer?.let { vm.toggleItemPlayed(item, it) } },
         isCardFavorite = { card ->
-            val targetId = app.cineark.tv.feature.state.resolveFavoriteTargetItem(card.item).id
+            val target = app.cineark.tv.feature.state.resolveFavoriteTargetItem(card.item)
+            val override = favoriteOverrides[card.server.id to target.id]
             val serverFavs = personalState.personal.favoritesByServer[card.server.id]?.items
-            if (serverFavs != null) {
-                serverFavs.any { it.id == targetId }
-            } else {
-                card.server.id == accountState.activeServer?.id && personalState.favorites.any { it.id == targetId }
+            when {
+                override != null -> override
+                serverFavs != null -> serverFavs.any { it.id == target.id }
+                card.server.id == accountState.activeServer?.id && personalState.favorites.any { it.id == target.id } -> true
+                else -> target.userDataFavorite
             }
         },
         onTogglePersonalFavorite = { card -> vm.togglePersonalFavorite(card) },
@@ -231,6 +239,7 @@ internal fun DashboardRouteHost(
         },
         heroItems = visibleHeroItems,
         heroMetadataFlow = vm.heroMetadata,
+        heroMetadataItemIdFlow = vm.heroMetadataItemId,
         heroTrailerUrlFlow = vm.heroTrailerUrl,
         heroTrailerUrlsFlow = vm.heroTrailerUrls,
         heroTrailerAuthUrl = remember(accountState.activeServer?.baseUrl) { accountState.activeServer?.baseUrl },
@@ -240,7 +249,7 @@ internal fun DashboardRouteHost(
         autoPlayHeroTrailer = tvSettings.autoPlayHeroTrailer,
         trailerAudioEnabled = appSettings.trailerAudioEnabled,
         mediaPrefetch = appSettings.mediaPrefetch,
-        onHeroFocusChanged = { item -> if (tvSettings.autoPlayHeroTrailer) vm.onHeroItemFocused(item) },
+        onHeroFocusChanged = { item -> vm.onHeroItemFocused(item, fetchTrailers = tvSettings.autoPlayHeroTrailer) },
         onHeroTrailerError = { url -> vm.onHeroTrailerPlaybackError(url) },
         hideHomeRecommendations = appSettings.hideHomeRecommendations,
         homeCharts = if (nav.dashboardTab != DashboardTab.HOME || !appSettings.homeRankings) emptyList() else homeState.homeCharts,

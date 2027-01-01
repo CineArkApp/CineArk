@@ -17,6 +17,7 @@ internal fun handlePlayerGlobalKeyEvent(
     episodes: List<LibraryItem>,
     currentItemId: String?,
     panelOpen: Boolean,
+    hasError: Boolean = false,
     onHandleBack: () -> Unit,
     onTriggerSeekStep: (Int) -> Unit,
     onSelectEpisode: (LibraryItem) -> Unit,
@@ -34,6 +35,7 @@ internal fun handlePlayerGlobalKeyEvent(
         episodes = episodes,
         currentItemId = currentItemId,
         panelOpen = panelOpen,
+        hasError = hasError,
         onHandleBack = onHandleBack,
         onTriggerSeekStep = onTriggerSeekStep,
         onSelectEpisode = onSelectEpisode,
@@ -53,6 +55,7 @@ internal fun handlePlayerGlobalKey(
     currentItemId: String?,
     panelOpen: Boolean,
     canOpenPlaybackPanel: Boolean = controller != null,
+    hasError: Boolean = false,
     onHandleBack: () -> Unit,
     onTriggerSeekStep: (Int) -> Unit,
     onSelectEpisode: (LibraryItem) -> Unit,
@@ -77,8 +80,8 @@ internal fun handlePlayerGlobalKey(
             true
         }
         Key.MediaPause -> { controller?.player?.pause(); true }
-        Key.MediaFastForward -> { if (!episodeDrawerVisible) { onTriggerSeekStep(1); true } else false }
-        Key.MediaRewind -> { if (!episodeDrawerVisible) { onTriggerSeekStep(-1); true } else false }
+        Key.MediaFastForward -> { if (!episodeDrawerVisible && !panelOpen && !hasError) { onTriggerSeekStep(1); true } else false }
+        Key.MediaRewind -> { if (!episodeDrawerVisible && !panelOpen && !hasError) { onTriggerSeekStep(-1); true } else false }
         Key.MediaNext -> { if (nextEpisode != null) { onSelectEpisode(nextEpisode); true } else false }
         Key.MediaPrevious -> {
             val curIdx = episodes.indexOfFirst { it.id == currentItemId }
@@ -87,7 +90,7 @@ internal fun handlePlayerGlobalKey(
         Key.Menu -> {
             when {
                 panelOpen -> { onClosePanel(); true }
-                canOpenPlaybackPanel -> { onOpenPlaybackPanel(); true }
+                !hasError && canOpenPlaybackPanel -> { onOpenPlaybackPanel(); true }
                 else -> false
             }
         }

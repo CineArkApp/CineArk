@@ -2,9 +2,8 @@ package app.cineark.tv.feature.search
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +42,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -151,7 +153,7 @@ internal fun ArkSearchField(
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focusRequester)
-                    .onFocusChanged { containerFocused = it.isFocused }
+                    .onFocusChanged { containerFocused = it.isFocused || it.hasFocus }
                     .onPreviewKeyEvent { event ->
                         if (!editing && event.type == KeyEventType.KeyDown) {
                             when (event.key) {
@@ -162,7 +164,22 @@ internal fun ArkSearchField(
                             }
                         } else false
                     }
-                    .clickable(enabled = !editing, interactionSource = remember { MutableInteractionSource() }, indication = null) { editing = true }
+                    .then(
+                        if (!editing) {
+                            Modifier
+                                .semantics(mergeDescendants = true) {
+                                    onClick(label = "编辑搜索词") {
+                                        editing = true
+                                        true
+                                    }
+                                }
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onTap = { editing = true })
+                                }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .focusable(enabled = !editing || exitingEdit),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

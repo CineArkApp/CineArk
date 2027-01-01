@@ -53,6 +53,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import app.cineark.tv.feature.server.ServerRepository
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
@@ -267,6 +269,8 @@ fun AccountAddRouteOverlay(
                         val n = nameInput.trim()
                         when {
                             u.isEmpty() -> errorMsg = "请填写线路地址。"
+                            ServerRepository.normalizeRouteUrl(u).toHttpUrlOrNull() == null ->
+                                errorMsg = "线路地址格式无效，请输入有效的 http:// 或 https:// 地址。"
                             n.isEmpty() -> errorMsg = "请填写名称。"
                             else -> onSubmit(n, u)
                         }

@@ -175,7 +175,6 @@ internal fun PersonHeaderSection(
                             } else false
                         }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpenBio)
-                        .focusable()
                         .padding(horizontal = if (bioFocused) 8.dp else 0.dp, vertical = 4.dp),
                 )
             }

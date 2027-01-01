@@ -170,7 +170,14 @@ fun SegmentedEpisodePicker(
             currentBucketIdx
         }
     }
-    var selectedBucketIdx by remember(episodes) { mutableIntStateOf(initialBucketIdx) }
+    val episodeListScopeKey = remember(episodes) {
+        Triple(
+            episodes.firstOrNull()?.seriesId ?: episodes.firstOrNull()?.id,
+            episodes.firstOrNull()?.seasonId,
+            episodes.size,
+        )
+    }
+    var selectedBucketIdx by remember(episodeListScopeKey) { mutableIntStateOf(initialBucketIdx) }
     var lastObservedDescending by remember(episodes.firstOrNull()?.id) { mutableStateOf(descending) }
     LaunchedEffect(descending) {
         if (descending != lastObservedDescending) {
@@ -671,6 +678,7 @@ fun SegmentedEpisodePicker(
                                 when (ev.key) {
                                     Key.DirectionLeft -> {
                                         when {
+                                            !splitBucketsToSecondRow && buckets.size > 1 -> focusBucketHeader()
                                             seasons.size > 1 -> focusSeasonHeader()
                                             buckets.size > 1 -> focusBucketHeader()
                                         }
@@ -707,6 +715,7 @@ fun SegmentedEpisodePicker(
                                     Key.DirectionLeft -> {
                                         when {
                                             episodes.size > 1 -> runCatching { sortToggleFocus.requestFocus() }
+                                            !splitBucketsToSecondRow && buckets.size > 1 -> focusBucketHeader()
                                             seasons.size > 1 -> focusSeasonHeader()
                                             buckets.size > 1 -> focusBucketHeader()
                                         }

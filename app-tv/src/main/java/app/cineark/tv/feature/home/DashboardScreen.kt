@@ -15,7 +15,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -93,6 +92,7 @@ fun DashboardScreen(
     heroMetadata: AggregatedMetadata? = null,
     heroTrailerUrl: String? = null,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
+    heroMetadataItemIdFlow: StateFlow<String?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
     heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     heroTrailerAuthUrl: String? = null,
@@ -266,7 +266,7 @@ fun DashboardScreen(
     val showHero = selectedTab == DashboardTab.HOME && !hideHomeRecommendations && effectiveHeroItems.isNotEmpty()
     var heroTrailerImmersive by remember { mutableStateOf(false) }
     var swallowNextImmersiveKeyUp by remember { mutableStateOf<Key?>(null) }
-    var heroTrailerUserActivityTick by remember { mutableLongStateOf(0L) }
+    val heroTrailerUserActivityTickFlow = remember { MutableStateFlow(0L) }
 
     DashboardTopBarReturnFocusEffect(
         returnFocus = returnFocus,
@@ -298,7 +298,7 @@ fun DashboardScreen(
         returnToHeroSignal++
     }
     ArkBackHandler(enabled = !hasModal && heroTrailerImmersive) {
-        heroTrailerUserActivityTick++
+        heroTrailerUserActivityTickFlow.value += 1L
         heroTrailerImmersive = false
     }
     val showAmbientBackdrop by remember(selectedTab, showHero, effectiveListState) {
@@ -346,7 +346,7 @@ fun DashboardScreen(
                         event.key == Key.DirectionLeft ||
                         event.key == Key.DirectionRight
                     if (event.type == KeyEventType.KeyDown) {
-                        heroTrailerUserActivityTick++
+                        heroTrailerUserActivityTickFlow.value += 1L
                         heroTrailerImmersive = false
                         if (!isDirectional) swallowNextImmersiveKeyUp = event.key
                     }
@@ -357,7 +357,7 @@ fun DashboardScreen(
                     return@onPreviewKeyEvent true
                 }
                 if (event.type == KeyEventType.KeyDown && event.key != Key.Back && event.key != Key.Escape) {
-                    heroTrailerUserActivityTick++
+                    heroTrailerUserActivityTickFlow.value += 1L
                 }
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
                     topBarFocused && !hasModal && hasFocusableContent
@@ -405,6 +405,7 @@ fun DashboardScreen(
                 heroMetadata = heroMetadata,
                 heroTrailerUrl = heroTrailerUrl,
                 heroMetadataFlow = heroMetadataFlow,
+                heroMetadataItemIdFlow = heroMetadataItemIdFlow,
                 heroTrailerUrlFlow = heroTrailerUrlFlow,
                 heroTrailerUrlsFlow = heroTrailerUrlsFlow,
                 heroTrailerAuthUrl = heroTrailerAuthUrl,
@@ -412,7 +413,7 @@ fun DashboardScreen(
                 autoPlayHeroTrailer = autoPlayHeroTrailer,
                 trailerAudioEnabled = trailerAudioEnabled,
                 trailerImmersiveAllowed = autoPlayHeroTrailer && !topBarFocused && !hasModal && selectedTab == DashboardTab.HOME,
-                trailerUserActivityTick = heroTrailerUserActivityTick,
+                trailerUserActivityTickFlow = heroTrailerUserActivityTickFlow,
                 onHeroFocusChanged = onHeroFocusChanged,
                 onHeroTrailerError = onHeroTrailerError,
                 onHeroTrailerImmersiveChanged = { heroTrailerImmersive = it },

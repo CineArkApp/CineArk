@@ -39,6 +39,7 @@ import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.LibraryItem
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * 全屏 Hero 聚光灯：右侧 Backdrop + 左/底深色渐暗遮罩；
@@ -54,6 +55,7 @@ internal fun DashboardHero(
     heroMetadata: AggregatedMetadata? = null,
     heroTrailerUrl: String? = null,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
+    heroMetadataItemIdFlow: StateFlow<String?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
     heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     heroTrailerAuthUrl: String? = null,
@@ -61,7 +63,7 @@ internal fun DashboardHero(
     autoPlayHeroTrailer: Boolean = true,
     trailerAudioEnabled: Boolean = false,
     trailerImmersiveAllowed: Boolean = true,
-    trailerUserActivityTick: Long = 0L,
+    trailerUserActivityTickFlow: StateFlow<Long>? = null,
     onTrailerImmersiveChanged: (Boolean) -> Unit = {},
     onHeroActiveItemVisible: (LibraryItem) -> Unit = {},
     onHeroTrailerError: (String) -> Unit = {},
@@ -83,13 +85,22 @@ internal fun DashboardHero(
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
 ) {
-    val collectedMeta = heroMetadataFlow?.collectAsStateWithLifecycle()?.value ?: heroMetadata
+    val rawCollectedMeta = heroMetadataFlow?.collectAsStateWithLifecycle()?.value ?: heroMetadata
+    val collectedMetaItemId = heroMetadataItemIdFlow?.collectAsStateWithLifecycle()?.value
     val collectedTrailer = heroTrailerUrlFlow?.collectAsStateWithLifecycle()?.value ?: heroTrailerUrl
     val collectedTrailerList = heroTrailerUrlsFlow?.collectAsStateWithLifecycle()?.value.orEmpty()
     val effectiveTrailers = remember(collectedTrailerList, collectedTrailer) {
         if (collectedTrailerList.isNotEmpty()) collectedTrailerList else listOfNotNull(collectedTrailer)
     }
     val hero = items.getOrNull(heroIndex) ?: items.firstOrNull()
+    val collectedMeta = if (
+        hero != null &&
+        (collectedMetaItemId == null || collectedMetaItemId == hero.id)
+    ) {
+        rawCollectedMeta
+    } else {
+        null
+    }
     val heroBgUrl = hero?.backdropUrl ?: hero?.imageTag
     var displayedBgUrl by remember { mutableStateOf(heroBgUrl) }
     LaunchedEffect(heroBgUrl) {
@@ -142,7 +153,7 @@ internal fun DashboardHero(
     val latestOnHeroTrailerError by rememberUpdatedState(onHeroTrailerError)
     LaunchedEffect(hero?.id, allowAutoTrailer, effectiveHeroVisible) {
         val activeHero = hero
-        if (allowAutoTrailer && effectiveHeroVisible && activeHero != null) latestOnHeroActiveVisible(activeHero)
+        if (effectiveHeroVisible && activeHero != null) latestOnHeroActiveVisible(activeHero)
     }
     val trailerState = rememberHeroTrailerPlayer(
         heroId = hero?.id,
@@ -165,11 +176,18 @@ internal fun DashboardHero(
     val canEnterImmersive = profile.isTv && trailerReady && effectiveHeroVisible && trailerImmersiveAllowed
     var trailerImmersive by remember(hero?.id) { mutableStateOf(false) }
     val latestOnTrailerImmersiveChanged by rememberUpdatedState(onTrailerImmersiveChanged)
-    LaunchedEffect(canEnterImmersive, hero?.id, trailerUserActivityTick) {
+    LaunchedEffect(canEnterImmersive, hero?.id, trailerUserActivityTickFlow) {
         trailerImmersive = false
-        if (canEnterImmersive) {
+        if (!canEnterImmersive) return@LaunchedEffect
+        if (trailerUserActivityTickFlow == null) {
             delay(TRAILER_IMMERSIVE_IDLE_DELAY_MS)
             trailerImmersive = true
+        } else {
+            trailerUserActivityTickFlow.collectLatest {
+                trailerImmersive = false
+                delay(TRAILER_IMMERSIVE_IDLE_DELAY_MS)
+                trailerImmersive = true
+            }
         }
     }
     LaunchedEffect(trailerImmersive) {

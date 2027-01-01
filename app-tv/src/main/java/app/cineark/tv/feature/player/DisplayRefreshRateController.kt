@@ -278,11 +278,12 @@ internal class DisplayRefreshRateController(
         attachedSurfaceView = null
     }
 
-    /** 切入新影片/新剧集时调用：开启起播同步窗口并按服务端元数据预切帧率。 */
-    fun onSessionItemChanged(itemId: String, metadataFps: Float?) {
+    /** 切入新影片/新剧集或切换同条目不同版本时调用：开启起播同步窗口并按服务端元数据预切帧率。 */
+    fun onSessionItemChanged(itemId: String, metadataFps: Float?, versionId: String? = null) {
         if (released) return
-        val isNewItem = activeItemId != itemId
-        activeItemId = itemId
+        val sessionKey = if (versionId.isNullOrBlank()) itemId else "$itemId:$versionId"
+        val isNewItem = activeItemId != sessionKey
+        activeItemId = sessionKey
         if (isNewItem) {
             delayTriggeredForCurrentItem = false
             startupWindowUntilMs = SystemClock.elapsedRealtime() + STARTUP_DISPLAY_SYNC_WINDOW_MS
