@@ -2,22 +2,22 @@
   "schemaVersion": 1,
   "channel": "tv",
   "packageName": "app.cineark.tv",
-  "versionName": "0.1.11",
-  "versionCode": 12,
-  "tag": "tv-v0.1.11",
+  "versionName": "0.1.12",
+  "versionCode": 13,
+  "tag": "tv-v0.1.12",
   "certificateSha256": "8f549957c5a8081f8f58bf07b382c20afa7c06b616c17e01d138c5e96c432761",
   "assets": {
     "arm64-v8a": {
-      "file": "CineArk-v0.1.11-tv-arm64-v8a.apk",
-      "url": "https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.11/CineArk-v0.1.11-tv-arm64-v8a.apk",
-      "size": 11754223,
-      "sha256": "76fa8ade6545fd700656357227437aaa34dc54ec840dc76be1882fbac52c6d14"
+      "file": "CineArk-v0.1.12-tv-arm64-v8a.apk",
+      "url": "https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.12/CineArk-v0.1.12-tv-arm64-v8a.apk",
+      "size": 12267691,
+      "sha256": "7421ae4972ffb39c4635ce0cd588c711c3fb7e54fabeb0247bbaa409d067c368"
     },
     "armeabi-v7a": {
-      "file": "CineArk-v0.1.11-tv-armeabi-v7a.apk",
-      "url": "https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.11/CineArk-v0.1.11-tv-armeabi-v7a.apk",
-      "size": 10014225,
-      "sha256": "24e93110220f31f2f801a6daf1cada9c83d628698f8c6a605c7dddf23393e828"
+      "file": "CineArk-v0.1.12-tv-armeabi-v7a.apk",
+      "url": "https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.12/CineArk-v0.1.12-tv-armeabi-v7a.apk",
+      "size": 10527693,
+      "sha256": "05c13600db2e2b1f23b5debf5904120ff93142feec146703ff5d47993076352d"
     }
   }
 }
