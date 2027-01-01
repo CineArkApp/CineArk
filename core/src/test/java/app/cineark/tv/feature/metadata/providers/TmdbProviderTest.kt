@@ -115,7 +115,7 @@ class TmdbProviderTest {
         }
         val provider = TmdbProvider(http, token)
 
-        assertEquals(9L, provider.search("test", null))
+        assertEquals(9L, provider.search("Movie A", null))
         val control = requests.remove()
         assertTrue("单条 search 的 Authorization 头应携带 Bearer 令牌", control.header("Authorization") == "Bearer $token")
         assertNull("单条 search 不得在 URL 中携带 api_key", control.url.queryParameter("api_key"))
@@ -926,5 +926,26 @@ class TmdbProviderTest {
             val httpBlank = mockHttp { 200 to payload }
             assertTrue("payload=$payload 应返回空列表而非异常", TmdbProvider(httpBlank, "demo-key").searchMovies("Inception").isEmpty())
         }
+    }
+
+    @Test
+    fun searchAcceptsBoundedCjkToLatinCrossScriptTopCandidateAndRejectsWrongYear() = runBlocking {
+        // 中文查询词匹配 TMDB 仅返回拉丁/英文片名且年份匹配的首选候选
+        val httpOk = mockHttp {
+            200 to """{"results":[
+              {"id":9901,"title":"Severance","original_title":"Severance","first_air_date":"2022-02-18"}
+            ]}"""
+        }
+        val matchedId = TmdbProvider(httpOk, "demo-key").search("人生切割术", year = 2022, isTv = true)
+        assertEquals("跨文字但年份精准命中的首个候选应被接受", 9901L, matchedId)
+
+        // 年份偏差超过 1 年的跨文字候选必须拒绝，防止误匹配错片
+        val httpWrongYear = mockHttp {
+            200 to """{"results":[
+              {"id":9902,"title":"Unrelated Film","original_title":"Unrelated Film","release_date":"2015-06-01"}
+            ]}"""
+        }
+        val rejectedId = TmdbProvider(httpWrongYear, "demo-key").search("沙丘2", year = 2024, isTv = false)
+        assertNull("跨文字且年份偏差 > 1 年的候选不得被误采信", rejectedId)
     }
 }

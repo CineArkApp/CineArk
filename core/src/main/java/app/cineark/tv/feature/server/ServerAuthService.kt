@@ -5,6 +5,7 @@ import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.auth.store.db.matchesIdentity
 import app.cineark.tv.core.auth.store.db.newAccountId
+import app.cineark.tv.core.data.net.MediaNetworkPolicy
 import app.cineark.tv.core.data.net.RequestBackoff
 import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
@@ -16,6 +17,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.IOException
+import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 internal class ServerAuthService(
     private val dao: ServerAccountDao,
@@ -35,9 +42,11 @@ internal class ServerAuthService(
         username: String,
         password: String,
         allowTypeFallback: Boolean = false,
+        rawInputUrl: String = server.baseUrl,
     ): MediaServer {
         val deviceId = deviceIdProvider()
-        val initialCleanUrl = normalizeRouteUrl(server.baseUrl)
+        val initialCleanUrl = probeBaseUrlCandidates(server.baseUrl).firstOrNull()
+            ?: normalizeRouteUrl(server.baseUrl)
         val normalizedServer = server.copy(baseUrl = initialCleanUrl)
 
         var effectiveType = server.type
@@ -63,22 +72,32 @@ internal class ServerAuthService(
             }
 
         val (uid, tok, resolvedBaseRaw) = try {
-            authenticateAs(effectiveType, allowUnprefixedEmbyFallback = true)
-        } catch (primaryError: IllegalStateException) {
-            if (!allowTypeFallback || !isEndpointMismatchAuthError(primaryError.message)) {
-                throw primaryError
-            }
-            val alternateType = if (effectiveType == ServerType.JELLYFIN) ServerType.EMBY else ServerType.JELLYFIN
             try {
-                // 若首选 Jellyfin 已打过 /Users/AuthenticateByName，回退 Emby 时仅尝试 /emby 前缀，避免重复提交密码。
-                authenticateAs(alternateType, allowUnprefixedEmbyFallback = false).also {
-                    effectiveType = alternateType
+                authenticateAs(effectiveType, allowUnprefixedEmbyFallback = true)
+            } catch (primaryError: IllegalStateException) {
+                if (!allowTypeFallback || !isEndpointMismatchAuthError(primaryError.message)) {
+                    throw primaryError
                 }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Throwable) {
-                throw primaryError
+                val alternateType = if (effectiveType == ServerType.JELLYFIN) ServerType.EMBY else ServerType.JELLYFIN
+                try {
+                    // 若首选 Jellyfin 已打过 /Users/AuthenticateByName，回退 Emby 时仅尝试 /emby 前缀，避免重复提交密码。
+                    authenticateAs(alternateType, allowUnprefixedEmbyFallback = false).also {
+                        effectiveType = alternateType
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    throw primaryError
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            throw translateLoginTransportError(
+                rawInputUrl = rawInputUrl,
+                attemptedBaseUrl = initialCleanUrl,
+                error = e,
+            )
         }
         val cleanUser = username.trim()
         // 局域网发现的物理服务器 ID 可能相同，不允许用另一个用户覆盖已有账号和缓存。
@@ -137,7 +156,7 @@ internal class ServerAuthService(
     suspend fun resolveServerEndpoint(
         baseUrl: String,
         fallback: ServerType = ServerType.JELLYFIN,
-        allowInsecureHttp: Boolean = false,
+        allowInsecureHttp: Boolean = true,
     ): ServerRepository.ServerEndpointProbe {
         val urlHintsEmby = MediaBrowserApiClient.hasExplicitEmbySuffix(baseUrl)
         val effectiveFallback = if (urlHintsEmby) ServerType.EMBY else fallback
@@ -152,9 +171,10 @@ internal class ServerAuthService(
             .build()
 
         for (candidate in candidates) {
+            val candidateIsHttp = candidate.startsWith("http://", ignoreCase = true)
             val pubReq = Request.Builder()
                 .url("$candidate/System/Info/Public")
-                .allowServerCleartextIf(allowInsecureHttp)
+                .allowServerCleartextIf(allowInsecureHttp && candidateIsHttp)
                 .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
                 .build()
             var pubResponded = false
@@ -184,12 +204,13 @@ internal class ServerAuthService(
             if (pubRedirectedToEmby) {
                 return ServerRepository.ServerEndpointProbe(ServerType.EMBY, effectiveBase, definitive = true)
             }
-            // 主机在传输层不可达时：若还有下一个候选协议（如 https -> http 回退），继续尝试，否则立即短路。
+            // 主机在传输层不可达时：若还有下一个候选协议（仅内网/组网 TLS 端口回退），继续尝试，否则立即短路。
             if (!pubResponded) continue
 
+            val effectiveIsHttp = effectiveBase.startsWith("http://", ignoreCase = true)
             val embyReq = Request.Builder()
                 .url("$effectiveBase/emby/System/Info/Public")
-                .allowServerCleartextIf(allowInsecureHttp)
+                .allowServerCleartextIf(allowInsecureHttp && effectiveIsHttp)
                 .applyMediaBrowserHeaders(deviceId = deviceId, token = null, includeStandardAuthorization = false)
                 .build()
             var embyFinalBase: String? = null
@@ -213,7 +234,7 @@ internal class ServerAuthService(
                 ServerRepository.ServerEndpointProbe(effectiveFallback, resolvedBase, definitive = false)
             }
         }
-        return ServerRepository.ServerEndpointProbe(effectiveFallback, normalizeRouteUrl(baseUrl), definitive = false)
+        return ServerRepository.ServerEndpointProbe(effectiveFallback, candidates.first(), definitive = false)
     }
 
 
@@ -245,7 +266,13 @@ internal class ServerAuthService(
             }
         }
 
-        /** 生成登录前探测候选地址：无 scheme 的公网域名（或常见 HTTPS 反代端口）优先试 https 再回退 http。 */
+        /**
+         * 生成登录前探测候选地址：
+         * - 显式携带 `http://` 或 `https://` 时严格遵循用户输入；
+         * - 无协议的公网域名及公网 TLS 端口仅尝试 `https://`（不静默降级为明文 HTTP，失败时提示显式填写 `http://`）；
+         * - 内网/组网地址搭配常见 TLS 端口（如 `192.168.1.100:8443`）优先试 `https://` 再回退 `http://`；
+         * - 非 TLS 显式端口（如 `:8096`）与普通内网地址直接使用 `http://`。
+         */
         internal fun probeBaseUrlCandidates(rawUrl: String): List<String> {
             val cleaned = normalizeBaseUrl(rawUrl)
             if (cleaned.isBlank()) return emptyList()
@@ -253,10 +280,84 @@ internal class ServerAuthService(
                 return listOf(cleaned)
             }
             return if (shouldPreferHttps(cleaned) || extractExplicitPort(cleaned) in TLS_PROBE_PORTS) {
-                listOf("https://$cleaned", "http://$cleaned")
+                if (isLocalOrMeshAuthority(cleaned)) {
+                    listOf("https://$cleaned", "http://$cleaned")
+                } else {
+                    listOf("https://$cleaned")
+                }
             } else {
                 listOf("http://$cleaned")
             }
+        }
+
+        private fun extractHostFromAuthority(hostPortAndPath: String): String {
+            val authority = hostPortAndPath.substringBefore('/').substringBefore('?').trim()
+            if (authority.isEmpty()) return ""
+            return if (authority.startsWith("[")) {
+                val close = authority.indexOf(']')
+                if (close > 0) authority.substring(1, close) else authority
+            } else {
+                val colon = authority.lastIndexOf(':')
+                if (colon > 0 && authority.indexOf(':') == colon) authority.substring(0, colon) else authority
+            }
+        }
+
+        internal fun isLocalOrMeshAuthority(hostPortAndPath: String): Boolean =
+            MediaNetworkPolicy.isLocalOrMeshHost(extractHostFromAuthority(hostPortAndPath))
+
+        internal fun hasExplicitScheme(rawUrl: String): Boolean {
+            val normalized = normalizeBaseUrl(rawUrl)
+            return normalized.startsWith("http://") || normalized.startsWith("https://")
+        }
+
+        internal fun isTlsCertificateFailure(error: Throwable?): Boolean {
+            var cur = error
+            var depth = 0
+            while (cur != null && depth++ < 8) {
+                if (cur is CertificateException ||
+                    cur is CertPathValidatorException ||
+                    cur is SSLPeerUnverifiedException
+                ) {
+                    return true
+                }
+                if (cur is SSLHandshakeException) {
+                    val msg = cur.message.orEmpty()
+                    val looksPlaintextRecord = msg.contains("plaintext", ignoreCase = true) ||
+                        msg.contains("Unrecognized SSL message", ignoreCase = true) ||
+                        msg.contains("WRONG_VERSION_NUMBER", ignoreCase = true)
+                    if (!looksPlaintextRecord && (
+                            msg.contains("certificate", ignoreCase = true) ||
+                                msg.contains("CertPath", ignoreCase = true) ||
+                                msg.contains("PKIX", ignoreCase = true) ||
+                                msg.contains("Chain validation", ignoreCase = true) ||
+                                msg.contains("trust anchor", ignoreCase = true)
+                            )
+                    ) {
+                        return true
+                    }
+                }
+                cur = cur.cause
+            }
+            return false
+        }
+
+        internal fun translateLoginTransportError(
+            rawInputUrl: String,
+            attemptedBaseUrl: String,
+            error: Throwable,
+        ): Throwable {
+            if (error is IllegalStateException) return error
+            if (isTlsCertificateFailure(error)) {
+                return IllegalStateException("HTTPS 证书校验失败，已停止发送账号密码（请检查服务器证书或系统时间）", error)
+            }
+            if (error is IOException &&
+                error !is UnknownHostException &&
+                attemptedBaseUrl.startsWith("https://", ignoreCase = true) &&
+                !hasExplicitScheme(rawInputUrl)
+            ) {
+                return IllegalStateException("无法建立 HTTPS 安全连接；若该服务器仅支持明文 HTTP，请在地址前显式填写 http://", error)
+            }
+            return error
         }
 
         internal fun extractExplicitPort(hostPortAndPath: String): Int? {

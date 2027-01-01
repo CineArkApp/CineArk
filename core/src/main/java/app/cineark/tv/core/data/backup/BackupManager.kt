@@ -15,6 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.floatOrNull
@@ -215,7 +216,7 @@ object BackupManager {
             // 写入开始后不在两种存储之间响应取消，避免只恢复其中一部分。
             withContext(NonCancellable) {
                 restoreValidated(dao, accounts, settings, prefs)
-                app.cineark.tv.feature.server.syncCleartextPolicyForAccounts(accounts)
+                app.cineark.tv.feature.server.syncCleartextPolicyForAccounts(dao.all())
             }
         }
         BackupResult(
@@ -265,10 +266,11 @@ object BackupManager {
         val previous = prefs.all
         var attempted = false
         try {
-            dao.restoreAccounts(accounts) {
-                if (settings.isNotEmpty()) {
+            dao.restoreAccounts(accounts) { localIds ->
+                val restored = remapLibraryLayouts(settings, previous, localIds)
+                if (restored.isNotEmpty()) {
                     attempted = true
-                    commitPrefs(prefs, settings)
+                    commitPrefs(prefs, restored)
                 }
             }
         } catch (failure: Throwable) {
@@ -279,6 +281,28 @@ object BackupManager {
             }
             throw failure
         }
+    }
+
+    /** 布局按本地账号 ID 保存。只替换本次导入账号的布局，保留其他本机账号的配置。 */
+    private fun remapLibraryLayouts(
+        settings: Map<String, Any?>,
+        previous: Map<String, *>,
+        localIds: Map<String, String>,
+    ): Map<String, Any?> {
+        val key = "${clientPlatform.flavorTag}_server_library_layouts"
+        val raw = settings[key] as? String ?: return settings
+        if (localIds.isEmpty()) return settings - key
+        fun layouts(value: String): JsonObject? =
+            if (value.isBlank()) JsonObject(emptyMap())
+            else runCatching { json.parseToJsonElement(value) as? JsonObject }.getOrNull()
+
+        val imported = layouts(raw) ?: return settings - key
+        val merged = layouts(previous[key] as? String ?: "").orEmpty().toMutableMap()
+        for ((backupId, localId) in localIds) {
+            val layout = imported[backupId]
+            if (layout == null) merged.remove(localId) else merged[localId] = layout
+        }
+        return settings + (key to if (merged.isEmpty()) "" else JsonObject(merged).toString())
     }
 
     private fun commitPrefs(prefs: SharedPreferences, values: Map<String, Any?>) {

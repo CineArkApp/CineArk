@@ -173,13 +173,15 @@ internal class MetadataAggregationEngine(
             originalTitle.isNullOrBlank() && base?.originalTitle.isNullOrBlank() &&
             RottenTomatoesProvider.toSlug(searchTitle) == null
 
-        val imdbKey = "$kindTag|${knownImdbId.orEmpty()}|${originalTitle.orEmpty()}|$searchTitle|${year ?: ""}"
-        val doubanKey = "$kindTag|${knownDoubanId.orEmpty()}|${knownImdbId.orEmpty()}|$title|$searchTitle|${year ?: ""}"
+        val imdbKey = "v2|$kindTag|${knownImdbId.orEmpty()}|${originalTitle.orEmpty()}|$searchTitle|${year ?: ""}"
+        val doubanKey = "v2|$kindTag|${knownDoubanId.orEmpty()}|${knownImdbId.orEmpty()}|$title|$searchTitle|${year ?: ""}"
         val bangumiKey = "$searchTitle|${year ?: ""}"
 
+        val skipFuzzyImdbForCjkVariety = knownImdbId.isNullOrBlank() &&
+            isLikelyCjkVarietyShow(genres = genres, title = searchTitle, originalTitle = originalTitle)
         val (imdbTitle, doubanMovie, bangumiSubject) = coroutineScope {
             val imdbDef = async {
-                if (!wantImdb && !needImdbForRtSlug) return@async null
+                if ((!wantImdb && !needImdbForRtSlug) || skipFuzzyImdbForCjkVariety) return@async null
                 fetchCachedImdb(imdbKey, knownImdbId, originalTitle, searchTitle, title, year, isTv)
             }
             val doubanDef = async {
@@ -196,7 +198,7 @@ internal class MetadataAggregationEngine(
             if (wantDouban && doubanRes == null && knownDoubanId.isNullOrBlank() && knownImdbId.isNullOrBlank()) {
                 val resolvedTt = imdbTitleRes?.tt?.takeIf { it.startsWith("tt", ignoreCase = true) }
                 if (resolvedTt != null) {
-                    val ttKey = "$kindTag||$resolvedTt|$title|$searchTitle|${year ?: ""}"
+                    val ttKey = "v2|$kindTag||$resolvedTt|$title|$searchTitle|${year ?: ""}"
                     doubanRes = fetchCachedDoubanByTt(ttKey, resolvedTt, year, isTv)
                 }
             }
@@ -223,8 +225,9 @@ internal class MetadataAggregationEngine(
         )
         val hasAnyRating = ratings.tmdb != null || ratings.imdb != null ||
             ratings.douban != null || ratings.RT != null || ratings.bangumi != null
+        val hasAnyIdentity = doubanMovie != null || imdbTitle != null || bangumiSubject != null
 
-        if (base == null && !hasAnyRating) return null
+        if (base == null && !hasAnyRating && !hasAnyIdentity) return null
 
         val mergedBase = base ?: AggregatedMetadata(
             title = doubanMovie?.title?.takeIf { it.isNotBlank() } ?: searchTitle,
@@ -412,6 +415,25 @@ internal class MetadataAggregationEngine(
             swrCache.storeNegative(MetadataRepository.PROVIDER_RATING_RT, key, CachePolicy.RATING_MISS_TTL_MS)
         }
         score
+    }
+
+    private fun isLikelyCjkVarietyShow(
+        genres: List<String>,
+        title: String,
+        originalTitle: String?,
+    ): Boolean {
+        val hasCjkTitle = CJK_CHAR_REGEX.containsMatchIn(title)
+        val hasLatinOriginal = !originalTitle.isNullOrBlank() && !CJK_CHAR_REGEX.containsMatchIn(originalTitle)
+        if (!hasCjkTitle || hasLatinOriginal) return false
+        return genres.any { g ->
+            val lower = g.trim().lowercase()
+            VARIETY_GENRE_KEYWORDS.any { kw -> kw in lower }
+        }
+    }
+
+    private companion object {
+        val CJK_CHAR_REGEX = Regex("[\\u4E00-\\u9FFF]")
+        val VARIETY_GENRE_KEYWORDS = listOf("综艺", "真人秀", "脱口秀", "访谈", "选秀", "reality", "talk", "variety", "game show")
     }
 
 }

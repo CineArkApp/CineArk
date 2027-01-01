@@ -120,7 +120,8 @@ class ServerRepository(
         username: String,
         password: String,
         allowTypeFallback: Boolean = false,
-    ): MediaServer = authService.login(server, username, password, allowTypeFallback).also {
+        rawInputUrl: String = server.baseUrl,
+    ): MediaServer = authService.login(server, username, password, allowTypeFallback, rawInputUrl).also {
         accountStore.refreshCleartextPolicy()
     }
 
@@ -130,7 +131,7 @@ class ServerRepository(
     suspend fun resolveServerEndpoint(
         baseUrl: String,
         fallback: ServerType = ServerType.JELLYFIN,
-        allowInsecureHttp: Boolean = false,
+        allowInsecureHttp: Boolean = true,
     ): ServerEndpointProbe =
         authService.resolveServerEndpoint(baseUrl, fallback, allowInsecureHttp)
 
@@ -315,7 +316,13 @@ class ServerRepository(
     suspend fun playlistItems(server: MediaServer, playlistId: String, start: Int = 0, limit: Int = 100): LibraryPage {
         val key = "${serverScopeKey(server)}|playlist|$playlistId|$start|$limit"
         return cacheStore.pageLoads.getOrLoad(key) {
-            val direct = runCatching { client(server).playlistItems(playlistId, start, limit) }.getOrNull()
+            val direct = try {
+                client(server).playlistItems(playlistId, start, limit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
             if (direct != null && direct.items.isNotEmpty()) {
                 direct
             } else {
@@ -502,7 +509,7 @@ class ServerRepository(
         fun normalizeRouteUrl(url: String): String =
             ServerAuthService.normalizeRouteUrl(url)
 
-        internal fun probeBaseUrlCandidates(rawUrl: String): List<String> =
+        fun probeBaseUrlCandidates(rawUrl: String): List<String> =
             ServerAuthService.probeBaseUrlCandidates(rawUrl)
 
         internal fun extractExplicitPort(hostPortAndPath: String): Int? =

@@ -34,7 +34,11 @@ data class RouteProbeResult(
     val serverType: ServerType? = null,
     val identityMismatch: Boolean = false,
     val errorMessage: String? = null,
-)
+    val identityUnverified: Boolean = false,
+) {
+    val eligibleForFailover: Boolean
+        get() = reachable && !identityMismatch && !identityUnverified
+}
 
 /** 格式化线路胶囊右侧尾标（组合测速延迟与当前选中 ✓ 标记）。 */
 fun formatRouteProbeTrailing(
@@ -44,6 +48,7 @@ fun formatRouteProbeTrailing(
 ): String? {
     val statusPart = when {
         probe != null && probe.identityMismatch -> "身份不符"
+        probe != null && probe.identityUnverified -> "身份待确认"
         probe != null && !probe.reachable -> "不可达"
         probe?.latencyMs != null -> "${probe.latencyMs} ms"
         testing -> "测速中…"
@@ -181,7 +186,7 @@ internal class ServerRouteHealthTracker(
     }
 }
 
-/** 线路物理服务器身份核验与自动容灾探测（全程不携带任何账号令牌）。 */
+/** 新地址只做匿名探测，已保存线路可在公开接口受限时回退到鉴权探测。 */
 internal object ServerRouteFailover {
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -193,7 +198,7 @@ internal object ServerRouteFailover {
         expectedPhysicalServerId: String?,
         deviceId: String,
         timeoutSec: Long = 4L,
-        allowInsecureHttp: Boolean = false,
+        allowInsecureHttp: Boolean = true,
     ): RouteProbeResult {
         val base = ServerRepository.normalizeRouteUrl(rawUrl)
         if (base.isBlank() || base.toHttpUrlOrNull() == null) {
@@ -217,7 +222,7 @@ internal object ServerRouteFailover {
         for (endpoint in endpoints) {
             val req = Request.Builder()
                 .url(endpoint)
-                .allowServerCleartextIf(allowInsecureHttp)
+                .allowServerCleartextIf(allowInsecureHttp && endpoint.startsWith("http://", ignoreCase = true))
                 .applyMediaBrowserHeaders(
                     deviceId = deviceId,
                     token = null,
@@ -312,12 +317,19 @@ internal object ServerRouteFailover {
             expectedPhysicalServerId = expectedPhysicalServerId,
             deviceId = deviceId,
             timeoutSec = timeoutSec,
-            allowInsecureHttp = server.allowInsecureHttp,
+            allowInsecureHttp = true,
         )
-        if (publicProbe.reachable || publicProbe.identityMismatch) {
+        val needsId = !expectedPhysicalServerId.isNullOrBlank()
+        // 公开接口可能隐藏 Id。仅对已保存且类型未冲突的线路继续尝试鉴权接口。
+        val missingPublicId = publicProbe.reachable && needsId && publicProbe.physicalServerId == null &&
+            (publicProbe.serverType == null || publicProbe.serverType == server.type)
+        if (!missingPublicId && (publicProbe.reachable || publicProbe.identityMismatch)) {
             return publicProbe
         }
-        val tok = server.accessToken?.trim()?.takeIf { it.isNotEmpty() } ?: return publicProbe
+        var fallback = if (missingPublicId) {
+            publicProbe.copy(identityMismatch = false, identityUnverified = true, errorMessage = "未返回物理服务器 ID")
+        } else publicProbe
+        val tok = server.accessToken?.trim()?.takeIf { it.isNotEmpty() } ?: return fallback
         val base = ServerRepository.normalizeRouteUrl(rawUrl)
         if (base.isBlank() || base.toHttpUrlOrNull() == null) return publicProbe
         val probeHttp = http.newBuilder()
@@ -330,14 +342,11 @@ internal object ServerRouteFailover {
         val encodedTok = java.net.URLEncoder.encode(tok, "UTF-8")
         val apiKeyQuery = if (isEmby) "?api_key=$encodedTok" else ""
         val uid = server.userId?.trim()?.takeIf { it.isNotEmpty() }
-        val authEndpoints = buildList {
-            add("$apiRoot/System/Info$apiKeyQuery")
-            if (uid != null) add("$apiRoot/Users/$uid$apiKeyQuery")
-        }
-        for (endpoint in authEndpoints) {
+        val userEndpoint = uid?.let { "$apiRoot/Users/$it$apiKeyQuery" }
+        for (endpoint in listOfNotNull("$apiRoot/System/Info$apiKeyQuery", userEndpoint)) {
             val req = Request.Builder()
                 .url(endpoint)
-                .allowServerCleartextIf(server.allowInsecureHttp)
+                .allowServerCleartextIf(endpoint.startsWith("http://", ignoreCase = true))
                 .applyMediaBrowserHeaders(
                     deviceId = deviceId,
                     token = tok,
@@ -352,11 +361,10 @@ internal object ServerRouteFailover {
                     if (!body.startsWith("{") || !body.endsWith("}")) return@execute null
                     val obj = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
                         ?: return@execute null
-                    val isUserDoc = endpoint.contains("/Users/", ignoreCase = true)
-                    if (isUserDoc) {
+                    val remoteId = if (endpoint == userEndpoint) {
                         val returnedUid = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim()
                         if (returnedUid.isNullOrBlank()) return@execute null
-                        if (uid != null && !returnedUid.equals(uid, ignoreCase = true)) {
+                        if (!returnedUid.equals(uid, ignoreCase = true)) {
                             return@execute RouteProbeResult(
                                 url = base,
                                 reachable = true,
@@ -364,39 +372,31 @@ internal object ServerRouteFailover {
                                 errorMessage = "用户 ID 不匹配",
                             )
                         }
-                        val remoteServerId = (obj["ServerId"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                        val idMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
-                            !remoteServerId.isNullOrBlank() &&
-                            !remoteServerId.equals(expectedPhysicalServerId, ignoreCase = true)
-                        RouteProbeResult(
-                            url = base,
-                            reachable = true,
-                            physicalServerId = remoteServerId,
-                            serverType = server.type,
-                            identityMismatch = idMismatch,
-                            errorMessage = if (idMismatch) "物理服务器 ID 不匹配" else null,
-                        )
+                        (obj["ServerId"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                     } else {
-                        val remoteId = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+                        val id = (obj["Id"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                         val serverName = (obj["ServerName"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
                         val version = (obj["Version"] as? JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-                        if (remoteId == null && serverName == null && version == null) return@execute null
-                        val idMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
-                            !remoteId.isNullOrBlank() &&
-                            !remoteId.equals(expectedPhysicalServerId, ignoreCase = true)
-                        RouteProbeResult(
-                            url = base,
-                            reachable = true,
-                            physicalServerId = remoteId,
-                            serverType = server.type,
-                            identityMismatch = idMismatch,
-                            errorMessage = if (idMismatch) "物理服务器 ID 不匹配" else null,
-                        )
+                        if (id == null && serverName == null && version == null) return@execute null
+                        id
                     }
+                    val mismatch = needsId && remoteId != null && !remoteId.equals(expectedPhysicalServerId, ignoreCase = true)
+                    val unverified = needsId && remoteId == null
+                    RouteProbeResult(
+                        url = base, reachable = true, physicalServerId = remoteId, serverType = server.type,
+                        identityMismatch = mismatch, identityUnverified = unverified,
+                        errorMessage = when {
+                            mismatch -> "物理服务器 ID 不匹配"
+                            unverified -> "未返回物理服务器 ID"
+                            else -> null
+                        },
+                    )
                 }
                 if (authedResult != null) {
                     val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
-                    return authedResult.copy(latencyMs = latencyMs)
+                    val result = authedResult.copy(latencyMs = latencyMs)
+                    if (!result.identityUnverified) return result
+                    fallback = result
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -404,7 +404,7 @@ internal object ServerRouteFailover {
                 // ignore and fall through
             }
         }
-        return publicProbe
+        return fallback
     }
 
     /** 并发测速该账号名下的默认线路与全部自定义线路，并同步更新线路健康度缓存。 */
@@ -433,7 +433,7 @@ internal object ServerRouteFailover {
                         expectedPhysicalServerId = expectedPhysicalServerId,
                         deviceId = deviceId,
                     )
-                    if (res.reachable && !res.identityMismatch) {
+                    if (res.eligibleForFailover) {
                         tracker.recordSuccess(server.id, url, res.latencyMs ?: 0L)
                     } else {
                         tracker.recordFailure(server.id, url)
@@ -463,7 +463,7 @@ internal object ServerRouteFailover {
                 expectedPhysicalServerId = expectedPhysicalServerId,
                 deviceId = deviceId,
             )
-            if (probe.reachable && !probe.identityMismatch) {
+            if (probe.eligibleForFailover) {
                 tracker.recordSuccess(server.id, probe.url, probe.latencyMs ?: 0L)
                 return probe
             }

@@ -127,6 +127,7 @@ class MediaPrefetcher(
             }
             if (!isHls) header("Range", "bytes=0-${MAX_HEAD_BYTES - 1}")
         }.build()
+        // 预取通道与正式播放一致：允许媒体流跨协议 302 跳转至 HTTP 网盘/反代节点（跨源凭据由流媒体拦截器剥离）。
         val prefetchClient = createStreamingHttpClient(
             baseClient = http,
             primaryUrl = url,
@@ -135,7 +136,7 @@ class MediaPrefetcher(
             activePlayback = true,
             serverOriginUrl = source.serverOriginUrl,
             serverAuthHeaders = source.serverAuthHeaders,
-            allowInsecureHttp = source.allowInsecureHttp,
+            allowInsecureHttp = true,
         )
 
         return try {

@@ -46,14 +46,19 @@ enum class PlayerAspectMode(
     fun next(): PlayerAspectMode = entries[(ordinal + 1) % entries.size]
 }
 
-/** 格式化播放页主标题（单集显示「剧名 · S1:E58 集名」，电影显示片名）。 */
+/** 格式化播放页主标题（单集显示「剧名 · S1:E58 集名」，若集名仅重复「第 N 集」则自动去重为「剧名 · S1:E1」）。 */
 fun formatPlayerDisplayTitle(item: LibraryItem): String {
     if (item.type == ItemType.EPISODE) {
         val se = buildString {
             item.parentIndexNumber?.let { append("S$it:") }
             item.indexNumber?.let { append("E$it") }
         }
-        val epPart = listOf(se, item.name.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        val titleTail = if (se.isNotBlank()) {
+            item.distinctEpisodeTitle().orEmpty()
+        } else {
+            item.name.trim()
+        }
+        val epPart = listOf(se, titleTail).filter { it.isNotBlank() }.joinToString(" ")
         val series = item.seriesName?.trim().orEmpty()
         return when {
             series.isNotBlank() && epPart.isNotBlank() -> "$series · $epPart"
@@ -72,6 +77,7 @@ enum class PlayerBackAction {
     POP_PANEL_SUB,
     CLOSE_PANEL,
     CLOSE_EPISODES,
+    CLOSE_CHAPTERS,
     CLOSE_INFO_HUD,
     CANCEL_SEEK_PREVIEW,
     HIDE_OSD,
@@ -89,11 +95,13 @@ fun resolvePlayerBackAction(
     panelOpenedDirectlyToSub: Boolean = false,
     skipPromptVisible: Boolean = false,
     screenLocked: Boolean = false,
+    chapterDrawerVisible: Boolean = false,
 ): PlayerBackAction = when {
     screenLocked -> PlayerBackAction.BLOCKED_BY_LOCK
     hasPanelSub && !panelOpenedDirectlyToSub -> PlayerBackAction.POP_PANEL_SUB
     hasPanel -> PlayerBackAction.CLOSE_PANEL
     episodeDrawerVisible -> PlayerBackAction.CLOSE_EPISODES
+    chapterDrawerVisible -> PlayerBackAction.CLOSE_CHAPTERS
     infoHudVisible -> PlayerBackAction.CLOSE_INFO_HUD
     seekPreviewActive -> PlayerBackAction.CANCEL_SEEK_PREVIEW
     osdVisible -> PlayerBackAction.HIDE_OSD
@@ -178,6 +186,8 @@ data class DisplayChapter(
     val startMs: Long,
     val endMs: Long?,
     val markerBadge: String? = null,
+    val serverIndex: Int = index,
+    val imageTag: String? = null,
 )
 
 /** 是否存在可供快跳的章节（>= 2 个章节，或单个非 0 起点标记章节）。 */
@@ -210,10 +220,10 @@ fun buildDisplayChapters(
     durationMs: Long = 0L,
 ): List<DisplayChapter> {
     if (chapters.isEmpty()) return emptyList()
-    val sorted = chapters.sortedBy { it.startMs.coerceAtLeast(0L) }
-    return sorted.mapIndexed { idx, ch ->
+    val sorted = chapters.withIndex().sortedBy { it.value.startMs.coerceAtLeast(0L) }
+    return sorted.mapIndexed { idx, (origIdx, ch) ->
         val start = ch.startMs.coerceAtLeast(0L)
-        val nextStart = sorted.getOrNull(idx + 1)?.startMs?.coerceAtLeast(0L)
+        val nextStart = sorted.getOrNull(idx + 1)?.value?.startMs?.coerceAtLeast(0L)
         val end = when {
             nextStart != null && nextStart > start -> nextStart
             durationMs > start -> durationMs
@@ -226,6 +236,8 @@ fun buildDisplayChapters(
             startMs = start,
             endMs = end,
             markerBadge = resolveChapterMarkerBadge(ch.markerType),
+            serverIndex = ch.chapterIndex ?: origIdx,
+            imageTag = ch.imageTag,
         )
     }
 }

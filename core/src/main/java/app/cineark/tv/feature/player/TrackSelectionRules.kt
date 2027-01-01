@@ -3,12 +3,14 @@ package app.cineark.tv.feature.player
 import androidx.media3.ui.AspectRatioFrameLayout
 import app.cineark.tv.core.player.db.SeriesPlaybackPreference
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.feature.server.VideoVersionRule
 import app.cineark.tv.core.model.formatDynamicRangeLabel
 
 /** 字幕候选轨道摘要（用于首选字幕版本自动匹配）。 */
@@ -173,7 +175,7 @@ private fun normalizeMatchLang(raw: String?): String? {
     val norm = raw?.trim()?.lowercase()?.replace('_', '-').orEmpty()
     if (norm.isBlank() || norm == "und" || norm == "unknown") return null
     return when {
-        norm.startsWith("zh") || norm in setOf("chi", "zho", "cmn", "chs", "cht", "sc", "tc") -> "zh"
+        norm.startsWith("zh") || norm in setOf("chi", "zho", "cmn", "chs", "cht", "sc", "tc", "yue", "cn") -> "zh"
         norm.startsWith("en") || norm == "eng" -> "en"
         norm.startsWith("ja") || norm == "jpn" -> "ja"
         norm.startsWith("ko") || norm == "kor" -> "ko"
@@ -181,6 +183,10 @@ private fun normalizeMatchLang(raw: String?): String? {
         norm.startsWith("de") || norm in setOf("deu", "ger") -> "de"
         norm.startsWith("es") || norm == "spa" -> "es"
         norm.startsWith("ru") || norm == "rus" -> "ru"
+        norm.startsWith("it") || norm == "ita" -> "it"
+        norm.startsWith("pt") || norm == "por" -> "pt"
+        norm.startsWith("th") || norm == "tha" -> "th"
+        norm.startsWith("hi") || norm == "hin" -> "hi"
         else -> norm.substringBefore('-')
     }
 }
@@ -240,8 +246,8 @@ internal fun matchExoAudioTrackIndex(
         if (preferred.channels != null && preferred.channels > 0 && cand.channels == preferred.channels) score += 30
         if (prefCodec != null && candCodec != null) {
             score += when {
-                // DTS 子类型优先于声道数（设备可能只报告核心层声道数），语言仍优先。
-                candCodec == prefCodec && prefCodec.startsWith("dts") -> 60
+                // 无损 / DTS 子类型优先于声道数（设备/解封装可能只报告核心层或未知声道数），语言仍优先。
+                candCodec == prefCodec && (prefCodec.startsWith("dts") || prefCodec == "truehd" || prefCodec == "flac") -> 60
                 candCodec == prefCodec -> 20
                 // MKV 中的 DTS:X 在 Media3 侧常以 audio/vnd.dts.hd 暴露，匹配时优先于普通 DTS Core。
                 prefCodec == "dts-x" && candCodec == "dts-hd" -> 45
@@ -386,5 +392,351 @@ fun SeriesPlaybackPreference.toPreferredSubtitleSpec(): PreferredSubtitleSpec? {
         label = subtitleLabel,
         isExternal = subtitleIsExternal,
     )
+}
+
+/** 音频轨道默认优选策略（统一驱动详情页默认展示、起播自动选轨与 ExoPlayer 实时兜底选轨）。 */
+data class AudioTrackPreferencePolicy(
+    val audioCodec: String = "不限",
+    val audioChannels: String = "不限",
+    val originalLanguageHint: String? = null,
+    val originalTitleHint: String? = null,
+    val preferOriginalAudio: Boolean = true,
+) {
+    companion object {
+        fun fromSettings(
+            settings: AppSettingsStore.Settings,
+            originalLanguageHint: String? = null,
+            originalTitleHint: String? = null,
+        ): AudioTrackPreferencePolicy {
+            val rule = VideoVersionRule.fromSettings(settings)
+            return AudioTrackPreferencePolicy(
+                audioCodec = rule.audioCodec,
+                audioChannels = rule.audioChannels,
+                originalLanguageHint = originalLanguageHint,
+                originalTitleHint = originalTitleHint,
+                preferOriginalAudio = true,
+            )
+        }
+    }
+}
+
+/** 音轨自动优选候选摘要（同时支持服务端 MediaAudioTrack 与 ExoPlayer 实时展平音轨）。 */
+internal data class AudioTrackSelectionCandidate(
+    val index: Int,
+    val language: String? = null,
+    val title: String? = null,
+    val codec: String? = null,
+    val channels: Int? = null,
+    val isDefault: Boolean = false,
+    val isCommentaryOrDescriptive: Boolean = false,
+    val bitrate: Long? = null,
+)
+
+private sealed interface OriginalLanguageHint {
+    data class Exact(val lang: String, val preferCantonese: Boolean = false) : OriginalLanguageHint
+    data object Latin : OriginalLanguageHint
+    data object Unknown : OriginalLanguageHint
+}
+
+private val AUDIO_COMMENTARY_REGEX = Regex(
+    "(?i)(commentary|director'?s?\\s+comm|audio\\s+description|visually\\s+impaired|descriptive|\\(ad\\)|导演评论|导评|主创评论|评论音轨|盲人|口述影像|音轨解说)",
+)
+private val AUDIO_DUB_REGEX = Regex(
+    "(?i)(\\bdub\\b|dubbed|国配|国语配音|公映国配|台配|港配|上译|长译|京译|央配|配音版|配音)",
+)
+private val AUDIO_ORIGINAL_REGEX = Regex(
+    "(?i)(原声|原音|\\boriginal\\b)",
+)
+private val AUDIO_DD_WORD_REGEX = Regex("\\bdd\\b")
+private val LATIN_SCRIPT_LANGS = setOf(
+    "en", "fr", "de", "es", "it", "pt", "nl", "sv", "no", "da", "fi", "pl", "cs", "hu", "ro", "tr", "id", "vi",
+)
+private val NON_LATIN_SCRIPT_LANGS = setOf("zh", "ja", "ko", "ru", "th", "hi", "ar")
+
+private fun resolveOriginalLanguageHint(policy: AudioTrackPreferencePolicy): OriginalLanguageHint {
+    val rawLang = policy.originalLanguageHint?.trim()?.lowercase()?.replace('_', '-').orEmpty()
+    if (rawLang.isNotEmpty()) {
+        val norm = normalizeMatchLang(rawLang)
+        if (norm != null) {
+            val preferCantonese = rawLang == "cn" || rawLang == "yue" || rawLang == "zh-hk"
+            return OriginalLanguageHint.Exact(norm, preferCantonese = preferCantonese)
+        }
+    }
+    val title = policy.originalTitleHint?.trim().orEmpty()
+    if (title.isEmpty()) return OriginalLanguageHint.Unknown
+    var hasKana = false
+    var hasHangul = false
+    var hasCyrillic = false
+    var hasThai = false
+    var hasCjk = false
+    var hasLatin = false
+    for (ch in title) {
+        val code = ch.code
+        when {
+            code in 0x3040..0x30FF || code in 0x31F0..0x31FF -> hasKana = true
+            code in 0xAC00..0xD7AF || code in 0x1100..0x11FF -> hasHangul = true
+            code in 0x0400..0x04FF -> hasCyrillic = true
+            code in 0x0E00..0x0E7F -> hasThai = true
+            code in 0x4E00..0x9FFF || code in 0x3400..0x4DBF -> hasCjk = true
+            ch in 'A'..'Z' || ch in 'a'..'z' || code in 0x00C0..0x024F -> hasLatin = true
+        }
+    }
+    return when {
+        hasKana -> OriginalLanguageHint.Exact("ja")
+        hasHangul -> OriginalLanguageHint.Exact("ko")
+        hasCyrillic -> OriginalLanguageHint.Exact("ru")
+        hasThai -> OriginalLanguageHint.Exact("th")
+        hasCjk -> OriginalLanguageHint.Exact("zh")
+        hasLatin -> OriginalLanguageHint.Latin
+        else -> OriginalLanguageHint.Unknown
+    }
+}
+
+private fun inferCandidateAudioLang(cand: AudioTrackSelectionCandidate): String? {
+    normalizeMatchLang(cand.language)?.let { return it }
+    val title = cand.title?.trim()?.lowercase().orEmpty()
+    if (title.isEmpty()) return null
+    return when {
+        "国语" in title || "国配" in title || "普通话" in title || "中文" in title || "汉语" in title ||
+            "华语" in title || "粤语" in title || "台配" in title || "港配" in title ||
+            "mandarin" in title || "cantonese" in title || "chinese" in title -> "zh"
+        "英语" in title || "英文" in title || "english" in title -> "en"
+        "日语" in title || "日文" in title || "japanese" in title -> "ja"
+        "韩语" in title || "韩文" in title || "korean" in title -> "ko"
+        "法语" in title || "french" in title -> "fr"
+        "德语" in title || "german" in title -> "de"
+        "西班牙语" in title || "spanish" in title -> "es"
+        "俄语" in title || "russian" in title -> "ru"
+        "意大利语" in title || "italian" in title -> "it"
+        else -> null
+    }
+}
+
+private fun isCantoneseTrack(cand: AudioTrackSelectionCandidate): Boolean {
+    val rawLang = cand.language?.trim()?.lowercase().orEmpty()
+    if (rawLang == "yue" || rawLang == "cn" || rawLang == "zh-hk") return true
+    val title = cand.title?.lowercase().orEmpty()
+    return "粤语" in title || "粤" in title || "cantonese" in title
+}
+
+private fun computeOriginalAudioScore(
+    cand: AudioTrackSelectionCandidate,
+    hint: OriginalLanguageHint,
+): Long {
+    val title = cand.title.orEmpty()
+    val isDubLabel = title.isNotBlank() && AUDIO_DUB_REGEX.containsMatchIn(title)
+    val isOriginalLabel = title.isNotBlank() && AUDIO_ORIGINAL_REGEX.containsMatchIn(title)
+    if (isDubLabel) return -220L
+
+    val trackLang = inferCandidateAudioLang(cand)
+    val langScore = when (hint) {
+        is OriginalLanguageHint.Exact -> when {
+            trackLang == hint.lang -> {
+                val regionalBonus = if (hint.preferCantonese && isCantoneseTrack(cand)) 40L else 0L
+                200L + regionalBonus
+            }
+            trackLang != null -> -120L
+            else -> 0L
+        }
+        OriginalLanguageHint.Latin -> when {
+            trackLang == "en" -> 200L
+            trackLang != null && trackLang in LATIN_SCRIPT_LANGS -> 180L
+            trackLang != null && trackLang in NON_LATIN_SCRIPT_LANGS -> -120L
+            else -> 0L
+        }
+        OriginalLanguageHint.Unknown -> 0L
+    }
+    return when {
+        isOriginalLabel && langScore > 0L -> langScore + 40L
+        isOriginalLabel -> 220L
+        else -> langScore
+    }
+}
+
+private fun scoreTrackAudioCodec(cand: AudioTrackSelectionCandidate, pref: String): Int {
+    val text = listOfNotNull(cand.codec, cand.title).joinToString(" ").lowercase()
+    val hasTrueHd = "truehd" in text || "true-hd" in text
+    val hasDtsX = "dts:x" in text || "dtsx" in text || "dts.uhd" in text || "dts-uhd" in text || "dts_uhd" in text
+    val hasDtsHd = "dts-hd" in text || "dtshd" in text || "dts.hd" in text || "dts_hd" in text
+    val hasDts = "dts" in text
+    val hasFlacOrPcm = "flac" in text || "pcm" in text || "lpcm" in text
+    val hasDdp = "dd+" in text || "eac3" in text || "ec-3" in text || "ddp" in text
+    val hasAc3 = "ac3" in text || "ac-3" in text || AUDIO_DD_WORD_REGEX.containsMatchIn(text)
+    val hasAac = "aac" in text || "mp4a" in text
+    val hasAtmos = "atmos" in text
+    val hasLossless = hasTrueHd || hasDtsX || hasDtsHd || hasFlacOrPcm
+    return when (pref.trim()) {
+        "无损源码优先" -> when {
+            hasTrueHd && hasAtmos -> 45
+            hasDtsX -> 44
+            hasTrueHd -> 42
+            hasDtsHd -> 40
+            hasFlacOrPcm -> 36
+            hasDdp && hasAtmos -> 26
+            hasDdp -> 24
+            hasAc3 -> 22
+            hasDts -> 20
+            hasAac -> 12
+            else -> 8
+        }
+        "杜比优先" -> when {
+            hasTrueHd && hasAtmos -> 45
+            hasTrueHd -> 42
+            hasDdp && hasAtmos -> 40
+            hasDdp -> 36
+            hasAc3 -> 30
+            hasLossless -> 22
+            hasDts -> 16
+            else -> 8
+        }
+        "DTS 优先" -> when {
+            hasDtsX -> 45
+            hasDtsHd -> 42
+            hasDts -> 36
+            hasLossless -> 22
+            hasDdp || hasAc3 -> 16
+            else -> 8
+        }
+        "兼容优先" -> when {
+            hasAac -> 42
+            hasAc3 -> 38
+            hasDdp -> 34
+            hasLossless -> 14
+            hasDts -> 12
+            else -> 20
+        }
+        else -> when {
+            hasTrueHd || hasDtsX -> 12
+            hasDtsHd || hasFlacOrPcm -> 11
+            hasDdp -> 9
+            hasDts -> 8
+            hasAc3 -> 6
+            hasAac -> 4
+            else -> 2
+        }
+    }
+}
+
+private fun scoreTrackAudioChannels(cand: AudioTrackSelectionCandidate, pref: String): Int {
+    val text = cand.title.orEmpty().lowercase()
+    val ch = cand.channels?.takeIf { it > 0 } ?: when {
+        "7.2" in text || "7.1" in text -> 8
+        "5.1" in text -> 6
+        "2.0" in text || "stereo" in text -> 2
+        "1.0" in text || "mono" in text -> 1
+        else -> 0
+    }
+    return when (pref.trim()) {
+        "7.1/多声道优先" -> when {
+            ch >= 8 -> 45
+            ch == 6 -> 28
+            ch == 2 -> 12
+            else -> 5
+        }
+        "5.1 优先" -> when {
+            ch == 6 -> 45
+            ch >= 8 -> 32
+            ch == 2 -> 16
+            else -> 5
+        }
+        "2.0 优先" -> when {
+            ch == 2 -> 45
+            ch == 1 -> 30
+            ch == 6 -> 16
+            ch >= 8 -> 8
+            else -> 10
+        }
+        else -> when {
+            ch >= 8 -> 12
+            ch == 6 -> 10
+            ch == 2 -> 5
+            else -> 0
+        }
+    }
+}
+
+/**
+ * 按「避免导评/盲人解说 > 原声优先 + 音频编码/声道偏好 > 默认轨标记」选择单文件内默认音轨。
+ * 当用户设置了明确编码/声道偏好（如「无损源码优先」/「7.1/多声道优先」）时，编码与声道权重高于片源默认标记，
+ * 避免中文 DD 5.1 默认轨或系统语言覆盖英语 Dolby TrueHD 7.1 原声。
+ */
+internal fun selectPreferredAudioTrackIndex(
+    tracks: List<AudioTrackSelectionCandidate>,
+    policy: AudioTrackPreferencePolicy,
+): Int? {
+    if (tracks.isEmpty()) return null
+    if (tracks.size == 1) return tracks.first().index
+    val hint = resolveOriginalLanguageHint(policy)
+    val hasExplicitCodec = policy.audioCodec.trim().let { it.isNotEmpty() && it != "不限" }
+    val hasExplicitChannels = policy.audioChannels.trim().let { it.isNotEmpty() && it != "不限" }
+
+    return tracks.maxByOrNull { cand ->
+        val isCommentary = cand.isCommentaryOrDescriptive ||
+            (cand.title?.let { AUDIO_COMMENTARY_REGEX.containsMatchIn(it) } == true)
+        val commentaryPenalty = if (isCommentary) -10_000L else 0L
+        val originalScore = if (policy.preferOriginalAudio) computeOriginalAudioScore(cand, hint) else 0L
+        val codecScore = scoreTrackAudioCodec(cand, policy.audioCodec) * (if (hasExplicitCodec) 10L else 2L)
+        val channelScore = scoreTrackAudioChannels(cand, policy.audioChannels) * (if (hasExplicitChannels) 6L else 1L)
+        val defaultBonus = if (cand.isDefault) {
+            if (hasExplicitCodec || hasExplicitChannels) 25L else 80L
+        } else 0L
+        commentaryPenalty + originalScore + codecScore + channelScore + defaultBonus
+    }?.index
+}
+
+/** 对服务端解析出的片源音轨列表应用默认优选策略（详情页默认展示与起播预选共用）。 */
+fun selectPreferredAudioTrack(
+    tracks: List<MediaAudioTrack>,
+    policy: AudioTrackPreferencePolicy,
+): MediaAudioTrack? {
+    if (tracks.isEmpty()) return null
+    if (tracks.size == 1) return tracks.first()
+    val candidates = tracks.mapIndexed { idx, track ->
+        AudioTrackSelectionCandidate(
+            index = idx,
+            language = track.language,
+            title = track.title,
+            codec = track.codec,
+            channels = track.channels,
+            isDefault = track.isDefault,
+            bitrate = track.bitrate,
+        )
+    }
+    val chosenIdx = selectPreferredAudioTrackIndex(candidates, policy) ?: return tracks.first()
+    return tracks.getOrNull(chosenIdx) ?: tracks.first()
+}
+
+fun MediaAudioTrack.toPreferredAudioSpec(): PreferredAudioSpec = PreferredAudioSpec(
+    audioOrderIndex = audioOrderIndex,
+    language = language,
+    channels = channels,
+    codec = codec,
+)
+
+/** 解析当前播放条目所属作品的原语言与原片名线索（避免将详情页其他影片的元数据泄漏给当前播放项）。 */
+fun resolveAudioOriginalHints(
+    item: LibraryItem,
+    detailItem: LibraryItem?,
+    metadata: AggregatedMetadata?,
+    danmakuOriginalTitle: String? = null,
+): Pair<String?, String?> {
+    val isSameWork = detailItem != null && (
+        detailItem.id == item.id ||
+            (item.type == ItemType.EPISODE && !item.seriesId.isNullOrBlank() &&
+                (detailItem.id == item.seriesId || detailItem.seriesId == item.seriesId))
+        )
+    val origLang = if (isSameWork) {
+        metadata?.originalLanguage?.takeIf { it.isNotBlank() }
+    } else null
+    val origTitle = if (isSameWork) {
+        danmakuOriginalTitle?.takeIf { it.isNotBlank() }
+            ?: detailItem?.originalTitle?.takeIf { it.isNotBlank() }
+            ?: metadata?.originalTitle?.takeIf { it.isNotBlank() }
+            ?: item.originalTitle?.takeIf { it.isNotBlank() }
+    } else {
+        danmakuOriginalTitle?.takeIf { it.isNotBlank() }
+            ?: item.originalTitle?.takeIf { it.isNotBlank() }
+    }
+    return origLang to origTitle
 }
 

@@ -49,6 +49,7 @@ data class MainUiState(
     val loginLoading: Boolean = false,
     val loginError: String? = null,
     val routeError: String? = null,
+    val pendingRouteConfirmation: PendingRouteConfirmation? = null,
     val routeTesting: Boolean = false,
     val routeProbeResults: Map<String, app.cineark.tv.feature.server.RouteProbeResult> = emptyMap(),
     val serverLastWatchedMs: Map<String, Long> = emptyMap(),
@@ -93,6 +94,9 @@ data class MainUiState(
     val libraryHasMore: Boolean = false,
     val libraryLoadingMore: Boolean = false,
     val activeContainerTitle: String? = null,
+    val activeContainerIsPlaylist: Boolean = false,
+    val activeContainerIsBoxSet: Boolean = false,
+    val playlistLocalSortTruncated: Boolean = false,
     val canNavigateUpContainer: Boolean = false,
     val similarItems: List<LibraryItem> = emptyList(),
     val crossServerVersions: List<CrossServerVersionCandidate> = emptyList(),
@@ -112,7 +116,9 @@ fun MainUiState.isDetailFavorite(
     serverId: String? = (detailServer ?: activeServer)?.id,
 ): Boolean {
     if (serverId != null) itemFavoriteOverrides[serverId to item.id]?.let { return it }
-    if (item.id == currentItem?.id) currentItemFavoriteOverride?.let { return it }
+    if (serverId == (detailServer ?: activeServer)?.id && item.id == currentItem?.id) {
+        currentItemFavoriteOverride?.let { return it }
+    }
     return item.userDataFavorite || (serverId == activeServer?.id && favorites.any { it.id == item.id })
 }
 

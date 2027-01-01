@@ -4,13 +4,38 @@ import app.cineark.tv.feature.danmaku.Danmaku
 import app.cineark.tv.feature.danmaku.DanmakuMode
 import kotlin.math.ceil
 
-/** CJK 感知弹幕宽度估算：汉字约占 1.02 字宽，ASCII/数字约占 0.58 字宽。 */
+/** 判断是否为彩色弹幕（白色/近白及未指定颜色视为非彩色）。 */
+internal fun isColoredDanmaku(d: Danmaku): Boolean {
+    if (d.mode == DanmakuMode.COLOR) return true
+    val rgb = d.color and 0x00FFFFFF
+    if (rgb == 0 || rgb == 0x00FFFFFF) return false
+    val r = (rgb ushr 16) and 0xFF
+    val g = (rgb ushr 8) and 0xFF
+    val b = rgb and 0xFF
+    val maxCh = maxOf(r, g, b)
+    val minCh = minOf(r, g, b)
+    return !(r >= 0xE8 && g >= 0xE8 && b >= 0xE8 && (maxCh - minCh) < 20)
+}
+
+internal fun isDanmakuBlocked(d: Danmaku, cfg: DanmakuConfig): Boolean {
+    if (cfg.blockTop && d.mode == DanmakuMode.TOP) return true
+    if (cfg.blockBottom && d.mode == DanmakuMode.BOTTOM) return true
+    if (cfg.blockColor && isColoredDanmaku(d)) return true
+    if (cfg.blockedKeywords.isNotEmpty() && cfg.blockedKeywords.any { d.text.contains(it) }) return true
+    return false
+}
+
+/** CJK 感知弹幕宽度估算：汉字约占 1.08 字宽、大写字母 0.76、其余 0.64，并留出描边与阴影余量防止同轨撞车。 */
 internal fun estimateDanmakuTextWidth(text: String, fontSizePx: Float): Float {
     var width = 0f
     for (ch in text) {
-        width += if (ch.code >= 0x2E80) fontSizePx * 1.02f else fontSizePx * 0.58f
+        width += when {
+            ch.code >= 0x2E80 -> fontSizePx * 1.08f
+            ch in 'A'..'Z' -> fontSizePx * 0.76f
+            else -> fontSizePx * 0.64f
+        }
     }
-    return width.coerceAtLeast(fontSizePx * 0.6f)
+    return (width + fontSizePx * 0.28f).coerceAtLeast(fontSizePx * 0.8f)
 }
 
 /** 排序及同一时刻的去重只在载入时做。前缀最大结束时间用于回退或跳转后找出仍在屏的弹幕。 */
@@ -60,6 +85,8 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
     private var previousHeight = 0
     private var forceResync = false
     private var laneX = FloatArray(0)
+    private var laneIntervals = Array(0) { ArrayList<Float>(8) }
+    private var bottomLaneIntervals = Array(0) { ArrayList<Float>(8) }
 
     var pendingDrawOps: List<DrawOp> = emptyList()
         private set
@@ -117,15 +144,27 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         val seek = forceResync || positionMs < previousMs || positionMs - previousMs > 1000L
         forceResync = false
         val safeW = canvasWidth.coerceAtLeast(320)
-        val safeH = canvasHeight.coerceAtLeast(360)
-        val renderFontSize = cfg.fontSize * (safeH / 1080f).coerceIn(0.6f, 2.5f)
+        val safeH = canvasHeight.coerceAtLeast(180)
+        // 按短边基准缩放字号，避免竖屏高画布放大弹幕；仅在高度受限的窄幅横屏（safeH < 700）做温和修正，
+        // 标准 720p/1080p/4K 横屏电视（safeH >= 700）统一按 safeH 缩放，避免 720p TV 盒子弹幕偏大。
+        val fontRefPx = when {
+            safeH < 600 && safeW > safeH -> maxOf(safeH * 1.45f, safeW * 0.48f).coerceAtMost(safeW * 0.62f)
+            safeH < 700 && safeW > safeH -> maxOf(safeH.toFloat(), safeW * 0.62f)
+            else -> minOf(safeW, safeH).toFloat()
+        }
+        val renderFontSize = cfg.fontSize * (fontRefPx / 1080f).coerceIn(0.62f, 2.0f)
         val laneHeight = renderFontSize * cfg.laneHeight
-        val lanes = (safeH / laneHeight).toInt().coerceAtMost(cfg.maxLanes).coerceAtLeast(1)
+        val topMargin = renderFontSize * 0.35f
+        val usableH = (safeH - topMargin).coerceAtLeast(laneHeight)
+        val lanes = (usableH / laneHeight).toInt().coerceAtMost(cfg.maxLanes).coerceAtLeast(1)
         val lookbackMs = (24_000f / cfg.speedMultiplier).toLong().coerceIn(8_000L, 35_000L)
         if (changed || seek) {
             active.clear()
             next = timeline.firstCandidate(positionMs, minLookbackMs = lookbackMs)
-            if (lanes != laneX.size) laneX = FloatArray(lanes)
+            if (lanes != laneIntervals.size) {
+                laneIntervals = Array(lanes) { ArrayList(8) }
+                bottomLaneIntervals = Array(lanes) { ArrayList(8) }
+            }
             previousConfig = cfg
             previousWidth = canvasWidth
             previousHeight = canvasHeight
@@ -133,16 +172,16 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         previousMs = positionMs
 
         val baseSpeedPxPerSec = (safeW / 8.5f) * cfg.speedMultiplier
-        val gapPx = renderFontSize * 1.2f
+        val gapPx = renderFontSize * 1.85f * cfg.gapMultiplier.coerceAtLeast(0.4f)
 
         while (next < items.size && items[next].timeMs <= positionMs) {
             val d = items[next++]
-            if (cfg.blockedKeywords.any { d.text.contains(it) }) continue
+            if (isDanmakuBlocked(d, cfg)) continue
             val scrolling = d.mode == DanmakuMode.ROLLING || d.mode == DanmakuMode.REVERSE
             if (!scrolling && positionMs > d.timeMs + d.durationMs) continue
             if (scrolling) {
                 val textW = estimateDanmakuTextWidth(d.text, renderFontSize)
-                val lengthFactor = 1f + (textW / safeW.toFloat()).coerceAtMost(0.6f) * 0.35f
+                val lengthFactor = 1f + (textW / safeW.toFloat()).coerceAtMost(0.5f) * 0.14f
                 val itemSpeed = baseSpeedPxPerSec * lengthFactor
                 val lifeMs = ceil(((safeW + textW) / itemSpeed) * 1000.0).toLong().coerceAtLeast(1000L)
                 if (positionMs > d.timeMs + lifeMs) continue
@@ -154,56 +193,144 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
             return
         }
 
-        laneX.fill(Float.NaN)
+        for (l in laneIntervals.indices) laneIntervals[l].clear()
+        for (l in bottomLaneIntervals.indices) bottomLaneIntervals[l].clear()
         val ops = ArrayList<DrawOp>(active.size)
         var kept = 0
         var topSlot = 0
-        var bottomSlot = 0
+
+        fun hasOverlap(buckets: Array<ArrayList<Float>>, laneIdx: Int, startX: Float, endX: Float): Boolean {
+            val intervals = buckets[laneIdx]
+            var idx = 0
+            while (idx + 1 < intervals.size) {
+                val otherStart = intervals[idx]
+                val otherEnd = intervals[idx + 1]
+                if (startX < otherEnd + gapPx && endX + gapPx > otherStart) return true
+                idx += 2
+            }
+            return false
+        }
+
+        fun laneHasOverlap(laneIdx: Int, startX: Float, endX: Float): Boolean =
+            hasOverlap(laneIntervals, laneIdx, startX, endX)
+
+        fun bottomLaneHasOverlap(laneIdx: Int, startX: Float, endX: Float): Boolean =
+            hasOverlap(bottomLaneIntervals, laneIdx, startX, endX)
+
+        fun recordInterval(laneIdx: Int, startX: Float, endX: Float) {
+            val intervals = laneIntervals[laneIdx]
+            intervals.add(startX)
+            intervals.add(endX)
+        }
+
+        fun recordBottomInterval(laneIdx: Int, startX: Float, endX: Float) {
+            val intervals = bottomLaneIntervals[laneIdx]
+            intervals.add(startX)
+            intervals.add(endX)
+        }
+
+        // 第一遍：先更新并锁定所有已入场弹幕的既有轨道（绝不中途垂直跳轨或凭空消失），同时登记其占用区间。
         for (i in active.indices) {
             val entry = active[i]
             val d = entry.item
+            if (isDanmakuBlocked(d, cfg)) {
+                entry.lane = Int.MIN_VALUE
+                continue
+            }
             val textW = estimateDanmakuTextWidth(d.text, renderFontSize)
             val reverse = d.mode == DanmakuMode.REVERSE
             val bottom = d.mode == DanmakuMode.BOTTOM
             val scrolling = reverse || d.mode == DanmakuMode.ROLLING
             if (scrolling) {
-                val lengthFactor = 1f + (textW / safeW.toFloat()).coerceAtMost(0.6f) * 0.35f
+                val lengthFactor = 1f + (textW / safeW.toFloat()).coerceAtMost(0.5f) * 0.14f
                 val itemSpeed = baseSpeedPxPerSec * lengthFactor
                 val lifeMs = ceil(((safeW + textW) / itemSpeed) * 1000.0).toLong().coerceAtLeast(1000L)
                 val elapsedMs = positionMs - d.timeMs
-                if (elapsedMs < 0L || elapsedMs > lifeMs) continue
+                if (elapsedMs < 0L || elapsedMs > lifeMs) {
+                    entry.lane = Int.MIN_VALUE
+                    continue
+                }
                 val travel = itemSpeed * (elapsedMs / 1000f)
                 entry.x = if (reverse) travel - textW else safeW - travel
-                if (reverse) {
-                    if (entry.x > safeW) continue
-                } else {
-                    if (entry.x + textW < 0f) continue
+                if ((reverse && entry.x > safeW) || (!reverse && entry.x + textW < 0f)) {
+                    entry.lane = Int.MIN_VALUE
+                    continue
                 }
-                if (entry.lane < 0 || entry.lane >= lanes) {
-                    entry.lane = laneX.indexOfFirst { trail ->
-                        trail.isNaN() || (if (reverse) trail > gapPx else trail < safeW - gapPx)
-                    }
-                    if (entry.lane < 0) continue
-                }
-                val prevTrail = laneX[entry.lane]
-                laneX[entry.lane] = if (reverse) {
-                    if (prevTrail.isNaN()) entry.x else minOf(prevTrail, entry.x)
-                } else {
-                    val tail = entry.x + textW
-                    if (prevTrail.isNaN()) tail else maxOf(prevTrail, tail)
+                if (entry.lane in 0 until lanes) {
+                    recordInterval(entry.lane, entry.x, entry.x + textW)
                 }
             } else {
-                if (positionMs > d.timeMs + d.durationMs) continue
+                if (positionMs > d.timeMs + d.durationMs) {
+                    entry.lane = Int.MIN_VALUE
+                    continue
+                }
                 entry.x = ((safeW - textW) / 2f).coerceAtLeast(0f)
-                entry.lane = if (bottom) {
-                    val slot = bottomSlot++ % lanes
-                    (lanes - 1 - slot).coerceAtLeast(0)
-                } else {
-                    topSlot++ % lanes
+                if (entry.lane in 0 until lanes) {
+                    if (bottom) recordBottomInterval(entry.lane, entry.x, entry.x + textW)
+                    else recordInterval(entry.lane, entry.x, entry.x + textW)
+                }
+            }
+        }
+
+        // 第二遍：保留已入场弹幕，并为新入场弹幕分配无重叠轨道（受 maxScreenCount 密度上限约束）。
+        for (i in active.indices) {
+            val entry = active[i]
+            if (entry.lane == Int.MIN_VALUE) continue
+            val d = entry.item
+            val isExisting = entry.lane in 0 until lanes
+            if (!isExisting && cfg.maxScreenCount > 0 && ops.size >= cfg.maxScreenCount) continue
+            val textW = estimateDanmakuTextWidth(d.text, renderFontSize)
+            val reverse = d.mode == DanmakuMode.REVERSE
+            val bottom = d.mode == DanmakuMode.BOTTOM
+            val scrolling = reverse || d.mode == DanmakuMode.ROLLING
+            if (scrolling) {
+                if (!isExisting) {
+                    val startX = entry.x
+                    val endX = entry.x + textW
+                    var picked = -1
+                    for (candidate in 0 until lanes) {
+                        if (!laneHasOverlap(candidate, startX, endX)) {
+                            picked = candidate
+                            break
+                        }
+                    }
+                    if (picked < 0) continue
+                    entry.lane = picked
+                    recordInterval(picked, startX, endX)
+                }
+            } else {
+                if (!isExisting) {
+                    val startX = entry.x
+                    val endX = entry.x + textW
+                    if (bottom) {
+                        var picked = -1
+                        for (slot in 0 until lanes) {
+                            val candidate = (lanes - 1 - slot).coerceAtLeast(0)
+                            if (!bottomLaneHasOverlap(candidate, startX, endX)) {
+                                picked = candidate
+                                break
+                            }
+                        }
+                        if (picked < 0) continue
+                        entry.lane = picked
+                        recordBottomInterval(picked, startX, endX)
+                    } else {
+                        var picked = topSlot++ % lanes
+                        if (laneHasOverlap(picked, startX, endX)) {
+                            for (candidate in 0 until lanes) {
+                                if (!laneHasOverlap(candidate, startX, endX)) {
+                                    picked = candidate
+                                    break
+                                }
+                            }
+                        }
+                        entry.lane = picked
+                        recordInterval(picked, startX, endX)
+                    }
                 }
             }
             active[kept++] = entry
-            val offset = entry.lane * laneHeight + renderFontSize
+            val offset = topMargin + entry.lane * laneHeight + renderFontSize
             val y = if (bottom) safeH - entry.lane.let { (lanes - 1 - it) * laneHeight + renderFontSize * 0.6f } else offset
             ops.add(DrawOp(d.text, entry.x, y, d.color, renderFontSize))
         }
@@ -239,7 +366,7 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         val existing = active.size
         while (next < items.size && items[next].timeMs <= positionMs) {
             val d = items[next++]
-            if (positionMs > d.timeMs + d.durationMs || cfg.blockedKeywords.any { d.text.contains(it) }) continue
+            if (positionMs > d.timeMs + d.durationMs || isDanmakuBlocked(d, cfg)) continue
             val travel = cfg.scrollSpeed * ((positionMs - d.timeMs) / 1000f)
             val x = when (d.mode) {
                 DanmakuMode.ROLLING -> canvasWidth - travel
@@ -259,7 +386,8 @@ class DanmakuContext(var config: DanmakuConfig = DanmakuConfig()) {
         for (i in active.indices) {
             val entry = active[i]
             val d = entry.item
-            if (positionMs > d.timeMs + d.durationMs) continue
+            if (positionMs > d.timeMs + d.durationMs || isDanmakuBlocked(d, cfg)) continue
+            if (cfg.maxScreenCount > 0 && ops.size >= cfg.maxScreenCount) continue
             val reverse = d.mode == DanmakuMode.REVERSE
             val bottom = d.mode == DanmakuMode.BOTTOM
             if (reverse || d.mode == DanmakuMode.ROLLING) {
@@ -291,4 +419,9 @@ data class DanmakuConfig(
     val scrollSpeed: Float = 140f,
     val blockedKeywords: List<String> = emptyList(),
     val speedMultiplier: Float = 0f,
+    val blockTop: Boolean = false,
+    val blockBottom: Boolean = false,
+    val blockColor: Boolean = false,
+    val gapMultiplier: Float = 1f,
+    val maxScreenCount: Int = 0,
 )

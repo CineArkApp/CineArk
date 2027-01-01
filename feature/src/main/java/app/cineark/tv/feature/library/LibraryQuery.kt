@@ -5,6 +5,7 @@ import app.cineark.tv.feature.server.LibraryItem
 
 /** 媒体库排序维度（Emby/Jellyfin SortBy API 排序项）。 */
 enum class LibrarySortBy(val label: String, val apiValue: String) {
+    PLAYLIST_ORDER("片单顺序", "PlaylistOrder"),
     NAME("名称", "SortName"),
     ADDED("添加日期", "DateCreated"),
     PREMIERE("首播日期", "PremiereDate"),
@@ -15,6 +16,10 @@ enum class LibrarySortBy(val label: String, val apiValue: String) {
     ;
 
     companion object {
+        /** 可选排序列表：仅在播放列表容器内露出「片单顺序」。 */
+        fun availableOptions(isPlaylistContainer: Boolean): List<LibrarySortBy> =
+            if (isPlaylistContainer) entries else entries.filter { it != PLAYLIST_ORDER }
+
         /** 将设置项「媒体库默认排序」映射为排序字段与默认升降序。 */
         fun fromSetting(label: String): Pair<LibrarySortBy, Boolean> = when (label.trim()) {
             "名称" -> NAME to false
@@ -59,11 +64,18 @@ object LibraryQuery {
             }
             typeOk && posterOk && statusOk
         }
+        fun <T : Comparable<T>> sortNullable(value: (LibraryItem) -> T?): List<LibraryItem> {
+            val order = if (descending) reverseOrder<T>() else naturalOrder<T>()
+            return filtered.sortedWith(compareBy(nullsLast(order), value))
+        }
         return when (sortBy) {
-            LibrarySortBy.ADDED,
-            LibrarySortBy.COMMUNITY_RATING,
-            LibrarySortBy.CRITIC_RATING,
-            LibrarySortBy.LAST_PLAYED -> if (descending) filtered else filtered.reversed()
+            LibrarySortBy.PLAYLIST_ORDER -> if (descending) filtered.reversed() else filtered
+            LibrarySortBy.ADDED -> if (filtered.any { it.dateCreatedMs != null }) {
+                sortNullable { it.dateCreatedMs }
+            } else if (descending) filtered else filtered.reversed()
+            LibrarySortBy.COMMUNITY_RATING -> sortNullable { it.communityRating }
+            LibrarySortBy.CRITIC_RATING -> sortNullable { it.criticRating }
+            LibrarySortBy.LAST_PLAYED -> sortNullable { it.lastPlayedMs }
             LibrarySortBy.NAME -> if (descending) {
                 filtered.sortedByDescending { it.name.lowercase() }
             } else {

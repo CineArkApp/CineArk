@@ -74,11 +74,25 @@ fun isDolbyVisionRange(videoRange: String?): Boolean {
     return DV_RANGE_TOKEN_REGEX.containsMatchIn(trimmed)
 }
 
-/** 格式化紧凑动态范围标签：存在有效 Profile 时输出 "DV P7.6" / "DV P8.1" / "DV P5"，否则回退原始 videoRange。 */
+/** 格式化紧凑动态范围标签：存在有效 Profile 时输出 "DV P7.6" / "DV P8.1" / "DV P5"；无 Profile 的杜比视界统一简写为 "DV"；其余回退原始 videoRange。 */
 fun formatDynamicRangeLabel(videoRange: String?, dvProfile: String?): String? {
     val norm = normalizeDvProfile(dvProfile)
     if (norm != null) return "DV P$norm"
-    return videoRange?.trim()?.takeIf { it.isNotEmpty() }
+    val trimmed = videoRange?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return if (isDolbyVisionRange(trimmed)) "DV" else trimmed
+}
+
+/** 格式化全屏媒体信息页的完整动态范围说明（无 Profile 且含基础层时明确标注兼容层）。 */
+fun formatDetailedDynamicRangeLabel(videoRange: String?, dvProfile: String?): String? {
+    val norm = normalizeDvProfile(dvProfile)
+    if (norm != null) return "Dolby Vision P$norm"
+    val trimmed = videoRange?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    return when (trimmed.uppercase()) {
+        "DV+HDR10" -> "DV (HDR10 兼容)"
+        "DV+HLG" -> "DV (HLG 兼容)"
+        "DV" -> "Dolby Vision"
+        else -> trimmed
+    }
 }
 
 /**

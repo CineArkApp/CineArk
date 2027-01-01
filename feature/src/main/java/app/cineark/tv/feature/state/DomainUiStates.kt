@@ -14,6 +14,23 @@ import app.cineark.tv.feature.server.RouteProbeResult
 import app.cineark.tv.feature.server.CrossServerSearchGroup
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
 
+enum class PendingRouteConfirmationKind {
+    ADD_ROUTE,
+    UPDATE_ROUTE,
+    UPDATE_BASE,
+}
+
+@Immutable
+data class PendingRouteConfirmation(
+    val serverId: String,
+    val routeId: String? = null,
+    val routeName: String = "",
+    val routeUrl: String,
+    val reason: String,
+    val reachable: Boolean = false,
+    val kind: PendingRouteConfirmationKind,
+)
+
 @Immutable
 data class AccountUiState(
     val servers: List<MediaServer> = emptyList(),
@@ -22,6 +39,7 @@ data class AccountUiState(
     val loginLoading: Boolean = false,
     val loginError: String? = null,
     val routeError: String? = null,
+    val pendingRouteConfirmation: PendingRouteConfirmation? = null,
     val routeTesting: Boolean = false,
     val routeProbeResults: Map<String, RouteProbeResult> = emptyMap(),
     val serverLastWatchedMs: Map<String, Long> = emptyMap(),
@@ -87,6 +105,9 @@ data class LibraryUiState(
     val libraryHasMore: Boolean = false,
     val libraryLoadingMore: Boolean = false,
     val activeContainerTitle: String? = null,
+    val activeContainerIsPlaylist: Boolean = false,
+    val activeContainerIsBoxSet: Boolean = false,
+    val playlistLocalSortTruncated: Boolean = false,
     val canNavigateUpContainer: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
@@ -121,6 +142,7 @@ internal fun MainUiState.toAccountState() = AccountUiState(
     loginLoading = loginLoading,
     loginError = loginError,
     routeError = routeError,
+    pendingRouteConfirmation = pendingRouteConfirmation,
     routeTesting = routeTesting,
     routeProbeResults = routeProbeResults,
     serverLastWatchedMs = serverLastWatchedMs,
@@ -182,6 +204,9 @@ internal fun MainUiState.toLibraryState() = LibraryUiState(
     libraryHasMore = libraryHasMore,
     libraryLoadingMore = libraryLoadingMore,
     activeContainerTitle = activeContainerTitle,
+    activeContainerIsPlaylist = activeContainerIsPlaylist,
+    activeContainerIsBoxSet = activeContainerIsBoxSet,
+    playlistLocalSortTruncated = playlistLocalSortTruncated,
     canNavigateUpContainer = canNavigateUpContainer,
     loading = libraryLoading,
     error = libraryError,
@@ -214,6 +239,7 @@ internal fun MainUiState.withAccount(slice: AccountUiState) = copy(
     loginLoading = slice.loginLoading,
     loginError = slice.loginError,
     routeError = slice.routeError,
+    pendingRouteConfirmation = slice.pendingRouteConfirmation,
     routeTesting = slice.routeTesting,
     routeProbeResults = slice.routeProbeResults,
     serverLastWatchedMs = slice.serverLastWatchedMs,
@@ -275,6 +301,9 @@ internal fun MainUiState.withLibrary(slice: LibraryUiState) = copy(
     libraryHasMore = slice.libraryHasMore,
     libraryLoadingMore = slice.libraryLoadingMore,
     activeContainerTitle = slice.activeContainerTitle,
+    activeContainerIsPlaylist = slice.activeContainerIsPlaylist,
+    activeContainerIsBoxSet = slice.activeContainerIsBoxSet,
+    playlistLocalSortTruncated = slice.playlistLocalSortTruncated,
     canNavigateUpContainer = slice.canNavigateUpContainer,
     libraryLoading = slice.loading,
     libraryError = slice.error,
@@ -308,7 +337,9 @@ fun DetailsUiState.isDetailFavorite(
     serverId: String? = (detailServer ?: activeServer)?.id,
 ): Boolean {
     if (serverId != null) itemFavoriteOverrides[serverId to item.id]?.let { return it }
-    if (item.id == currentItem?.id) currentItemFavoriteOverride?.let { return it }
+    if (serverId == (detailServer ?: activeServer)?.id && item.id == currentItem?.id) {
+        currentItemFavoriteOverride?.let { return it }
+    }
     return item.userDataFavorite || (serverId == activeServer?.id && favorites.any { it.id == item.id })
 }
 

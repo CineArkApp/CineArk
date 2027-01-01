@@ -125,6 +125,8 @@ internal fun buildCineArkPlayerPipeline(
     listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
 ): BuiltPlayerPipeline {
     PlayerDiagnosticLogger.init(context)
+    // 媒体流与跨协议 302 跳转（如 HTTPS 公益服 -> HTTP 反代/网盘直链）独立于控制面 server.allowInsecureHttp 放行，
+    // 跨源鉴权头/令牌剥离与固定公网域名强制 HTTPS 由 createStreamingHttpClient + MediaNetworkPolicy 保障。
     val streamingClient = createStreamingHttpClient(
         activePlayback = true,
         baseClient = baseHttpClient ?: OkHttpClient(),
@@ -133,7 +135,7 @@ internal fun buildCineArkPlayerPipeline(
         requiredHttpHeaders = source.requiredHttpHeaders,
         serverOriginUrl = source.serverOriginUrl,
         serverAuthHeaders = source.serverAuthHeaders,
-        allowInsecureHttp = source.allowInsecureHttp,
+        allowInsecureHttp = true,
     )
     val callRegistry = SessionCallRegistry()
     val bandwidthMeter = RealtimeBandwidthMeter()
@@ -184,9 +186,10 @@ internal fun buildCineArkPlayerPipeline(
         subtitleOffsetMsProvider = subtitleOffsetMsProvider,
     )
     val (assParserFactory, extractorsFactory) = buildCineArkExtractorsFactory(newAssHandler, onAssIntroHints)
-    val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
+    val baseMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
         .setSubtitleParserFactory(assParserFactory)
         .setLoadErrorHandlingPolicy(ResilientLoadErrorHandlingPolicy())
+    val mediaSourceFactory = SubtitleOffsetMediaSourceFactory(baseMediaSourceFactory, subtitleOffsetMsProvider)
     val isolatedBandwidthMeter = DefaultBandwidthMeter.Builder(context)
         .setResetOnNetworkTypeChange(true)
         .build()

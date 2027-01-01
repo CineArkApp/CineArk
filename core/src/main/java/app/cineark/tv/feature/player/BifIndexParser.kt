@@ -80,26 +80,26 @@ internal fun TrickplayInfo.tileCoordFor(positionMs: Long): TrickplayTileCoord? {
     return TrickplayTileCoord(tileIndex = tileIndex, col = col, row = row)
 }
 
-/** 根据播放位置定位最近的带图章节索引与 imageTag（供服务器未生成 Trickplay/BIF 时兜底预览）。 */
+/** 根据播放位置定位最近的带图章节服务端索引与 imageTag（供服务器未生成 Trickplay/BIF 时兜底预览）。 */
 internal fun findChapterImageIndex(chapters: List<MediaChapter>, positionMs: Long): Pair<Int, String>? {
     if (chapters.isEmpty()) return null
     val target = positionMs.coerceAtLeast(0L)
-    var bestIdx = -1
-    var bestTag: String? = null
-    for ((idx, ch) in chapters.withIndex()) {
-        val tag = ch.imageTag?.takeIf { it.isNotBlank() } ?: continue
-        if (ch.startMs <= target) {
-            bestIdx = idx
-            bestTag = tag
+    val sorted = chapters.withIndex()
+        .mapNotNull { (origIdx, ch) ->
+            val tag = ch.imageTag?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            Triple(ch.startMs, ch.chapterIndex ?: origIdx, tag)
+        }
+        .sortedBy { it.first }
+    if (sorted.isEmpty()) return null
+    var best = sorted.first()
+    for (entry in sorted) {
+        if (entry.first <= target) {
+            best = entry
         } else {
             break
         }
     }
-    if (bestIdx < 0) {
-        val firstWithImg = chapters.withIndex().firstOrNull { !it.value.imageTag.isNullOrBlank() } ?: return null
-        return firstWithImg.index to firstWithImg.value.imageTag!!
-    }
-    return bestIdx to bestTag!!
+    return best.second to best.third
 }
 
 /**

@@ -12,7 +12,7 @@ import java.io.File
 
 internal fun syncCleartextPolicyForAccounts(rows: List<ServerAccount>) {
     val allowedUrls = mutableListOf<String>()
-    rows.filter { it.allowInsecureHttp }.forEach { acc ->
+    rows.forEach { acc ->
         if (acc.baseUrl.isNotBlank()) allowedUrls += acc.baseUrl
         if (acc.defaultBaseUrl.isNotBlank()) allowedUrls += acc.defaultBaseUrl
         if (!acc.selectedUrl.isNullOrBlank()) allowedUrls += acc.selectedUrl
@@ -228,7 +228,7 @@ internal class ServerAccountRouteStore(
             expectedType = existing.type,
             expectedPhysicalServerId = existing.physicalServerId.ifBlank { null },
             deviceId = deviceIdProvider(),
-            allowInsecureHttp = existing.allowInsecureHttp,
+            allowInsecureHttp = true,
         )
     }
 

@@ -105,6 +105,7 @@ internal class HomeAndAccountCoordinator(
 
     val heroMetadata: StateFlow<AggregatedMetadata?> get() = heroCoordinator.heroMetadata
     val heroTrailerUrl: StateFlow<String?> get() = heroCoordinator.heroTrailerUrl
+    val heroTrailerUrls: StateFlow<List<String>> get() = heroCoordinator.heroTrailerUrls
 
     fun recordHomeCacheTimestamp(server: MediaServer, cachedAtMs: Long) =
         homeFeedCoordinator.recordHomeCacheTimestamp(server, cachedAtMs)
@@ -201,6 +202,8 @@ internal class HomeAndAccountCoordinator(
         updateAvatar: Boolean = false,
     ) = accountCoordinator.updateAccountProfile(serverId, displayName, username, avatarOverride, updateAvatar)
     fun clearRouteError() = accountCoordinator.clearRouteError()
+    fun confirmPendingRoute() = accountCoordinator.confirmPendingRoute()
+    fun dismissPendingRouteConfirmation() = accountCoordinator.dismissPendingRouteConfirmation()
     fun testServerRoutes(serverId: String) = accountCoordinator.testServerRoutes(serverId)
     fun setServerAllowInsecureHttp(serverId: String, enabled: Boolean) =
         accountCoordinator.setServerAllowInsecureHttp(serverId, enabled)

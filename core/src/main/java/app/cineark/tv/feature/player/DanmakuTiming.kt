@@ -40,6 +40,15 @@ fun computeSubtitleEffectiveRendererPositionUs(rendererPositionUs: Long, offsetM
     return (rendererPositionUs - offsetUs).coerceAtLeast(minFloorUs)
 }
 
+/** 计算非 ASS 字幕 SampleStream 媒体时间戳偏移后的微秒值：+offset 延后显示，-offset 提前显示。 */
+internal fun computeShiftedSubtitleSampleTimeUs(rawTimeUs: Long, offsetMs: Long): Long {
+    val clampedMs = clampSubtitleOffsetMs(offsetMs)
+    if (clampedMs == 0L || rawTimeUs == Long.MIN_VALUE || rawTimeUs == Long.MIN_VALUE + 1L) return rawTimeUs
+    val offsetUs = clampedMs * 1_000L
+    val minUs = -SUBTITLE_OFFSET_MAX_MS * 1_000L
+    return (rawTimeUs + offsetUs).coerceAtLeast(minUs)
+}
+
 fun formatSubtitleOffsetShort(offsetMs: Long): String {
     val clamped = clampSubtitleOffsetMs(offsetMs)
     if (clamped == 0L) return "0.0s"

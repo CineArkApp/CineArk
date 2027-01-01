@@ -3,12 +3,15 @@ package app.cineark.tv.feature.player
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.data.cache.BoundedLruMap
 import app.cineark.tv.core.data.cache.CachePolicy
 import app.cineark.tv.core.data.cache.DiskLruFileCache
 import app.cineark.tv.core.data.net.PreviewRequest
+import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.execute
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaBrowserApiClient.Companion.applyMediaBrowserHeaders
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.TrickplayInfo
@@ -101,6 +104,8 @@ class SeekThumbnailSession internal constructor(
 
     private val chapterCache = BoundedLruMap<Int, Bitmap>(12)
     private val chapterRetryAt = BoundedLruMap<Int, Long>(64)
+    private val taglessChapterProbeMutex = Mutex()
+    @Volatile private var taglessChapterSupported: Boolean? = null
 
     @Volatile private var released = false
 
@@ -117,6 +122,41 @@ class SeekThumbnailSession internal constructor(
 
         // 3. 章节缩略图兜底
         loadChapterFrame(positionMs)
+    }
+
+    /** 章节卡片缩略图：优先读取服务端对应章节封面图（单张直取），未命中时回退 Trickplay / BIF，最后单次探测无 tag 章节图。 */
+    suspend fun chapterThumbnailAt(
+        serverChapterIndex: Int,
+        imageTag: String?,
+        startMs: Long,
+    ): Bitmap? = withContext(Dispatchers.IO) {
+        if (released || token.isBlank()) return@withContext null
+        val tag = imageTag?.takeIf { it.isNotBlank() }
+        if (tag != null && serverChapterIndex >= 0) {
+            loadChapterFrameByIndex(serverChapterIndex, tag)?.let { return@withContext it }
+        }
+        thumbnailAt(startMs)?.let { return@withContext it }
+        if (tag == null && serverChapterIndex >= 0 && taglessChapterSupported != false) {
+            val supported = taglessChapterSupported
+            if (supported == true) {
+                return@withContext loadChapterFrameByIndex(serverChapterIndex, null)
+            }
+            return@withContext taglessChapterProbeMutex.withLock {
+                if (released || taglessChapterSupported == false) return@withLock null
+                if (taglessChapterSupported == true) {
+                    return@withLock loadChapterFrameByIndex(serverChapterIndex, null)
+                }
+                var missing = false
+                val probed = loadChapterFrameByIndex(serverChapterIndex, null) { missing = true }
+                if (probed != null) {
+                    taglessChapterSupported = true
+                } else if (missing) {
+                    taglessChapterSupported = false
+                }
+                probed
+            }
+        }
+        null
     }
 
     private suspend fun loadTrickplayFrame(
@@ -339,21 +379,51 @@ class SeekThumbnailSession internal constructor(
 
     private suspend fun loadChapterFrame(positionMs: Long): Bitmap? {
         val (chIdx, tag) = findChapterImageIndex(item.chapters, positionMs) ?: return null
+        return loadChapterFrameByIndex(chIdx, tag)
+    }
+
+    private suspend fun loadChapterFrameByIndex(
+        chIdx: Int,
+        tag: String?,
+        onMissingOut: (() -> Unit)? = null,
+    ): Bitmap? {
         chapterCache[chIdx]?.let { return it }
         if (released) return null
         chapterRetryAt[chIdx]?.let { if (it - System.nanoTime() > 0L) return null }
-        val prefix = if (isEmby) "$base/emby" else base
-        val encTag = URLEncoder.encode(tag, "UTF-8")
-        val url = "$prefix/Items/${item.id}/Images/Chapter/$chIdx?maxWidth=320&tag=$encTag"
-        var missing = false
-        val bmp = fetchBitmap(url, MAX_FRAME_PIXELS) { missing = true }
+        val query = if (!tag.isNullOrBlank()) {
+            "?maxWidth=320&tag=${URLEncoder.encode(tag, "UTF-8")}"
+        } else {
+            "?maxWidth=320"
+        }
+        val candidateUrls = if (isEmby) {
+            listOf(
+                "$base/emby/Items/${item.id}/Images/Chapter/$chIdx$query",
+                "$base/Items/${item.id}/Images/Chapter/$chIdx$query",
+            )
+        } else {
+            listOf("$base/Items/${item.id}/Images/Chapter/$chIdx$query")
+        }
+        var bmp: Bitmap? = null
+        var allMissing = true
+        for (url in candidateUrls) {
+            if (released) return null
+            var curMissing = false
+            val fetched = fetchBitmap(url, MAX_FRAME_PIXELS) { curMissing = true }
+            if (fetched != null) {
+                bmp = fetched
+                allMissing = false
+                break
+            }
+            if (!curMissing) allMissing = false
+        }
         synchronized(tileLock) {
             if (released) return null
             if (bmp != null) {
                 chapterCache[chIdx] = bmp
                 chapterRetryAt.remove(chIdx)
             } else {
-                val delayMs = if (missing) 15 * CachePolicy.MINUTE_MS else 3_000L
+                if (allMissing) onMissingOut?.invoke()
+                val delayMs = if (allMissing) 15 * CachePolicy.MINUTE_MS else 3_000L
                 chapterRetryAt[chIdx] = System.nanoTime() + delayMs * 1_000_000L
             }
         }
@@ -361,13 +431,21 @@ class SeekThumbnailSession internal constructor(
     }
 
     private fun thumbnailRequest(url: String): Request {
-        val target = if (isEmby) "$url&api_key=${URLEncoder.encode(token, "UTF-8")}" else url
-        return Request.Builder().url(target).tag(PreviewRequest::class.java, PreviewRequest).apply {
-            if (!isEmby) {
-                header("X-Emby-Token", token)
-                header("Authorization", "MediaBrowser Client=\"CineArk\", Token=\"$token\"")
-            }
-        }.build()
+        val target = if (isEmby) {
+            val sep = if ('?' in url) '&' else '?'
+            "$url${sep}api_key=${URLEncoder.encode(token, "UTF-8")}"
+        } else url
+        return Request.Builder()
+            .url(target)
+            .tag(PreviewRequest::class.java, PreviewRequest)
+            .allowServerCleartextIf(target.startsWith("http://", ignoreCase = true))
+            .applyMediaBrowserHeaders(
+                deviceId = clientPlatform.embyDeviceId,
+                token = token,
+                includeStandardAuthorization = !isEmby,
+            )
+            .header("Accept", "*/*")
+            .build()
     }
 
     private suspend fun fetchBitmap(url: String, maxPixels: Long, onMissing: () -> Unit): Bitmap? = try {

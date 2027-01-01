@@ -131,4 +131,42 @@ class DetailsTrailerCoordinatorTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun collectsMultipleTrailersInOrderAndPrunesFailedItemWithoutDroppingQueue() = runBlocking {
+        val t1 = "https://cdn.example.test/trailer-1.mp4"
+        val t2 = "https://cdn.example.test/trailer-2.mp4"
+        val t3 = "https://cdn.example.test/trailer-3.mp4"
+        val state = DetailsUiState(
+            currentItem = LibraryItem(id = "multi-1", name = "Multi Trailer Show", type = ItemType.SERIES),
+            externalVideos = listOf(
+                ExternalVideoProvider.ExternalVideo("预告1", t1, "douban"),
+                ExternalVideoProvider.ExternalVideo("预告2", t2, "douban"),
+                ExternalVideoProvider.ExternalVideo("预告3", t3, "imdb"),
+            ),
+        )
+        val coordinator = DetailsTrailerCoordinator(
+            serverRepository = { stubServerRepo() },
+            externalVideoProvider = { ExternalVideoProvider(OkHttpClient()) },
+            scope = this,
+            readDetails = { state },
+            detailServer = { null },
+            currentEpoch = { 1L },
+        )
+
+        coordinator.requestTrailer()
+        kotlinx.coroutines.yield()
+        assertEquals(listOf(t1, t2, t3), coordinator.detailsTrailerUrls.value)
+        assertEquals(t1, coordinator.detailsTrailerUrl.value)
+
+        // 队列中间第 2 条失败时，只剔除第 2 条并保留 1、3 顺序循环
+        coordinator.onPlaybackError(t2)
+        assertEquals(listOf(t1, t3), coordinator.detailsTrailerUrls.value)
+        assertEquals(t1, coordinator.detailsTrailerUrl.value)
+
+        // 第 1 条失败后继续保留第 3 条
+        coordinator.onPlaybackError(t1)
+        assertEquals(listOf(t3), coordinator.detailsTrailerUrls.value)
+        assertEquals(t3, coordinator.detailsTrailerUrl.value)
+    }
 }

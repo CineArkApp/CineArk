@@ -94,7 +94,7 @@ class MetadataRepository(
         val hasTmdbKey = currentTmdbKey().isNotBlank()
         val sourceMode = if (hasTmdbKey) "tmdb" else "wiki"
         val wantTmdb = enabledRatingSources == null || "TMDB" in enabledRatingSources
-        val baseKey = "$lang|$sourceMode|$kindTag|${tmdbId ?: ""}|${imdbId ?: ""}|${doubanId ?: ""}|$cleanTitle|${year ?: ""}"
+        val baseKey = "v2|$lang|$sourceMode|$kindTag|${tmdbId ?: ""}|${imdbId ?: ""}|${doubanId ?: ""}|$cleanTitle|${year ?: ""}"
 
         val base = swrCache.fetchCached(
             provider = PROVIDER_BASE,

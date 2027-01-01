@@ -45,6 +45,29 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 /**
+ * 判定 TV 端视频 Surface 销毁后重建时是否应执行当前位置关键帧重同步：
+ * - 配合 TV 端 Surface 丢失即释放硬解策略，避免回到暂停态黑屏或恢复播放时因停在 GOP 中段黑屏等待下个 IDR；
+ * - 仅限 TV 端、当前存活播放器、处于就绪/缓冲中、非直播且可 seek，且未处于结束/报错/刷新率黑屏等待状态。
+ */
+internal fun shouldResyncAfterVideoSurfaceRecreated(
+    isTv: Boolean,
+    isCurrentPlayer: Boolean,
+    playbackState: Int,
+    playbackEnded: Boolean,
+    hasError: Boolean,
+    isWaitingForDisplaySync: Boolean,
+    isSeekable: Boolean,
+    isLive: Boolean,
+): Boolean = isTv &&
+    isCurrentPlayer &&
+    (playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING) &&
+    !playbackEnded &&
+    !hasError &&
+    !isWaitingForDisplaySync &&
+    isSeekable &&
+    !isLive
+
+/**
  * 播放控制器门面：管理 ExoPlayer 生命周期、起播/重试/容灾降级与进度上报，
  * 具体职责委托给 [PlayerOutputModeController]、[PlayerPipelineLifecycle]、[PlayerSessionResources]、
  * [PlayerProgressReporter]、[PlayerTrackManager]、[PlayerIntroDanmakuController] 与 [PlayerPreloadSlot]。
@@ -650,8 +673,27 @@ class PlayerController(
     fun setCanvasSize(w: Int, h: Int) = introDanmaku.setCanvasSize(w, h)
     fun applyUserPrefs(skipIntro: Boolean, skipOutro: Boolean, danmakuOpacity: Float) =
         introDanmaku.applyUserPrefs(skipIntro, skipOutro, danmakuOpacity)
-    fun applyDanmakuStyle(opacity: Float, fontSizeLabel: String, speedLabel: String, areaLabel: String = "全屏") =
-        introDanmaku.applyDanmakuStyle(opacity, fontSizeLabel, speedLabel, areaLabel)
+    fun applyDanmakuStyle(
+        opacity: Float,
+        fontSizeLabel: String,
+        speedLabel: String,
+        areaLabel: String = "全屏",
+        blockTop: Boolean? = null,
+        blockBottom: Boolean? = null,
+        blockColor: Boolean? = null,
+        densityLabel: String? = null,
+    ) {
+        introDanmaku.applyDanmakuStyle(
+            opacity = opacity,
+            fontSizeLabel = fontSizeLabel,
+            speedLabel = speedLabel,
+            areaLabel = areaLabel,
+            blockTop = blockTop,
+            blockBottom = blockBottom,
+            blockColor = blockColor,
+            densityLabel = densityLabel,
+        )
+    }
     fun isSkipIntroEnabled(): Boolean = introDanmaku.isSkipIntroEnabled()
     fun isSkipOutroEnabled(): Boolean = introDanmaku.isSkipOutroEnabled()
     fun selectedSubtitleTrackIndex(): Int? = trackManager.selectedSubtitleTrackIndex()
@@ -674,7 +716,11 @@ class PlayerController(
         onUserSubtitlePreferenceChanged?.invoke(PreferredSubtitleSpec(disabled = true))
     }
     fun audioTracks(): List<Pair<Int, String>> = trackManager.audioTracks()
-    fun setPreferredAudio(spec: PreferredAudioSpec?) = trackManager.setPreferredAudio(spec)
+    fun setPreferredAudio(
+        spec: PreferredAudioSpec?,
+        fallbackPolicy: AudioTrackPreferencePolicy? = null,
+    ) = trackManager.setPreferredAudio(spec, fallbackPolicy)
+    fun setAudioTrackPolicy(policy: AudioTrackPreferencePolicy?) = trackManager.setAudioTrackPolicy(policy)
     fun selectAudioTrack(index: Int) {
         trackManager.selectAudioTrack(index)
         trackManager.describeAudioPreferenceAt(index)?.let { onUserAudioPreferenceChanged?.invoke(it) }
@@ -801,9 +847,9 @@ class PlayerController(
                 h.videoTime = shiftedUs
                 h.videoTimeCallback?.invoke(shiftedUs)
             }
-            if (!isAssActive && trackManager.selectedSubtitleTrackIndex() != null && (clamped > prevOffset || !p.isPlaying)) {
+            if (!isAssActive && trackManager.selectedSubtitleTrackIndex() != null) {
                 handler.removeCallbacks(subtitleOffsetResyncRunnable)
-                handler.postDelayed(subtitleOffsetResyncRunnable, if (!p.isPlaying) 80L else 280L)
+                handler.postDelayed(subtitleOffsetResyncRunnable, if (!p.isPlaying) 80L else 220L)
             }
         }
     }
@@ -822,6 +868,28 @@ class PlayerController(
     fun configureInitialDanmaku(enabled: Boolean, load: () -> Unit) = introDanmaku.configureInitialDanmaku(enabled, load)
     fun setDanmakuEnabled(enabled: Boolean) = introDanmaku.setDanmakuEnabled(enabled)
     fun isDanmakuEnabled(): Boolean = introDanmaku.isDanmakuEnabled()
+
+    fun onVideoSurfaceRecreatedAfterDestroy(expectedPlayer: ExoPlayer) {
+        if (!shouldResyncAfterVideoSurfaceRecreated(
+                isTv = clientPlatform.isTv,
+                isCurrentPlayer = player === expectedPlayer,
+                playbackState = expectedPlayer.playbackState,
+                playbackEnded = playbackEnded,
+                hasError = playerError != null,
+                isWaitingForDisplaySync = isWaitingForDisplaySync,
+                isSeekable = expectedPlayer.isCurrentMediaItemSeekable,
+                isLive = expectedPlayer.isCurrentMediaItemLive,
+            )
+        ) {
+            return
+        }
+        val posMs = expectedPlayer.currentPosition.coerceAtLeast(0L)
+        PlayerDiagnosticLogger.i(
+            PlayerDiagnosticLogger.TAG_PLAYER,
+            "surface_recreated_resync posMs=$posMs playWhenReady=${expectedPlayer.playWhenReady} state=${expectedPlayer.playbackState}",
+        )
+        expectedPlayer.seekTo(posMs)
+    }
 
     fun release() {
         PlayerDiagnosticLogger.i(PlayerDiagnosticLogger.TAG_PLAYER, "release lastPosMs=${progressReporter.lastPosMs} ended=$playbackEnded")

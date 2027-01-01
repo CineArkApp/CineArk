@@ -5,14 +5,22 @@ import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.crash.CrashHandler
 import app.cineark.tv.core.data.backup.BackupAccount
 import app.cineark.tv.core.data.net.MediaNetworkPolicy
 import app.cineark.tv.core.data.net.allowServerCleartextIf
 import app.cineark.tv.core.data.net.restrictCleartextToLan
 import app.cineark.tv.core.player.db.SeriesPlaybackPreference
+import app.cineark.tv.feature.danmaku.Danmaku
+import app.cineark.tv.feature.danmaku.DanmakuMode
+import app.cineark.tv.feature.danmaku.ak.DanmakuConfig
+import app.cineark.tv.feature.danmaku.ak.DanmakuContext
+import app.cineark.tv.feature.danmaku.ak.isDanmakuBlocked
 import app.cineark.tv.feature.player.AudioTrackMatchCandidate
 import app.cineark.tv.feature.player.MEDIA3_RENDERER_TIMESTAMP_OFFSET_US
+import app.cineark.tv.feature.player.PlayerBackAction
 import app.cineark.tv.feature.player.PreferredSubtitleSpec
+import app.cineark.tv.feature.player.resolvePlayerBackAction
 import app.cineark.tv.feature.player.SUBTITLE_OFFSET_MAX_MS
 import app.cineark.tv.feature.player.SUBTITLE_OFFSET_MIN_MS
 import app.cineark.tv.feature.player.SubtitleTrackCandidate
@@ -33,6 +41,7 @@ import app.cineark.tv.feature.player.toPreferredSubtitleSpec
 import app.cineark.tv.feature.server.emby.EmbyClient
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -196,6 +205,34 @@ class PublicEmbyEnhancementsCoreTest {
         )
     }
 
+    @Test
+    fun playbackFollows302ToSignedDirectLinkKeepingRangeButRemovingCredentials() {
+        MockWebServer().use { origin ->
+            MockWebServer().use { cdn ->
+                val direct = cdn.url("/direct/movie.mkv?sign=cdn-sign")
+                origin.enqueue(MockResponse().setResponseCode(302).setHeader("Location", direct))
+                cdn.enqueue(MockResponse().setResponseCode(206).setHeader("Content-Range", "bytes 4-7/8").setBody("DATA"))
+                val video = origin.url("/emby/Videos/99/stream.mkv?Static=true&api_key=origin-key")
+                val client = createStreamingHttpClient(
+                    baseClient = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build(),
+                    primaryUrl = video.toString(),
+                    primaryHostHeaders = mapOf("X-Emby-Token" to "origin-key"),
+                    activePlayback = true,
+                )
+                val request = Request.Builder().url(video).header("Range", "bytes=4-7").build()
+                client.newCall(request).execute().use {
+                    assertEquals(206, it.code)
+                    assertEquals("DATA", it.body?.string())
+                }
+                assertEquals("origin-key", origin.takeRequest().getHeader("X-Emby-Token"))
+                val received = cdn.takeRequest()
+                assertEquals("/direct/movie.mkv?sign=cdn-sign", received.path)
+                assertEquals("bytes=4-7", received.getHeader("Range"))
+                assertNull(received.getHeader("X-Emby-Token"))
+            }
+        }
+    }
+
     // [B4] & [F4] 屏蔽 /System/Info/Public 的防测绘公益服鉴权降级探测与并发测速
     @Test
     fun antiFofaRouteFailoverFallsBackToAuthedEndpointAndConcurrentSpeedtestFormatsBadges() = runBlocking {
@@ -257,6 +294,50 @@ class PublicEmbyEnhancementsCoreTest {
         assertEquals("测速中… · ✓", formatRouteProbeTrailing(isSelected = true, probe = null, testing = true))
     }
 
+    @Test
+    fun savedRouteRequiresKnownPhysicalIdButCanVerifyViaUserWhenSystemIdIsMissing() = runBlocking {
+        val server = MediaServer(
+            "account", "公益服", "https://primary.test", ServerType.EMBY, "token", "u1",
+            routes = listOf(ServerRoute("r1", "备用", "https://backup.test")),
+        )
+        suspend fun select(expected: String?, system: String?, user: String?): String? {
+            val http = mockHttp { req ->
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/System/Info/Public") -> 403 to "blocked"
+                    path.endsWith("/System/Info") && system != null -> 200 to system
+                    path.endsWith("/Users/u1") && user != null -> 200 to user
+                    else -> 403 to "{}"
+                }
+            }
+            return ServerRouteFailover.findHealthyBackupRoute(
+                server, server.baseUrl, expected, http, ServerRouteHealthTracker(), "dev",
+            )?.url
+        }
+        val noId = """{"ServerName":"公益服","Version":"4.8"}"""
+        val userOnly = """{"Id":"u1"}"""
+        val verified = """{"Id":"u1","ServerId":"PHYS"}"""
+        assertNull(select("phys", null, userOnly))
+        assertNull(select("phys", noId, null))
+        assertNull(select("phys", noId, userOnly))
+        assertNull(select("phys", """{"Id":"other"}""", verified))
+        assertNull(select("phys", noId, """{"Id":"other","ServerId":"phys"}"""))
+        assertEquals("https://backup.test", select("phys", noId, verified))
+        assertEquals("https://backup.test", select(null, null, userOnly))
+        val masked = mockHttp { req ->
+            when {
+                req.url.encodedPath.endsWith("/System/Info/Public") -> 200 to noId
+                req.url.encodedPath.endsWith("/Users/u1") -> 200 to userOnly
+                else -> 403 to "{}"
+            }
+        }
+        val result = ServerRouteFailover.probeSavedRouteHealth(masked, server, "https://backup.test", "phys", "dev")
+        assertTrue(result.reachable)
+        assertFalse(result.identityMismatch)
+        assertFalse(result.eligibleForFailover)
+        assertEquals("身份待确认", formatRouteProbeTrailing(false, result, false))
+    }
+
     // [B5] Emby browse api_key 参数与常见非 443 HTTPS 反代端口探测优先级
     @Test
     fun embyBrowseAppendsApiKeyAndTlsPortsProbeHttpsBeforeHttp() = runBlocking {
@@ -280,16 +361,29 @@ class PublicEmbyEnhancementsCoreTest {
         assertTrue(capturedUrls.single().contains("api_key=tok-123"))
 
         assertEquals(
-            listOf("https://cf.example.com:2096", "http://cf.example.com:2096"),
+            listOf("https://cf.example.com:2096"),
             ServerAuthService.probeBaseUrlCandidates("cf.example.com:2096"),
         )
         assertEquals(
-            listOf("https://nas.example.com:8443", "http://nas.example.com:8443"),
+            listOf("https://nas.example.com:8443"),
             ServerAuthService.probeBaseUrlCandidates("nas.example.com:8443"),
+        )
+        assertEquals(
+            listOf("https://100.64.10.20:8443", "http://100.64.10.20:8443"),
+            ServerAuthService.probeBaseUrlCandidates("100.64.10.20:8443"),
         )
         assertEquals(
             listOf("http://emby.example.com:8096"),
             ServerAuthService.probeBaseUrlCandidates("emby.example.com:8096"),
+        )
+        // 中文输入法全角标点自动归一化为半角 ASCII URL，避免校验失败
+        assertEquals(
+            "http://127.0.0.1:8096",
+            MediaBrowserAuthPolicy.normalizeScheme("HTTP：／／127．0．0．1：8096／web"),
+        )
+        assertEquals(
+            listOf("https://emby.example.com:8443"),
+            ServerAuthService.probeBaseUrlCandidates("emby．example．com：8443"),
         )
     }
 
@@ -341,7 +435,7 @@ class PublicEmbyEnhancementsCoreTest {
                     baseUrl = "http://line1.example.com:8096",
                     defaultBaseUrl = "http://line1.example.com:8096",
                     type = ServerType.EMBY,
-                    allowInsecureHttp = true,
+                    allowInsecureHttp = false,
                 ),
             )
             val memDao = object : ServerAccountDao {
@@ -367,24 +461,57 @@ class PublicEmbyEnhancementsCoreTest {
                 override suspend fun touch(id: Long, ts: Long) = Unit
             }
             val repo = ServerRepository(memDao, mockHttp { 200 to "{}" })
+            // 无需手动开关：用户主动配置的服务器及其新增 HTTP 线路会自动登记放行，保证代理/公网 HTTP 与海报加载畅通
             repo.addServerRoute("s-http", "二号线", "http://line2.example.com:8097", select = true)
+            assertTrue(
+                MediaNetworkPolicy.isOriginAllowedCleartext(
+                    okhttp3.HttpUrl.Builder().scheme("http").host("line1.example.com").port(8096).build(),
+                ),
+            )
             assertTrue(
                 MediaNetworkPolicy.isOriginAllowedCleartext(
                     okhttp3.HttpUrl.Builder().scheme("http").host("line2.example.com").port(8097).build(),
                 ),
             )
         }
+
+        // 流媒体 302 跨源网盘直链：剥离 Emby 凭据头与误拼接的服务器 Token，且绝不重编码网盘签名参数（如 %2B / %3D）
+        val panUrlPreserved = app.cineark.tv.feature.player.stripLeakedServerTokensFromRawUrl(
+            rawUrl = "http://pan-cdn.example.net:8088/movie.mkv?token=pan_temp_tok&sign=a%2Bb%3Dc/1&expires=1999999",
+            serverTokens = setOf("emby-secret-999"),
+        )
+        assertNull("正常网盘签名 URL 不含服务器令牌时必须返回 null 以维持零重编码原对象", panUrlPreserved)
+
+        val panUrlLeakedCleaned = app.cineark.tv.feature.player.stripLeakedServerTokensFromRawUrl(
+            rawUrl = "http://pan-cdn.example.net:8088/movie.mkv?api_key=emby-secret-999&token=pan_temp_tok&sign=a%2Bb%3Dc/1",
+            serverTokens = setOf("emby-secret-999"),
+        )
+        assertEquals(
+            "http://pan-cdn.example.net:8088/movie.mkv?token=pan_temp_tok&sign=a%2Bb%3Dc/1",
+            panUrlLeakedCleaned,
+        )
+
+        // 崩溃日志脱敏需覆盖网盘/Alist 常用的 ?sign= 与 ?auth_key=
+        val redactedCrash = CrashHandler.sanitizeCrashText(
+            "GET https://cdn.example.com/d/film.mkv?sign=alistSignAbc:0&auth_key=1700-0-0-md5&expires=999",
+        )
+        assertFalse(redactedCrash.contains("alistSignAbc"))
+        assertFalse(redactedCrash.contains("1700-0-0-md5"))
+        assertTrue(redactedCrash.contains("sign=[REDACTED]"))
+        assertTrue(redactedCrash.contains("auth_key=[REDACTED]"))
+        assertTrue(redactedCrash.contains("expires=999"))
     }
 
     // [F5] & [F6] NextUp 过滤缓存序列化与「谁在看」保号天数预警分级
     @Test
     fun filterNextUpDeduplicatesResumeAndKeepAliveWatchStatusGradesDaysAccurately() {
-        val resumeEp = LibraryItem("ep-2", "第2集", ItemType.EPISODE, playbackPositionTicks = 500L, runTicks = 1000L)
+        val resumeEp = LibraryItem("ep-2", "第2集", ItemType.EPISODE, seriesId = "show-1", parentIndexNumber = 1, indexNumber = 2, playbackPositionTicks = 500L, runTicks = 1000L)
+        val earlierStaleEp = LibraryItem("ep-1-stale", "第1集", ItemType.EPISODE, seriesId = "show-1", parentIndexNumber = 1, indexNumber = 1)
         val playedEp = LibraryItem("ep-1", "第1集", ItemType.EPISODE, userDataPlayed = true)
         val movie = LibraryItem("m-1", "剧场版", ItemType.MOVIE)
-        val nextEp = LibraryItem("ep-3", "第3集", ItemType.EPISODE)
+        val nextEp = LibraryItem("ep-3", "第3集", ItemType.EPISODE, seriesId = "show-1", parentIndexNumber = 1, indexNumber = 3)
 
-        val filtered = filterNextUpItems(listOf(resumeEp, playedEp, movie, nextEp, nextEp), listOf(resumeEp))
+        val filtered = filterNextUpItems(listOf(resumeEp, earlierStaleEp, playedEp, movie, nextEp, nextEp), listOf(resumeEp))
         assertEquals(listOf("ep-3"), filtered.map { it.id })
 
         val home = CachedHome(
@@ -569,6 +696,28 @@ class PublicEmbyEnhancementsCoreTest {
         assertEquals("2049", numericRealTitle.distinctEpisodeTitle())
         assertEquals("第 1 季 · 第 5 集 · 2049", numericRealTitle.formatEpisodeEyebrowText())
 
+        val noisyReleaseOnly = LibraryItem(
+            id = "e38",
+            name = "庆余年 S01E38 1080p WEB-DL H265.mkv",
+            type = ItemType.EPISODE,
+            seriesName = "庆余年",
+            parentIndexNumber = 1,
+            indexNumber = 38,
+        )
+        assertNull(noisyReleaseOnly.distinctEpisodeTitle())
+        assertEquals("S1:E38", noisyReleaseOnly.cardSubtitleText())
+
+        val noisyWithRealTitle = LibraryItem(
+            id = "e38b",
+            name = "庆余年.S01E38.大东山之战.2160p.HDR.WEB-DL.mkv",
+            type = ItemType.EPISODE,
+            seriesName = "庆余年",
+            parentIndexNumber = 1,
+            indexNumber = 38,
+        )
+        assertEquals("大东山之战", noisyWithRealTitle.distinctEpisodeTitle())
+        assertEquals("S1:E38 - 大东山之战", noisyWithRealTitle.cardSubtitleText())
+
         val rawCoilLog = "RealImageLoader: 🚨 Failed - https://emby.example/emby/Users/u1/Images/Primary?maxWidth=128&quality=85&api_key=secret999"
         val sanitized = app.cineark.tv.core.crash.CrashHandler.sanitizeCrashText(rawCoilLog)
         assertFalse(sanitized.contains("secret999"))
@@ -627,5 +776,239 @@ class PublicEmbyEnhancementsCoreTest {
         )
         val ep3WithZhTracks = ep2NoZhTracks + AudioTrackMatchCandidate(flatIndex = 2, language = "zh-CN", channels = 2, codecLabel = "FLAC")
         assertEquals(2, matchExoAudioTrackIndex(ep3WithZhTracks, rememberedZhPref))
+    }
+
+    @Test
+    fun overviewMediaSpecChapterBackActionAndDanmakuFiltersBehaveCleanly() {
+        val rawJson = Json.parseToJsonElement(
+            """
+            {
+              "Id": "m-spec-1",
+              "Name": "葬送的芙莉莲",
+              "Type": "Movie",
+              "MediaSources": [
+                {
+                  "Id": "ms-1",
+                  "Name": "",
+                  "Path": "/mnt/media/anime/Frieren.2023.2160p.DV.P81.HEVC.mkv",
+                  "Container": "mkv",
+                  "Size": 4512345678,
+                  "Bitrate": 38600000,
+                  "MediaStreams": [
+                    {
+                      "Type": "Video",
+                      "Index": 0,
+                      "Codec": "hevc",
+                      "Profile": "Main 10",
+                      "Level": 153,
+                      "Width": 3840,
+                      "Height": 2160,
+                      "RealFrameRate": 23.976,
+                      "BitDepth": 10,
+                      "BitRate": 34200000,
+                      "VideoRange": "HDR",
+                      "VideoRangeType": "DOVIWithHDR10",
+                      "DvProfile": 8,
+                      "ColorSpace": "bt2020nc"
+                    },
+                    {
+                      "Type": "Audio",
+                      "Index": 1,
+                      "Language": "jpn",
+                      "DisplayTitle": "日语 FLAC 5.1",
+                      "Codec": "flac",
+                      "Channels": 6,
+                      "ChannelLayout": "5.1",
+                      "SampleRate": 48000,
+                      "BitRate": 1850000,
+                      "IsDefault": true
+                    },
+                    {
+                      "Type": "Subtitle",
+                      "Index": 2,
+                      "Language": "chi",
+                      "Title": "简日双语",
+                      "Codec": "ass",
+                      "IsExternal": false,
+                      "IsDefault": true
+                    },
+                    {
+                      "Type": "Subtitle",
+                      "Index": 3,
+                      "Language": "chi",
+                      "Title": "繁日双语",
+                      "Codec": "srt",
+                      "IsExternal": true,
+                      "IsForced": false
+                    }
+                  ]
+                }
+              ]
+            }
+            """.trimIndent(),
+        ).jsonObject
+        val parser = LibraryItemParser("https://emby.example.com", "tok123", emby = true)
+        val parsed = parser.mapItem(rawJson)
+        val ver = parsed.mediaVersions.single()
+        assertEquals("4K", ver.name)
+        assertEquals("Frieren.2023.2160p.DV.P81.HEVC.mkv", ver.fileName)
+        assertEquals(3840, ver.videoWidth)
+        assertEquals(2160, ver.videoHeight)
+        assertEquals(10, ver.videoBitDepth)
+        assertEquals(2, ver.subtitleTracks.size)
+
+        val namelessParsed = parser.mapItem(
+            Json.parseToJsonElement("""{"Id":"m-empty","Name":"无名片源","Type":"Movie","MediaSources":[{"Id":"ms-0","Name":""}]}""").jsonObject,
+        )
+        assertEquals("默认片源", namelessParsed.mediaVersions.single().name)
+
+        val spec = formatDetailsMediaInfo(parsed, ver)
+        assertNotNull(spec)
+        assertEquals("Frieren.2023.2160p.DV.P81.HEVC.mkv", spec!!.fileName)
+        assertTrue(spec.filePath?.contains("/mnt/media/anime/") == true)
+        assertTrue(spec.summaryPill?.contains("MKV") == true)
+        assertTrue(spec.videoTiles.any { it.label == "分辨率" && it.value.contains("3840×2160") })
+        assertTrue(spec.videoTiles.any { it.label == "帧率 / 色深" && it.value.contains("10-bit") })
+        assertEquals(1, spec.audioTracks.size)
+        assertTrue(spec.audioTracks.single().subtitleLine.contains("48 kHz"))
+        assertEquals(2, spec.subtitleTracks.size)
+        assertFalse(spec.subtitleTracks[0].isExternal)
+        assertTrue(spec.subtitleTracks[1].isExternal)
+
+        // 章节下拉抽屉返回键分层
+        assertEquals(
+            PlayerBackAction.CLOSE_CHAPTERS,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                chapterDrawerVisible = true,
+            ),
+        )
+
+        // 弹幕位置/彩色屏蔽与同屏密度上限
+        val topDm = Danmaku(id = "d-top", text = "顶部弹幕", timeMs = 100L, durationMs = 5_000L, mode = DanmakuMode.TOP, color = 0xFFFFFF)
+        val bottomDm = Danmaku(id = "d-bot", text = "底部弹幕", timeMs = 100L, durationMs = 5_000L, mode = DanmakuMode.BOTTOM, color = 0xFFFFFF)
+        val colorDm = Danmaku(id = "d-col", text = "彩色弹幕", timeMs = 100L, durationMs = 5_000L, mode = DanmakuMode.ROLLING, color = 0xFF3366)
+        val whiteDm = Danmaku(id = "d-wht", text = "白色弹幕", timeMs = 100L, durationMs = 5_000L, mode = DanmakuMode.ROLLING, color = 0xFFFFFF)
+        val filterCfg = DanmakuConfig(blockTop = true, blockBottom = true, blockColor = true, maxScreenCount = 5)
+        assertTrue(isDanmakuBlocked(topDm, filterCfg))
+        assertTrue(isDanmakuBlocked(bottomDm, filterCfg))
+        assertTrue(isDanmakuBlocked(colorDm, filterCfg))
+        assertFalse(isDanmakuBlocked(whiteDm, filterCfg))
+
+        val ctx = DanmakuContext(filterCfg)
+        ctx.loadDanmaku(
+            (1..20).map { idx ->
+                Danmaku(id = "d-$idx", text = "滚动$idx", timeMs = idx * 10L, durationMs = 5_000L, mode = DanmakuMode.ROLLING, color = 0xFFFFFF)
+            } + listOf(topDm, bottomDm, colorDm),
+        )
+        ctx.update(500L, 16L, 1920, 1080)
+        assertTrue("清爽密度上限应限制在屏弹幕条数 <= 5", ctx.pendingDrawOps.size in 1..5)
+    }
+
+    @Test
+    fun distinctMediaInfoVersionLabelsDisambiguateSameResolutionVersions() {
+        val sameResDiffRange = formatDistinctMediaInfoVersionLabels(
+            listOf(
+                MediaVersion(id = "v1", name = "Demo.2160p.DV.mkv", resolution = "4K", videoRange = "DOVI", dvProfile = "8.1", bitrate = 24_000_000L),
+                MediaVersion(id = "v2", name = "Demo.2160p.HDR.mkv", resolution = "4K", videoRange = "HDR10", bitrate = 18_000_000L),
+            ),
+        )
+        assertEquals(2, sameResDiffRange.distinct().size)
+        assertTrue(sameResDiffRange[0].contains("DV") || sameResDiffRange[0].contains("杜比"))
+        assertTrue(sameResDiffRange[1].contains("HDR10"))
+
+        val sameResDiffBitrate = formatDistinctMediaInfoVersionLabels(
+            listOf(
+                MediaVersion(id = "v1", name = "Movie.2024.4K.mkv", resolution = "4K", bitrate = 32_000_000L, sizeBytes = 25L * 1024 * 1024 * 1024),
+                MediaVersion(id = "v2", name = "Movie.2024.4K.mkv", resolution = "4K", bitrate = 12_000_000L, sizeBytes = 9L * 1024 * 1024 * 1024),
+            ),
+        )
+        assertEquals(2, sameResDiffBitrate.distinct().size)
+        assertTrue(sameResDiffBitrate[0].contains("32.0 Mbps"))
+        assertTrue(sameResDiffBitrate[1].contains("12.0 Mbps"))
+
+        val twinVersions = formatDistinctMediaInfoVersionLabels(
+            listOf(
+                MediaVersion(id = "v1", name = "Same", resolution = "1080p"),
+                MediaVersion(id = "v2", name = "Same", resolution = "1080p"),
+            ),
+        )
+        assertEquals(listOf("1080p #1", "1080p #2"), twinVersions)
+    }
+
+    @Test
+    fun streamingHttpClientStripsLeakedTokenWithoutServerOriginAndHonorsAllowInsecureHttp() {
+        MockWebServer().use { origin ->
+            MockWebServer().use { cdn ->
+                // 即使 serverOriginUrl 为 null（如背景预告片场景），也应从 primaryUrl/primaryHostHeaders 提取令牌并在跨源 302 时剥离
+                val leakedDirect = cdn.url("/trailer.mp4?api_key=origin-secret-tok&sign=a%2Bb%3Dc")
+                origin.enqueue(MockResponse().setResponseCode(302).setHeader("Location", leakedDirect))
+                cdn.enqueue(MockResponse().setResponseCode(200).setBody("MP4"))
+                val trailerOriginUrl = origin.url("/emby/Videos/12/stream.mp4?Static=true&api_key=origin-secret-tok")
+                val client = createStreamingHttpClient(
+                    baseClient = OkHttpClient.Builder().proxy(Proxy.NO_PROXY).build(),
+                    primaryUrl = trailerOriginUrl.toString(),
+                    primaryHostHeaders = mapOf("X-Emby-Token" to "origin-secret-tok"),
+                    activePlayback = false,
+                    serverOriginUrl = null,
+                    serverAuthHeaders = emptyMap(),
+                )
+                client.newCall(Request.Builder().url(trailerOriginUrl).build()).execute().use { resp ->
+                    assertEquals(200, resp.code)
+                }
+                origin.takeRequest()
+                val cdnReq = cdn.takeRequest()
+                assertNull("跨源 302 不得携带 X-Emby-Token 请求头", cdnReq.getHeader("X-Emby-Token"))
+                assertFalse("跨源 302 URL 不得泄露原服 api_key", cdnReq.path.orEmpty().contains("origin-secret-tok"))
+                assertTrue("跨源网盘签名参数必须保留零重编码", cdnReq.path.orEmpty().contains("sign=a%2Bb%3Dc"))
+            }
+        }
+
+        // allowInsecureHttp = false 时经代理访问非白名单公网明文必须被拦下
+        MockWebServer().use { proxy ->
+            val strictClient = createStreamingHttpClient(
+                baseClient = OkHttpClient.Builder()
+                    .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress(proxy.hostName, proxy.port)))
+                    .restrictCleartextToLan()
+                    .build(),
+                primaryUrl = "http://pub-unlisted.example.invalid/stream.mkv",
+                primaryHostHeaders = emptyMap(),
+                activePlayback = true,
+                allowInsecureHttp = false,
+            )
+            assertThrows(ProtocolException::class.java) {
+                strictClient.newCall(Request.Builder().url("http://pub-unlisted.example.invalid/stream.mkv").build()).execute().close()
+            }
+        }
+    }
+
+    @Test
+    fun parseExternalSubtitlesIgnoresExternalAudioStreams() {
+        val sourceJson = Json.parseToJsonElement(
+            """{
+                "Id":"src-1",
+                "MediaStreams":[
+                    {"Type":"Audio","IsExternal":true,"Index":1,"Codec":"aac","Language":"jpn","DisplayTitle":"外挂日语评论音轨","DeliveryUrl":"/Videos/m1/src-1/Audio/1/Stream.aac"},
+                    {"Type":"Subtitle","IsExternal":true,"Index":2,"Codec":"srt","Language":"chi","DisplayTitle":"简体中文外挂","DeliveryUrl":"/Videos/m1/src-1/Subtitles/2/Stream.srt"},
+                    {"Type":"Subtitle","IsExternal":false,"Index":3,"Codec":"ass","Language":"chi","DisplayTitle":"内封特效字幕"}
+                ]
+            }""",
+        ).jsonObject
+        val parsed = parseExternalSubtitlesFromMediaSource(
+            source = sourceJson,
+            itemId = "m1",
+            srcId = "src-1",
+            baseUrl = "https://emby.test",
+            apiRoot = "https://emby.test/emby",
+            token = "tok",
+        )
+        assertEquals(listOf(2), parsed.map { it.index })
+        assertEquals("简体中文外挂", parsed.single().title)
+        assertEquals("srt", parsed.single().codec)
     }
 }

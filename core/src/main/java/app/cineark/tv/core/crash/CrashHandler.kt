@@ -95,7 +95,7 @@ object CrashHandler {
         RegexOption.IGNORE_CASE,
     )
     private val QUERY_SECRET_REGEX = Regex(
-        """((?:[?&;]|^|\b)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|x-emby-token|x-mediabrowser-token|token|password|passwd|secret|signature|sig|session[_-]?id)(?:=|%3d))([^&\s"'#]+)""",
+        """((?:[?&;]|^|\b)(?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|auth[_-]?key|x-emby-token|x-mediabrowser-token|x-amz-signature|x-amz-security-token|token|password|passwd|secret|signature|sign|sig|policy|session[_-]?id)(?:=|%3d))([^&\s"'#]+)""",
         RegexOption.IGNORE_CASE,
     )
     private val HEADER_SECRET_REGEX = Regex(

@@ -26,6 +26,7 @@ import app.cineark.tv.feature.server.hydratedForServer
 import app.cineark.tv.feature.server.sanitizedForDisk
 import app.cineark.tv.core.data.net.RequestBackoffException
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.account.AccountAndRouteCoordinator
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.server.ExternalSubtitle
@@ -802,11 +803,11 @@ class NonP0HardeningTest {
                     200,
                     """{"Id":"OTHER-SERVER","ProductName":"Jellyfin Server"}""",
                 )
-                "matched.example.com" -> jsonResponse(
-                    req,
-                    200,
-                    """{"Id":"PHYS-OK","ProductName":"Jellyfin Server"}""",
-                )
+                "matched.example.com" -> when (req.url.encodedPath) {
+                    "/System/Info/Public" -> jsonResponse(req, 200, """{"ServerName":"Main"}""")
+                    "/System/Info" -> jsonResponse(req, 200, """{"Id":"PHYS-OK"}""")
+                    else -> jsonResponse(req, 403, "{}")
+                }
                 else -> jsonResponse(req, 503, "{}")
             }
         }
@@ -871,7 +872,8 @@ class NonP0HardeningTest {
             coordinator.clearRouteError()
             assertNull(store.value.routeError)
 
-            // 切换到物理身份匹配的线路：成功切换且 routeError 为空
+            // 已保存线路的公开接口隐藏 ID，测速和手动切换都能用鉴权接口确认身份。
+            assertTrue(repo.testServerRoutes("acct-route").getValue("https://matched.example.com").eligibleForFailover)
             val goodJob = scope.captureLaunch { coordinator.selectServerRoute("acct-route", "https://matched.example.com") }
             withTimeout(5_000L) { goodJob.join() }
             assertNull(store.value.routeError)
@@ -1003,5 +1005,106 @@ class NonP0HardeningTest {
         val turnedOff = turnedOn.copy(isolatedAccountMode = false)
         assertEquals(listOf("a", "b"), turnedOff.personalServers().map { it.id })
         assertTrue(crossSearchPref && !turnedOff.isolatedAccountMode)
+    }
+
+    @Test
+    fun accountAndRouteCoordinatorHardBlocksMismatchAndRequiresConfirmationForUnverifiedRoutes() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("route-confirm-test").toFile()
+        val accounts = mutableListOf(
+            ServerAccount(
+                id = 1,
+                serverId = "srv-1",
+                physicalServerId = "phys-real",
+                userId = "u1",
+                name = "主力服",
+                baseUrl = "https://primary.example.com",
+                defaultBaseUrl = "https://primary.example.com",
+                accessToken = "secret-tok",
+                type = ServerType.EMBY,
+            ),
+        )
+        val dao = object : ServerAccountDao {
+            override suspend fun all() = accounts.toList()
+            override suspend fun byServerId(serverId: String) = accounts.firstOrNull { it.serverId == serverId }
+            override suspend fun active() = accounts.firstOrNull()
+            override suspend fun upsert(account: ServerAccount): Long {
+                val idx = accounts.indexOfFirst { it.serverId == account.serverId }
+                if (idx >= 0) accounts[idx] = account else accounts += account
+                return account.id.takeIf { it > 0 } ?: 1L
+            }
+            override suspend fun delete(id: Long) { accounts.removeAll { it.id == id } }
+            override suspend fun deleteByServerId(serverId: String) { accounts.removeAll { it.serverId == serverId } }
+            override suspend fun updateProfileFields(profile: ServerProfileUpdate) = 1
+            override suspend fun touch(id: Long, ts: Long) {}
+        }
+        val leakedTokenRequests = mutableListOf<String>()
+        val http = mockHttp { req ->
+            val host = req.url.host
+            if (host != "primary.example.com") {
+                val embyAuth = req.header("X-Emby-Authorization").orEmpty()
+                val hasToken = !req.header("X-Emby-Token").isNullOrBlank() ||
+                    !req.header("Authorization").isNullOrBlank() ||
+                    embyAuth.contains("Token=", ignoreCase = true) ||
+                    embyAuth.contains("secret-tok") ||
+                    !req.url.queryParameter("api_key").isNullOrBlank()
+                if (hasToken) leakedTokenRequests += req.url.toString()
+            }
+            when (host) {
+                "wrong-server.example.com" -> jsonResponse(req, 200, """{"Id":"phys-other","ServerName":"Other"}""")
+                "waf-403.example.com" -> Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(403)
+                    .message("Forbidden")
+                    .body("Access Denied".toResponseBody("text/plain".toMediaType()))
+                    .build()
+                else -> jsonResponse(req, 200, """{"Id":"phys-real","ServerName":"Primary"}""")
+            }
+        }
+        val repo = ServerRepository(dao, http)
+        val initialServer = repo.account("srv-1")!!
+        val store = MainStateStore(MainUiState(servers = listOf(initialServer), activeServer = initialServer))
+        val coordinator = AccountAndRouteCoordinator(
+            appContext = object : Application() { override fun getFilesDir(): File = dir },
+            serverRepository = { repo },
+            accountIconCatalogRepository = { error("unused") },
+            scope = this,
+            readAccount = { store.accountState.value },
+            updateAccount = store::updateAccount,
+            onReloadServerHome = {},
+            reportError = { _, e -> e.message ?: "err" },
+            clockMs = { 1000L },
+            onServerRemoved = {},
+            onRemoveHomeCacheTimestamp = {},
+        )
+        try {
+            // 1) 不同物理服务器身份必须硬拦截，不保存也不弹二次确认
+            coordinator.addServerRoute("srv-1", "错服线路", "https://wrong-server.example.com")
+            coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            assertNotNull("不同服务器身份必须提示 routeError", store.accountState.value.routeError)
+            assertNull("不同服务器身份绝不得弹出可强制保存的二次确认", store.accountState.value.pendingRouteConfirmation)
+            assertTrue("错服线路绝不得入库", repo.account("srv-1")!!.routes.isEmpty())
+
+            // 2) 公开接口 403 / 不可达时绝不直接保存或切服，也不向候选地址发送凭据，而是进入待用户二次确认态
+            coordinator.addServerRoute("srv-1", "公益服线路", "https://waf-403.example.com")
+            coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            val pending = store.accountState.value.pendingRouteConfirmation
+            assertNotNull("403 未核验线路应等待用户显式二次确认", pending)
+            assertEquals("https://waf-403.example.com", pending!!.routeUrl)
+            assertFalse("403 不可达探测 reachable 应为 false", pending.reachable)
+            assertTrue("未确认前绝不得保存线路", repo.account("srv-1")!!.routes.isEmpty())
+            assertEquals("未确认前绝不得切换当前激活地址", "https://primary.example.com", store.accountState.value.activeServer?.baseUrl)
+            assertTrue("探测未核验地址期间绝不得发送任何访问令牌", leakedTokenRequests.isEmpty())
+
+            // 3) 用户显式确认后保存线路，且因当前不可达保留原激活线路不破坏首页
+            coordinator.confirmPendingRoute()
+            coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            assertNull(store.accountState.value.pendingRouteConfirmation)
+            assertEquals(listOf("https://waf-403.example.com"), repo.account("srv-1")!!.routes.map { it.url })
+            assertEquals("https://primary.example.com", store.accountState.value.activeServer?.baseUrl)
+            assertTrue("确认不可达线路仅保存不激活时也不得发送访问令牌", leakedTokenRequests.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 }

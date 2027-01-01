@@ -78,33 +78,129 @@ class ImdbProvider(private val http: OkHttpClient) {
                     val qid = o.str("qid").trim().lowercase()
                     val itemYear = o.int("y")
                     val rank = o.int("rank") ?: Int.MAX_VALUE
-                    var score = (20 - idx.coerceAtMost(20)) * 2
-                    if (isTv != null) {
-                        val tvLike = qid == "tvseries" || qid == "tvminiseries" || qid == "tvspecial"
-                        val movieLike = qid == "movie" || qid == "tvmovie" || qid == "video"
-                        score += when {
-                            isTv && tvLike -> 30
-                            !isTv && movieLike -> 30
-                            (isTv && movieLike) || (!isTv && tvLike) -> -25
-                            else -> 0
-                        }
-                    }
-                    if (year != null && itemYear != null) {
-                        score += when {
-                            itemYear == year -> 40
-                            kotlin.math.abs(itemYear - year) == 1 -> 18
-                            kotlin.math.abs(itemYear - year) >= 3 -> -20
-                            else -> 0
-                        }
-                    }
-                    if (title.equals(q, ignoreCase = true)) score += 25
-                    if (rank < 10_000) score += 5
+                    val score = scoreSuggestionCandidate(
+                        query = q,
+                        queryYear = year,
+                        queryIsTv = isTv,
+                        title = title,
+                        qid = qid,
+                        itemYear = itemYear,
+                        rank = rank,
+                        index = idx,
+                    )
+                    if (score == Int.MIN_VALUE) return@mapNotNullIndexed null
                     Triple(id, score, idx)
                 }
-                candidates.maxWithOrNull(compareBy<Triple<String, Int, Int>> { it.second }.thenByDescending { -it.third })?.first
+                candidates
+                    .filter { it.second >= MIN_ACCEPT_SCORE }
+                    .maxWithOrNull(compareBy<Triple<String, Int, Int>> { it.second }.thenByDescending { -it.third })
+                    ?.first
             }
         }.getOrNull()
     }
+
+    internal fun scoreSuggestionCandidate(
+        query: String,
+        queryYear: Int?,
+        queryIsTv: Boolean?,
+        title: String,
+        qid: String,
+        itemYear: Int?,
+        rank: Int,
+        index: Int,
+    ): Int {
+        val cleanQ = query.trim()
+        val cleanT = title.trim()
+        if (cleanQ.isEmpty() || cleanT.isEmpty()) return Int.MIN_VALUE
+        val normQid = qid.trim().lowercase()
+        if (normQid in REJECTED_QIDS) return Int.MIN_VALUE
+
+        val tvLike = normQid in TV_QIDS
+        val movieLike = normQid in MOVIE_QIDS
+        // 严格类型隔离：剧集/综艺绝不允许在模糊搜索里跨类匹配为电影，电影也不匹配为剧集。
+        if (queryIsTv == true && movieLike) return Int.MIN_VALUE
+        if (queryIsTv == false && tvLike) return Int.MIN_VALUE
+
+        val queryHasCjk = CJK_REGEX.containsMatchIn(cleanQ)
+        val titleHasCjk = CJK_REGEX.containsMatchIn(cleanT)
+        val crossScriptCjkToLatin = queryHasCjk && !titleHasCjk
+
+        var score = (10 - index.coerceAtMost(10))
+        if (crossScriptCjkToLatin) {
+            // IMDb suggestion 支持中文别名反查英文主标题：仅允许前排且类型与年份高置信匹配，严防无关外片串入。
+            if (index > 2) return Int.MIN_VALUE
+            if (queryIsTv != null && !tvLike && !movieLike) return Int.MIN_VALUE
+            if (queryYear != null) {
+                if (itemYear == null || kotlin.math.abs(itemYear - queryYear) > 1) return Int.MIN_VALUE
+            } else if (rank > 50_000) {
+                return Int.MIN_VALUE
+            }
+            score += 18
+        } else {
+            val titleScore = computeTitleMatchScore(cleanQ, cleanT)
+            if (titleScore == Int.MIN_VALUE) return Int.MIN_VALUE
+            score += titleScore
+        }
+
+        if (queryIsTv != null) {
+            score += when {
+                queryIsTv && tvLike -> 30
+                !queryIsTv && movieLike -> 30
+                else -> -10
+            }
+        }
+        if (queryYear != null && itemYear != null) {
+            val diff = kotlin.math.abs(itemYear - queryYear)
+            score += when {
+                diff == 0 -> 40
+                diff == 1 -> 18
+                diff == 2 -> -15
+                else -> -45
+            }
+            if (diff >= 4 && !cleanT.equals(cleanQ, ignoreCase = true)) return Int.MIN_VALUE
+        }
+        if (rank < 10_000) score += 5
+        return score
+    }
+
+    private fun computeTitleMatchScore(query: String, title: String): Int {
+        val normQ = normalize(query)
+        val normT = normalize(title)
+        if (normQ.isEmpty() || normT.isEmpty()) return Int.MIN_VALUE
+        val normQNoSeason = normalize(stripSeasonSuffix(query))
+        val normTNoSeason = normalize(stripSeasonSuffix(title))
+        if (normT == normQ) return 60
+        if (normQNoSeason.isNotEmpty() && normTNoSeason == normQNoSeason) return 55
+        val shorter = minOf(normQ.length, normT.length)
+        val longer = maxOf(normQ.length, normT.length)
+        if (shorter >= 2 && (normT.startsWith(normQ) || normQ.startsWith(normT)) && shorter * 2 >= longer) {
+            return 34
+        }
+        if (shorter >= 3 && (normT.contains(normQ) || normQ.contains(normT)) && shorter * 10 >= longer * 4) {
+            return 22
+        }
+        val qTokens = tokenize(stripSeasonSuffix(query))
+        val tTokens = tokenize(stripSeasonSuffix(title))
+        if (qTokens.isNotEmpty() && tTokens.isNotEmpty()) {
+            val overlap = qTokens.intersect(tTokens).size
+            val ratio = overlap.toDouble() / maxOf(qTokens.size, tTokens.size)
+            if (overlap >= 2 && ratio >= 0.6) return 26
+        }
+        return Int.MIN_VALUE
+    }
+
+    private fun stripSeasonSuffix(s: String): String =
+        SEASON_SUFFIX_REGEX.replace(s.trim(), "").trim()
+
+    private fun normalize(s: String): String =
+        s.lowercase().replace(NORMALIZE_REGEX, "")
+
+    private fun tokenize(s: String): Set<String> =
+        s.lowercase()
+            .split(TOKEN_SPLIT_REGEX)
+            .map { it.trim() }
+            .filter { it.length >= 2 }
+            .toSet()
 
     suspend fun byId(tt: String): ImdbTitle? {
         val cleanId = tt.trim()
@@ -169,7 +265,15 @@ class ImdbProvider(private val http: OkHttpClient) {
         (this[key] as? JsonPrimitive)?.doubleOrNull ?: (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
 
     companion object {
+        internal const val MIN_ACCEPT_SCORE = 55
         private val IMDB_ID_REGEX = Regex("^tt\\d{5,}$")
+        private val TV_QIDS = setOf("tvseries", "tvminiseries", "tvspecial", "tvshort")
+        private val MOVIE_QIDS = setOf("movie", "tvmovie", "video")
+        private val REJECTED_QIDS = setOf("videogame", "podcastseries", "podcastepisode", "musicvideo", "tvepisode")
+        private val CJK_REGEX = Regex("[\\u4E00-\\u9FFF\\u3040-\\u30FF\\uAC00-\\uD7AF]")
+        private val SEASON_SUFFIX_REGEX = Regex("\\s*(?:第[一二三四五六七八九十百\\d]+[季部]|Season\\s*\\d+|S\\d{1,2})\\s*$", RegexOption.IGNORE_CASE)
+        private val NORMALIZE_REGEX = Regex("[\\s:：·•\\-—_.,，。!！?？()（）\\[\\]【】'\"`]+")
+        private val TOKEN_SPLIT_REGEX = Regex("[^\\p{L}\\p{Nd}]+")
         private const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
     }

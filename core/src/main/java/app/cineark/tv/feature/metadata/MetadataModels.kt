@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
 data class AggregatedMetadata(
     val title: String,
     val originalTitle: String? = null,
+    val originalLanguage: String? = null,
     val year: Int? = null,
     val overview: String? = null,
     val posterUrl: String? = null,     // image.tmdb.org/t/p/...

@@ -26,6 +26,7 @@ import app.cineark.tv.core.settings.resolveTmdbKey
 import app.cineark.tv.core.settings.resolveTmdbLanguage
 import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.home.HomeChartsRepository
+import app.cineark.tv.feature.home.resetServerLibraryLayout
 import app.cineark.tv.feature.intro.IntroRepository
 import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.search.SearchHistoryStore
@@ -46,7 +47,7 @@ class AppGraph(private val ctx: Context) {
         okhttp3.ConnectionPool(10, 5, TimeUnit.MINUTES)
     }
 
-    /** 两个调度器共享连接池和限流冷却时间，每台主机最多 3 路 API 和 2 路图片。 */
+    /** 两个调度器共享连接池和限流冷却时间，每台主机最多 3 路 API 和 4 路图片。 */
     val httpClient: OkHttpClient by lazy {
         val dispatcher = okhttp3.Dispatcher().apply {
             maxRequests = 32
@@ -83,8 +84,8 @@ class AppGraph(private val ctx: Context) {
     /** 图片队列与 API 隔离，滚屏不占用 API 槽位，且图片退避与前景 API 独立。 */
     val imageHttpClient: OkHttpClient by lazy {
         val imageDispatcher = okhttp3.Dispatcher().apply {
-            maxRequests = 24
-            maxRequestsPerHost = 2
+            maxRequests = 32
+            maxRequestsPerHost = 4
         }
         httpClient.newBuilder()
             .dispatcher(imageDispatcher)
@@ -194,6 +195,14 @@ class AppGraph(private val ctx: Context) {
                 val remaining = serverAccountDao.all().map { it.serverId }.toSet()
                 LibraryCacheStorage.removeAccount(ctx, id, remaining)
                 ctx.getSharedPreferences("cineark_recent_library_views", Context.MODE_PRIVATE).edit { remove(id) }
+                val layoutKey = "${clientPlatform.flavorTag}_server_library_layouts"
+                val rawLayouts = settingsStore.rawPrefsSnapshot()[layoutKey] as? String
+                if (!rawLayouts.isNullOrBlank()) {
+                    val cleanedLayouts = resetServerLibraryLayout(rawLayouts, id)
+                    if (cleanedLayouts != rawLayouts) {
+                        settingsStore.updateDeviceSetting(layoutKey, cleanedLayouts)
+                    }
+                }
                 queue.finish(id)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

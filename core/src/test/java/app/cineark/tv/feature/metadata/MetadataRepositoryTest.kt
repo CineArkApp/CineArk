@@ -753,4 +753,78 @@ class MetadataRepositoryTest {
         assertNotNull(retry)
         assertEquals("盗梦空间", retry!!.title)
     }
+
+    @Test
+    fun varietyShowRejectsAmericanMovieImdbMismatchAndRetainsUnratedDoubanId() = runBlocking {
+        val dao = FakeMetadataCacheDao()
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            when {
+                u.contains("wikipedia.org") -> 404 to "{}"
+                u.contains("v3.sg.media-imdb.com/suggestion") -> 200 to """
+                    {"d":[
+                      {"id":"tt0093894","l":"The Running Man","qid":"movie","y":1987,"rank":320},
+                      {"id":"tt1234567","l":"Unrelated American Comedy","qid":"movie","y":2024,"rank":500},
+                      {"id":"tt7654321","l":"Random US Reality TV","qid":"tvSeries","y":2024,"rank":120}
+                    ]}
+                """.trimIndent()
+                u.contains("m.douban.com/rexxar/api/v2/search/weixin") -> 200 to """
+                    {"items":[
+                      {"layout":"subject","target_type":"tv","target":{"id":"36888888","title":"奔跑吧 第十二季","year":"2024","rating":{"value":0,"count":0}}}
+                    ]}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val movieOnlyHttp = mockHttp { req ->
+            if (req.url.toString().contains("v3.sg.media-imdb.com/suggestion")) {
+                200 to """
+                    {"d":[
+                      {"id":"tt0093894","l":"The Running Man","qid":"movie","y":1987,"rank":320},
+                      {"id":"tt1234567","l":"Unrelated American Comedy","qid":"movie","y":2024,"rank":500}
+                    ]}
+                """.trimIndent()
+            } else 404 to "{}"
+        }
+        val imdbProvider = app.cineark.tv.feature.metadata.providers.ImdbProvider(movieOnlyHttp)
+        assertNull(imdbProvider.searchId("奔跑吧 第十二季", year = 2024, isTv = true))
+        assertNull(imdbProvider.searchId("Keep Running", year = 2024, isTv = true))
+
+        val repo = MetadataRepository(dao, http, tmdbKeyProvider = { "" })
+        val md = repo.fetchForItem(
+            title = "奔跑吧 第十二季",
+            year = 2024,
+            isTv = true,
+            genres = listOf("真人秀", "综艺"),
+            enabledRatingSources = setOf("豆瓣", "IMDb"),
+        )
+        assertNotNull(md)
+        assertEquals("36888888", md?.externalIds?.douban)
+        assertNull(md?.externalIds?.imdb)
+        assertNull(md?.ratings?.douban)
+    }
+
+    @Test
+    fun tmdbSearchRejectsUnrelatedFirstResultAndPicksMatchingTitle() = runBlocking {
+        val http = mockHttp { req ->
+            val u = req.url.toString()
+            when {
+                "/3/search/tv" in u && "query=%E5%93%88%E5%93%88" in u -> 200 to """
+                    {"results":[
+                      {"id":11111,"name":"Completely Unrelated US Show","original_name":"Completely Unrelated US Show","first_air_date":"2024-01-01"},
+                      {"id":22222,"name":"哈哈哈哈哈","original_name":"哈哈哈哈哈","first_air_date":"2024-03-23"}
+                    ]}
+                """.trimIndent()
+                "/3/search/tv" in u -> 200 to """
+                    {"results":[
+                      {"id":99999,"name":"Totally Different Movie","original_name":"Totally Different Movie","first_air_date":"2018-05-01"}
+                    ]}
+                """.trimIndent()
+                else -> 404 to "{}"
+            }
+        }
+        val tmdb = app.cineark.tv.feature.metadata.providers.TmdbProvider(http, "test-key")
+        assertEquals(22222L, tmdb.search("哈哈哈哈哈", year = 2024, isTv = true))
+        assertNull(tmdb.search("某冷门国内综艺", year = 2025, isTv = true))
+    }
 }

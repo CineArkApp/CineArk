@@ -444,4 +444,107 @@ class PlayerControllerLogicTest {
         assertNull(ctrl.danmakuSearchError)
         assertTrue(ctrl.danmakuCandidates.isEmpty())
     }
+
+    @Test
+    fun applyDanmakuStylePartialArgumentsPreserveExistingBlockFlags() = runBlocking {
+        val ctrl = PlayerIntroDanmakuController(
+            context = Application(),
+            scope = this,
+            danmakuRepo = DanmakuRepository(OkHttpClient()),
+            introRepo = IntroRepository(OkHttpClient()),
+            playerProvider = { null },
+            lastSourceProvider = { null },
+            resumeItemIdProvider = { null },
+            onStartTicker = {},
+        )
+        ctrl.applyDanmakuStyle(
+            opacity = 0.85f,
+            fontSizeLabel = "标准",
+            speedLabel = "1×",
+            areaLabel = "半屏",
+            blockTop = true,
+            blockBottom = true,
+            blockColor = true,
+            densityLabel = "清爽",
+        )
+        assertTrue(ctrl.currentDanmakuConfig.blockTop)
+        assertTrue(ctrl.currentDanmakuConfig.blockBottom)
+        assertTrue(ctrl.currentDanmakuConfig.blockColor)
+
+        // 仅修改字号/速度而不传屏蔽参数时，已开启的屏蔽位必须保持为 true
+        ctrl.applyDanmakuStyle(
+            opacity = 0.85f,
+            fontSizeLabel = "大",
+            speedLabel = "1.25×",
+            areaLabel = "全屏",
+        )
+        assertTrue("局部样式调用不得重置 blockTop", ctrl.currentDanmakuConfig.blockTop)
+        assertTrue("局部样式调用不得重置 blockBottom", ctrl.currentDanmakuConfig.blockBottom)
+        assertTrue("局部样式调用不得重置 blockColor", ctrl.currentDanmakuConfig.blockColor)
+    }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun subtitleOffsetSampleStreamShiftsDataBuffersAndPreservesEosAndFormatReads() {
+        assertEquals(12_500_000L, computeShiftedSubtitleSampleTimeUs(10_000_000L, 2_500L))
+        assertEquals(-4_000_000L, computeShiftedSubtitleSampleTimeUs(1_000_000L, -5_000L))
+        assertEquals(-SUBTITLE_OFFSET_MAX_MS * 1_000L, computeShiftedSubtitleSampleTimeUs(0L, -120_000L))
+        assertEquals(
+            androidx.media3.common.C.TIME_UNSET,
+            computeShiftedSubtitleSampleTimeUs(androidx.media3.common.C.TIME_UNSET, 2_500L),
+        )
+        assertEquals(
+            androidx.media3.common.C.TIME_END_OF_SOURCE,
+            computeShiftedSubtitleSampleTimeUs(androidx.media3.common.C.TIME_END_OF_SOURCE, 2_500L),
+        )
+
+        var offsetMs = 2_500L
+        var nextResult = androidx.media3.common.C.RESULT_BUFFER_READ
+        var nextTimeUs = 10_000_000L
+        var nextEos = false
+        val fakeDelegate = object : androidx.media3.exoplayer.source.SampleStream {
+            override fun isReady(): Boolean = true
+            override fun maybeThrowError() {}
+            override fun skipData(positionUs: Long): Int = 0
+            override fun readData(
+                formatHolder: androidx.media3.exoplayer.FormatHolder,
+                buffer: androidx.media3.decoder.DecoderInputBuffer,
+                readFlags: Int,
+            ): Int {
+                buffer.clear()
+                if (nextEos) buffer.addFlag(androidx.media3.common.C.BUFFER_FLAG_END_OF_STREAM)
+                buffer.timeUs = nextTimeUs
+                return nextResult
+            }
+        }
+        val wrapped = SubtitleOffsetSampleStream(fakeDelegate) { offsetMs }
+        val fmtHolder = androidx.media3.exoplayer.FormatHolder()
+        val buf = androidx.media3.decoder.DecoderInputBuffer(
+            androidx.media3.decoder.DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DISABLED,
+        )
+
+        // 正向延后偏移
+        assertEquals(androidx.media3.common.C.RESULT_BUFFER_READ, wrapped.readData(fmtHolder, buf, 0))
+        assertEquals(12_500_000L, buf.timeUs)
+
+        // 负向提前偏移（保留负向媒体时间由 BaseRenderer 叠加 streamOffsetUs，避免提前截断跨 0 点字幕尾部）
+        offsetMs = -15_000L
+        assertEquals(androidx.media3.common.C.RESULT_BUFFER_READ, wrapped.readData(fmtHolder, buf, 0))
+        assertEquals(-5_000_000L, buf.timeUs)
+
+        // EOS 缓冲不得改写时间戳
+        offsetMs = 3_000L
+        nextEos = true
+        nextTimeUs = 20_000_000L
+        assertEquals(androidx.media3.common.C.RESULT_BUFFER_READ, wrapped.readData(fmtHolder, buf, 0))
+        assertTrue(buf.isEndOfStream)
+        assertEquals(20_000_000L, buf.timeUs)
+
+        // FORMAT_READ 不得改写
+        nextEos = false
+        nextResult = androidx.media3.common.C.RESULT_FORMAT_READ
+        nextTimeUs = 5_000_000L
+        assertEquals(androidx.media3.common.C.RESULT_FORMAT_READ, wrapped.readData(fmtHolder, buf, 0))
+        assertEquals(5_000_000L, buf.timeUs)
+    }
 }

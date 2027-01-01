@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.player
 
-import app.cineark.tv.core.data.net.allowServerCleartextIf
+import app.cineark.tv.core.data.net.allowStreamingCleartext
 import app.cineark.tv.core.data.net.restrictCleartextToLan
 import android.app.ActivityManager
 import android.content.Context
@@ -171,6 +171,109 @@ private val SERVER_STREAM_AUTH_HEADERS = listOf(
     "X-Emby-Client-Version",
 )
 
+private val MEDIA_BROWSER_HEADER_TOKEN_REGEX = Regex("""(?i)\bToken\s*=\s*"([^"]+)"""")
+private val LEAKED_TOKEN_PARAM_KEYS = setOf(
+    "api_key",
+    "apikey",
+    "x-emby-token",
+    "x-mediabrowser-token",
+    "access_token",
+    "token",
+)
+
+internal fun extractKnownServerTokens(headers: Map<String, String>): Set<String> {
+    if (headers.isEmpty()) return emptySet()
+    val tokens = LinkedHashSet<String>(4)
+    headers.forEach { (rawKey, rawValue) ->
+        val k = rawKey.trim()
+        val v = rawValue.trim()
+        if (v.isEmpty()) return@forEach
+        if (k.equals("X-Emby-Token", ignoreCase = true) ||
+            k.equals("X-MediaBrowser-Token", ignoreCase = true)
+        ) {
+            tokens += v
+            runCatching { java.net.URLEncoder.encode(v, "UTF-8") }.getOrNull()?.let { tokens += it }
+        } else if (k.equals("X-Emby-Authorization", ignoreCase = true) ||
+            k.equals("Authorization", ignoreCase = true)
+        ) {
+            MEDIA_BROWSER_HEADER_TOKEN_REGEX.find(v)?.groupValues?.getOrNull(1)?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { tok ->
+                    tokens += tok
+                    runCatching { java.net.URLEncoder.encode(tok, "UTF-8") }.getOrNull()?.let { tokens += it }
+                }
+        }
+    }
+    return tokens
+}
+
+internal fun extractServerTokensFromRawUrl(rawUrl: String?): Set<String> {
+    if (rawUrl.isNullOrBlank()) return emptySet()
+    val qIdx = rawUrl.indexOf('?')
+    if (qIdx < 0) return emptySet()
+    val hashIdx = rawUrl.indexOf('#', startIndex = qIdx + 1)
+    val rawQuery = if (hashIdx >= 0) rawUrl.substring(qIdx + 1, hashIdx) else rawUrl.substring(qIdx + 1)
+    val tokens = LinkedHashSet<String>(4)
+    for (seg in rawQuery.split('&')) {
+        val eq = seg.indexOf('=')
+        if (eq <= 0) continue
+        val key = seg.substring(0, eq).lowercase()
+        if (key !in LEAKED_TOKEN_PARAM_KEYS) continue
+        val rawVal = seg.substring(eq + 1).trim()
+        if (rawVal.isEmpty()) continue
+        tokens += rawVal
+        runCatching { java.net.URLDecoder.decode(rawVal, "UTF-8") }.getOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { decoded ->
+                tokens += decoded
+                runCatching { java.net.URLEncoder.encode(decoded, "UTF-8") }.getOrNull()?.let { tokens += it }
+            }
+    }
+    return tokens
+}
+
+/**
+ * 仅当跨源重定向 URL 原始查询串中字面包含了 Emby 服务器令牌时，精确剔除该泄露参数段；
+ * 不含服务器令牌时返回 `null`，保证 99.99% 网盘 302 签名直链（如 `?token=网盘凭证&sign=a%2Bb%3Dc`）零重编码原字节透传。
+ */
+internal fun stripLeakedServerTokensFromRawUrl(rawUrl: String, serverTokens: Set<String>): String? {
+    if (serverTokens.isEmpty()) return null
+    val qIdx = rawUrl.indexOf('?')
+    if (qIdx < 0) return null
+    if (serverTokens.none { it.isNotEmpty() && rawUrl.contains(it) }) return null
+
+    val hashIdx = rawUrl.indexOf('#', startIndex = qIdx + 1)
+    val basePart = rawUrl.substring(0, qIdx)
+    val rawQuery = if (hashIdx >= 0) rawUrl.substring(qIdx + 1, hashIdx) else rawUrl.substring(qIdx + 1)
+    val fragmentPart = if (hashIdx >= 0) rawUrl.substring(hashIdx) else ""
+
+    var removed = false
+    val keptSegments = ArrayList<String>()
+    for (seg in rawQuery.split('&')) {
+        if (seg.isEmpty()) continue
+        val eq = seg.indexOf('=')
+        if (eq > 0) {
+            val rawName = seg.substring(0, eq).lowercase()
+            val rawVal = seg.substring(eq + 1)
+            val decodedVal = runCatching { java.net.URLDecoder.decode(rawVal, "UTF-8") }.getOrNull()
+            if (rawName in LEAKED_TOKEN_PARAM_KEYS &&
+                (rawVal in serverTokens || (decodedVal != null && decodedVal in serverTokens))
+            ) {
+                removed = true
+                continue
+            }
+        }
+        keptSegments += seg
+    }
+    if (!removed) return null
+    return if (keptSegments.isEmpty()) {
+        "$basePart$fragmentPart"
+    } else {
+        "$basePart?${keptSegments.joinToString("&")}$fragmentPart"
+    }
+}
+
 /** 派生专用于流媒体播放的 OkHttpClient：默认复用全局流媒体专用 Dispatcher 与 ConnectionPool（与 API/图片队列隔离，同时供预取/播放/预告片复用暖连接且零线程泄漏），固定 HTTP/1.1 规避 TUN/反代 RST_STREAM 断流，并在同源补鉴权/跨域 302 剥离 Emby 认证头，同时透传 `.strm` 的 RequiredHttpHeaders。 */
 fun createStreamingHttpClient(
     baseClient: OkHttpClient,
@@ -180,12 +283,25 @@ fun createStreamingHttpClient(
     activePlayback: Boolean = false,
     serverOriginUrl: String? = null,
     serverAuthHeaders: Map<String, String> = emptyMap(),
-    allowInsecureHttp: Boolean = false,
+    allowInsecureHttp: Boolean = true,
     streamingDispatcher: Dispatcher = StreamingHttpPool.sharedStreamingDispatcher,
     streamingConnectionPool: ConnectionPool = StreamingHttpPool.sharedStreamingConnectionPool,
 ): OkHttpClient {
     val primary = primaryUrl?.toHttpUrlOrNull()
     val serverOrigin = serverOriginUrl?.toHttpUrlOrNull()
+    val primaryMatchesServer = primary != null && serverOrigin != null &&
+        primary.scheme == serverOrigin.scheme && primary.host == serverOrigin.host && primary.port == serverOrigin.port
+    val tokenHeaders = if (serverOrigin == null || primaryMatchesServer) {
+        serverAuthHeaders + primaryHostHeaders
+    } else {
+        serverAuthHeaders
+    }
+    val knownServerTokens = buildSet {
+        addAll(extractKnownServerTokens(tokenHeaders))
+        if (serverOrigin == null || primaryMatchesServer) {
+            addAll(extractServerTokensFromRawUrl(primaryUrl))
+        }
+    }
     val sanitizedRequiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(requiredHttpHeaders)
     return baseClient.newBuilder()
         .dispatcher(streamingDispatcher)
@@ -193,9 +309,10 @@ fun createStreamingHttpClient(
         // 正在播放的媒体分段不应被海报或目录的请求冷却打断。
         .apply {
             if (activePlayback) interceptors().removeAll { it is app.cineark.tv.core.data.net.RequestBackoff }
+            // 主流媒体播放器按 allowInsecureHttp 独立放行媒体流与跨协议 302 跳转（与控制面标签隔离，安全边界由跨源剥离鉴权头与固定域名强制 HTTPS 保障）。
             if (allowInsecureHttp) {
                 addInterceptor { chain ->
-                    chain.proceed(chain.request().newBuilder().allowServerCleartextIf(true).build())
+                    chain.proceed(chain.request().newBuilder().allowStreamingCleartext(true).build())
                 }
             }
         }
@@ -245,7 +362,10 @@ fun createStreamingHttpClient(
                         }
                     }
                     else -> {
-                        // 包括预热请求携带的自定义头。跨源只保留无凭据的通用协商头。
+                        // 包括预热请求携带的自定义头。跨源只保留无凭据的通用协商头，并在极端反代误透传 Emby Token 参数时精确剥离（不重编码网盘签名）。
+                        stripLeakedServerTokensFromRawUrl(req.url.toString(), knownServerTokens)?.let { cleanedUrl ->
+                            url(cleanedUrl)
+                        }
                         (SERVER_STREAM_AUTH_HEADERS + primaryHostHeaders.keys + serverAuthHeaders.keys +
                             sanitizedRequiredHeaders.keys +
                             listOf("Cookie", "Cookie2", "Proxy-Authorization", "Referer", "Origin")).forEach {
@@ -257,15 +377,7 @@ fun createStreamingHttpClient(
                     }
                 }
             }.build()
-            val response = chain.proceed(finalReq)
-            if (!allowInsecureHttp && response.isRedirect && req.url.isHttps) {
-                val next = response.header("Location")?.let { req.url.resolve(it) }
-                if (next != null && !next.isHttps) {
-                    response.close()
-                    throw IOException("拒绝不安全的播放重定向")
-                }
-            }
-            response
+            chain.proceed(finalReq)
         }
         .restrictCleartextToLan()
         .build()

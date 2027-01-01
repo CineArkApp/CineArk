@@ -35,6 +35,7 @@ internal class PlayerTrackManager(
     private var preferredSubtitleVersion: String = "自动"
     private var pendingPreferredSubtitle: PreferredSubtitleSpec? = null
     private var pendingPreferredAudio: PreferredAudioSpec? = null
+    private var pendingAudioPolicy: AudioTrackPreferencePolicy? = null
     private var pendingRestoreSubtitleTrackIndex: Int? = null
     private var pendingRestoreSubtitlesDisabled: Boolean = false
     private var pendingRestoreAudioTrackIndex: Int? = null
@@ -46,6 +47,7 @@ internal class PlayerTrackManager(
         pendingSubtitlePolicy != null ||
             pendingPreferredSubtitle != null ||
             pendingPreferredAudio != null ||
+            pendingAudioPolicy != null ||
             pendingRestoreSubtitlesDisabled ||
             pendingRestoreSubtitleTrackIndex != null ||
             pendingRestoreAudioTrackIndex != null
@@ -60,6 +62,7 @@ internal class PlayerTrackManager(
         pendingSubtitlePolicy = null
         pendingPreferredSubtitle = null
         pendingPreferredAudio = null
+        pendingAudioPolicy = null
     }
 
     fun captureCurrentTrackSelection(): Triple<Boolean, Int?, Int?> {
@@ -87,7 +90,7 @@ internal class PlayerTrackManager(
             stageTrackRestore(prevSubDisabled, prevSubTrack, prevAudioTrack)
             return
         }
-        if (pendingPreferredAudio == null && pendingRestoreAudioTrackIndex == null) {
+        if (pendingPreferredAudio == null && pendingAudioPolicy == null && pendingRestoreAudioTrackIndex == null) {
             (lastRequestedAudioTrackIndex ?: selectedAudioTrackIndex())?.let { pendingRestoreAudioTrackIndex = it }
         }
         if (pendingPreferredSubtitle == null && pendingSubtitlePolicy == null && !pendingRestoreSubtitlesDisabled && pendingRestoreSubtitleTrackIndex == null) {
@@ -105,6 +108,7 @@ internal class PlayerTrackManager(
         pendingSubtitlePolicy = null
         pendingPreferredSubtitle = null
         pendingPreferredAudio = null
+        pendingAudioPolicy = null
         stageTrackRestore(snapshot.subtitlesDisabled, snapshot.subtitleTrackIndex, snapshot.audioTrackIndex)
         applyPendingTrackRestores()
     }
@@ -312,10 +316,25 @@ internal class PlayerTrackManager(
         return tracks.mapIndexed { i, item -> item.flatIndex to uniqueLabels[i] }
     }
 
-    fun setPreferredAudio(spec: PreferredAudioSpec?) {
+    fun setPreferredAudio(
+        spec: PreferredAudioSpec?,
+        fallbackPolicy: AudioTrackPreferencePolicy? = null,
+    ) {
         pendingRestoreAudioTrackIndex = null
         pendingPreferredAudio = spec
-        if (spec != null) applyPreferredAudioPolicy()
+        pendingAudioPolicy = fallbackPolicy
+        if (spec != null) {
+            applyPreferredAudioPolicy()
+        } else if (fallbackPolicy != null) {
+            applyAudioTrackPolicy()
+        }
+    }
+
+    fun setAudioTrackPolicy(policy: AudioTrackPreferencePolicy?) {
+        pendingRestoreAudioTrackIndex = null
+        pendingPreferredAudio = null
+        pendingAudioPolicy = policy
+        if (policy != null) applyAudioTrackPolicy()
     }
 
     fun selectAudioTrack(index: Int) {
@@ -323,6 +342,7 @@ internal class PlayerTrackManager(
         val target = flattenedAudioTracks().getOrNull(index) ?: return
         pendingRestoreAudioTrackIndex = null
         pendingPreferredAudio = null
+        pendingAudioPolicy = null
         lastRequestedAudioTrackIndex = index
         p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -339,7 +359,11 @@ internal class PlayerTrackManager(
         } else if (pendingSubtitlePolicy != null) {
             applySubtitlePolicy()
         }
-        if (pendingPreferredAudio != null) applyPreferredAudioPolicy()
+        if (pendingPreferredAudio != null) {
+            applyPreferredAudioPolicy()
+        } else if (pendingAudioPolicy != null) {
+            applyAudioTrackPolicy()
+        }
     }
 
     fun applyPendingTrackRestores() {
@@ -380,10 +404,46 @@ internal class PlayerTrackManager(
             )
         }
         val chosen = matchExoAudioTrackIndex(candidates, spec)
+        pendingPreferredAudio = null
+        if (chosen != null) {
+            pendingAudioPolicy = null
+            selectAudioTrack(chosen)
+        } else if (pendingAudioPolicy != null) {
+            applyAudioTrackPolicy()
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun applyAudioTrackPolicy() {
+        val policy = pendingAudioPolicy ?: return
+        val tracks = flattenedAudioTracks()
+        if (tracks.isEmpty()) return
+        if (tracks.size == 1) {
+            pendingAudioPolicy = null
+            return
+        }
+        val candidates = tracks.map { t ->
+            val roleFlags = t.format.roleFlags
+            AudioTrackSelectionCandidate(
+                index = t.flatIndex,
+                language = t.format.language,
+                title = t.format.label,
+                codec = formatAudioCodecLabel(t.format.sampleMimeType, t.format.codecs),
+                channels = t.format.channelCount.takeIf { it > 0 },
+                isDefault = (t.format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0,
+                isCommentaryOrDescriptive = (roleFlags and (
+                    C.ROLE_FLAG_COMMENTARY or
+                        C.ROLE_FLAG_DESCRIBES_VIDEO or
+                        C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND
+                    )) != 0,
+                bitrate = t.format.bitrate.takeIf { it > 0 }?.toLong(),
+            )
+        }
+        val chosen = selectPreferredAudioTrackIndex(candidates, policy)
+        pendingAudioPolicy = null
         if (chosen != null) {
             selectAudioTrack(chosen)
         }
-        pendingPreferredAudio = null
     }
 
     private fun applyPreferredSubtitlePolicy() {

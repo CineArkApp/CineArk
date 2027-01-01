@@ -107,18 +107,21 @@ interface ServerAccountDao {
     }
 
     @Transaction
-    suspend fun restoreAccounts(accounts: List<ServerAccount>, commitSettings: () -> Unit) {
+    suspend fun restoreAccounts(accounts: List<ServerAccount>, commitSettings: (Map<String, String>) -> Unit) {
+        val localIds = mutableMapOf<String, String>()
         for (account in accounts) {
             // 导入的设备本地 ID 不能用作本机外键。重复导入同一用户时复用本机记录。
             val matches = all().filter { it.matchesIdentity(account) }
             val existing = matches.firstOrNull { it.serverId == account.serverId } ?: matches.singleOrNull()
+            val localId = existing?.serverId ?: newAccountId()
             upsert(account.copy(
                 id = existing?.id ?: 0L,
-                serverId = existing?.serverId ?: newAccountId(),
+                serverId = localId,
                 physicalServerId = account.physicalServerId.ifBlank { existing?.physicalServerId.orEmpty() },
             ))
+            localIds[account.serverId] = localId
         }
-        commitSettings()
+        commitSettings(localIds)
     }
 
     @Query("DELETE FROM server_account WHERE id = :id")

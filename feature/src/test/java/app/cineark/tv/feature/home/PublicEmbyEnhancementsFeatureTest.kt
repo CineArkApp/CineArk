@@ -8,11 +8,13 @@ import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerProfileUpdate
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.feature.account.AccountAndRouteCoordinator
 import app.cineark.tv.feature.details.buildEpisodeRangeBuckets
 import app.cineark.tv.feature.details.findEpisodeBucketIndex
 import app.cineark.tv.feature.details.orderEpisodesForDisplay
 import app.cineark.tv.feature.library.LibraryBrowseCoordinator
 import app.cineark.tv.feature.library.LibraryQuery
+import app.cineark.tv.feature.library.LibrarySortBy
 import app.cineark.tv.feature.library.LibraryStatusFilter
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
@@ -173,15 +175,157 @@ class PublicEmbyEnhancementsFeatureTest {
             coordinator.openContainerItem(plItem, pushCurrentIfInLibrary = true)
             coroutineContext.job.children.toList().joinAll()
             assertEquals("年度片单", store.libraryState.value.activeContainerTitle)
+            assertTrue(store.libraryState.value.activeContainerIsPlaylist)
+            assertFalse(store.libraryState.value.activeContainerIsBoxSet)
             assertEquals(listOf("m-pl"), store.libraryState.value.libraryViewItems?.map { it.id })
 
             coordinator.reloadLibraryWithOptions("SortName", descending = true, collapseBoxSetItems = false, filters = null)
             coroutineContext.job.children.toList().joinAll()
             assertEquals(listOf("m-pl"), store.libraryState.value.libraryViewItems?.map { it.id })
 
-            coordinator.reloadLibraryWithOptions("SortName", descending = false, collapseBoxSetItems = false, filters = "IsFavorite")
+            coordinator.reloadLibraryWithOptions("PlaylistOrder", descending = false, collapseBoxSetItems = false, filters = "IsFavorite")
             coroutineContext.job.children.toList().joinAll()
             assertTrue(store.libraryState.value.libraryViewItems!!.isEmpty())
+
+            assertTrue(coordinator.popContainerLevel())
+            assertFalse(store.libraryState.value.activeContainerIsPlaylist)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun playlistFiltersAndSortsAcrossPagesWithoutReusingUnsortedFirstPage() = runBlocking {
+        val dir = Files.createTempDirectory("playlist-pages").toFile()
+        try {
+            val server = MediaServer("s1", "公益服", "https://emby.test", ServerType.EMBY, "tok", "u1")
+            val store = MainStateStore(MainUiState(servers = listOf(server), activeServer = server))
+            val starts = java.util.concurrent.CopyOnWriteArrayList<Int>()
+            val http = mockHttp { req ->
+                val start = req.url.queryParameter("StartIndex")!!.toInt()
+                val limit = req.url.queryParameter("Limit")!!.toInt().coerceAtMost(100)
+                starts.add(start)
+                if (req.url.encodedPath.endsWith("/Playlists/duplicates/Items")) {
+                    val ids = listOf("a", "a", "a", "a", "b", "c", "d").drop(start).take(2)
+                    val rows = ids.joinToString(",") { """{"Id":"$it","Name":"$it","Type":"Movie"}""" }
+                    return@mockHttp 200 to """{"TotalRecordCount":7,"Items":[$rows]}"""
+                }
+                val rows = (1..101).drop(start).take(limit).joinToString(",") { n ->
+                    val name = (102 - n).toString().padStart(3, '0')
+                    val created = if (n == 101) "2026-05-01" else "2025-05-01"
+                    """{"Id":"m-$n","Name":"$name","Type":"Movie","CommunityRating":$n,"DateCreated":"${created}T00:00:00Z","UserData":{"IsFavorite":${n == 101}}}"""
+                }
+                200 to """{"TotalRecordCount":101,"Items":[$rows]}"""
+            }
+            val coordinator = LibraryBrowseCoordinator(
+                appContext = testApp(dir), serverRepository = ServerRepository(FakeDao(), http),
+                settingsState = { AppSettingsStore.Settings() }, scope = this,
+                readAccount = { store.accountState.value }, readHomeLibraryViews = { emptyList() },
+                readLibrary = { store.libraryState.value }, updateLibrary = store::updateLibrary,
+                updateFavorites = {}, updateHomeLibraryViews = {}, currentEpoch = { 1L },
+                reportError = { _, e -> error(e) },
+            )
+            val playlist = LibraryItem("pl", "片单", ItemType.OTHER, serverItemType = "Playlist")
+            coordinator.openContainerItem(playlist, pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf(0), starts.toList())
+            assertTrue(store.libraryState.value.libraryHasMore)
+
+            coordinator.reloadLibraryWithOptions("PlaylistOrder", false, false, "IsFavorite")
+            coroutineContext.job.children.toList().joinAll()
+            val filtered = store.libraryState.value
+            assertEquals(listOf("m-101"), filtered.libraryViewItems!!.map { it.id })
+            assertEquals(1, filtered.libraryTotalCount)
+            assertFalse(filtered.libraryHasMore)
+            assertTrue(100 in starts)
+
+            // 片单顺序支持降序倒排，且普通媒体库排序选项不露出「片单顺序」
+            assertFalse(LibrarySortBy.PLAYLIST_ORDER in LibrarySortBy.availableOptions(isPlaylistContainer = false))
+            assertEquals(LibrarySortBy.PLAYLIST_ORDER, LibrarySortBy.availableOptions(isPlaylistContainer = true).first())
+            coordinator.reloadLibraryWithOptions("PlaylistOrder", true, false, null)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals((101 downTo 1).map { "m-$it" }, store.libraryState.value.libraryViewItems!!.map { it.id })
+            assertFalse(store.libraryState.value.libraryHasMore)
+
+            coordinator.reloadLibraryWithOptions("DateCreated", true, false, null, ItemType.MOVIE)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals("m-101", store.libraryState.value.libraryViewItems!!.first().id)
+            for ((sort, desc) in listOf("SortName" to false, "CommunityRating" to true)) {
+                coordinator.reloadLibraryWithOptions(sort, desc, false, null)
+                coroutineContext.job.children.toList().joinAll()
+                val state = store.libraryState.value
+                assertEquals((101 downTo 1).map { "m-$it" }, state.libraryViewItems!!.map { it.id })
+                assertFalse(state.libraryHasMore)
+            }
+            coordinator.openContainerItem(playlist, pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            coordinator.loadMoreLibrary()
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals((1..101).map { "m-$it" }, store.libraryState.value.libraryViewItems!!.map { it.id })
+            assertEquals(listOf(0, 100), starts.toList())
+
+            starts.clear()
+            coordinator.openContainerItem(playlist.copy(id = "duplicates"), pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf("a"), store.libraryState.value.libraryViewItems!!.map { it.id })
+            coordinator.loadMoreLibrary()
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf("a", "b", "c"), store.libraryState.value.libraryViewItems!!.map { it.id })
+            coordinator.reloadLibraryWithOptions("SortName", false, false, null)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf(0, 2, 4, 6), starts.toList())
+            assertEquals(listOf("a", "b", "c", "d"), store.libraryState.value.libraryViewItems!!.map { it.id })
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun failedHistoryQueryKeepsCacheAndRetriesDuringProfileCooldown() = runBlocking {
+        val dir = Files.createTempDirectory("watch-retry").toFile()
+        try {
+            val server = MediaServer("s1", "公益服", "https://emby.test", ServerType.EMBY, "tok", "u1", username = "user")
+            val store = MainStateStore(MainUiState(servers = listOf(server), activeServer = server))
+            val app = testApp(dir)
+            val key = server.cacheScope()
+            var now = 1_700_000_000_000L
+            LibraryCache.recordProfileSync(app, server.id, key, now - 120_000L)
+            val attempts = java.util.concurrent.atomic.AtomicInteger()
+            val http = mockHttp { req ->
+                if (req.url.queryParameter("SortBy") != "DatePlayed") 200 to "{}"
+                else when (attempts.incrementAndGet()) {
+                    1, 3 -> 503 to "{}"
+                    2 -> 200 to """{"Items":[{"Id":"ep","Type":"Episode","UserData":{"LastPlayedDate":"2023-11-10T10:00:00Z"}}]}"""
+                    4 -> 200 to "{}"
+                    5 -> 404 to "{}"
+                    else -> 200 to """{"Items":[]}"""
+                }
+            }
+            val repo = ServerRepository(FakeDao(), http, clockMs = { now })
+            val coordinator = AccountAndRouteCoordinator(
+                appContext = app, serverRepository = { repo }, accountIconCatalogRepository = { error("unused") },
+                scope = this, readAccount = { store.accountState.value }, updateAccount = store::updateAccount,
+                onReloadServerHome = {}, reportError = { _, e -> error(e) }, clockMs = { now },
+                onServerRemoved = {}, onRemoveHomeCacheTimestamp = {}, readLocalLastPlayedByServer = { emptyMap() },
+            )
+            coordinator.syncAllAccountProfiles(listOf(server))
+            assertEquals(null, LibraryCache.profileLastWatchedAt(app, server.id, key))
+            now += 4_000L // 越过网络层的 503 退避，仍在账号资料冷却期内
+            coordinator.syncAllAccountProfiles(listOf(server))
+            val saved = LibraryCache.profileLastWatchedAt(app, server.id, key)!!
+            assertTrue(saved > 0L)
+            coordinator.syncAllAccountProfiles(listOf(server), forceRefresh = true)
+            assertEquals(saved, LibraryCache.profileLastWatchedAt(app, server.id, key))
+            now += 4_000L
+            repeat(2) {
+                coordinator.syncAllAccountProfiles(listOf(server))
+                assertEquals(saved, LibraryCache.profileLastWatchedAt(app, server.id, key))
+            }
+            coordinator.syncAllAccountProfiles(listOf(server))
+            assertEquals(6, attempts.get())
+            assertEquals(-1L, LibraryCache.profileLastWatchedAt(app, server.id, key))
+            coordinator.syncAllAccountProfiles(listOf(server))
+            assertEquals(6, attempts.get())
         } finally {
             dir.deleteRecursively()
         }
@@ -405,6 +549,170 @@ class PublicEmbyEnhancementsFeatureTest {
             val beforePlayedTs = store.accountState.value.serverLastWatchedMs[srv.id] ?: 0L
             store.applyItemPlayedLocally(srv.id, nextEp, nextPlayed = true, isSeries = false, sameDetailServer = true, sameSeries = false)
             assertTrue((store.accountState.value.serverLastWatchedMs[srv.id] ?: 0L) >= beforePlayedTs)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun playlistLocalSortCapsAt1000ItemsAndMarksTruncated() = runBlocking {
+        val dir = Files.createTempDirectory("playlist-cap-1000").toFile()
+        try {
+            val server = MediaServer("s1", "大歌单服", "https://emby.test", ServerType.EMBY, "tok", "u1")
+            val store = MainStateStore(MainUiState(servers = listOf(server), activeServer = server))
+            val totalPlaylistSize = 1_250
+            val http = mockHttp { req ->
+                val start = req.url.queryParameter("StartIndex")!!.toInt()
+                val limit = req.url.queryParameter("Limit")!!.toInt().coerceAtMost(200)
+                val end = (start + limit).coerceAtMost(totalPlaylistSize)
+                val rows = (start until end).joinToString(",") { idx ->
+                    val n = idx + 1
+                    """{"Id":"p-$n","Name":"Item ${n.toString().padStart(4, '0')}","Type":"Movie"}"""
+                }
+                200 to """{"TotalRecordCount":$totalPlaylistSize,"Items":[$rows]}"""
+            }
+            val coordinator = LibraryBrowseCoordinator(
+                appContext = testApp(dir),
+                serverRepository = ServerRepository(FakeDao(), http),
+                settingsState = { AppSettingsStore.Settings() },
+                scope = this,
+                readAccount = { store.accountState.value },
+                readHomeLibraryViews = { emptyList() },
+                readLibrary = { store.libraryState.value },
+                updateLibrary = store::updateLibrary,
+                updateFavorites = {},
+                updateHomeLibraryViews = {},
+                currentEpoch = { 1L },
+                reportError = { _, e -> error(e) },
+            )
+            val hugePlaylist = LibraryItem("pl-huge", "超大片单", ItemType.OTHER, serverItemType = "Playlist")
+            coordinator.openContainerItem(hugePlaylist, pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            assertFalse(store.libraryState.value.playlistLocalSortTruncated)
+
+            coordinator.reloadLibraryWithOptions("SortName", descending = true, collapseBoxSetItems = false, filters = null)
+            coroutineContext.job.children.toList().joinAll()
+            val state = store.libraryState.value
+            assertEquals("超大播放列表本地排序应截断在 1000 条保护上限", 1_000, state.libraryViewItems?.size)
+            assertTrue("截断发生时必须设置 playlistLocalSortTruncated=true 提示用户", state.playlistLocalSortTruncated)
+
+            coordinator.reloadLibraryWithOptions("PlaylistOrder", false, false, null)
+            coroutineContext.job.children.toList().joinAll()
+            assertFalse(store.libraryState.value.playlistLocalSortTruncated)
+            assertEquals(totalPlaylistSize, store.libraryState.value.libraryTotalCount)
+            repeat(3) {
+                coordinator.loadMoreLibrary()
+                coroutineContext.job.children.toList().joinAll()
+            }
+            assertEquals((1..totalPlaylistSize).map { "p-$it" }, store.libraryState.value.libraryViewItems!!.map { it.id })
+            assertFalse(store.libraryState.value.libraryHasMore)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun boxSetFallbackPaginationPreservesEffectiveTypesAndPopContainerReloadsOnRevisionChange() = runBlocking {
+        val dir = Files.createTempDirectory("boxset-pagination-rev").toFile()
+        try {
+            val server = MediaServer("s1", "合集服", "https://emby.test", ServerType.EMBY, "tok", "u1")
+            val store = MainStateStore(MainUiState(servers = listOf(server), activeServer = server))
+            val recordedQueries = mutableListOf<String>()
+            var failPlaylist = false
+            var parentReloadCount = 0
+            val http = mockHttp { req ->
+                val parentId = req.url.queryParameter("ParentId").orEmpty()
+                val includeTypes = req.url.queryParameter("IncludeItemTypes").orEmpty()
+                val start = req.url.queryParameter("StartIndex")?.toIntOrNull() ?: 0
+                val limit = req.url.queryParameter("Limit")?.toIntOrNull() ?: 100
+                recordedQueries += "$parentId|$includeTypes|$start|$limit"
+                when (parentId) {
+                    "box-big" -> {
+                        if (includeTypes.isBlank()) {
+                            200 to """{"TotalRecordCount":0,"Items":[]}"""
+                        } else {
+                            val total = 120
+                            val end = (start + limit).coerceAtMost(total)
+                            val items = (start until end).joinToString(",") { idx ->
+                                """{"Id":"bx-${idx + 1}","Name":"合集片 ${idx + 1}","Type":"Movie"}"""
+                            }
+                            200 to """{"TotalRecordCount":$total,"Items":[$items]}"""
+                        }
+                    }
+                    "pl-fail" -> {
+                        if (failPlaylist) 500 to "Internal Error"
+                        else 200 to """{"TotalRecordCount":0,"Items":[]}"""
+                    }
+                    "folder-parent" -> {
+                        parentReloadCount++
+                        200 to """{"TotalRecordCount":1,"Items":[{"Id":"f-item-$parentReloadCount","Name":"父目录条目$parentReloadCount","Type":"Movie"}]}"""
+                    }
+                    "folder-child" -> {
+                        200 to """{"TotalRecordCount":1,"Items":[{"Id":"c-item-1","Name":"子目录条目","Type":"Movie"}]}"""
+                    }
+                    else -> 200 to """{"TotalRecordCount":0,"Items":[]}"""
+                }
+            }
+            val repo = ServerRepository(FakeDao(), http)
+            val coordinator = LibraryBrowseCoordinator(
+                appContext = testApp(dir),
+                serverRepository = repo,
+                settingsState = { AppSettingsStore.Settings() },
+                scope = this,
+                readAccount = { store.accountState.value },
+                readHomeLibraryViews = { emptyList() },
+                readLibrary = { store.libraryState.value },
+                updateLibrary = store::updateLibrary,
+                updateFavorites = {},
+                updateHomeLibraryViews = {},
+                currentEpoch = { 1L },
+                reportError = { _, e -> e.message ?: "err" },
+            )
+
+            // 1) BoxSet 首次无类型返回空触发 Movie,Series 回退，第 2 页 loadMore 必须继续携带 IncludeItemTypes=Movie,Series
+            val bigBox = LibraryItem("box-big", "大合集", ItemType.OTHER, serverItemType = "BoxSet")
+            coordinator.openContainerItem(bigBox, pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(100, store.libraryState.value.libraryViewItems?.size)
+            assertTrue(store.libraryState.value.libraryHasMore)
+            assertTrue(store.libraryState.value.activeContainerIsBoxSet)
+
+            coordinator.loadMoreLibrary()
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(120, store.libraryState.value.libraryViewItems?.size)
+            assertFalse(store.libraryState.value.libraryHasMore)
+            assertTrue(
+                "第 2 页请求必须延续回退后的 Movie,Series 类型，避免再次拿到空页",
+                recordedQueries.any { it.startsWith("box-big|Movie,Series|100|") },
+            )
+
+            // 2) 容器加载失败时仍须保留 activeContainerIsPlaylist 标记，避免 UI 退化为默认媒体库排序
+            failPlaylist = true
+            val badPlaylist = LibraryItem("pl-fail", "异常片单", ItemType.OTHER, serverItemType = "Playlist")
+            coordinator.openContainerItem(badPlaylist, pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            assertTrue(store.libraryState.value.activeContainerIsPlaylist)
+            assertFalse(store.libraryState.value.activeContainerIsBoxSet)
+
+            // 3) 子容器期间父层 revision 变更后，popContainerLevel 必须自动刷新父容器数据
+            val parentFolder = LibraryItem("folder-parent", "父目录", ItemType.OTHER, serverItemType = "Folder")
+            val childFolder = LibraryItem("folder-child", "子目录", ItemType.OTHER, serverItemType = "Folder")
+            coordinator.openContainerItem(parentFolder, pushCurrentIfInLibrary = false)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf("f-item-1"), store.libraryState.value.libraryViewItems?.map { it.id })
+
+            coordinator.openContainerItem(childFolder, pushCurrentIfInLibrary = true)
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(listOf("c-item-1"), store.libraryState.value.libraryViewItems?.map { it.id })
+
+            repo.invalidateServerCache(server.id)
+            assertTrue(coordinator.popContainerLevel())
+            coroutineContext.job.children.toList().joinAll()
+            assertEquals(
+                "父目录 revision 失效后返回应自动拉取最新数据",
+                listOf("f-item-2"),
+                store.libraryState.value.libraryViewItems?.map { it.id },
+            )
         } finally {
             dir.deleteRecursively()
         }

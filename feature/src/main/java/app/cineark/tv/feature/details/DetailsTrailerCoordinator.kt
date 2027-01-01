@@ -53,6 +53,9 @@ internal class DetailsTrailerCoordinator(
     private val _detailsTrailerUrl = MutableStateFlow<String?>(null)
     val detailsTrailerUrl: StateFlow<String?> = _detailsTrailerUrl.asStateFlow()
 
+    private val _detailsTrailerUrls = MutableStateFlow<List<String>>(emptyList())
+    val detailsTrailerUrls: StateFlow<List<String>> = _detailsTrailerUrls.asStateFlow()
+
     private var resolveJob: Job? = null
     private val trailerLock = Any()
     @Volatile
@@ -61,7 +64,6 @@ internal class DetailsTrailerCoordinator(
     private var activeLookupSig: Lookup? = null
     private val activeCandidates = mutableListOf<String>()
     private val failedUrls = mutableSetOf<String>()
-    private var activeIndex: Int = 0
     private val trailerCache = BoundedLruMap<String, CachedTrailer>(64)
 
     fun cancelAndClear() {
@@ -72,9 +74,9 @@ internal class DetailsTrailerCoordinator(
             activeLookupSig = null
             activeCandidates.clear()
             failedUrls.clear()
-            activeIndex = 0
         }
         _detailsTrailerUrl.value = null
+        _detailsTrailerUrls.value = emptyList()
     }
 
     fun onAccountSwitched() {
@@ -110,16 +112,18 @@ internal class DetailsTrailerCoordinator(
             activeContentId = contentId
             activeLookupSig = lookupSig
             activeCandidates.clear()
-            activeIndex = 0
             _detailsTrailerUrl.value = null
+            _detailsTrailerUrls.value = emptyList()
 
             val cached = trailerCache[contentId]
             if (cached != null) {
                 val ttl = if (cached.urls.isEmpty()) CachePolicy.TRAILER_MISS_MEMORY_TTL_MS
                     else CachePolicy.TRAILER_MEMORY_TTL_MS
                 if (cached.lookupSig == lookupSig && clockMs() - cached.storedAtMs in 0L until ttl) {
-                    activeCandidates.addAll(cached.urls.filterNot { it in failedUrls })
-                    _detailsTrailerUrl.value = activeCandidates.firstOrNull()
+                    val live = cached.urls.filterNot { it in failedUrls }
+                    activeCandidates.addAll(live)
+                    _detailsTrailerUrls.value = live
+                    _detailsTrailerUrl.value = live.firstOrNull()
                     if (activeCandidates.isNotEmpty() || cached.urls.isEmpty()) return
                 }
                 trailerCache.remove(contentId)
@@ -139,14 +143,19 @@ internal class DetailsTrailerCoordinator(
                 val collected = LinkedHashSet<String>()
                 var hadSourceFailure = false
 
-                // 1) 直链 / 已拉取外部视频 / 服务端 LocalTrailers（无需等待慢速外部接口）
-                val (fastUrls, fastFailed) = resolveFastTrailers(server, item, externalDirectUrls, excluded)
+                // 1) 直链 / 已拉取外部视频 / 服务端 LocalTrailers（无需等待慢速外部接口，支持多条收集）
+                val (fastUrls, fastFailed) = resolveFastTrailers(server, item, externalDirectUrls, excluded) { url ->
+                    if (url !in excluded && collected.size < MAX_TRAILER_CANDIDATES && collected.add(url)) {
+                        publishCandidate(epoch, lookupSig, url)
+                    }
+                }
                 if (fastFailed) hadSourceFailure = true
                 for (u in fastUrls) {
+                    if (collected.size >= MAX_TRAILER_CANDIDATES) break
                     if (u !in excluded && collected.add(u)) publishCandidate(epoch, lookupSig, u)
                 }
 
-                // 2) 未命中时并发查豆瓣与 IMDb 直链（豆瓣 400ms 优先窗口）
+                // 2) 未命中时并发查豆瓣与 IMDb 多条直链（豆瓣 400ms 优先窗口）
                 if (collected.isEmpty() && (doubanId != null || imdbId != null)) {
                     val doubanDef = async {
                         if (doubanId == null) return@async (emptyList<String>() to false)
@@ -157,8 +166,12 @@ internal class DetailsTrailerCoordinator(
                         } catch (_: Exception) {
                             emptyList<ExternalVideoProvider.ExternalVideo>() to true
                         }
-                        val playable = videos.map { it.url }.filter { it !in excluded && isPlayableDirectUrl(it) }.distinct()
-                        playable.firstOrNull()?.let { publishCandidate(epoch, lookupSig, it) }
+                        val playable = videos
+                            .map { it.url }
+                            .filter { it !in excluded && isPlayableDirectUrl(it) }
+                            .distinct()
+                            .take(MAX_TRAILER_CANDIDATES)
+                        for (u in playable) publishCandidate(epoch, lookupSig, u)
                         playable to failed
                     }
                     val imdbDef = async {
@@ -170,21 +183,30 @@ internal class DetailsTrailerCoordinator(
                         } catch (_: Exception) {
                             emptyList<ExternalVideoProvider.ExternalVideo>() to true
                         }
-                        val playable = videos.map { it.url }.filter { it !in excluded && isPlayableDirectUrl(it) }.distinct()
-                        val firstImdb = playable.firstOrNull()
-                        if (firstImdb != null) {
+                        val playable = videos
+                            .map { it.url }
+                            .filter { it !in excluded && isPlayableDirectUrl(it) }
+                            .distinct()
+                            .take(MAX_TRAILER_CANDIDATES)
+                        if (playable.isNotEmpty()) {
                             if (doubanDef.isActive) {
                                 withTimeoutOrNull(400L) { doubanDef.await() }
                             }
-                            publishCandidate(epoch, lookupSig, firstImdb)
+                            for (u in playable) publishCandidate(epoch, lookupSig, u)
                         }
                         playable to failed
                     }
                     val (dbUrls, dbFailed) = doubanDef.await()
                     val (imdbUrls, imdbFailed) = imdbDef.await()
                     if (dbFailed || imdbFailed) hadSourceFailure = true
-                    dbUrls.firstOrNull()?.let { collected += it }
-                    imdbUrls.firstOrNull()?.let { collected += it }
+                    for (u in dbUrls) {
+                        if (collected.size >= MAX_TRAILER_CANDIDATES) break
+                        collected += u
+                    }
+                    for (u in imdbUrls) {
+                        if (collected.size >= MAX_TRAILER_CANDIDATES) break
+                        collected += u
+                    }
                 }
 
                 ensureActive()
@@ -205,7 +227,7 @@ internal class DetailsTrailerCoordinator(
     fun onPlaybackError(failedUrl: String) {
         if (failedUrl.isBlank()) return
         synchronized(trailerLock) {
-            if (_detailsTrailerUrl.value != failedUrl) return
+            if (failedUrl !in activeCandidates && _detailsTrailerUrl.value != failedUrl) return
             failedUrls.add(failedUrl)
             activeContentId?.let { id ->
                 trailerCache[id]?.let { cached ->
@@ -214,17 +236,9 @@ internal class DetailsTrailerCoordinator(
                     else trailerCache[id] = cached.copy(urls = remaining)
                 }
             }
-            var nextIdx = activeIndex + 1
-            while (nextIdx in activeCandidates.indices && activeCandidates[nextIdx] in failedUrls) {
-                nextIdx++
-            }
-            if (nextIdx in activeCandidates.indices) {
-                activeIndex = nextIdx
-                _detailsTrailerUrl.value = activeCandidates[nextIdx]
-            } else {
-                activeIndex = activeCandidates.size
-                _detailsTrailerUrl.value = null
-            }
+            val live = activeCandidates.filterNot { it in failedUrls }
+            _detailsTrailerUrls.value = live
+            _detailsTrailerUrl.value = live.firstOrNull()
         }
     }
 
@@ -232,13 +246,12 @@ internal class DetailsTrailerCoordinator(
         if (url.isBlank()) return
         synchronized(trailerLock) {
             if (epoch != currentEpoch() || activeLookupSig !== lookup || url in failedUrls) return
-            if (url !in activeCandidates) {
+            if (url !in activeCandidates && activeCandidates.size < MAX_TRAILER_CANDIDATES) {
                 activeCandidates.add(url)
             }
-            if (_detailsTrailerUrl.value.isNullOrBlank() && url !in failedUrls) {
-                activeIndex = activeCandidates.indexOf(url).coerceAtLeast(0)
-                _detailsTrailerUrl.value = url
-            }
+            val live = activeCandidates.filterNot { it in failedUrls }
+            _detailsTrailerUrls.value = live
+            _detailsTrailerUrl.value = live.firstOrNull()
         }
     }
 
@@ -247,11 +260,14 @@ internal class DetailsTrailerCoordinator(
         item: LibraryItem?,
         externalDirectUrls: List<String>,
         excluded: Set<String>,
+        onUrlFound: (String) -> Unit = {},
     ): Pair<List<String>, Boolean> {
         val urls = LinkedHashSet<String>()
         var hadFailure = false
-        item?.remoteTrailerUrl?.takeIf { it !in excluded && isPlayableDirectUrl(it) }?.let { urls += it }
-        if (server != null && item != null && urls.isEmpty()) {
+        item?.remoteTrailerUrl?.takeIf { it !in excluded && isPlayableDirectUrl(it) }?.let {
+            if (urls.add(it)) onUrlFound(it)
+        }
+        if (server != null && item != null) {
             val targetId = if (item.type == ItemType.EPISODE && !item.seriesId.isNullOrBlank()) {
                 item.seriesId ?: item.id
             } else {
@@ -266,21 +282,25 @@ internal class DetailsTrailerCoordinator(
                 hadFailure = true
                 emptyList()
             }
-            val firstLocal = local.firstOrNull()
-            if (firstLocal != null) {
+            val localCap = if (urls.isNotEmpty()) MAX_LOCAL_TRAILERS_WITH_REMOTE else MAX_LOCAL_TRAILERS
+            for (entry in local.take(localCap)) {
+                if (urls.size >= MAX_TRAILER_CANDIDATES) break
                 val src = try {
-                    repo.playSource(server, firstLocal.id, forPlaybackSetup = false)
+                    repo.playSource(server, entry.id, forPlaybackSetup = false)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {
                     hadFailure = true
                     null
                 }
-                src?.streamUrl?.takeIf { it.isNotBlank() }?.let { urls += it }
+                src?.streamUrl?.takeIf { it.isNotBlank() && it !in excluded }?.let {
+                    if (urls.add(it)) onUrlFound(it)
+                }
             }
         }
         for (ext in externalDirectUrls) {
-            urls += ext
+            if (urls.size >= MAX_TRAILER_CANDIDATES) break
+            if (ext !in excluded && urls.add(ext)) onUrlFound(ext)
         }
         return urls.toList() to hadFailure
     }
@@ -306,5 +326,11 @@ internal class DetailsTrailerCoordinator(
         val lower = url.lowercase()
         if ("youtube.com" in lower || "youtu.be" in lower || "bilibili.com" in lower) return false
         return lower.startsWith("http://") || lower.startsWith("https://")
+    }
+
+    private companion object {
+        const val MAX_TRAILER_CANDIDATES = 5
+        const val MAX_LOCAL_TRAILERS = 3
+        const val MAX_LOCAL_TRAILERS_WITH_REMOTE = 2
     }
 }

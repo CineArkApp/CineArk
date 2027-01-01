@@ -199,17 +199,36 @@ internal class DetailsMetadataLoader(
         })
     }
 
-    /** 载入外部视频（当前条目的 IMDb tt 播放源 / 豆瓣预告片）；若快照返回已含外部视频则直接复用，避免清空重拉导致预告片行塌陷错位。 */
+    /** 载入外部视频（优先豆瓣预告片，并发合并 IMDb 播放源）；若快照返回已含外部视频则直接复用，避免清空重拉导致预告片行塌陷错位。 */
     fun loadExternalVideos() {
         val state = readDetails()
-        val md = state.metadata ?: return
+        val md = state.metadata
+        val item = state.currentItem
+        if (md == null && item == null) return
         if (state.externalVideos.isNotEmpty()) return
+        val doubanId = item?.doubanId?.takeIf { it.isNotBlank() } ?: md?.externalIds?.douban?.takeIf { it.isNotBlank() }
+        val tt = item?.imdbId?.takeIf { it.isNotBlank() } ?: md?.externalIds?.imdb?.takeIf { it.isNotBlank() }
+        if (doubanId == null && tt == null) return
+        val isTv = item?.type == ItemType.SERIES ||
+            item?.type == ItemType.EPISODE ||
+            item?.type == ItemType.SEASON ||
+            state.seasons.isNotEmpty()
         val epoch = currentEpoch()
         scope.launch {
-            val tt = md.externalIds.imdb
-            val list = mutableListOf<ExternalVideoProvider.ExternalVideo>()
-            if (tt != null) list += runCatching { externalVideoProvider().imdbPlayback(tt) }.getOrDefault(emptyList())
-            if (epoch == currentEpoch() && readDetails().metadata === md && list.isNotEmpty()) {
+            val list = coroutineScope {
+                val doubanDef = async {
+                    if (doubanId != null) {
+                        runCatching { externalVideoProvider().doubanTrailers(doubanId, isTv = isTv) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                val imdbDef = async {
+                    if (tt != null) {
+                        runCatching { externalVideoProvider().imdbPlayback(tt) }.getOrDefault(emptyList())
+                    } else emptyList()
+                }
+                (doubanDef.await() + imdbDef.await()).distinctBy { it.url }
+            }
+            if (epoch == currentEpoch() && readDetails().currentItem?.id == item?.id && list.isNotEmpty()) {
                 updateDetails { it.copy(externalVideos = list) }
             }
         }

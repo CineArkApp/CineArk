@@ -31,6 +31,7 @@ import app.cineark.tv.feature.player.dv.resolveDvBaseLayerMimeType
 import app.cineark.tv.feature.player.dv.rewriteFormatForDvCompat
 import app.cineark.tv.feature.player.dv.stripFormatToDvBaseLayer
 import app.cineark.tv.core.model.extractDvProfileFromCodecs
+import java.util.Locale
 
 /** 当 P7 转 P8.1 在首帧或中途达到失败上限时触发，通知上层重建真正的 HDR10 基础层解码路径。 */
 internal class DvP7ConversionFallbackException(
@@ -216,6 +217,28 @@ internal fun shouldProactivelyPromoteP7ToP81(
     return !hasP7 && hasP8
 }
 
+private val SOFTWARE_VIDEO_DECODER_PREFIXES = listOf(
+    "omx.google.",
+    "c2.android.",
+    "omx.ffmpeg.",
+    "c2.ffmpeg.",
+)
+
+/**
+ * TV 端硬件解码器在屏保/退后台销毁 Surface 后执行 `MediaCodec.setOutputSurface()` 热切极易导致
+ * 底层 V4L2/OMX 驱动（尤其是 Amlogic）缓冲队列错乱并死锁。
+ * 在 TV 端对所有非软件硬解返回 `true`，促使 Media3 在 Surface 丢失时直接释放 codec 并在新建 Surface 上干净重建；
+ * 移动端保持 `false`，避免影响画中画与横竖屏无缝切窗。
+ */
+internal fun shouldForceReleaseHardwareDecoderOnSurfaceLoss(
+    codecName: String,
+    isTv: Boolean,
+): Boolean {
+    if (!isTv || codecName.isBlank()) return false
+    val lower = codecName.lowercase(Locale.US)
+    return SOFTWARE_VIDEO_DECODER_PREFIXES.none { lower.startsWith(it) }
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal class DvFallbackMediaCodecVideoRenderer(
     builder: MediaCodecVideoRenderer.Builder,
@@ -227,6 +250,7 @@ internal class DvFallbackMediaCodecVideoRenderer(
     private val onDvRuntimeStateChanged: (mediaItemGen: Long?, state: DolbyVisionRuntimeState) -> Unit = { _, _ -> },
     private val dvFallbackReason: String? = null,
     private val codecSelector: MediaCodecSelector = MediaCodecSelector.DEFAULT,
+    private val releaseHardwareDecoderOnSurfaceLoss: Boolean = false,
 ) : MediaCodecVideoRenderer(builder) {
 
     private val effectiveDvCompatMode: DolbyVisionCompatMode
@@ -556,6 +580,25 @@ internal class DvFallbackMediaCodecVideoRenderer(
             )
         }
         return logicalCodecMime
+    }
+
+    override fun codecNeedsSetOutputSurfaceWorkaround(name: String): Boolean {
+        if (shouldForceReleaseHardwareDecoderOnSurfaceLoss(name, releaseHardwareDecoderOnSurfaceLoss)) {
+            return true
+        }
+        return super.codecNeedsSetOutputSurfaceWorkaround(name)
+    }
+
+    override fun onCodecReleased(name: String) {
+        super.onCodecReleased(name)
+        bitstreamRewriter.resetStreamState()
+        p7FailureTracker.reset()
+        if (surface == null && state != STATE_DISABLED) {
+            PlayerDiagnosticLogger.i(
+                PlayerDiagnosticLogger.TAG_PLAYER,
+                "video_codec_released_on_surface_loss name=$name",
+            )
+        }
     }
 
     override fun onCodecInitialized(

@@ -214,6 +214,8 @@ class DetailsActionHandlerTest {
         assertTrue(remote.copy(detailServer = serverA).isDetailFavorite(item))
         assertTrue(remote.copy(detailServer = serverA).isDetailFavorite(ep))
         assertTrue(remote.isDetailFavorite(ep.copy(userDataFavorite = true)))
+        val otherDetail = remote.copy(currentItemFavoriteOverride = true, favorites = emptyList(), itemFavoriteOverrides = emptyMap())
+        assertFalse(otherDetail.isDetailFavorite(item, serverA.id))
     }
 
     @Test
@@ -316,6 +318,14 @@ class DetailsActionHandlerTest {
             assertNotNull("主服本地进度不应被跨服操作删除", dao.rows[serverA.id to "dup-1"])
             assertEquals(listOf("onResult:true:notice=已标为已看"), playedEvents)
             assertTrue(requestedHosts.any { it.startsWith("POST:b.test:/Users/ub/PlayedItems/dup-1") })
+
+            // 返回首页时仍保留 B 的详情，首页卡片明确传入 A。
+            requestedHosts.clear()
+            runBlocking {
+                scope.captureLaunch { handler.toggleItemFavorite(homeItem, serverA) }.join()
+                scope.captureLaunch { handler.toggleItemPlayed(homeItem, serverA) }.join()
+            }
+            assertEquals(listOf("DELETE:a.test:/Users/ua/FavoriteItems/dup-1", "POST:a.test:/Users/ua/PlayedItems/dup-1"), requestedHosts.toList())
         } finally {
             scope.cancel()
         }
@@ -433,6 +443,7 @@ class DetailsActionHandlerTest {
             val url = req.url.toString()
             when {
                 "/Users/ua/PlayedItems/ser-1" in url -> 200 to "{}"
+                "/Users/ua/PlayedItems/ser-2" in url -> 200 to "{}"
                 "/Shows/ser-1/Episodes" in url && "SeasonId=sea-1" in url -> {
                     seasonReloadCount.incrementAndGet()
                     seasonReloaded.countDown()
@@ -511,6 +522,11 @@ class DetailsActionHandlerTest {
             assertTrue(finalState.currentItem?.userDataPlayed == true)
             assertTrue(finalState.episodes.all { it.userDataPlayed && it.playbackPositionTicks == null })
             assertEquals("已标为已看", finalState.detailsNotice?.second)
+
+            // 从收藏页操作另一部剧，不能按详情里残留的分集清理。
+            dao.deletedKeys.clear()
+            runBlocking { scope.captureLaunch { coordinator.toggleItemPlayed(series.copy(id = "ser-2"), serverA) }.join() }
+            assertTrue(dao.deletedKeys.isEmpty())
         } finally {
             scope.cancel()
         }
@@ -801,6 +817,152 @@ class DetailsActionHandlerTest {
         } finally {
             releaseRemote.countDown()
             releaseLocal.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun toggleItemPlayedOnLastEpisodeAutomaticallyClearsEarlierStaleResume() {
+        val calls = CopyOnWriteArrayList<String>()
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            calls += "${req.method}:$path"
+            when {
+                path.endsWith("/Items/Resume") -> 200 to """{"Items":[
+                    {"Id":"ep-1","Name":"第1集","Type":"Episode","SeriesId":"ser-1","ParentIndexNumber":1,"IndexNumber":1,"RunTimeTicks":10000000,"UserData":{"Played":false,"PlaybackPositionTicks":2000000}}
+                ]}"""
+                else -> 200 to "{}"
+            }
+        }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao()
+        val ep1 = LibraryItem(
+            id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1",
+            parentIndexNumber = 1, indexNumber = 1, playbackPositionTicks = 2_000_000L, runTicks = 10_000_000L,
+        )
+        val ep12 = LibraryItem(
+            id = "ep-12", name = "第12集", type = ItemType.EPISODE, seriesId = "ser-1",
+            parentIndexNumber = 1, indexNumber = 12, playbackPositionTicks = 9_000_000L, runTicks = 10_000_000L,
+        )
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                servers = listOf(serverA),
+                currentItem = ep12,
+                episodes = listOf(ep1, ep12),
+                resumeItems = listOf(ep12, ep1),
+                personal = PersonalState(
+                    historyByServer = mapOf(
+                        serverA.id to PersonalServerFeedState(items = listOf(ep12, ep1), loaded = true, scope = serverA.cacheScope()),
+                    ),
+                ),
+            ),
+        )
+        val scope = RecordingTestScope()
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
+                currentEpoch = { 1L },
+                detailServer = { serverA },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = {},
+                onReloadSelectedSeason = {},
+            )
+
+            val job = scope.captureLaunch { handler.toggleItemPlayed(ep12, serverA) }
+            runBlocking { withTimeout(5_000) { job.join() } }
+
+            assertTrue(store.value.resumeItems.isEmpty())
+            assertTrue(store.value.personal.historyByServer[serverA.id]?.items.orEmpty().isEmpty())
+            assertEquals(null, store.value.episodes.first { it.id == "ep-1" }.playbackPositionTicks)
+            assertTrue(calls.contains("POST:/Users/ua/PlayedItems/ep-12"))
+            assertTrue(calls.contains("POST:/Users/ua/PlayedItems/ep-1"))
+            assertTrue(calls.contains("DELETE:/Users/ua/PlayedItems/ep-1"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun toggleItemPlayedOnSeriesFinaleMarksEntireSeriesAndNextUpSeriesActionClearsNextUp() {
+        val calls = CopyOnWriteArrayList<String>()
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            calls += "${req.method}:$path"
+            when {
+                path.endsWith("/Shows/ser-1/Seasons") -> 200 to """{"Items":[
+                    {"Id":"sea-1","Name":"第 1 季","Type":"Season","IndexNumber":1,"UserData":{"Played":false}}
+                ]}"""
+                path.endsWith("/Shows/ser-1/Episodes") -> 200 to """{"Items":[
+                    {"Id":"ep-1","Name":"第1集","Type":"Episode","SeriesId":"ser-1","SeasonId":"sea-1","ParentIndexNumber":1,"IndexNumber":1,"UserData":{"Played":false}},
+                    {"Id":"ep-12","Name":"第12集","Type":"Episode","SeriesId":"ser-1","SeasonId":"sea-1","ParentIndexNumber":1,"IndexNumber":12,"UserData":{"Played":true}}
+                ]}"""
+                path.endsWith("/Items/Resume") -> 200 to """{"Items":[]}"""
+                else -> 200 to "{}"
+            }
+        }
+        val repo = ServerRepository(FakeServerAccountDao(), http)
+        val dao = FakePlaybackPositionDao()
+        val ep1 = LibraryItem(
+            id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "sea-1",
+            parentIndexNumber = 1, indexNumber = 1, userDataPlayed = false,
+        )
+        val ep12 = LibraryItem(
+            id = "ep-12", name = "第12集", type = ItemType.EPISODE, seriesId = "ser-1", seasonId = "sea-1",
+            parentIndexNumber = 1, indexNumber = 12, userDataPlayed = false,
+        )
+        val store = MainStateStore(
+            MainUiState(
+                activeServer = serverA,
+                servers = listOf(serverA),
+                currentItem = ep12,
+                episodes = listOf(ep1, ep12),
+                nextUpItems = listOf(ep1),
+            ),
+        )
+        val scope = RecordingTestScope()
+        try {
+            val handler = DetailsActionHandler(
+                serverRepository = { repo },
+                playbackPositionDao = { dao },
+                scope = scope,
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { serverId, item, nextFav, sameServer, isActive ->
+                    store.applyItemFavoriteLocally(serverId, item, nextFav, sameServer, isActive, insertIfMissingInPersonal = true)
+                },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
+                currentEpoch = { 1L },
+                detailServer = { serverA },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = {},
+                onReloadSelectedSeason = {},
+            )
+
+            val job = scope.captureLaunch { handler.toggleItemPlayed(ep12, serverA) }
+            runBlocking { withTimeout(5_000) { job.join() } }
+
+            assertTrue(calls.contains("POST:/Users/ua/PlayedItems/ep-12"))
+            assertTrue(calls.contains("POST:/Users/ua/PlayedItems/ser-1"))
+            assertTrue(store.value.nextUpItems.isEmpty())
+            assertTrue(store.value.episodes.all { it.userDataPlayed })
+        } finally {
             scope.cancel()
         }
     }

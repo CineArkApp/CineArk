@@ -17,7 +17,6 @@ internal const val DRAWER_INLINE_LIBRARY_MAX = 6
 val PERSONAL_FAVORITES_TYPE_ORDER = listOf(
     ItemType.MOVIE,
     ItemType.SERIES,
-    ItemType.EPISODE,
     ItemType.SEASON,
     ItemType.MUSIC,
     ItemType.OTHER,
@@ -313,12 +312,36 @@ fun MainUiState.personalServers(): List<MediaServer> =
 
 
 
-/** 单服收藏按媒体类型拆分为「电影」「剧集」等非空行，自动跳过空行。 */
+/**
+ * 解析收藏操作目标条目：对单集（EPISODE）默认提升为所属整部剧集（SERIES），
+ * 与「收藏页不展示分集」完全闭环，避免产生收藏页看不见的孤立单集收藏。
+ */
+fun resolveFavoriteTargetItem(item: LibraryItem): LibraryItem {
+    val parentSeriesId = item.seriesId?.takeIf { it.isNotBlank() }
+    if (item.type == ItemType.EPISODE && parentSeriesId != null) {
+        return item.copy(
+            id = parentSeriesId,
+            name = item.seriesName?.takeIf { it.isNotBlank() } ?: item.name,
+            type = ItemType.SERIES,
+            indexNumber = null,
+            parentIndexNumber = null,
+            seriesId = null,
+            seriesName = null,
+            playbackPositionTicks = null,
+            runTicks = null,
+        )
+    }
+    return item
+}
+
+/** 单服收藏按媒体类型拆分为「电影」「剧集」等非空行，自动过滤分集收藏并跳过空行。 */
 internal fun buildFavoriteTypeRows(
     server: MediaServer,
     items: List<LibraryItem>,
 ): List<PersonalFavoriteTypeRow> {
-    val clean = items.filter { it.id.isNotBlank() }.distinctBy { it.id }
+    val clean = items
+        .filter { it.id.isNotBlank() && it.type != ItemType.EPISODE }
+        .distinctBy { it.id }
     if (clean.isEmpty()) return emptyList()
     val groups = clean.groupBy { it.type }
     return orderFavoriteDashboardTypes(groups, PERSONAL_FAVORITES_TYPE_ORDER).mapNotNull { type ->

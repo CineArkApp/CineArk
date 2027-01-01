@@ -11,7 +11,10 @@ import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PersonalShelfUiState
 import app.cineark.tv.feature.state.isDetailFavorite
+import app.cineark.tv.feature.state.resolveFavoriteTargetItem
+import app.cineark.tv.feature.server.reconcileSeriesAfterEpisodeCompleted
 import app.cineark.tv.feature.server.resetResume
+import app.cineark.tv.feature.server.resolveSeriesPlayedTarget
 import app.cineark.tv.feature.server.shouldEmitDetailsNoticeForItem
 
 /**
@@ -33,6 +36,7 @@ internal class DetailsActionHandler(
     private val currentEpoch: () -> Long,
     private val detailServer: () -> MediaServer?,
     private val onLoadFavorites: () -> Unit,
+    private val onRefreshServerFavorites: (String) -> Unit = {},
     private val onRefreshResumeFromServer: suspend (MediaServer) -> Unit,
     private val onReloadSelectedSeason: (String) -> Unit,
 ) {
@@ -53,31 +57,50 @@ internal class DetailsActionHandler(
     /** 收藏/取消收藏当前条目（详情页 ♡ 按钮）；成功后刷新收藏列表。 */
     fun toggleFavorite(onResult: (Boolean) -> Unit = {}) {
         val item = readDetails().currentItem ?: return
-        toggleItemFavorite(item, onResult)
+        toggleItemFavorite(item, onResult = onResult)
     }
 
-    /** 收藏/取消收藏任意条目（详情页主体或选集长按菜单）；同步服务器并刷新状态。 */
-    fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) {
-        val server = detailServer() ?: return
+    /** 收藏/取消收藏任意条目（详情页主体、选集或首页/影库卡片长按）；单集自动提升为所属整部剧集。 */
+    fun toggleItemFavorite(
+        item: LibraryItem,
+        targetServer: MediaServer? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val server = targetServer ?: detailServer() ?: readAccount().activeServer ?: return
+        val target = resolveFavoriteTargetItem(item)
         val epoch = currentEpoch()
         val account = readAccount()
         val details = readDetails()
         val personal = readPersonal()
         val isActive = server.id == account.activeServer?.id
-        val nextFav = !details.isDetailFavorite(item, account.activeServer, personal.favorites, server.id)
+        val currentFav = if (isActive) {
+            details.isDetailFavorite(target, account.activeServer, personal.favorites, server.id)
+        } else {
+            val cachedServerFavs = personal.personal.favoritesByServer[server.id]?.items
+            if (cachedServerFavs != null) {
+                cachedServerFavs.any { it.id == target.id }
+            } else {
+                details.isDetailFavorite(target, account.activeServer, personal.favorites, server.id)
+            }
+        }
+        val nextFav = !currentFav
         scope.launch {
-            val ok = runCatching { serverRepository().setFavorite(server, item.id, nextFav) }.getOrDefault(false)
+            val ok = runCatching { serverRepository().setFavorite(server, target.id, nextFav) }.getOrDefault(false)
             if (epoch != currentEpoch()) return@launch
             val sameServer = detailServer()?.id == server.id
             if (!sameServer && !isActive && readAccount().servers.none { it.id == server.id }) return@launch
             if (ok) {
-                applyFavoriteLocally(server.id, item, nextFav, sameServer, isActive)
-                if (isActive) onLoadFavorites()
-                if (sameServer && shouldEmitDetailsNoticeForItem(item, readDetails().currentItem)) {
+                applyFavoriteLocally(server.id, target, nextFav, sameServer, isActive)
+                if (isActive) {
+                    onLoadFavorites()
+                } else {
+                    onRefreshServerFavorites(server.id)
+                }
+                if (sameServer && shouldEmitDetailsNoticeForItem(target, readDetails().currentItem)) {
                     emitDetailsNotice(if (nextFav) "已加入收藏" else "已取消收藏")
                 }
             } else {
-                if (sameServer && shouldEmitDetailsNoticeForItem(item, readDetails().currentItem)) {
+                if (sameServer && shouldEmitDetailsNoticeForItem(target, readDetails().currentItem)) {
                     emitDetailsNotice("收藏失败")
                 }
             }
@@ -88,16 +111,32 @@ internal class DetailsActionHandler(
     /** 标记/取消已看当前条目（详情页 ✓ 按钮）；同步服务器并刷新续播列表。 */
     fun togglePlayed(onResult: (Boolean) -> Unit = {}) {
         val item = readDetails().currentItem ?: return
-        toggleItemPlayed(item, onResult)
+        toggleItemPlayed(item, onResult = onResult)
     }
 
-    /** 标记/取消已看任意条目（详情页主体或选集长按菜单）；同步更新剧集列表与续播状态。 */
-    fun toggleItemPlayed(item: LibraryItem, onResult: (Boolean) -> Unit = {}) {
-        val server = detailServer() ?: return
+    /** 标记/取消已看任意条目（详情页主体、选集或首页/影库卡片长按）；同步更新剧集列表与续播状态。 */
+    fun toggleItemPlayed(
+        item: LibraryItem,
+        targetServer: MediaServer? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) {
+        val server = targetServer ?: detailServer() ?: readAccount().activeServer ?: return
         val nextPlayed = !item.userDataPlayed
         val epoch = currentEpoch()
         val isSeries = item.type == ItemType.SERIES
-        val originalEpisodes = if (isSeries) readDetails().episodes else emptyList()
+        val localSeriesEpisodeIds = if (isSeries) {
+            buildSet {
+                if (detailServer()?.id == server.id) {
+                    readDetails().episodes.filter { it.seriesId == item.id }.forEach { add(it.id) }
+                }
+                if (server.id == readAccount().activeServer?.id) {
+                    readResumeItems().filter { it.seriesId == item.id }.forEach { add(it.id) }
+                }
+                readPersonal().personal.historyByServer[server.id]?.items.orEmpty()
+                    .filter { it.seriesId == item.id }.forEach { add(it.id) }
+            }
+        } else emptySet()
+        val markedAtMs = System.currentTimeMillis()
         scope.launch {
             val repo = serverRepository()
             val ok = runCatching {
@@ -105,7 +144,7 @@ internal class DetailsActionHandler(
                     if (!repo.setPlayed(server, item.id, nextPlayed)) return@edit false
                     // 切号仅取消 UI 回写，已成功的手动操作仍须使旧待同步记录失效。
                     val dao = playbackPositionDao()
-                    if (isSeries) originalEpisodes.forEach { dao.delete(server.id, it.id) }
+                    if (isSeries) localSeriesEpisodeIds.forEach { dao.delete(server.id, it) }
                     else dao.delete(server.id, item.id)
                     true
                 }
@@ -115,6 +154,26 @@ internal class DetailsActionHandler(
                 val sameServer = detailServer()?.id == server.id
                 val sameSeries = isSeries && sameServer && readDetails().currentItem?.id == item.id
                 applyPlayedLocally(server.id, item, nextPlayed, isSeries, sameServer, sameSeries)
+                if (nextPlayed && !isSeries && item.type == ItemType.EPISODE && !item.seriesId.isNullOrBlank()) {
+                    val reconcile = reconcileSeriesAfterEpisodeCompleted(
+                        repo = repo,
+                        dao = playbackPositionDao(),
+                        server = server,
+                        completedEpisode = item,
+                        completedAtMs = markedAtMs,
+                    )
+                    if (epoch != currentEpoch()) return@launch
+                    if (reconcile.markedEntireSeries) {
+                        resolveSeriesPlayedTarget(item)?.let { seriesTarget ->
+                            val curSameServer = detailServer()?.id == server.id
+                            val curSameSeries = curSameServer && (
+                                readDetails().currentItem?.id == seriesTarget.id ||
+                                    readDetails().currentItem?.seriesId == seriesTarget.id
+                                )
+                            applyPlayedLocally(server.id, seriesTarget, true, true, curSameServer, curSameSeries)
+                        }
+                    }
+                }
                 if (sameSeries) {
                     onReloadSelectedSeason(item.id)
                 }

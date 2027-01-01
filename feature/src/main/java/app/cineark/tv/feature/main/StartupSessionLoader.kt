@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.cineark.tv.feature.home.HomeAndAccountCoordinator
 import app.cineark.tv.feature.server.cacheScope
+import app.cineark.tv.feature.server.filterAndSortResumeItems
 import app.cineark.tv.feature.server.filterNextUpItems
 import app.cineark.tv.feature.home.isFreshFor
 import app.cineark.tv.feature.state.StartupSessionSnapshot
@@ -81,6 +82,7 @@ internal class StartupSessionLoader(
             }
             if (active != null && cached != null && hasRenderableStartupHomeCache(cached)) {
                 val cachedHero = homeCoordinator.buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
+                val cachedResume = filterAndSortResumeItems(cached.resumeItems)
                 applyStartupSnapshot(
                     StartupSessionSnapshot(
                         servers = servers,
@@ -88,8 +90,8 @@ internal class StartupSessionLoader(
                         isolatedAccountMode = st.isolatedAccountMode,
                         items = cached.items,
                         heroItems = cachedHero,
-                        resumeItems = cached.resumeItems,
-                        nextUpItems = filterNextUpItems(cached.nextUpItems, cached.resumeItems),
+                        resumeItems = cachedResume,
+                        nextUpItems = filterNextUpItems(cached.nextUpItems, cachedResume),
                         libraryViews = cached.libraryViews,
                         librarySections = cached.librarySections,
                         recentLibraryViewIds = recentViews,

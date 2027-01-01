@@ -207,6 +207,16 @@ class SeekThumbnailProviderTest {
         assertNull(findChapterImageIndex(listOf(MediaChapter("x", 0L, null)), 10_000L))
     }
 
+    @Test
+    fun findChapterImageIndexHandlesUnsortedAndExplicitChapterIndex() {
+        val unsorted = listOf(
+            MediaChapter(name = "Act 2", startMs = 300_000L, imageTag = "tag5", chapterIndex = 5),
+            MediaChapter(name = "Act 1", startMs = 60_000L, imageTag = "tag2", chapterIndex = 2),
+        )
+        assertEquals(2 to "tag2", findChapterImageIndex(unsorted, 120_000L))
+        assertEquals(5 to "tag5", findChapterImageIndex(unsorted, 350_000L))
+    }
+
     private fun okHttpResponse(
         chain: Interceptor.Chain,
         code: Int,
@@ -724,6 +734,56 @@ class SeekThumbnailProviderTest {
             }
         } finally {
             dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun embyChapterRequestSendsAuthHeadersAndCachesTaglessMissingProbe() = runBlocking {
+        SeekThumbnailSession.clearBifNegativeCache()
+        val seenHeaders = mutableListOf<Pair<String?, String?>>()
+        val chapterCalls = AtomicInteger(0)
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                if (path.contains("/Images/Chapter/")) {
+                    chapterCalls.incrementAndGet()
+                    seenHeaders += req.header("X-Emby-Token") to req.header("X-Emby-Authorization")
+                }
+                okHttpResponse(chain, 404)
+            }
+            .build()
+        val server = MediaServer(
+            id = "emby-ch-1",
+            name = "Emby",
+            baseUrl = "https://emby.test",
+            type = ServerType.EMBY,
+            userId = "u1",
+            accessToken = "tok-abc",
+        )
+        val item = LibraryItem(
+            id = "m-ch-1",
+            name = "Movie",
+            type = ItemType.MOVIE,
+            chapters = listOf(
+                MediaChapter(name = "Ch 1", startMs = 0L, imageTag = null, chapterIndex = 0),
+                MediaChapter(name = "Ch 2", startMs = 60_000L, imageTag = null, chapterIndex = 1),
+            ),
+        )
+        val session = SeekThumbnailSession(server = server, item = item, mediaSourceId = "src-1", http = http)
+        try {
+            assertNull(session.chapterThumbnailAt(0, null, 0L))
+            val callsAfterFirst = chapterCalls.get()
+            assertTrue("应发过 Emby /emby 与无前缀回退探测", callsAfterFirst >= 1)
+            assertTrue(
+                "Emby 缩略图请求必须附带 X-Emby-Token 与 X-Emby-Authorization",
+                seenHeaders.all { (tok, auth) -> tok == "tok-abc" && !auth.isNullOrBlank() },
+            )
+            // 二次拉取另一无 tag 章节时不应重复发 404 探测
+            assertNull(session.chapterThumbnailAt(1, null, 60_000L))
+            assertEquals("无 tag 章节 404 后应负缓存短路，不再发重复请求", callsAfterFirst, chapterCalls.get())
+        } finally {
+            session.release()
         }
     }
 }

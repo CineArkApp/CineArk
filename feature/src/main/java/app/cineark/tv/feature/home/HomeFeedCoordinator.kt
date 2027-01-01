@@ -30,6 +30,7 @@ import app.cineark.tv.feature.library.LibraryBrowseCoordinator
 import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.HomeUiState
 import app.cineark.tv.feature.server.computeExcludedViewItemIds
+import app.cineark.tv.feature.server.filterAndSortResumeItems
 import app.cineark.tv.feature.server.filterHeroCandidates
 import app.cineark.tv.feature.server.filterNextUpItems
 import app.cineark.tv.core.data.net.forEachConcurrentResult
@@ -247,9 +248,10 @@ internal class HomeFeedCoordinator(
             }
             if (cached != null && (cached.items.isNotEmpty() || cached.librarySections.isNotEmpty())) {
                 val cachedHero = buildDailyHeroItems(cached.items, st.homeRecFilter, cached.librarySections)
-                val cachedNextUp = filterNextUpItems(cached.nextUpItems, cached.resumeItems)
+                val cachedResume = filterAndSortResumeItems(cached.resumeItems)
+                val cachedNextUp = filterNextUpItems(cached.nextUpItems, cachedResume)
                 commitHomeSnapshot(
-                    server, cached.items, cachedHero, cached.resumeItems, cached.libraryViews, cached.librarySections,
+                    server, cached.items, cachedHero, cachedResume, cached.libraryViews, cached.librarySections,
                     silentLoading, true, false, null,
                 )
                 updateHome { it.copy(nextUpItems = cachedNextUp) }
@@ -352,7 +354,9 @@ internal class HomeFeedCoordinator(
                 }
                 if (!stillCurrent()) return@coroutineScope
                 val views = fetchedViews ?: previous.libraryViews.distinctBy { it.id }
-                val resume = enrichResumeRatings(apiResume ?: previous.resumeItems.ifEmpty { fallbackResume }, combined, previous.librarySections)
+                val rawResume = apiResume?.let(::filterAndSortResumeItems)
+                    ?: filterAndSortResumeItems(previous.resumeItems.ifEmpty { fallbackResume })
+                val resume = enrichResumeRatings(rawResume, combined, previous.librarySections)
                 val hasSeriesContent = seriesList.any { it.type == ItemType.SERIES } ||
                     resume.any { it.type == ItemType.EPISODE } ||
                     views.any { v ->
@@ -605,7 +609,11 @@ internal class HomeFeedCoordinator(
         currentCoroutineContext().ensureActive()
         val snapshot = readHome()
         if (epoch != currentEpoch() || readAccount().activeServer?.cacheScope() != accountScope) return
-        val enrichedResume = enrichResumeRatings(apiResume, snapshot.items, snapshot.librarySections)
+        val enrichedResume = enrichResumeRatings(
+            filterAndSortResumeItems(apiResume),
+            snapshot.items,
+            snapshot.librarySections,
+        )
         val hasSeriesContent = snapshot.items.any { it.type == ItemType.SERIES } ||
             snapshot.nextUpItems.isNotEmpty() ||
             enrichedResume.any { it.type == ItemType.EPISODE } ||

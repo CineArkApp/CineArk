@@ -122,10 +122,12 @@ class DoubanProvider(private val http: OkHttpClient) {
                     movie to score
                 }
                 candidates
-                    .filter { it.second >= MIN_ACCEPT_SCORE }
+                    .filter { (movie, score) ->
+                        if (movie.rating != null) score >= MIN_ACCEPT_SCORE
+                        else score >= MIN_ACCEPT_UNRATED_SCORE
+                    }
                     .maxByOrNull { it.second }
                     ?.first
-                    ?.takeIf { it.rating != null }
             }
         }.getOrNull()
         if (fromWeixin != null) return fromWeixin
@@ -171,8 +173,9 @@ class DoubanProvider(private val http: OkHttpClient) {
             } ?: return@runCatching null
             detail(pick.first, isTv = pick.second)?.takeIf { d ->
                 val ratingOk = d.rating != null && d.rating in 0.1..10.0
+                val unratedHighConfidence = d.rating == null && pick.third >= MIN_ACCEPT_UNRATED_SCORE
                 val yearOk = year == null || d.year == null || abs(d.year - year) <= 3
-                ratingOk && yearOk
+                (ratingOk || unratedHighConfidence) && yearOk
             }
         }.getOrNull()
     }
@@ -320,7 +323,7 @@ class DoubanProvider(private val http: OkHttpClient) {
                 else -> 0
             }
         } else {
-            score -= 40
+            score -= 15
         }
         return score
     }
@@ -370,6 +373,7 @@ class DoubanProvider(private val http: OkHttpClient) {
 
     companion object {
         internal const val MIN_ACCEPT_SCORE = 30
+        internal const val MIN_ACCEPT_UNRATED_SCORE = 65
         private val IMDB_ID_REGEX = Regex("^tt\\d+$")
         private val SEASON_SUFFIX_REGEX = Regex("\\s*(?:第[一二三四五六七八九十百\\d]+[季部]|Season\\s*\\d+|S\\d{1,2})\\s*$", RegexOption.IGNORE_CASE)
         private val YEAR_REGEX = Regex("\\b(19|20)\\d{2}\\b")

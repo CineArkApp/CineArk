@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.server
 
 import app.cineark.tv.core.clientPlatform
+import app.cineark.tv.core.data.net.MediaNetworkPolicy
 import app.cineark.tv.core.data.net.execute
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -53,6 +54,9 @@ internal object MediaBrowserAuthPolicy {
          */
         internal fun normalizeScheme(url: String): String {
             val cleaned = url.trim()
+                .replace('：', ':')
+                .replace('／', '/')
+                .replace('．', '.')
                 .substringBefore('#')
                 .substringBefore('?')
                 .trimEnd('/')
@@ -132,9 +136,30 @@ internal object MediaBrowserAuthPolicy {
         }
 
         /**
+         * 校验登录 POST 重定向目标是否允许继续携带明文账号密码请求体：
+         * - 严禁任何 HTTPS → HTTP 降级；
+         * - 仅允许同主机、同可注册主域名（如 `entry.example.com` → `node1.example.com:8443`）或双方均为内网/组网地址的跳转。
+         */
+        internal fun canForwardAuthCredentials(initial: HttpUrl, next: HttpUrl): Boolean {
+            if (initial.isHttps && !next.isHttps) return false
+            if (!(next.scheme.equals("http", ignoreCase = true) || next.scheme.equals("https", ignoreCase = true))) {
+                return false
+            }
+            if (initial.host.equals(next.host, ignoreCase = true)) return true
+            if (MediaNetworkPolicy.isLocalOrMeshHost(initial.host) &&
+                MediaNetworkPolicy.isLocalOrMeshHost(next.host)
+            ) {
+                return true
+            }
+            val domainA = runCatching { initial.topPrivateDomain() }.getOrNull()
+            val domainB = runCatching { next.topPrivateDomain() }.getOrNull()
+            return !domainA.isNullOrBlank() && domainA.equals(domainB, ignoreCase = true)
+        }
+
+        /**
          * 执行登录 POST 请求并手动跟随 301/302/303/307/308 重定向：
          * - 避免 OkHttp 在 301/302 时将 POST 改写为 GET 并丢弃凭据请求体；
-         * - 避免跨 Host/端口/协议跳转时剥离 Authorization / X-Emby-Authorization 头（拒绝 HTTPS → HTTP 降级重定向以免明文泄露密码）；
+         * - 避免跨 Host/端口/协议跳转时剥离 Authorization / X-Emby-Authorization 头（拒绝 HTTPS → HTTP 降级与跨外部主域名重定向以免泄露密码）；
          * - 返回最终落地的 URL 以便登录成功后持久化真实线路地址。
          */
         internal suspend fun executeAuthPostFollowingRedirects(
@@ -143,6 +168,7 @@ internal object MediaBrowserAuthPolicy {
             maxRedirects: Int = 3,
             buildRequest: (String) -> Request,
         ): MediaBrowserApiClient.AuthPostResult {
+            val initialParsed = initialUrl.toHttpUrlOrNull()
             val noRedirectHttp = http.newBuilder()
                 .followRedirects(false)
                 .followSslRedirects(false)
@@ -153,19 +179,23 @@ internal object MediaBrowserAuthPolicy {
                 val step = noRedirectHttp.execute(buildRequest(currentUrl)) { resp ->
                     val location = resp.header("Location")?.trim()?.takeIf { it.isNotEmpty() }
                     val currentIsHttps = resp.request.url.scheme.equals("https", ignoreCase = true)
-                    val resolvedNext = if (resp.code in REDIRECT_STATUS_CODES && location != null && hop < maxRedirects) {
+                    val candidateNext = if (resp.code in REDIRECT_STATUS_CODES && location != null && hop < maxRedirects) {
                         resp.request.url.resolve(location)
-                            ?.takeIf { next ->
-                                if (currentIsHttps) {
-                                    next.scheme.equals("https", ignoreCase = true)
-                                } else {
-                                    next.scheme.equals("http", ignoreCase = true) || next.scheme.equals("https", ignoreCase = true)
-                                }
-                            }
-                            ?.toString()
                     } else {
                         null
                     }
+                    val schemeAllowed = candidateNext != null && if (currentIsHttps) {
+                        candidateNext.scheme.equals("https", ignoreCase = true)
+                    } else {
+                        candidateNext.scheme.equals("http", ignoreCase = true) ||
+                            candidateNext.scheme.equals("https", ignoreCase = true)
+                    }
+                    if (schemeAllowed && initialParsed != null &&
+                        !canForwardAuthCredentials(initialParsed, candidateNext)
+                    ) {
+                        throw IllegalStateException("登录地址重定向至不受信任的外部域名 (${candidateNext.host})，已停止发送账号密码")
+                    }
+                    val resolvedNext = candidateNext?.takeIf { schemeAllowed }?.toString()
                     if (resolvedNext != null) {
                         resolvedNext to null
                     } else {

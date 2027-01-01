@@ -444,7 +444,7 @@ fun resolveDanmakuMeta(
 }
 
 internal fun app.cineark.tv.core.player.db.PlaybackPosition.hasPriorityOver(remoteTime: Long?): Boolean =
-    pendingId != null && (playedChangePending || remoteTime == null || remoteTime <= lastPlayed)
+    pendingId != null && (remoteTime == null || remoteTime <= lastPlayed)
 
 /** 合并本地 Room 续播进度到媒体条目：仅当条目未标已看、本地未完播且服务端未返回有效进度时补齐。 */
 fun mergeLocalPlaybackProgress(

@@ -8,17 +8,24 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryPage
 import app.cineark.tv.feature.server.MediaLibraryView
+import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.server.ServerRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.LibraryUiState
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.cacheScope
 import app.cineark.tv.feature.server.resolveLibraryViewTypes
+
+// 播放列表原始顺序与用户显式选择的 SortName 必须分开缓存。
+private const val PLAYLIST_ORDER = "PlaylistOrder"
+private const val MAX_PLAYLIST_LOCAL_SORT_ITEMS = 1_000
 
 /**
  * 媒体库目录浏览、排序筛选、分页加载与收藏列表协调器。
@@ -43,6 +50,14 @@ internal class LibraryBrowseCoordinator(
         val page: LibraryPage,
         val storedAtMs: Long,
         val effectiveTypes: List<ItemType>? = null,
+        val nextStart: Int = page.items.size,
+        val truncated: Boolean = false,
+    )
+
+    private data class PlaylistQueryResult(
+        val page: LibraryPage,
+        val truncated: Boolean,
+        val effectiveTypes: List<ItemType>? = null,
     )
 
     private data class ContainerBackEntry(
@@ -55,11 +70,14 @@ internal class LibraryBrowseCoordinator(
         val collapseBoxSet: Boolean,
         val filters: String?,
         val isPlaylistContainer: Boolean,
+        val playlistStart: Int,
         val isBoxSetContainer: Boolean = false,
+        val playlistLocalSortTruncated: Boolean = false,
         val containerTitle: String?,
         val items: List<LibraryItem>?,
         val totalCount: Int,
         val hasMore: Boolean,
+        val revision: Long = 0L,
     )
 
     private val viewMemoryCache = BoundedLruMap<String, CachedLibraryPage>(24)
@@ -73,6 +91,7 @@ internal class LibraryBrowseCoordinator(
     private var activeLibraryCollapseBoxSet: Boolean = false
     private var activeLibraryFilters: String? = null
     private var activeContainerIsPlaylist: Boolean = false
+    private var playlistStart = 0
     private var activeContainerIsBoxSet: Boolean = false
     private var libraryPageJob: Job? = null
     private var libraryReloadJob: Job? = null
@@ -111,8 +130,6 @@ internal class LibraryBrowseCoordinator(
         val age = clockMs() - hit.storedAtMs
         return if (age in 0L until CachePolicy.LIBRARY_VIEW_MEMORY_TTL_MS) hit else null
     }
-
-    private fun freshCachedPage(key: String): LibraryPage? = freshCachedEntry(key)?.page
 
     /** 切换账号时取消媒体库与收藏加载任务并清空内存分页缓存。 */
     fun onAccountSwitched() {
@@ -235,6 +252,9 @@ internal class LibraryBrowseCoordinator(
                     libraryHasMore = freshHit.items.size < freshHit.totalCount && freshHit.items.isNotEmpty(),
                     libraryLoadingMore = false,
                     activeContainerTitle = null,
+                    activeContainerIsPlaylist = false,
+                    activeContainerIsBoxSet = false,
+                    playlistLocalSortTruncated = false,
                     canNavigateUpContainer = false,
                     loading = false,
                     error = null,
@@ -252,6 +272,9 @@ internal class LibraryBrowseCoordinator(
                     libraryHasMore = staleMemHit.items.size < staleMemHit.totalCount,
                     libraryLoadingMore = false,
                     activeContainerTitle = null,
+                    activeContainerIsPlaylist = false,
+                    activeContainerIsBoxSet = false,
+                    playlistLocalSortTruncated = false,
                     canNavigateUpContainer = false,
                     loading = false,
                     error = null,
@@ -267,6 +290,9 @@ internal class LibraryBrowseCoordinator(
                     libraryHasMore = false,
                     libraryLoadingMore = false,
                     activeContainerTitle = null,
+                    activeContainerIsPlaylist = false,
+                    activeContainerIsBoxSet = false,
+                    playlistLocalSortTruncated = false,
                     canNavigateUpContainer = false,
                 )
             }
@@ -395,6 +421,62 @@ internal class LibraryBrowseCoordinator(
         }
     }
 
+    /** 同一影片可重复加入片单。网格使用影片 ID 作键，原始游标仍需包含重复的行。 */
+    private fun LibraryPage.uniquePlaylistPage(): LibraryPage {
+        val unique = items.distinctBy { it.id }
+        return LibraryPage(unique, if (items.size >= totalCount) unique.size else totalCount)
+    }
+
+    /** 播放列表接口不保证支持服务端筛选或排序。复用原始页，按实际返回条数翻页（受上限保护防低内存设备 OOM），再统一筛选和排序。 */
+    private suspend fun queryPlaylist(
+        server: MediaServer,
+        playlistId: String,
+        sortBy: String,
+        descending: Boolean,
+        filters: String?,
+        typeOverride: ItemType?,
+    ): PlaylistQueryResult {
+        val rawKey = buildCacheKey(server.cacheScope(), "container_$playlistId:", PLAYLIST_ORDER, "Ascending", false, null)
+        val cached = freshCachedEntry(rawKey)
+        val (raw, truncated) = if (cached != null && (cached.nextStart >= cached.page.totalCount || cached.nextStart >= MAX_PLAYLIST_LOCAL_SORT_ITEMS)) {
+            val truncated = cached.nextStart < cached.page.totalCount || cached.page.items.size > MAX_PLAYLIST_LOCAL_SORT_ITEMS
+            cached.page.copy(items = cached.page.items.take(MAX_PLAYLIST_LOCAL_SORT_ITEMS)) to truncated
+        } else {
+            val loaded = withContext(Dispatchers.Default) {
+                val items = cached?.page?.items?.toMutableList() ?: mutableListOf()
+                var start = cached?.nextStart ?: 0
+                var total = cached?.page?.totalCount ?: Int.MAX_VALUE
+                while (start < total && start < MAX_PLAYLIST_LOCAL_SORT_ITEMS) {
+                    ensureActive()
+                    val limit = minOf(100, MAX_PLAYLIST_LOCAL_SORT_ITEMS - start)
+                    val page = serverRepository.playlistItems(server, playlistId, start, limit = limit)
+                    if (page.items.isEmpty()) break
+                    items.addAll(page.items)
+                    start += page.items.size
+                    total = minOf(total, page.totalCount)
+                }
+                val wasTruncated = start < total && start >= MAX_PLAYLIST_LOCAL_SORT_ITEMS
+                val unique = items.distinctBy { it.id }
+                // 本地排序有上限，原始片单仍需保留服务端总数及包含重复条目的游标。
+                Triple(LibraryPage(unique, if (wasTruncated) total else unique.size), start, wasTruncated)
+            }
+            viewMemoryCache[rawKey] = CachedLibraryPage(
+                page = loaded.first,
+                storedAtMs = clockMs(),
+                nextStart = loaded.second,
+            )
+            loaded.first to loaded.third
+        }
+        return withContext(Dispatchers.Default) {
+            val sort = LibrarySortBy.entries.firstOrNull { it.apiValue.equals(sortBy, ignoreCase = true) }
+                ?: LibrarySortBy.NAME
+            val status = LibraryStatusFilter.entries.firstOrNull { it.apiFilter.equals(filters, ignoreCase = true) }
+                ?: LibraryStatusFilter.ALL
+            val items = LibraryQuery.apply(raw.items, sort, descending, status, typeOverride)
+            PlaylistQueryResult(LibraryPage(items, items.size), truncated)
+        }
+    }
+
     /** 媒体库排序 / 筛选 / 归组合集变更：优先命中未过期内存缓存，未命中时向服务端全库拉取第 0 页。 */
     fun reloadLibraryWithOptions(
         sortBy: String,
@@ -426,15 +508,21 @@ internal class LibraryBrowseCoordinator(
         }
         libraryPageJob?.cancel()
         libraryReloadJob?.cancel()
-        val freshHit = cacheKey?.let(::freshCachedPage)?.takeIf {
+        val cached = cacheKey?.let(::freshCachedEntry)
+        val freshHit = cached?.page?.takeIf {
             it.items.size >= effectiveLimit || it.items.size >= it.totalCount
         }
         if (freshHit != null) {
+            if (isPlaylist) playlistStart = cached.nextStart
+            if (typeOverride == null && parentId != null && cached.effectiveTypes != null) {
+                activeLibraryTypes = cached.effectiveTypes
+            }
             updateLibrary {
                 it.copy(
                     libraryViewItems = freshHit.items,
                     libraryTotalCount = freshHit.totalCount,
                     libraryHasMore = freshHit.items.size < freshHit.totalCount && freshHit.items.isNotEmpty(),
+                    playlistLocalSortTruncated = cached.truncated,
                     libraryLoadingMore = false,
                     loading = false,
                     error = null,
@@ -451,50 +539,10 @@ internal class LibraryBrowseCoordinator(
                 )
             }
             runCatching {
-                if (isPlaylist && parentId != null) {
-                    val raw = serverRepository.playlistItems(server, parentId, start = 0, limit = effectiveLimit)
-                    val sortEnum = LibrarySortBy.entries.firstOrNull { it.apiValue.equals(sortBy, ignoreCase = true) }
-                        ?: LibrarySortBy.NAME
-                    val statusEnum = LibraryStatusFilter.entries.firstOrNull {
-                        it.apiFilter != null && it.apiFilter.equals(filters, ignoreCase = true)
-                    } ?: LibraryStatusFilter.ALL
-                    val sorted = when (sortEnum) {
-                        LibrarySortBy.COMMUNITY_RATING -> if (descending) {
-                            raw.items.sortedByDescending { it.communityRating ?: Double.NEGATIVE_INFINITY }
-                        } else {
-                            raw.items.sortedBy { it.communityRating ?: Double.MAX_VALUE }
-                        }
-                        LibrarySortBy.CRITIC_RATING -> if (descending) {
-                            raw.items.sortedByDescending { it.criticRating ?: Int.MIN_VALUE }
-                        } else {
-                            raw.items.sortedBy { it.criticRating ?: Int.MAX_VALUE }
-                        }
-                        LibrarySortBy.LAST_PLAYED -> if (descending) {
-                            raw.items.sortedByDescending { it.lastPlayedMs ?: Long.MIN_VALUE }
-                        } else {
-                            raw.items.sortedBy { it.lastPlayedMs ?: Long.MAX_VALUE }
-                        }
-                        else -> LibraryQuery.apply(
-                            raw.items,
-                            sortBy = sortEnum,
-                            descending = descending,
-                            status = LibraryStatusFilter.ALL,
-                            typeFilter = null,
-                        )
-                    }
-                    val filtered = if (statusEnum == LibraryStatusFilter.ALL && typeOverride == null) {
-                        sorted
-                    } else {
-                        LibraryQuery.apply(
-                            sorted,
-                            sortBy = LibrarySortBy.ADDED,
-                            descending = true,
-                            status = statusEnum,
-                            typeFilter = typeOverride,
-                        )
-                    }
-                    val total = if (statusEnum == LibraryStatusFilter.ALL && typeOverride == null) raw.totalCount else filtered.size
-                    LibraryPage(items = filtered, totalCount = total)
+                if (isPlaylist && parentId != null && (sortBy != PLAYLIST_ORDER || descending || !filters.isNullOrBlank() || typeOverride != null)) {
+                    queryPlaylist(server, parentId, sortBy, descending, filters, typeOverride)
+                } else if (isPlaylist && parentId != null) {
+                    PlaylistQueryResult(serverRepository.playlistItems(server, parentId, start = 0, limit = effectiveLimit), truncated = false)
                 } else {
                     val direct = serverRepository.browsePage(
                         server = server,
@@ -507,23 +555,27 @@ internal class LibraryBrowseCoordinator(
                         collapseBoxSetItems = collapseBoxSetItems,
                         filters = filters,
                     )
-                    if (direct.items.isNotEmpty() || !isBoxSet || types.isNotEmpty()) {
-                        direct
+                    val (resolved, effectiveTypes) = if (direct.items.isNotEmpty() || !isBoxSet || types.isNotEmpty()) {
+                        direct to types
                     } else {
+                        val fallbackTypes = listOf(ItemType.MOVIE, ItemType.SERIES)
                         serverRepository.browsePage(
                             server = server,
                             parentId = parentId,
                             start = 0,
                             limit = effectiveLimit,
-                            types = listOf(ItemType.MOVIE, ItemType.SERIES),
+                            types = fallbackTypes,
                             sortBy = sortBy,
                             sortOrder = sortOrder,
                             collapseBoxSetItems = collapseBoxSetItems,
                             filters = filters,
-                        )
+                        ) to fallbackTypes
                     }
+                    PlaylistQueryResult(resolved, truncated = false, effectiveTypes = effectiveTypes)
                 }
-            }.onSuccess { page ->
+            }.onSuccess { result ->
+                val loaded = result.page
+                val wasTruncated = result.truncated
                 ensureActive()
                 if (revision(server.id) != version) return@onSuccess
                 if (epoch != currentEpoch() ||
@@ -537,8 +589,20 @@ internal class LibraryBrowseCoordinator(
                 ) {
                     return@onSuccess
                 }
+                val resolvedTypes = result.effectiveTypes ?: types
+                if (typeOverride == null && parentId != null) {
+                    activeLibraryTypes = resolvedTypes
+                }
                 val stamp = clockMs()
-                val cachedEntry = CachedLibraryPage(page, stamp, if (typeOverride == null && parentId != null) types else null)
+                if (isPlaylist) playlistStart = loaded.items.size
+                val page = if (isPlaylist && sortBy == PLAYLIST_ORDER && !descending && filters.isNullOrBlank() && typeOverride == null) {
+                    loaded.uniquePlaylistPage()
+                } else {
+                    loaded
+                }
+                val cachedEntry = CachedLibraryPage(
+                    page, stamp, if (typeOverride == null && parentId != null) resolvedTypes else null, loaded.items.size, wasTruncated,
+                )
                 if (cacheKey != null) {
                     viewMemoryCache[cacheKey] = cachedEntry
                 }
@@ -552,6 +616,7 @@ internal class LibraryBrowseCoordinator(
                         libraryViewItems = page.items,
                         libraryTotalCount = page.totalCount,
                         libraryHasMore = page.items.size < page.totalCount && page.items.isNotEmpty(),
+                        playlistLocalSortTruncated = wasTruncated,
                         libraryLoadingMore = false,
                         loading = false,
                         error = null,
@@ -596,11 +661,14 @@ internal class LibraryBrowseCoordinator(
                     collapseBoxSet = activeLibraryCollapseBoxSet,
                     filters = activeLibraryFilters,
                     isPlaylistContainer = activeContainerIsPlaylist,
+                    playlistStart = playlistStart,
                     isBoxSetContainer = activeContainerIsBoxSet,
+                    playlistLocalSortTruncated = curLib.playlistLocalSortTruncated,
                     containerTitle = curLib.activeContainerTitle,
                     items = curLib.libraryViewItems,
                     totalCount = curLib.libraryTotalCount,
                     hasMore = curLib.libraryHasMore,
+                    revision = activeRevision,
                 ),
             )
         } else {
@@ -608,7 +676,11 @@ internal class LibraryBrowseCoordinator(
         }
         val isPlaylist = container.serverItemType.equals("Playlist", ignoreCase = true)
         val isBoxSet = container.serverItemType.equals("BoxSet", ignoreCase = true)
-        val sortByApi = if (isBoxSet) "PremiereDate,SortName" else "SortName"
+        val sortByApi = when {
+            isPlaylist -> PLAYLIST_ORDER
+            isBoxSet -> "PremiereDate,SortName"
+            else -> "SortName"
+        }
         val sortOrderApi = "Ascending"
         val cacheId = "container_${container.id}"
         val version = revision(server.id)
@@ -629,8 +701,11 @@ internal class LibraryBrowseCoordinator(
 
         libraryPageJob?.cancel()
         libraryReloadJob?.cancel()
-        val freshHit = freshCachedPage(cacheKey)
+        val cached = freshCachedEntry(cacheKey)
+        playlistStart = cached?.nextStart ?: 0
+        val freshHit = cached?.page
         if (freshHit != null) {
+            cached.effectiveTypes?.let { activeLibraryTypes = it }
             updateLibrary {
                 it.copy(
                     libraryViewItems = freshHit.items,
@@ -638,6 +713,9 @@ internal class LibraryBrowseCoordinator(
                     libraryHasMore = freshHit.items.size < freshHit.totalCount && freshHit.items.isNotEmpty(),
                     libraryLoadingMore = false,
                     activeContainerTitle = container.name,
+                    activeContainerIsPlaylist = isPlaylist,
+                    activeContainerIsBoxSet = isBoxSet,
+                    playlistLocalSortTruncated = cached.truncated,
                     canNavigateUpContainer = canPop,
                     loading = false,
                     error = null,
@@ -654,13 +732,16 @@ internal class LibraryBrowseCoordinator(
                 libraryHasMore = false,
                 libraryLoadingMore = false,
                 activeContainerTitle = container.name,
+                activeContainerIsPlaylist = isPlaylist,
+                activeContainerIsBoxSet = isBoxSet,
+                playlistLocalSortTruncated = false,
                 canNavigateUpContainer = canPop,
             )
         }
         libraryReloadJob = scope.launch {
             runCatching {
                 if (isPlaylist) {
-                    serverRepository.playlistItems(server, container.id, start = 0, limit = 100)
+                    serverRepository.playlistItems(server, container.id, start = 0, limit = 100) to emptyList()
                 } else {
                     val direct = serverRepository.browsePage(
                         server = server,
@@ -672,28 +753,33 @@ internal class LibraryBrowseCoordinator(
                         sortOrder = sortOrderApi,
                     )
                     if (direct.items.isNotEmpty() || !isBoxSet) {
-                        direct
+                        direct to emptyList()
                     } else {
+                        val fallbackTypes = listOf(ItemType.MOVIE, ItemType.SERIES)
                         serverRepository.browsePage(
                             server = server,
                             parentId = container.id,
                             start = 0,
                             limit = 100,
-                            types = listOf(ItemType.MOVIE, ItemType.SERIES),
+                            types = fallbackTypes,
                             sortBy = sortByApi,
                             sortOrder = sortOrderApi,
-                        )
+                        ) to fallbackTypes
                     }
                 }
-            }.onSuccess { page ->
+            }.onSuccess { (loaded, effectiveTypes) ->
                 ensureActive()
+                if (revision(server.id) != version) return@onSuccess
                 if (epoch != currentEpoch() ||
                     readAccount().activeServer?.id != server.id ||
                     activeLibraryCacheViewId != cacheId
                 ) {
                     return@onSuccess
                 }
-                viewMemoryCache[cacheKey] = CachedLibraryPage(page, clockMs(), emptyList())
+                activeLibraryTypes = effectiveTypes
+                if (isPlaylist) playlistStart = loaded.items.size
+                val page = if (isPlaylist) loaded.uniquePlaylistPage() else loaded
+                viewMemoryCache[cacheKey] = CachedLibraryPage(page, clockMs(), effectiveTypes, loaded.items.size)
                 updateLibrary {
                     it.copy(
                         libraryViewItems = page.items,
@@ -701,6 +787,9 @@ internal class LibraryBrowseCoordinator(
                         libraryHasMore = page.items.size < page.totalCount && page.items.isNotEmpty(),
                         libraryLoadingMore = false,
                         activeContainerTitle = container.name,
+                        activeContainerIsPlaylist = isPlaylist,
+                        activeContainerIsBoxSet = isBoxSet,
+                        playlistLocalSortTruncated = false,
                         canNavigateUpContainer = containerStack.isNotEmpty(),
                         loading = false,
                         error = null,
@@ -715,7 +804,16 @@ internal class LibraryBrowseCoordinator(
                 ) {
                     return@onFailure
                 }
-                updateLibrary { it.copy(loading = false, error = reportError("openContainerItem", e)) }
+                updateLibrary {
+                    it.copy(
+                        loading = false,
+                        error = reportError("openContainerItem", e),
+                        activeContainerTitle = container.name,
+                        activeContainerIsPlaylist = isPlaylist,
+                        activeContainerIsBoxSet = isBoxSet,
+                        canNavigateUpContainer = containerStack.isNotEmpty(),
+                    )
+                }
             }
         }
     }
@@ -734,7 +832,9 @@ internal class LibraryBrowseCoordinator(
         activeLibraryCollapseBoxSet = prev.collapseBoxSet
         activeLibraryFilters = prev.filters
         activeContainerIsPlaylist = prev.isPlaylistContainer
+        playlistStart = prev.playlistStart
         activeContainerIsBoxSet = prev.isBoxSetContainer
+        activeRevision = prev.revision
         updateLibrary {
             it.copy(
                 libraryViewItems = prev.items,
@@ -742,9 +842,24 @@ internal class LibraryBrowseCoordinator(
                 libraryHasMore = prev.hasMore,
                 libraryLoadingMore = false,
                 activeContainerTitle = prev.containerTitle,
+                activeContainerIsPlaylist = prev.isPlaylistContainer,
+                activeContainerIsBoxSet = prev.isBoxSetContainer,
+                playlistLocalSortTruncated = prev.playlistLocalSortTruncated,
                 canNavigateUpContainer = containerStack.isNotEmpty(),
                 loading = false,
                 error = null,
+            )
+        }
+        val activeSrv = readAccount().activeServer
+        if (activeSrv != null && revision(activeSrv.id) != prev.revision) {
+            viewMemoryCache.clear()
+            reloadLibraryWithOptions(
+                sortBy = prev.sortBy,
+                descending = prev.sortOrder.equals("Descending", ignoreCase = true),
+                collapseBoxSetItems = prev.collapseBoxSet,
+                filters = prev.filters,
+                typeOverride = prev.typeOverride,
+                minPageSize = (prev.items?.size ?: 100).coerceAtLeast(100),
             )
         }
         return true
@@ -768,12 +883,23 @@ internal class LibraryBrowseCoordinator(
         val collapseBoxSet = activeLibraryCollapseBoxSet
         val filters = activeLibraryFilters
         val isPlaylist = activeContainerIsPlaylist
+        val start = if (isPlaylist) playlistStart else current.size
         libraryPageJob?.cancel()
         libraryPageJob = scope.launch {
             updateLibrary { it.copy(libraryLoadingMore = true) }
+            var rawNextStart = start
             runCatching {
                 if (isPlaylist && parentId != null) {
-                    serverRepository.playlistItems(server, parentId, start = current.size, limit = 100)
+                    // 整页重复时网格大小不变，触底事件不会再触发，继续读到新条目或末页。
+                    val existingIds = current.mapTo(HashSet()) { it.id }
+                    var page: LibraryPage
+                    do {
+                        ensureActive()
+                        page = serverRepository.playlistItems(server, parentId, start = rawNextStart, limit = 100)
+                        rawNextStart += page.items.size
+                    } while (page.items.isNotEmpty() && rawNextStart < page.totalCount &&
+                        page.items.all { it.id in existingIds })
+                    page
                 } else {
                     serverRepository.browsePage(
                         server = server,
@@ -802,12 +928,14 @@ internal class LibraryBrowseCoordinator(
                     return@onSuccess
                 }
                 val merged = (current + page.items).distinctBy { it.id }
-                val total = maxOf(page.totalCount, merged.size)
-                val hasMore = page.items.isNotEmpty() && merged.size < total
+                if (isPlaylist) playlistStart = rawNextStart
+                val nextStart = if (isPlaylist) playlistStart else merged.size
+                val hasMore = page.items.isNotEmpty() && nextStart < page.totalCount
+                val total = if (isPlaylist && !hasMore) merged.size else maxOf(page.totalCount, merged.size)
                 if (cacheId != null) {
                     val mergedPage = LibraryPage(merged, total)
                     val stamp = clockMs()
-                    val cachedEntry = CachedLibraryPage(mergedPage, stamp, if (typeOverride == null && parentId != null) types else null)
+                    val cachedEntry = CachedLibraryPage(mergedPage, stamp, if (typeOverride == null && parentId != null) types else null, nextStart)
                     val typeKey = types.joinToString("_") { it.name }
                     viewMemoryCache[buildCacheKey(server.cacheScope(), "$cacheId:$typeKey", sortBy, sortOrder, collapseBoxSet, filters)] =
                         cachedEntry

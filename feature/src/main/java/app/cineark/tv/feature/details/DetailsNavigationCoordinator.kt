@@ -54,6 +54,7 @@ internal class DetailsNavigationCoordinator(
     private val currentEpoch: () -> Long,
     private val currentSessionItemSeriesId: () -> String?,
     private val onLoadFavorites: () -> Unit,
+    private val onRefreshServerFavorites: (String) -> Unit = {},
     private val onRefreshResumeFromServer: suspend (MediaServer) -> Unit,
     private val onSchedulePrefetch: (MediaServer, LibraryItem) -> Unit,
 ) {
@@ -71,6 +72,7 @@ internal class DetailsNavigationCoordinator(
         currentEpoch = currentEpoch,
     )
     val detailsTrailerUrl: StateFlow<String?> get() = trailerCoordinator.detailsTrailerUrl
+    val detailsTrailerUrls: StateFlow<List<String>> get() = trailerCoordinator.detailsTrailerUrls
     private val episodeLoader = DetailsEpisodeLoader(
         serverRepository = serverRepository,
         playbackPositionDao = playbackPositionDao,
@@ -96,6 +98,7 @@ internal class DetailsNavigationCoordinator(
         currentEpoch = currentEpoch,
         detailServer = ::detailServer,
         onLoadFavorites = onLoadFavorites,
+        onRefreshServerFavorites = onRefreshServerFavorites,
         onRefreshResumeFromServer = onRefreshResumeFromServer,
         onReloadSelectedSeason = episodeLoader::reloadSelectedSeason,
     )
@@ -250,15 +253,21 @@ internal class DetailsNavigationCoordinator(
     /** 收藏/取消收藏当前条目（详情页 ♡ 按钮）；成功后刷新收藏列表。 */
     fun toggleFavorite(onResult: (Boolean) -> Unit = {}) = actionHandler.toggleFavorite(onResult)
 
-    /** 收藏/取消收藏任意条目（详情页主体或选集长按菜单）；同步服务器并刷新状态。 */
-    fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) =
-        actionHandler.toggleItemFavorite(item, onResult)
+    /** 收藏/取消收藏任意条目（单集默认提升为所属整部剧集）；同步服务器并刷新状态。 */
+    fun toggleItemFavorite(
+        item: LibraryItem,
+        targetServer: MediaServer? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) = actionHandler.toggleItemFavorite(item, targetServer = targetServer, onResult = onResult)
 
     /** 详情页：载入剧集的季列表（series 类型条目）并默认选第一季。 */
     fun loadSeasons(seriesId: String) = episodeLoader.loadSeasons(seriesId)
 
     /** 详情页/播放页抽屉：切换季并载入该季集列表。 */
     fun selectSeason(seasonId: String) = episodeLoader.selectSeason(seasonId)
+
+    /** 详情页手机端单击分集卡/网格：同步预览集与片源规格。 */
+    fun previewEpisode(ep: LibraryItem) = episodeLoader.previewEpisode(ep)
 
     /** 详情页和深链共用目标切换，避免将上一个条目的季集或版本带入新播放。 */
     fun prepareItem(server: MediaServer?, item: LibraryItem) {
@@ -470,8 +479,11 @@ internal class DetailsNavigationCoordinator(
     fun togglePlayed(onResult: (Boolean) -> Unit = {}) = actionHandler.togglePlayed(onResult)
 
     /** 标记/取消已看任意条目（详情页主体或选集长按菜单）；同步更新剧集列表与续播状态。 */
-    fun toggleItemPlayed(item: LibraryItem, onResult: (Boolean) -> Unit = {}) =
-        actionHandler.toggleItemPlayed(item, onResult)
+    fun toggleItemPlayed(
+        item: LibraryItem,
+        targetServer: MediaServer? = null,
+        onResult: (Boolean) -> Unit = {},
+    ) = actionHandler.toggleItemPlayed(item, targetServer = targetServer, onResult = onResult)
 
     /** 打开演职员详情页：优先按 serverPersonId/名字查询服务器作品（电影/剧集 + 单集），并用 TMDB 人物信息补全简介与代表作。 */
     fun openPerson(member: CastMember) {

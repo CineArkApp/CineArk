@@ -89,6 +89,7 @@ internal class PlayerIntroDanmakuController(
 
     val hasActiveDanmaku: Boolean get() = danmakuEnabledState && danmakuContext.hasDanmaku
     val hasIntroSegments: Boolean get() = introMap?.segments?.isNotEmpty() == true
+    val currentDanmakuConfig: DanmakuConfig get() = danmakuContext.config
 
     fun advanceGeneration() {
         episodeGeneration += 1L
@@ -141,7 +142,15 @@ internal class PlayerIntroDanmakuController(
         fontSizeLabel: String,
         speedLabel: String,
         areaLabel: String = "全屏",
+        blockTop: Boolean? = null,
+        blockBottom: Boolean? = null,
+        blockColor: Boolean? = null,
+        densityLabel: String? = null,
     ) {
+        val cur = danmakuContext.config
+        val resolvedBlockTop = blockTop ?: cur.blockTop
+        val resolvedBlockBottom = blockBottom ?: cur.blockBottom
+        val resolvedBlockColor = blockColor ?: cur.blockColor
         val fontSizePx = when (fontSizeLabel) {
             "小" -> 34f
             "大" -> 52f
@@ -160,13 +169,29 @@ internal class PlayerIntroDanmakuController(
             "3/4 屏" -> 8
             else -> 11
         }
+        val (gapMult, maxCount) = when (densityLabel) {
+            "清爽" -> 1.85f to 18
+            "不限" -> 0.75f to 0
+            "标准" -> 1.0f to 42
+            else -> danmakuContext.config.gapMultiplier to danmakuContext.config.maxScreenCount
+        }
         this.opacity = opacity.coerceIn(0.1f, 1f)
-        danmakuContext.config = danmakuContext.config.copy(
+        val nextCfg = danmakuContext.config.copy(
             fontSize = fontSizePx,
             scrollSpeed = speedPx,
             speedMultiplier = speedMultiplier,
             maxLanes = maxLanes,
+            blockTop = resolvedBlockTop,
+            blockBottom = resolvedBlockBottom,
+            blockColor = resolvedBlockColor,
+            gapMultiplier = gapMult,
+            maxScreenCount = maxCount,
         )
+        if (danmakuContext.config != nextCfg) {
+            danmakuContext.config = nextCfg
+            danmakuContext.requestResync()
+            renderDanmaku()
+        }
     }
 
     fun loadIntro(request: IntroLookupRequest) {

@@ -101,11 +101,102 @@ class TmdbProvider(
                 if (!resp.isSuccessful) return@execute null
                 val results = (json.parseToJsonElement(resp.body!!.string()).jsonObject["results"] as? JsonArray)
                     ?: return@execute null
-                val first = results.firstOrNull() as? JsonObject ?: return@execute null
-                first.long("id")
+                val objects = results.mapNotNull { it as? JsonObject }
+                if (objects.isEmpty()) return@execute null
+                val hasAnyTitle = objects.any { o ->
+                    o.str("title").isNotBlank() || o.str("name").isNotBlank() ||
+                        o.str("original_title").isNotBlank() || o.str("original_name").isNotBlank()
+                }
+                if (!hasAnyTitle) {
+                    return@execute objects.firstOrNull()?.long("id")
+                }
+                val scored = objects.mapIndexedNotNull { idx, o ->
+                    val id = o.long("id") ?: return@mapIndexedNotNull null
+                    val primary = if (isTv) o.str("name").ifBlank { o.str("title") } else o.str("title").ifBlank { o.str("name") }
+                    val original = if (isTv) o.str("original_name").ifBlank { o.str("original_title") } else o.str("original_title").ifBlank { o.str("original_name") }
+                    val dateRaw = if (isTv) o.str("first_air_date").ifBlank { o.str("release_date") } else o.str("release_date").ifBlank { o.str("first_air_date") }
+                    val itemYear = dateRaw.take(4).toIntOrNull()
+                    val score = scoreTmdbCandidate(
+                        query = cleanQuery,
+                        queryYear = year,
+                        primaryTitle = primary,
+                        originalTitle = original,
+                        itemYear = itemYear,
+                        index = idx,
+                    )
+                    if (score == Int.MIN_VALUE) return@mapIndexedNotNull null
+                    Triple(id, score, idx)
+                }
+                scored
+                    .filter { it.second >= MIN_ACCEPT_TMDB_SCORE }
+                    .maxWithOrNull(compareBy<Triple<Long, Int, Int>> { it.second }.thenByDescending { -it.third })
+                    ?.first
             }
         }.getOrNull()
     }
+
+    internal fun scoreTmdbCandidate(
+        query: String,
+        queryYear: Int?,
+        primaryTitle: String,
+        originalTitle: String,
+        itemYear: Int?,
+        index: Int,
+    ): Int {
+        val normQ = normalizeTmdbTitle(query)
+        val normQNoSeason = normalizeTmdbTitle(stripTmdbSeasonSuffix(query))
+        if (normQ.isEmpty()) return Int.MIN_VALUE
+        val titles = listOf(primaryTitle, originalTitle).filter { it.isNotBlank() }
+        if (titles.isEmpty()) return Int.MIN_VALUE
+
+        var bestTitleScore = Int.MIN_VALUE
+        for (t in titles) {
+            val normT = normalizeTmdbTitle(t)
+            val normTNoSeason = normalizeTmdbTitle(stripTmdbSeasonSuffix(t))
+            val ts = when {
+                normT == normQ -> 60
+                normQNoSeason.isNotEmpty() && (normTNoSeason == normQ || normTNoSeason == normQNoSeason) -> 55
+                minOf(normQ.length, normT.length) >= 2 &&
+                    (normT.startsWith(normQ) || normQ.startsWith(normT)) &&
+                    minOf(normQ.length, normT.length) * 2 >= maxOf(normQ.length, normT.length) -> 34
+                minOf(normQ.length, normT.length) >= 3 &&
+                    (normT.contains(normQ) || normQ.contains(normT)) &&
+                    minOf(normQ.length, normT.length) * 10 >= maxOf(normQ.length, normT.length) * 4 -> 22
+                else -> Int.MIN_VALUE
+            }
+            if (ts > bestTitleScore) bestTitleScore = ts
+        }
+        val crossScriptFallback = bestTitleScore == Int.MIN_VALUE &&
+            index <= 1 &&
+            query.any { it.code >= 0x2E80 } &&
+            titles.all { t -> t.none { it.code >= 0x2E80 } } &&
+            queryYear != null &&
+            itemYear != null &&
+            kotlin.math.abs(itemYear - queryYear) <= 1
+        if (bestTitleScore == Int.MIN_VALUE) {
+            if (!crossScriptFallback) return Int.MIN_VALUE
+            bestTitleScore = 24
+        }
+
+        var score = bestTitleScore + (8 - index.coerceAtMost(8))
+        if (queryYear != null && itemYear != null) {
+            val diff = kotlin.math.abs(itemYear - queryYear)
+            score += when {
+                diff == 0 -> 35
+                diff == 1 -> 15
+                diff == 2 -> -15
+                else -> -45
+            }
+            if (diff >= 4 && bestTitleScore < 55) return Int.MIN_VALUE
+        }
+        return score
+    }
+
+    private fun stripTmdbSeasonSuffix(s: String): String =
+        TMDB_SEASON_SUFFIX_REGEX.replace(s.trim(), "").trim()
+
+    private fun normalizeTmdbTitle(s: String): String =
+        s.lowercase().replace(TMDB_NORMALIZE_REGEX, "")
 
     /** 搜索候选列表（供搜索页使用）：movie + tv 双源合并，按 mediaType 分组标记。 */
     suspend fun searchMovies(query: String): List<SearchHit> {
@@ -426,11 +517,13 @@ class TmdbProvider(
                 ?: emptyList()
             val title = o.str("title").ifBlank { o.str("name") }
             val originalTitle = o.str("original_title").ifBlank { o.str("original_name") }.takeIf { it.isNotBlank() }
+            val originalLanguage = o.str("original_language").takeIf { it.isNotBlank() }
             val year = o.str("release_date").take(4).toIntOrNull()
                 ?: o.str("first_air_date").take(4).toIntOrNull()
             AggregatedMetadata(
                 title = title,
                 originalTitle = originalTitle,
+                originalLanguage = originalLanguage,
                 year = year,
                 overview = o.str("overview").takeIf { it.isNotBlank() },
                 posterUrl = o.str("poster_path").takeIf { it.isNotBlank() }?.let { "$img/w500$it" },
@@ -578,4 +671,10 @@ class TmdbProvider(
 
     private fun JsonObject.double(key: String): Double? =
         (this[key] as? JsonPrimitive)?.doubleOrNull ?: (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+
+    private companion object {
+        const val MIN_ACCEPT_TMDB_SCORE = 40
+        val TMDB_SEASON_SUFFIX_REGEX = Regex("\\s*(?:第[一二三四五六七八九十百\\d]+[季部]|Season\\s*\\d+|S\\d{1,2})\\s*$", RegexOption.IGNORE_CASE)
+        val TMDB_NORMALIZE_REGEX = Regex("[\\s:：·•\\-—_.,，。!！?？()（）\\[\\]【】'\"`]+")
+    }
 }

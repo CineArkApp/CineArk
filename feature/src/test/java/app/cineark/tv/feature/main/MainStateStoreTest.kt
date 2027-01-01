@@ -14,6 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.state.MainStateStore
+import app.cineark.tv.feature.state.PersonalServerFeedState
+import app.cineark.tv.feature.state.PersonalState
 import app.cineark.tv.feature.state.applyItemProgressLocally
 import app.cineark.tv.feature.state.clearItemFavoriteOverride
 import app.cineark.tv.feature.state.forAccount
@@ -210,6 +212,60 @@ class MainStateStoreTest {
         assertEquals("ep-prev", store.detailsState.value.lastPlayedEpisodeId)
         assertEquals("ep-prev", store.detailsState.value.detailsPreviewEpisode?.id)
         assertEquals("mov-1", store.detailsState.value.currentItem?.id)
+    }
+
+    @Test
+    fun applyItemProgressLocallyClearsStaleEarlierEpisodesWhenLaterEpisodeCompletes() {
+        val srv = MediaServer("s1", "主服", "https://s1.test", ServerType.JELLYFIN, "tok", "u1")
+        val ep1 = LibraryItem(
+            id = "ep-1", name = "第1集", type = ItemType.EPISODE, seriesId = "ser-1",
+            parentIndexNumber = 1, indexNumber = 1, playbackPositionTicks = 200_000_000L, runTicks = 1_000_000_000L,
+        )
+        val ep12 = LibraryItem(
+            id = "ep-12", name = "第12集", type = ItemType.EPISODE, seriesId = "ser-1",
+            parentIndexNumber = 1, indexNumber = 12, playbackPositionTicks = 950_000_000L, runTicks = 1_000_000_000L,
+        )
+        val special = LibraryItem(
+            id = "sp-1", name = "特别篇", type = ItemType.EPISODE, seriesId = "ser-1",
+            parentIndexNumber = 0, indexNumber = 1, playbackPositionTicks = 100_000_000L, runTicks = 1_000_000_000L,
+        )
+        val other = LibraryItem(
+            id = "other-1", name = "他剧第1集", type = ItemType.EPISODE, seriesId = "ser-2",
+            parentIndexNumber = 1, indexNumber = 1, playbackPositionTicks = 100_000_000L, runTicks = 1_000_000_000L,
+        )
+        val store = MainStateStore(
+            MainUiState(
+                servers = listOf(srv),
+                activeServer = srv,
+                resumeItems = listOf(ep12, ep1, special, other),
+                episodes = listOf(ep1, ep12),
+                personal = PersonalState(
+                    historyByServer = mapOf(
+                        srv.id to PersonalServerFeedState(
+                            items = listOf(ep12, ep1, special, other),
+                            loaded = true,
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        store.applyItemProgressLocally(
+            item = ep12,
+            positionMs = 100_000L,
+            durationMs = 100_000L,
+            watched = true,
+            updateHome = true,
+            serverId = srv.id,
+        )
+
+        assertEquals(listOf("sp-1", "other-1"), store.homeState.value.resumeItems.map { it.id })
+        assertEquals(
+            listOf("sp-1", "other-1"),
+            store.personalState.value.personal.historyByServer[srv.id]?.items?.map { it.id },
+        )
+        assertEquals(null, store.detailsState.value.episodes.first { it.id == "ep-1" }.playbackPositionTicks)
+        assertTrue(store.detailsState.value.episodes.first { it.id == "ep-12" }.userDataPlayed)
     }
 
     @Test

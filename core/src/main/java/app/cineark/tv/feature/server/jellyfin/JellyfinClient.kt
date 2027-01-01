@@ -57,7 +57,7 @@ class JellyfinClient(
     }
 
     override fun authedBuilder(url: String): Request.Builder =
-        Request.Builder().url(url).allowServerCleartextIf(server.allowInsecureHttp).applyMediaBrowserHeaders(
+        Request.Builder().url(url).allowServerCleartextIf(url.startsWith("http://", ignoreCase = true)).applyMediaBrowserHeaders(
             deviceId = deviceId,
             token = token,
             includeStandardAuthorization = true,
@@ -74,7 +74,7 @@ class JellyfinClient(
         val resp = executeAuthPostFollowingRedirects(http, "$base/Users/AuthenticateByName") { url ->
             Request.Builder()
                 .url(url)
-                .allowServerCleartextIf(server.allowInsecureHttp)
+                .allowServerCleartextIf(url.startsWith("http://", ignoreCase = true))
                 .header("Content-Type", "application/json")
                 .applyMediaBrowserHeaders(
                     deviceId = deviceId,

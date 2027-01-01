@@ -78,7 +78,9 @@ interface PlaybackPositionDao {
     @Query("SELECT * FROM playback_position WHERE server_id = :serverId AND item_id IN (:itemIds)")
     suspend fun getByIds(serverId: String, itemIds: List<String>): List<PlaybackPosition>
 
-    @Query("SELECT server_id AS serverId, MAX(last_played) AS lastPlayedMs FROM playback_position GROUP BY server_id")
+    // 移出续播会保存零进度的未看记录，时间仅用于同步，不能计入最近观看。
+    @Query("""SELECT server_id AS serverId, MAX(last_played) AS lastPlayedMs FROM playback_position
+        WHERE position_ms > 0 OR watched = 1 GROUP BY server_id""")
     suspend fun latestPlayedByServer(): List<ServerLastPlayedSummary>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -99,9 +101,11 @@ interface PlaybackSyncDao : PlaybackPositionDao {
     @Query("SELECT * FROM playback_position WHERE pending_id IS NOT NULL ORDER BY last_played")
     suspend fun pending(): List<PlaybackPosition>
 
-    @Query("""UPDATE playback_position SET played_change_pending = 1, play_session = NULL, source_id = NULL
+    // 停播或移出续播的第一步也可能更新服务端观看时间，补报以这一步的确认时间为界。
+    @Query("""UPDATE playback_position SET played_change_pending = 1, play_session = NULL, source_id = NULL,
+        last_played = :confirmedAt
         WHERE server_id = :account AND item_id = :item AND pending_id = :revision""")
-    suspend fun confirmStopped(account: String, item: String, revision: String): Int
+    suspend fun preparePlayedChange(account: String, item: String, revision: String, confirmedAt: Long): Int
 
     @Query("""UPDATE playback_position SET pending_id = NULL, play_session = NULL, source_id = NULL, played_change_pending = 0
         WHERE server_id = :account AND item_id = :item AND pending_id = :revision""")

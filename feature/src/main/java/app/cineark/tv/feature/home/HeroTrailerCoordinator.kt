@@ -42,23 +42,27 @@ internal class HeroTrailerCoordinator(
     private val _heroTrailerUrl = MutableStateFlow<String?>(null)
     val heroTrailerUrl: StateFlow<String?> = _heroTrailerUrl.asStateFlow()
 
+    private val _heroTrailerUrls = MutableStateFlow<List<String>>(emptyList())
+    val heroTrailerUrls: StateFlow<List<String>> = _heroTrailerUrls.asStateFlow()
+
     private var heroFocusJob: Job? = null
     @Volatile
     private var currentHeroFocusId: String? = null
     private val trailerLock = Any()
     private val activeTrailerCandidates = mutableListOf<String>()
     private val failedTrailerUrls = mutableSetOf<String>()
-    private var activeTrailerIndex: Int = 0
     private val heroMetaCache = BoundedLruMap<String, AggregatedMetadata>(100)
     private val heroTrailerCache = BoundedLruMap<String, CachedTrailer>(64)
 
     fun clearPresentation() {
         _heroMetadata.value = null
         _heroTrailerUrl.value = null
+        _heroTrailerUrls.value = emptyList()
     }
 
     fun clearTrailerUrl() {
         _heroTrailerUrl.value = null
+        _heroTrailerUrls.value = emptyList()
     }
 
     fun cancelFocusJob() {
@@ -82,7 +86,6 @@ internal class HeroTrailerCoordinator(
             currentHeroFocusId = null
             activeTrailerCandidates.clear()
             failedTrailerUrls.clear()
-            activeTrailerIndex = 0
         }
         clearPresentation()
         heroMetaCache.clear()
@@ -127,9 +130,9 @@ internal class HeroTrailerCoordinator(
             activeTrailerCandidates.clear()
             activeTrailerCandidates.addAll(cachedUrls)
             failedTrailerUrls.clear()
-            activeTrailerIndex = 0
         }
         _heroMetadata.value = cachedMeta
+        _heroTrailerUrls.value = cachedUrls
         _heroTrailerUrl.value = cachedUrls.firstOrNull()
         if (cachedMeta != null && hasFreshTrailerCache) return
         val server = readActiveServer()
@@ -175,20 +178,25 @@ internal class HeroTrailerCoordinator(
                     return@coroutineScope
                 }
 
-                // 1) 先拉不依赖外部评分聚合的直链/服务端本地预告片，命中即刻开播。
+                // 1) 先拉不依赖外部评分聚合的直链/服务端本地预告片，命中即刻开播并继续收集多条。
                 val collectedUrls = LinkedHashSet<String>()
                 var hadSourceFailure = false
-                val (fastUrls, fastFailed) = resolveDirectAndLocalTrailers(server, item)
+                val (fastUrls, fastFailed) = resolveDirectAndLocalTrailers(server, item) { url ->
+                    if (collectedUrls.size < MAX_TRAILER_CANDIDATES && collectedUrls.add(url)) {
+                        publishTrailerCandidate(epoch, item.id, url)
+                    }
+                }
                 if (fastFailed) hadSourceFailure = true
                 for (u in fastUrls) {
+                    if (collectedUrls.size >= MAX_TRAILER_CANDIDATES) break
                     if (collectedUrls.add(u)) {
                         publishTrailerCandidate(epoch, item.id, u)
                     }
                 }
 
-                // 2) 若本地/直链未命中，并发解析豆瓣与 IMDb 预告片：
+                // 2) 若本地/直链未命中，并发解析豆瓣与 IMDb 多条预告片：
                 //    - 已知 item.doubanId / item.imdbId 时立即开查，不阻塞在慢速多源评分；
-                //    - 豆瓣就绪立刻开播，IMDb 若先就绪则最多等待豆瓣 400ms 后立刻开播，互不拖死。
+                //    - 豆瓣就绪立刻开播并追加其余预告片，IMDb 若先就绪则最多等待豆瓣 400ms 后立刻开播，互不拖死。
                 if (collectedUrls.isEmpty()) {
                     val doubanDef = async {
                         val dbId = item.doubanId?.takeIf { it.isNotBlank() }
@@ -201,8 +209,11 @@ internal class HeroTrailerCoordinator(
                         } catch (_: Exception) {
                             emptyList<ExternalVideoProvider.ExternalVideo>() to true
                         }
-                        val playable = videos.mapNotNull { it.url.takeIf(::isPlayableDirectUrl) }.distinct()
-                        playable.firstOrNull()?.let { publishTrailerCandidate(epoch, item.id, it) }
+                        val playable = videos
+                            .mapNotNull { it.url.takeIf(::isPlayableDirectUrl) }
+                            .distinct()
+                            .take(MAX_TRAILER_CANDIDATES)
+                        for (u in playable) publishTrailerCandidate(epoch, item.id, u)
                         playable to failed
                     }
                     val imdbDef = async {
@@ -216,30 +227,41 @@ internal class HeroTrailerCoordinator(
                         } catch (_: Exception) {
                             emptyList<ExternalVideoProvider.ExternalVideo>() to true
                         }
-                        val playable = videos.mapNotNull { it.url.takeIf(::isPlayableDirectUrl) }.distinct()
-                        val firstImdb = playable.firstOrNull()
-                        if (firstImdb != null) {
+                        val playable = videos
+                            .mapNotNull { it.url.takeIf(::isPlayableDirectUrl) }
+                            .distinct()
+                            .take(MAX_TRAILER_CANDIDATES)
+                        if (playable.isNotEmpty()) {
                             // 给快速响应的豆瓣短暂优先窗口，避免并发竞态；若豆瓣慢/超时则立即播 IMDb。
                             if (doubanDef.isActive) {
                                 withTimeoutOrNull(400L) { doubanDef.await() }
                             }
-                            publishTrailerCandidate(epoch, item.id, firstImdb)
+                            for (u in playable) publishTrailerCandidate(epoch, item.id, u)
                         }
                         playable to failed
                     }
                     val (dbUrls, dbFailed) = doubanDef.await()
                     val (imdbUrls, imdbFailed) = imdbDef.await()
                     if (dbFailed || imdbFailed) hadSourceFailure = true
-                    dbUrls.firstOrNull()?.let { collectedUrls += it }
-                    imdbUrls.firstOrNull()?.let { collectedUrls += it }
+                    for (u in dbUrls) {
+                        if (collectedUrls.size >= MAX_TRAILER_CANDIDATES) break
+                        collectedUrls += u
+                    }
+                    for (u in imdbUrls) {
+                        if (collectedUrls.size >= MAX_TRAILER_CANDIDATES) break
+                        collectedUrls += u
+                    }
                 }
 
                 metaPublishJob.join()
                 ensureActive()
-                if (epoch != currentEpoch() || currentHeroFocusId != item.id) return@coroutineScope
-                val finalList = collectedUrls.toList()
-                if (finalList.isNotEmpty() || !hadSourceFailure) {
-                    heroTrailerCache[item.id] = CachedTrailer(finalList, clockMs())
+                synchronized(trailerLock) {
+                    if (epoch != currentEpoch() || currentHeroFocusId != item.id) return@synchronized
+                    val finalList = collectedUrls.filterNot { it in failedTrailerUrls }
+                    val allowCacheMiss = failedTrailerUrls.isEmpty() && !hadSourceFailure
+                    if (finalList.isNotEmpty() || allowCacheMiss) {
+                        heroTrailerCache[item.id] = CachedTrailer(finalList, clockMs())
+                    }
                 }
             }
         }
@@ -249,35 +271,33 @@ internal class HeroTrailerCoordinator(
     private fun publishTrailerCandidate(epoch: Long, itemId: String, url: String) {
         if (url.isBlank()) return
         synchronized(trailerLock) {
-            if (epoch != currentEpoch() || currentHeroFocusId != itemId) return
-            if (url !in activeTrailerCandidates) {
+            if (epoch != currentEpoch() || currentHeroFocusId != itemId || url in failedTrailerUrls) return
+            if (url !in activeTrailerCandidates && activeTrailerCandidates.size < MAX_TRAILER_CANDIDATES) {
                 activeTrailerCandidates.add(url)
             }
-            if (_heroTrailerUrl.value.isNullOrBlank() && url !in failedTrailerUrls) {
-                activeTrailerIndex = activeTrailerCandidates.indexOf(url).coerceAtLeast(0)
-                _heroTrailerUrl.value = url
-            }
+            val live = activeTrailerCandidates.filterNot { it in failedTrailerUrls }
+            _heroTrailerUrls.value = live
+            _heroTrailerUrl.value = live.firstOrNull()
         }
     }
 
 
-    /** 当前 Hero 预告片播放失败时，自动切换到下一条可用候选地址（如豆瓣失败切 IMDb）。 */
+    /** 当前 Hero 预告片队列中某条播放失败时，将其剔除并继续顺播其余候选。 */
     fun onHeroTrailerPlaybackError(failedUrl: String) {
         if (failedUrl.isBlank()) return
         synchronized(trailerLock) {
-            if (_heroTrailerUrl.value != failedUrl) return
+            if (failedUrl !in activeTrailerCandidates && _heroTrailerUrl.value != failedUrl) return
             failedTrailerUrls.add(failedUrl)
-            var nextIdx = activeTrailerIndex + 1
-            while (nextIdx in activeTrailerCandidates.indices && activeTrailerCandidates[nextIdx] in failedTrailerUrls) {
-                nextIdx++
+            currentHeroFocusId?.let { id ->
+                heroTrailerCache[id]?.let { cached ->
+                    val remaining = cached.urls.filterNot { it in failedTrailerUrls }
+                    if (remaining.isEmpty()) heroTrailerCache.remove(id)
+                    else heroTrailerCache[id] = cached.copy(urls = remaining)
+                }
             }
-            if (nextIdx in activeTrailerCandidates.indices) {
-                activeTrailerIndex = nextIdx
-                _heroTrailerUrl.value = activeTrailerCandidates[nextIdx]
-            } else {
-                activeTrailerIndex = activeTrailerCandidates.size
-                _heroTrailerUrl.value = null
-            }
+            val live = activeTrailerCandidates.filterNot { it in failedTrailerUrls }
+            _heroTrailerUrls.value = live
+            _heroTrailerUrl.value = live.firstOrNull()
         }
     }
 
@@ -285,11 +305,14 @@ internal class HeroTrailerCoordinator(
     private suspend fun resolveDirectAndLocalTrailers(
         server: MediaServer?,
         item: LibraryItem,
+        onUrlFound: (String) -> Unit = {},
     ): Pair<List<String>, Boolean> {
-        val urls = mutableListOf<String>()
+        val urls = LinkedHashSet<String>()
         var hadFailure = false
-        item.remoteTrailerUrl?.takeIf { isPlayableDirectUrl(it) }?.let { urls += it }
-        if (server != null && urls.isEmpty()) {
+        item.remoteTrailerUrl?.takeIf { isPlayableDirectUrl(it) }?.let {
+            if (urls.add(it)) onUrlFound(it)
+        }
+        if (server != null) {
             val repo = serverRepository()
             val local = try {
                 repo.localTrailers(server, item.id)
@@ -299,20 +322,23 @@ internal class HeroTrailerCoordinator(
                 hadFailure = true
                 emptyList()
             }
-            val firstLocal = local.firstOrNull()
-            if (firstLocal != null) {
+            val localCap = if (urls.isNotEmpty()) MAX_LOCAL_TRAILERS_WITH_REMOTE else MAX_LOCAL_TRAILERS
+            for (entry in local.take(localCap)) {
+                if (urls.size >= MAX_TRAILER_CANDIDATES) break
                 val src = try {
-                    repo.playSource(server, firstLocal.id, forPlaybackSetup = false)
+                    repo.playSource(server, entry.id, forPlaybackSetup = false)
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (_: Exception) {
                     hadFailure = true
                     null
                 }
-                src?.streamUrl?.takeIf { it.isNotBlank() }?.let { urls += it }
+                src?.streamUrl?.takeIf { it.isNotBlank() }?.let {
+                    if (urls.add(it)) onUrlFound(it)
+                }
             }
         }
-        return urls.distinct() to hadFailure
+        return urls.toList() to hadFailure
     }
 
 
@@ -322,5 +348,10 @@ internal class HeroTrailerCoordinator(
         return lower.startsWith("http://") || lower.startsWith("https://")
     }
 
+    private companion object {
+        const val MAX_TRAILER_CANDIDATES = 5
+        const val MAX_LOCAL_TRAILERS = 3
+        const val MAX_LOCAL_TRAILERS_WITH_REMOTE = 2
+    }
 
 }

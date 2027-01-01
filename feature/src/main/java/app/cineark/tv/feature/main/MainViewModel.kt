@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
@@ -45,7 +46,6 @@ import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.player.PlaybackSessionCoordinator
 import app.cineark.tv.feature.player.PlayerController
-import app.cineark.tv.feature.player.ResolvedExternalPlayTarget
 import app.cineark.tv.feature.search.SearchHistoryStore
 import app.cineark.tv.feature.player.SeekThumbnailSession
 import app.cineark.tv.feature.server.cacheScope
@@ -238,6 +238,7 @@ class MainViewModel(
         currentEpoch = { accountEpoch },
         currentSessionItemSeriesId = { playbackSessionCoordinator.currentSession.value?.item?.seriesId },
         onLoadFavorites = { libraryBrowseCoordinator.loadFavorites() },
+        onRefreshServerFavorites = { serverId -> personalShelfCoordinator.retryPersonalFavoritesServer(serverId) },
         onRefreshResumeFromServer = { server -> homeAndAccountCoordinator.refreshResumeFromServer(server) },
         onSchedulePrefetch = { server, item -> playbackSessionCoordinator.schedulePrefetch(server, item) },
     )
@@ -259,9 +260,9 @@ class MainViewModel(
         updateDetails = stateStore::updateDetails,
         applyRouteFailover = { srv, srvs -> stateStore.applyRouteFailover(srv, srvs, syncDetailServer = true) },
         applyItemProgressLocally = { item, pos, dur, watched, updateHome ->
-            stateStore.applyItemProgressLocally(item, pos, dur, watched, updateHome)
             val playingServerId = playbackSessionCoordinator.currentSession.value?.server?.id
                 ?: stateStore.accountState.value.activeServer?.id
+            stateStore.applyItemProgressLocally(item, pos, dur, watched, updateHome, serverId = playingServerId)
             if (playingServerId != null && (pos > 0L || watched)) {
                 val now = System.currentTimeMillis()
                 stateStore.updateAccount { cur ->
@@ -301,7 +302,9 @@ class MainViewModel(
 
     val heroMetadata: StateFlow<AggregatedMetadata?> get() = homeAndAccountCoordinator.heroMetadata
     val heroTrailerUrl: StateFlow<String?> get() = homeAndAccountCoordinator.heroTrailerUrl
+    val heroTrailerUrls: StateFlow<List<String>> get() = homeAndAccountCoordinator.heroTrailerUrls
     val detailsTrailerUrl: StateFlow<String?> get() = detailsNavigationCoordinator.detailsTrailerUrl
+    val detailsTrailerUrls: StateFlow<List<String>> get() = detailsNavigationCoordinator.detailsTrailerUrls
     val currentSession: StateFlow<PlayerSession?> get() = playbackSessionCoordinator.currentSession
     val controller: StateFlow<PlayerController?> get() = playbackSessionCoordinator.controller
     private val _navigateToPlayer = MutableStateFlow(0)
@@ -366,10 +369,7 @@ class MainViewModel(
     fun pushPersonSnapshot() = detailsNavigationCoordinator.pushPersonSnapshot()
     fun popPersonSnapshot(): Boolean = detailsNavigationCoordinator.popPersonSnapshot()
     fun clearNavigationSnapshots() = detailsNavigationCoordinator.clearNavigationSnapshots()
-    fun cancelPendingDetailLoad() {
-        playbackSessionCoordinator.cancelExternalResolve()
-        detailsNavigationCoordinator.cancelPendingDetailLoad()
-    }
+    fun cancelPendingDetailLoad() = detailsNavigationCoordinator.cancelPendingDetailLoad()
     fun refreshCurrentDetailMediaIfMissing() = detailsNavigationCoordinator.refreshCurrentItemDetailIfMediaMissing()
 
     fun loadHomeCharts(forceRefresh: Boolean = false) = homeAndAccountCoordinator.loadHomeCharts(forceRefresh)
@@ -392,6 +392,8 @@ class MainViewModel(
     fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) =
         homeAndAccountCoordinator.updateServerRoute(serverId, routeId, routeName, routeUrl)
     fun clearRouteError() = homeAndAccountCoordinator.clearRouteError()
+    fun confirmPendingRoute() = homeAndAccountCoordinator.confirmPendingRoute()
+    fun dismissPendingRouteConfirmation() = homeAndAccountCoordinator.dismissPendingRouteConfirmation()
     fun testServerRoutes(serverId: String) = homeAndAccountCoordinator.testServerRoutes(serverId)
     fun setServerAllowInsecureHttp(serverId: String, enabled: Boolean) =
         homeAndAccountCoordinator.setServerAllowInsecureHttp(serverId, enabled)
@@ -410,6 +412,10 @@ class MainViewModel(
     fun retryPersonalFavoritesServer(serverId: String) = personalShelfCoordinator.retryPersonalFavoritesServer(serverId)
     fun removePersonalResumeItem(card: PersonalCard) = detailsNavigationCoordinator.removeFromResume(card.item, card.server)
     fun removePersonalFavorite(card: PersonalCard) = personalShelfCoordinator.removePersonalFavorite(card)
+    fun togglePersonalFavorite(card: PersonalCard) =
+        detailsNavigationCoordinator.toggleItemFavorite(card.item, targetServer = card.server)
+    fun togglePersonalPlayed(card: PersonalCard) =
+        detailsNavigationCoordinator.toggleItemPlayed(card.item, targetServer = card.server)
     fun openPersonalExpandedGrid(server: MediaServer, feed: PersonalFeed, itemType: ItemType? = null, title: String? = null) =
         personalShelfCoordinator.openPersonalExpandedGrid(server, feed, itemType, title)
     fun closePersonalExpandedGrid() = personalShelfCoordinator.closePersonalExpandedGrid()
@@ -547,11 +553,14 @@ class MainViewModel(
         crossServerAndSearchCoordinator.searchCrossServerVersions(detailsNavigationCoordinator.detailServer())
     fun toggleFavorite(onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.toggleFavorite(onResult)
     fun consumeDetailsNotice(tick: Int) = detailsNavigationCoordinator.consumeDetailsNotice(tick)
-    fun toggleItemFavorite(item: LibraryItem, onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.toggleItemFavorite(item, onResult)
+    fun toggleItemFavorite(item: LibraryItem, targetServer: MediaServer? = null, onResult: (Boolean) -> Unit = {}) =
+        detailsNavigationCoordinator.toggleItemFavorite(item, targetServer = targetServer, onResult = onResult)
     fun togglePlayed(onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.togglePlayed(onResult)
-    fun toggleItemPlayed(item: LibraryItem, onResult: (Boolean) -> Unit = {}) = detailsNavigationCoordinator.toggleItemPlayed(item, onResult)
+    fun toggleItemPlayed(item: LibraryItem, targetServer: MediaServer? = null, onResult: (Boolean) -> Unit = {}) =
+        detailsNavigationCoordinator.toggleItemPlayed(item, targetServer = targetServer, onResult = onResult)
     fun loadSeasons(seriesId: String) = detailsNavigationCoordinator.loadSeasons(seriesId)
     fun selectSeason(seasonId: String) = detailsNavigationCoordinator.selectSeason(seasonId)
+    fun previewEpisode(ep: LibraryItem) = detailsNavigationCoordinator.previewEpisode(ep)
     fun openPerson(member: CastMember) = detailsNavigationCoordinator.openPerson(member)
     fun removeFromResume(item: LibraryItem) {
         val server = stateStore.value.activeServer ?: return
@@ -568,8 +577,12 @@ class MainViewModel(
         playbackSessionCoordinator.playOnServer(candidate.server, candidate.item, candidate.version)
     }
 
-    fun play(item: LibraryItem, version: MediaVersion? = null, preferredAudio: MediaAudioTrack? = null) =
-        playbackSessionCoordinator.play(item, version, preferredAudio)
+    fun play(
+        item: LibraryItem,
+        version: MediaVersion? = null,
+        preferredAudio: MediaAudioTrack? = null,
+        startFromBeginning: Boolean = false,
+    ) = playbackSessionCoordinator.play(item, version, preferredAudio, startFromBeginning = startFromBeginning)
     fun switchPlaybackVersion(version: MediaVersion) = playbackSessionCoordinator.switchPlaybackVersion(version)
     fun retryPlayback(preferFfmpeg: Boolean = false) = playbackSessionCoordinator.retryPlayback(preferFfmpeg)
     fun setAutoNextSuppressed(itemId: String?) = playbackSessionCoordinator.setAutoNextSuppressed(itemId)
@@ -580,7 +593,9 @@ class MainViewModel(
         playbackSessionCoordinator.playWhenResolved(
             resolve = {
                 val repo = graph.serverRepository
-                val server = stateStore.value.activeServer ?: repo.activeServer() ?: return@playWhenResolved null
+                // 冷启动时等首页选定账号，置顶顺序不代表上次使用的账号。
+                val server = uiState.first { it.serversLoaded }.activeServer ?: return@playWhenResolved null
+                if (epoch != accountEpoch) return@playWhenResolved null
                 val item = repo.itemDetail(server, itemId) ?: run {
                     currentCoroutineContext().ensureActive()
                     runCatching { repo.browse(server).firstOrNull { it.id == itemId } }.getOrNull()
@@ -609,12 +624,6 @@ class MainViewModel(
     fun resumeIfPausedByWindowFocus() = playbackSessionCoordinator.resumeIfPausedByWindowFocus()
     fun onActivityStop() = playbackSessionCoordinator.onActivityStop()
     fun flushPlaybackProgress() = playbackSessionCoordinator.flushPlaybackProgress()
-    fun resolveExternalPlayback(
-        item: LibraryItem,
-        version: MediaVersion? = null,
-        onResolved: (ResolvedExternalPlayTarget) -> Unit,
-        onError: (String) -> Unit,
-    ) = playbackSessionCoordinator.resolveExternalPlayback(item, version, onResolved, onError)
 
     fun stopPlayback() {
         playbackSessionCoordinator.stopPlayback()

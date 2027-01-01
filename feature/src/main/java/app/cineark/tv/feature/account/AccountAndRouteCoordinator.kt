@@ -17,6 +17,8 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.PendingRouteConfirmation
+import app.cineark.tv.feature.state.PendingRouteConfirmationKind
 import app.cineark.tv.feature.server.cacheScope
 
 internal class AccountAndRouteCoordinator(
@@ -38,11 +40,12 @@ internal class AccountAndRouteCoordinator(
     private var profileSyncJob: Job? = null
     private var routeTestJob: Job? = null
     private val profileSyncedAtMs = ConcurrentHashMap<String, Long>()
-    private val watchedSyncedScopes = ConcurrentHashMap.newKeySet<String>()
+    // 未查询 / 最近成功 / 最近失败。旧缓存用于展示，但不能覆盖失败后的补拉标记。
+    private val watchedSyncSucceeded = ConcurrentHashMap<String, Boolean>()
 
     fun clearMemoryCaches() {
         profileSyncedAtMs.clear()
-        watchedSyncedScopes.clear()
+        watchedSyncSucceeded.clear()
     }
 
     /** 清理添加账号/登录页自身的加载态与报错，并取消未完成的登录请求。 */
@@ -82,7 +85,7 @@ internal class AccountAndRouteCoordinator(
                 ?: LibraryCache.profileSyncedAt(appContext, srv.id, syncKey)?.also { profileSyncedAtMs[syncKey] = it }
             val diskWatched = LibraryCache.profileLastWatchedAt(appContext, srv.id, syncKey)
             if (diskWatched != null) {
-                watchedSyncedScopes.add(syncKey)
+                watchedSyncSucceeded.putIfAbsent(syncKey, true)
                 if (diskWatched > 0L) {
                     remoteWatchedUpdates[srv.id] = maxOf(
                         remoteWatchedUpdates[srv.id] ?: 0L,
@@ -92,9 +95,11 @@ internal class AccountAndRouteCoordinator(
                 }
             }
             val missingName = srv.username.isNullOrBlank()
-            val missingWatched = syncKey !in watchedSyncedScopes &&
-                readAccount().serverLastWatchedMs[srv.id] == null &&
-                (localWatched[srv.id] ?: 0L) <= 0L
+            val missingWatched = when (watchedSyncSucceeded[syncKey]) {
+                false -> true
+                true -> false
+                null -> readAccount().serverLastWatchedMs[srv.id] == null && (localWatched[srv.id] ?: 0L) <= 0L
+            }
             val inCooldown = !forceRefresh && !missingName && lastSync != null &&
                 (now - lastSync) in 0L until CachePolicy.SERVER_ACCOUNT_SYNC_COOLDOWN_MS
             if (inCooldown && !missingWatched) {
@@ -124,12 +129,10 @@ internal class AccountAndRouteCoordinator(
                 watchedQueriedOk -> (localWatched[srv.id]?.takeIf { it > 0L } ?: -1L)
                 else -> diskWatched
             }
-            if (watchedQueriedOk) {
-                watchedSyncedScopes.add(syncKey)
-                synced?.let { watchedSyncedScopes.add(it.cacheScope()) }
-                if (inCooldown && lastSync != null) {
-                    LibraryCache.recordProfileSync(appContext, srv.id, syncKey, lastSync, persistedWatchedValue)
-                }
+            watchedSyncSucceeded[syncKey] = watchedQueriedOk
+            synced?.let { watchedSyncSucceeded[it.cacheScope()] = watchedQueriedOk }
+            if (watchedQueriedOk && synced == null && lastSync != null) {
+                LibraryCache.recordProfileSync(appContext, srv.id, syncKey, lastSync, persistedWatchedValue)
             }
             if (remoteWatched != null && remoteWatched > 0L) {
                 remoteWatchedUpdates[srv.id] = maxOf(remoteWatched, localWatched[srv.id] ?: 0L)
@@ -173,7 +176,7 @@ internal class AccountAndRouteCoordinator(
         val currentServers = readAccount().servers
         if (currentServers.isEmpty()) return
         val hasMissingWatched = currentServers.any { srv ->
-            srv.cacheScope() !in watchedSyncedScopes && readAccount().serverLastWatchedMs[srv.id] == null
+            watchedSyncSucceeded[srv.cacheScope()] != true && readAccount().serverLastWatchedMs[srv.id] == null
         }
         if (!forceRefresh && !hasMissingWatched && profileSyncJob?.isActive == true) return
         profileSyncJob?.cancel()
@@ -190,7 +193,7 @@ internal class AccountAndRouteCoordinator(
             val scopeKey = server.cacheScope()
             onRemoveHomeCacheTimestamp(scopeKey)
             profileSyncedAtMs.remove(scopeKey)
-            watchedSyncedScopes.remove(scopeKey)
+            watchedSyncSucceeded.remove(scopeKey)
             runCatching { repo.removeByServerId(server.id) }
             val next = repo.servers()
             updateAccount { it.copy(servers = next) }
@@ -263,11 +266,22 @@ internal class AccountAndRouteCoordinator(
     }
 
 
-    /** 清空线路管理浮层的验证错误提示与测速状态。 */
+    /** 清空线路管理浮层的验证错误提示、待确认弹窗与测速状态。 */
     fun clearRouteError() {
         routeTestJob?.cancel()
         routeTestJob = null
-        updateAccount { it.copy(routeError = null, routeTesting = false, routeProbeResults = emptyMap()) }
+        updateAccount {
+            it.copy(
+                routeError = null,
+                pendingRouteConfirmation = null,
+                routeTesting = false,
+                routeProbeResults = emptyMap(),
+            )
+        }
+    }
+
+    fun dismissPendingRouteConfirmation() {
+        updateAccount { it.copy(pendingRouteConfirmation = null) }
     }
 
     /** 一键并发测速指定服务器账号的全部线路。 */
@@ -302,15 +316,69 @@ internal class AccountAndRouteCoordinator(
     }
 
 
-    /** 在修改或切换线路前核验物理服务器身份，防止将登录凭据发送给错误服务器。 */
-    private suspend fun ensureRouteIdentitySafe(serverId: String, routeUrl: String?): Boolean {
-        val current = readAccount().servers.firstOrNull { it.id == serverId }
-            ?: readAccount().activeServer?.takeIf { it.id == serverId }
-            ?: return true
-        val targetUrl = routeUrl?.takeIf { it.isNotBlank() } ?: current.defaultBaseUrl.ifBlank { current.baseUrl }
-        val probe = runCatching { serverRepository().verifyRouteIdentity(serverId, targetUrl) }.getOrNull()
-            ?: return true
+    private data class SaveRouteProbeDecision(
+        val allowedImmediately: Boolean,
+        val needsConfirmation: Boolean = false,
+        val reason: String? = null,
+        val reachable: Boolean = false,
+    )
+
+    private suspend fun checkRouteIdentityForSave(serverId: String, routeUrl: String): SaveRouteProbeDecision {
+        val probe = try {
+            serverRepository().verifyRouteIdentity(serverId, routeUrl)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return SaveRouteProbeDecision(
+                allowedImmediately = false,
+                needsConfirmation = true,
+                reason = "匿名探测异常，无法确认目标服务器身份",
+                reachable = false,
+            )
+        }
         if (probe.identityMismatch) {
+            updateAccount {
+                it.copy(
+                    routeError = "线路验证失败：${probe.errorMessage ?: "目标服务器与当前账号不匹配"}，已拒绝保存以保护登录凭据",
+                    pendingRouteConfirmation = null,
+                )
+            }
+            return SaveRouteProbeDecision(allowedImmediately = false)
+        }
+        if (!probe.eligibleForFailover) {
+            return SaveRouteProbeDecision(
+                allowedImmediately = false,
+                needsConfirmation = true,
+                reason = probe.errorMessage ?: "无法匿名核验该线路的物理服务器身份",
+                reachable = probe.reachable,
+            )
+        }
+        return SaveRouteProbeDecision(allowedImmediately = true, reachable = true)
+    }
+
+    /** 在切换已保存线路前核验物理服务器身份，防止将登录凭据发送给错误服务器。 */
+    private suspend fun ensureRouteIdentitySafe(serverId: String, routeUrl: String?, selecting: Boolean = false): Boolean {
+        val repo = serverRepository()
+        val probe = try {
+            if (selecting) {
+                // 只有数据库中已保存的线路才允许使用账号凭据补充验证。
+                val server = repo.account(serverId) ?: return false
+                val target = if (routeUrl.isNullOrBlank()) server.defaultBaseUrl.ifBlank { server.baseUrl }
+                else server.routes.firstOrNull { it.url == routeUrl }?.url ?: run {
+                    updateAccount { it.copy(routeError = "线路已变更，请重新选择") }
+                    return false
+                }
+                repo.probeSavedRouteHealth(server, target)
+            } else {
+                repo.verifyRouteIdentity(serverId, routeUrl.orEmpty())
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            updateAccount { it.copy(routeError = "线路验证失败，请稍后重试") }
+            return false
+        }
+        if (probe.identityMismatch || (selecting && !probe.eligibleForFailover)) {
             updateAccount {
                 it.copy(routeError = "线路验证失败：${probe.errorMessage ?: "目标服务器与当前账号不匹配"}，已拒绝切换以保护登录凭据")
             }
@@ -321,25 +389,71 @@ internal class AccountAndRouteCoordinator(
 
 
     /** 更新服务器连接线路（直接修改 baseUrl）。 */
-    fun updateAccountRoute(serverId: String, newBaseUrl: String) {
+    fun updateAccountRoute(serverId: String, newBaseUrl: String, confirmUnverified: Boolean = false) {
         scope.launch {
-            updateAccount { it.copy(routeError = null) }
-            if (!ensureRouteIdentitySafe(serverId, newBaseUrl)) return@launch
+            updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
+            if (!confirmUnverified) {
+                val decision = checkRouteIdentityForSave(serverId, newBaseUrl)
+                if (!decision.allowedImmediately) {
+                    if (decision.needsConfirmation) {
+                        updateAccount {
+                            it.copy(
+                                pendingRouteConfirmation = PendingRouteConfirmation(
+                                    serverId = serverId,
+                                    routeUrl = newBaseUrl.trim(),
+                                    reason = decision.reason ?: "无法匿名核验该线路身份",
+                                    reachable = decision.reachable,
+                                    kind = PendingRouteConfirmationKind.UPDATE_BASE,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+            }
             val updated = runCatching { serverRepository().updateBaseUrl(serverId, newBaseUrl) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
     }
 
 
-    /** 新增自定义服务器线路并切换为当前生效线路。 */
-    fun addServerRoute(serverId: String, routeName: String, routeUrl: String) {
+    /** 新增自定义服务器线路；通过匿名校验时自动切换为当前生效线路，未通过校验则需用户显式二次确认。 */
+    fun addServerRoute(
+        serverId: String,
+        routeName: String,
+        routeUrl: String,
+        confirmUnverified: Boolean = false,
+        selectOnConfirm: Boolean = false,
+    ) {
         scope.launch {
-            updateAccount { it.copy(routeError = null) }
-            if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
+            updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
+            var shouldSelect = true
+            if (!confirmUnverified) {
+                val decision = checkRouteIdentityForSave(serverId, routeUrl)
+                if (!decision.allowedImmediately) {
+                    if (decision.needsConfirmation) {
+                        updateAccount {
+                            it.copy(
+                                pendingRouteConfirmation = PendingRouteConfirmation(
+                                    serverId = serverId,
+                                    routeName = routeName.trim(),
+                                    routeUrl = routeUrl.trim(),
+                                    reason = decision.reason ?: "无法匿名核验该线路身份",
+                                    reachable = decision.reachable,
+                                    kind = PendingRouteConfirmationKind.ADD_ROUTE,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+            } else {
+                shouldSelect = selectOnConfirm
+            }
             val updated = runCatching {
-                serverRepository().addServerRoute(serverId, routeName, routeUrl, select = true)
+                serverRepository().addServerRoute(serverId, routeName, routeUrl, select = shouldSelect)
             }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
+            applyServerListUpdate(serverId, updated, reloadIfActive = shouldSelect)
         }
     }
 
@@ -347,8 +461,8 @@ internal class AccountAndRouteCoordinator(
     /** 切换服务器线路（`routeUrl == null` 切回默认线路）。 */
     fun selectServerRoute(serverId: String, routeUrl: String?) {
         scope.launch {
-            updateAccount { it.copy(routeError = null) }
-            if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
+            updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
+            if (!ensureRouteIdentitySafe(serverId, routeUrl, selecting = true)) return@launch
             val updated = runCatching { serverRepository().selectServerRoute(serverId, routeUrl) }.getOrNull()
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
@@ -356,14 +470,75 @@ internal class AccountAndRouteCoordinator(
 
 
     /** 编辑自定义服务器线路。 */
-    fun updateServerRoute(serverId: String, routeId: String, routeName: String, routeUrl: String) {
+    fun updateServerRoute(
+        serverId: String,
+        routeId: String,
+        routeName: String,
+        routeUrl: String,
+        confirmUnverified: Boolean = false,
+        reloadOnConfirm: Boolean = true,
+    ) {
         scope.launch {
-            updateAccount { it.copy(routeError = null) }
-            if (!ensureRouteIdentitySafe(serverId, routeUrl)) return@launch
+            updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
+            var shouldReload = true
+            if (!confirmUnverified) {
+                val decision = checkRouteIdentityForSave(serverId, routeUrl)
+                if (!decision.allowedImmediately) {
+                    if (decision.needsConfirmation) {
+                        updateAccount {
+                            it.copy(
+                                pendingRouteConfirmation = PendingRouteConfirmation(
+                                    serverId = serverId,
+                                    routeId = routeId,
+                                    routeName = routeName.trim(),
+                                    routeUrl = routeUrl.trim(),
+                                    reason = decision.reason ?: "无法匿名核验该线路身份",
+                                    reachable = decision.reachable,
+                                    kind = PendingRouteConfirmationKind.UPDATE_ROUTE,
+                                ),
+                            )
+                        }
+                    }
+                    return@launch
+                }
+            } else {
+                shouldReload = reloadOnConfirm
+            }
             val updated = runCatching {
                 serverRepository().updateServerRoute(serverId, routeId, routeName, routeUrl)
             }.getOrNull()
-            applyServerListUpdate(serverId, updated, reloadIfActive = true)
+            applyServerListUpdate(serverId, updated, reloadIfActive = shouldReload)
+        }
+    }
+
+    /** 用户在二次确认弹窗中明确认可未通过匿名探测的线路属于当前服务器后，执行保存。 */
+    fun confirmPendingRoute() {
+        val pending = readAccount().pendingRouteConfirmation ?: return
+        updateAccount { it.copy(pendingRouteConfirmation = null, routeError = null) }
+        when (pending.kind) {
+            PendingRouteConfirmationKind.ADD_ROUTE -> addServerRoute(
+                serverId = pending.serverId,
+                routeName = pending.routeName,
+                routeUrl = pending.routeUrl,
+                confirmUnverified = true,
+                selectOnConfirm = pending.reachable,
+            )
+            PendingRouteConfirmationKind.UPDATE_ROUTE -> {
+                val rid = pending.routeId ?: return
+                updateServerRoute(
+                    serverId = pending.serverId,
+                    routeId = rid,
+                    routeName = pending.routeName,
+                    routeUrl = pending.routeUrl,
+                    confirmUnverified = true,
+                    reloadOnConfirm = pending.reachable,
+                )
+            }
+            PendingRouteConfirmationKind.UPDATE_BASE -> updateAccountRoute(
+                serverId = pending.serverId,
+                newBaseUrl = pending.routeUrl,
+                confirmUnverified = true,
+            )
         }
     }
 
@@ -445,26 +620,29 @@ internal class AccountAndRouteCoordinator(
         loginJob?.cancel()
         loginJob = scope.launch {
             val repo = serverRepository()
+            val rawInputUrl = server.baseUrl
             updateAccount { it.copy(loginLoading = true, loginError = null) }
             try {
                 val probe = try {
                     repo.resolveServerEndpoint(
-                        server.baseUrl,
+                        rawInputUrl,
                         server.type,
-                        allowInsecureHttp = server.allowInsecureHttp,
+                        allowInsecureHttp = true,
                     )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
+                    val fallbackUrl = ServerRepository.probeBaseUrlCandidates(rawInputUrl).firstOrNull()
+                        ?: ServerRepository.normalizeRouteUrl(rawInputUrl)
                     ServerRepository.ServerEndpointProbe(
                         type = server.type,
-                        resolvedBaseUrl = ServerRepository.normalizeRouteUrl(server.baseUrl),
+                        resolvedBaseUrl = fallbackUrl,
                         definitive = false,
                     )
                 }
                 ensureActive()
                 val effectiveType = if (autoDetectType) probe.type else server.type
-                val nextName = if (server.name.isBlank() || server.name.equals(server.baseUrl, ignoreCase = true)) {
+                val nextName = if (server.name.isBlank() || server.name.equals(rawInputUrl, ignoreCase = true)) {
                     probe.resolvedBaseUrl
                 } else {
                     server.name
@@ -479,6 +657,7 @@ internal class AccountAndRouteCoordinator(
                     username = username,
                     password = password,
                     allowTypeFallback = autoDetectType && !probe.definitive,
+                    rawInputUrl = rawInputUrl,
                 )
                 ensureActive()
                 val synced = try {
@@ -492,19 +671,19 @@ internal class AccountAndRouteCoordinator(
                 val remoteWatched = try {
                     repo.latestRemoteWatchedAtMs(synced).also {
                         loginWatchedQueried = true
-                        watchedSyncedScopes.add(synced.cacheScope())
                     }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
                     null
                 }
+                watchedSyncSucceeded[synced.cacheScope()] = loginWatchedQueried
                 recordProfileSync(
                     synced,
                     when {
                         remoteWatched != null && remoteWatched > 0L -> remoteWatched
                         loginWatchedQueried -> -1L
-                        else -> null
+                        else -> LibraryCache.profileLastWatchedAt(appContext, synced.id, synced.cacheScope())
                     },
                 )
                 ensureActive()

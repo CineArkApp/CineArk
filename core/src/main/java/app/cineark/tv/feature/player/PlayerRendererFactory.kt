@@ -7,14 +7,24 @@ import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.FormatHolder
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.metadata.MetadataOutput
+import androidx.media3.exoplayer.source.MediaPeriod
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.SampleStream
+import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
 import androidx.media3.extractor.DefaultExtractorsFactory
@@ -67,6 +77,131 @@ private class SubtitleOffsetRendererWrapper(
     override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long): Long {
         val shiftedPosUs = computeSubtitleEffectiveRendererPositionUs(positionUs, subtitleOffsetMsProvider())
         return delegate.getDurationToProgressUs(shiftedPosUs, elapsedRealtimeUs)
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class SubtitleOffsetMediaSourceFactory(
+    private val delegate: MediaSource.Factory,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : MediaSource.Factory {
+    override fun setDrmSessionManagerProvider(
+        drmSessionManagerProvider: DrmSessionManagerProvider,
+    ): MediaSource.Factory {
+        delegate.setDrmSessionManagerProvider(drmSessionManagerProvider)
+        return this
+    }
+
+    override fun setLoadErrorHandlingPolicy(
+        loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+    ): MediaSource.Factory {
+        delegate.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+        return this
+    }
+
+    override fun getSupportedTypes(): IntArray = delegate.supportedTypes
+
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
+        SubtitleOffsetMediaSource(delegate.createMediaSource(mediaItem), subtitleOffsetMsProvider)
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class SubtitleOffsetMediaSource(
+    mediaSource: MediaSource,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : WrappingMediaSource(mediaSource) {
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId,
+        allocator: Allocator,
+        startPositionUs: Long,
+    ): MediaPeriod = SubtitleOffsetMediaPeriod(
+        delegate = mediaSource.createPeriod(id, allocator, startPositionUs),
+        subtitleOffsetMsProvider = subtitleOffsetMsProvider,
+    )
+
+    override fun releasePeriod(mediaPeriod: MediaPeriod) {
+        val unwrapped = (mediaPeriod as? SubtitleOffsetMediaPeriod)?.delegate ?: mediaPeriod
+        super.releasePeriod(unwrapped)
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class SubtitleOffsetMediaPeriod(
+    val delegate: MediaPeriod,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : MediaPeriod by delegate {
+    override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
+        delegate.prepare(
+            object : MediaPeriod.Callback {
+                override fun onPrepared(mediaPeriod: MediaPeriod) {
+                    callback.onPrepared(this@SubtitleOffsetMediaPeriod)
+                }
+
+                override fun onContinueLoadingRequested(source: MediaPeriod) {
+                    callback.onContinueLoadingRequested(this@SubtitleOffsetMediaPeriod)
+                }
+            },
+            positionUs,
+        )
+    }
+
+    override fun selectTracks(
+        selections: Array<out ExoTrackSelection?>,
+        mayRetainStreamFlags: BooleanArray,
+        streams: Array<SampleStream?>,
+        streamResetFlags: BooleanArray,
+        positionUs: Long,
+    ): Long {
+        val existingWrappers = arrayOfNulls<SubtitleOffsetSampleStream>(streams.size)
+        val rawStreams = arrayOfNulls<SampleStream>(streams.size)
+        for (i in streams.indices) {
+            val existing = streams[i] as? SubtitleOffsetSampleStream
+            existingWrappers[i] = existing
+            rawStreams[i] = existing?.delegate ?: streams[i]
+        }
+        val resultPosUs = delegate.selectTracks(
+            selections,
+            mayRetainStreamFlags,
+            rawStreams,
+            streamResetFlags,
+            positionUs,
+        )
+        for (i in streams.indices) {
+            val raw = rawStreams[i]
+            val selection = selections.getOrNull(i)
+            val shouldWrap = raw != null &&
+                selection?.trackGroup?.type == C.TRACK_TYPE_TEXT &&
+                !isAssSubtitleSelection(selection)
+            streams[i] = when {
+                !shouldWrap -> raw
+                existingWrappers[i]?.delegate === raw -> existingWrappers[i]
+                else -> SubtitleOffsetSampleStream(raw!!, subtitleOffsetMsProvider)
+            }
+        }
+        return resultPosUs
+    }
+
+    private fun isAssSubtitleSelection(selection: ExoTrackSelection): Boolean {
+        val fmt = runCatching { selection.selectedFormat }.getOrNull() ?: return false
+        return fmt.sampleMimeType == MimeTypes.TEXT_SSA || fmt.codecs == MimeTypes.TEXT_SSA
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class SubtitleOffsetSampleStream(
+    val delegate: SampleStream,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : SampleStream by delegate {
+    override fun readData(
+        formatHolder: FormatHolder,
+        buffer: DecoderInputBuffer,
+        readFlags: Int,
+    ): Int {
+        val result = delegate.readData(formatHolder, buffer, readFlags)
+        if (result == C.RESULT_BUFFER_READ && !buffer.isEndOfStream && buffer.timeUs != C.TIME_UNSET) {
+            buffer.timeUs = computeShiftedSubtitleSampleTimeUs(buffer.timeUs, subtitleOffsetMsProvider())
+        }
+        return result
     }
 }
 
@@ -133,6 +268,7 @@ internal fun buildCineArkRenderersFactory(
                 onDvRuntimeStateChanged = onDvRuntimeStateChanged,
                 dvFallbackReason = dvFallbackReason,
                 codecSelector = mediaCodecSelector,
+                releaseHardwareDecoderOnSurfaceLoss = clientPlatform.isTv,
             )
             val replaceIndex = (startSize until out.size).firstOrNull { idx ->
                 out[idx]::class.java == MediaCodecVideoRenderer::class.java
@@ -180,7 +316,8 @@ internal fun buildCineArkRenderersFactory(
             )
             return Array(raw.size) { idx ->
                 val r = raw[idx]
-                if (r.trackType == C.TRACK_TYPE_TEXT || r.name == "AssRenderer") {
+                // 仅包装 AssRenderer（NoSampleRenderer）；保留原始 TextRenderer 实例，避免破坏 Media3 内部 instanceof TextRenderer 完播/预加载契约。
+                if (r.name == "AssRenderer") {
                     SubtitleOffsetRendererWrapper(r, subtitleOffsetMsProvider)
                 } else {
                     r
@@ -205,7 +342,7 @@ internal fun buildCineArkRenderersFactory(
                 textRendererOutput,
                 metadataRendererOutput,
             ) ?: return null
-            return if (secondary.trackType == C.TRACK_TYPE_TEXT || secondary.name == "AssRenderer") {
+            return if (secondary.name == "AssRenderer") {
                 SubtitleOffsetRendererWrapper(secondary, subtitleOffsetMsProvider)
             } else {
                 secondary

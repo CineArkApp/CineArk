@@ -64,7 +64,7 @@ data class ExternalSubtitle(
     val url: String,
 )
 
-/** 同一视频版本的音轨摘要（来自 MediaSources[].MediaStreams[Type=Audio]，供详情页起播前预选音轨）。 */
+/** 同一片源的音轨摘要（来自 MediaSources[].MediaStreams[Type=Audio]）。 */
 @Immutable
 @Serializable
 data class MediaAudioTrack(
@@ -76,9 +76,25 @@ data class MediaAudioTrack(
     val channelLayout: String? = null,
     val channels: Int? = null,
     val isDefault: Boolean = false,
+    val isForced: Boolean = false,
+    val sampleRate: Int? = null,
+    val bitrate: Long? = null,
 )
 
-/** 同一影视条目的多版本/码率源（对齐 Emby/Jellyfin MediaSourceInfo，供「选择版本并播放」面板）。 */
+/** 同一片源的字幕轨道摘要（内封 + 外挂，供详情页片源与轨道信息展示）。 */
+@Immutable
+@Serializable
+data class MediaSubtitleTrack(
+    val streamIndex: Int,
+    val language: String? = null,
+    val title: String? = null,
+    val codec: String? = null,
+    val isExternal: Boolean = false,
+    val isDefault: Boolean = false,
+    val isForced: Boolean = false,
+)
+
+/** 同一影视条目的多片源/码率源（对齐 Emby/Jellyfin MediaSourceInfo，供「选择片源」面板与详情展示）。 */
 @Immutable
 @Serializable
 data class MediaVersion(
@@ -97,6 +113,16 @@ data class MediaVersion(
     val audioSummary: String? = null,
     val audioTracks: List<MediaAudioTrack> = emptyList(),
     val videoFrameRate: Float? = null,
+    val fileName: String? = null,
+    val filePath: String? = null,
+    val videoWidth: Int? = null,
+    val videoHeight: Int? = null,
+    val videoProfile: String? = null,
+    val videoLevel: String? = null,
+    val videoBitDepth: Int? = null,
+    val videoBitrate: Long? = null,
+    val videoColorSpace: String? = null,
+    val subtitleTracks: List<MediaSubtitleTrack> = emptyList(),
 )
 
 /** 媒体章节 / 服务端标记（Emby MarkerType 或 MKV/MP4 内嵌章节）。 */
@@ -107,6 +133,7 @@ data class MediaChapter(
     val startMs: Long = 0L,
     val markerType: String? = null,
     val imageTag: String? = null,
+    val chapterIndex: Int? = null,
 )
 
 /** Jellyfin 10.9+ Trickplay 雪碧图预览规格。 */
@@ -169,6 +196,7 @@ data class LibraryItem(
     val lastPlayedMs: Long? = null,      // UserData.LastPlayedDate，跨服排序使用 UTC 时间
     val isFolder: Boolean = false,       // 服务端 IsFolder 标记（合集/播放列表/文件夹下钻用）
     val serverItemType: String? = null,  // 服务端原始 Type（如 BoxSet / Playlist / Folder）
+    val dateCreatedMs: Long? = null,    // 播放列表在本地按添加日期排序
 ) {
     /** 是否属于可点击下钻浏览子条目的容器（合集 / 播放列表 / 文件夹），不包含剧集与单季。 */
     fun isBrowsableContainer(): Boolean {
@@ -184,16 +212,20 @@ data class LibraryItem(
     fun cardTitleText(): String =
         if (type == ItemType.EPISODE && !seriesName.isNullOrBlank()) seriesName else name
 
-    /** 卡片下方副标题：剧集显示年份区间（如 2024 - 现在），单集显示 S1:E1 - 集名，电影显示年份。 */
+    /** 卡片下方副标题：剧集显示年份区间（如 2024 - 现在），单集显示 S1:E1 - 集名（自动剥离原始文件名与压制噪点），电影显示年份。 */
     fun cardSubtitleText(): String? {
         if (type == ItemType.EPISODE) {
             val se = buildString {
                 parentIndexNumber?.let { append("S$it:") }
                 indexNumber?.let { append("E$it") }
             }
+            val cleanTitle = distinctEpisodeTitle()
+            val cnEpisodeOnly = name.trim().takeIf { CN_EPISODE_ONLY_REGEX.matches(it) }
+            val displayTitle = cleanTitle ?: cnEpisodeOnly
             return when {
-                se.isNotBlank() && name.isNotBlank() -> "$se - $name"
+                se.isNotBlank() && !displayTitle.isNullOrBlank() -> "$se - $displayTitle"
                 se.isNotBlank() -> se
+                !displayTitle.isNullOrBlank() -> displayTitle
                 else -> year?.toString()
             }
         }
@@ -221,7 +253,7 @@ data class LibraryItem(
      * - 若 Name 为「剧名 S01E34 气球」或「第 34 集 气球」等带真实分集名的格式，剥离前导剧名与集号后保留「气球」。
      */
     fun distinctEpisodeTitle(): String? {
-        var candidate = name.trim()
+        var candidate = stripEpisodeReleaseNoise(name.trim())
         if (candidate.isEmpty()) return null
         val epNum = indexNumber ?: return candidate
         val series = seriesName?.trim().orEmpty()
@@ -232,9 +264,11 @@ data class LibraryItem(
         if (isGenericEpisodeNumberLabel(candidate, epNum, parentIndexNumber)) return null
         val stripped = stripLeadingEpisodeCode(candidate, epNum, parentIndexNumber)
         if (stripped != candidate) {
-            return stripped.takeIf { it.isNotEmpty() && !isGenericEpisodeNumberLabel(it, epNum, parentIndexNumber) }
+            val cleaned = stripEpisodeReleaseNoise(stripped)
+            return cleaned.takeIf { it.isNotEmpty() && !isGenericEpisodeNumberLabel(it, epNum, parentIndexNumber) }
         }
-        return candidate
+        val cleaned = stripEpisodeReleaseNoise(candidate)
+        return cleaned.takeIf { it.isNotEmpty() && !isGenericEpisodeNumberLabel(it, epNum, parentIndexNumber) }
     }
 
     /** 详情页单集顶部眉标（如「第 1 季 · 第 34 集」或「第 1 季 · 第 58 集 · 西都」），自动跳过重复的纯集号标题。 */
@@ -261,6 +295,19 @@ data class LibraryItem(
         private val CN_EPISODE_PREFIX_REGEX = Regex("""^第\s*0*(\d+)\s*[集话話期回幕章][\s·:：._—-]+(.+)$""")
         private val SE_CODE_PREFIX_REGEX = Regex("""^s0*(\d+)\s*[:._-]?\s*e0*(\d+)[\s·:：._—-]+(.+)$""", RegexOption.IGNORE_CASE)
         private val EN_EPISODE_PREFIX_REGEX = Regex("""^(?:ep?|episode)\s*[.#-]?\s*0*(\d+)[\s·:：._—-]+(.+)$""", RegexOption.IGNORE_CASE)
+        private val VIDEO_FILE_EXT_REGEX = Regex("""\.(?:mkv|mp4|ts|avi|mov|m2ts|rmvb|webm|strm|iso)$""", RegexOption.IGNORE_CASE)
+        private val RELEASE_NOISE_TAG_REGEX = Regex(
+            """(?i)(?:^|[\s._\-\[\(（【])(?:2160p|1080[pi]|720p|480p|4k|uhd|hdr10\+?|hdr|dovi|dolby[.\s]?vision|web[.\-\s]?dl|webrip|blu[.\-\s]?ray|bdrip|remux|hdtv|hevc|[hx]\.?26[45]|av1|aac\d*(?:\.\d)?|eac3|ac3|ddp\d*(?:\.\d)?|dts(?:-?hd)?|truehd|atmos|flac|10bit|8bit|60fps)(?:$|[\s._\-\]\)）】])""",
+        )
+
+        private fun stripEpisodeReleaseNoise(raw: String): String {
+            var text = VIDEO_FILE_EXT_REGEX.replace(raw.trim(), "").trim()
+            val noiseMatch = RELEASE_NOISE_TAG_REGEX.find(text)
+            if (noiseMatch != null) {
+                text = text.substring(0, noiseMatch.range.first)
+            }
+            return text.trim(' ', '\t', '·', '-', '—', '_', ':', '：', '.', '[', ']', '(', ')', '（', '）', '【', '】')
+        }
 
         private fun isGenericEpisodeNumberLabel(text: String, epNum: Int, seasonNum: Int?): Boolean {
             CN_EPISODE_ONLY_REGEX.matchEntire(text)?.let {

@@ -45,6 +45,10 @@ class AppSettingsStore internal constructor(
         val danmakuFontSize: String = "标准",
         val danmakuSpeed: String = "1×",
         val danmakuArea: String = "全屏",
+        val danmakuBlockTop: Boolean = false,
+        val danmakuBlockBottom: Boolean = false,
+        val danmakuBlockColor: Boolean = false,
+        val danmakuDensity: String = "标准",
         // —— 界面 ——
         val startupPage: String = "首页推荐",
         val homeRecFilter: String = "未设置",
@@ -164,6 +168,10 @@ class AppSettingsStore internal constructor(
             danmakuFontSize = value(K_DANMAKU_FONTSIZE, "标准"),
             danmakuSpeed = value(K_DANMAKU_SPEED, "1×"),
             danmakuArea = value(K_DANMAKU_AREA, "全屏"),
+            danmakuBlockTop = value(K_DANMAKU_BLOCK_TOP, false),
+            danmakuBlockBottom = value(K_DANMAKU_BLOCK_BOTTOM, false),
+            danmakuBlockColor = value(K_DANMAKU_BLOCK_COLOR, false),
+            danmakuDensity = value(K_DANMAKU_DENSITY, "标准"),
             startupPage = value(K_STARTUP_PAGE, "首页推荐"),
             homeRecFilter = value(K_HOME_REC_FILTER, "未设置"),
             libraryDefaultSort = value(K_LIB_DEFAULT_SORT, "添加日期"),
@@ -244,6 +252,10 @@ class AppSettingsStore internal constructor(
     fun setDanmakuFontSize(v: String) { prefs.edit { putString(K_DANMAKU_FONTSIZE, v) }; _state.value = read() }
     fun setDanmakuSpeed(v: String) { prefs.edit { putString(K_DANMAKU_SPEED, v) }; _state.value = read() }
     fun setDanmakuArea(v: String) { prefs.edit { putString(K_DANMAKU_AREA, v) }; _state.value = read() }
+    fun setDanmakuBlockTop(v: Boolean) { prefs.edit { putBoolean(K_DANMAKU_BLOCK_TOP, v) }; _state.value = read() }
+    fun setDanmakuBlockBottom(v: Boolean) { prefs.edit { putBoolean(K_DANMAKU_BLOCK_BOTTOM, v) }; _state.value = read() }
+    fun setDanmakuBlockColor(v: Boolean) { prefs.edit { putBoolean(K_DANMAKU_BLOCK_COLOR, v) }; _state.value = read() }
+    fun setDanmakuDensity(v: String) { prefs.edit { putString(K_DANMAKU_DENSITY, v) }; _state.value = read() }
     fun setStartupPage(v: String) { prefs.edit { putString(K_STARTUP_PAGE, v) }; _state.value = read() }
     fun setHomeRecFilter(v: String) { prefs.edit { putString(K_HOME_REC_FILTER, v) }; _state.value = read() }
     fun setLibraryDefaultSort(v: String) { prefs.edit { putString(K_LIB_DEFAULT_SORT, v) }; _state.value = read() }
@@ -443,6 +455,10 @@ class AppSettingsStore internal constructor(
         private const val K_DANMAKU_FONTSIZE = "danmaku_font_size"
         private const val K_DANMAKU_SPEED = "danmaku_speed"
         private const val K_DANMAKU_AREA = "danmaku_area"
+        private const val K_DANMAKU_BLOCK_TOP = "danmaku_block_top"
+        private const val K_DANMAKU_BLOCK_BOTTOM = "danmaku_block_bottom"
+        private const val K_DANMAKU_BLOCK_COLOR = "danmaku_block_color"
+        private const val K_DANMAKU_DENSITY = "danmaku_density"
         private const val K_STARTUP_PAGE = "startup_page"
         private const val K_HOME_REC_FILTER = "home_rec_filter"
         private const val K_LIB_DEFAULT_SORT = "lib_default_sort"
@@ -491,6 +507,7 @@ class AppSettingsStore internal constructor(
             K_MARK_INTRO_BAR, K_INTRO_BEHAVIOR, K_INTRO_SOURCE, K_DOUBLE_BACK_EXIT_PLAYER,
             K_DANMAKU_SOURCE, K_DANMAKU_CUSTOM_URL, K_DANDAN_APP_ID, K_DANDAN_APP_SECRET,
             K_DANMAKU_AUTO, K_DANMAKU_REMEMBER, K_DANMAKU_FONTSIZE, K_DANMAKU_SPEED, K_DANMAKU_AREA,
+            K_DANMAKU_BLOCK_TOP, K_DANMAKU_BLOCK_BOTTOM, K_DANMAKU_BLOCK_COLOR, K_DANMAKU_DENSITY,
             K_STARTUP_PAGE, K_HOME_REC_FILTER, K_LIB_DEFAULT_SORT, K_SEARCH_SOURCE, K_HIDE_HOME_REC,
             K_TRAILER_AUDIO_ENABLED, K_LANDSCAPE_POSTER, K_CARD_WATCH_INDICATORS, K_CARD_RATINGS,
             K_RATING_SOURCES, K_CROSS_SEARCH, K_ISOLATED_ACCOUNT_MODE, K_STR_DIRECT, K_MEDIA_PREFETCH,

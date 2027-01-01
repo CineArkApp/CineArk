@@ -282,7 +282,16 @@ internal class PlaybackNextEpisodeCoordinator(
         introMarkStore.loadIntroForController(server, ctrl, item, durationMs, latestSettings.introDataSource, expectedEpisodeGen = episodeGen)
         val autoSkip = latestSettings.introSkipBehavior == "自动跳过"
         ctrl.applyUserPrefs(latestSettings.skipIntro && autoSkip, latestSettings.skipOutro && autoSkip, latestSettings.danmakuOpacity)
-        ctrl.applyDanmakuStyle(latestSettings.danmakuOpacity, latestSettings.danmakuFontSize, latestSettings.danmakuSpeed, latestSettings.danmakuArea)
+        ctrl.applyDanmakuStyle(
+            opacity = latestSettings.danmakuOpacity,
+            fontSizeLabel = latestSettings.danmakuFontSize,
+            speedLabel = latestSettings.danmakuSpeed,
+            areaLabel = latestSettings.danmakuArea,
+            blockTop = latestSettings.danmakuBlockTop,
+            blockBottom = latestSettings.danmakuBlockBottom,
+            blockColor = latestSettings.danmakuBlockColor,
+            densityLabel = latestSettings.danmakuDensity,
+        )
         savedSeriesPref?.playbackSpeed?.takeIf { it in 0.25f..4f }?.let { rememberedSpeed ->
             if (kotlin.math.abs(ctrl.playbackSpeed - rememberedSpeed) > 0.01f) {
                 ctrl.setPlaybackSpeed(rememberedSpeed, persistPreference = false)
@@ -293,7 +302,33 @@ internal class PlaybackNextEpisodeCoordinator(
         }?.let { rememberedAspect ->
             ctrl.setAspectMode(rememberedAspect, persistPreference = false)
         }
-        savedSeriesPref?.toPreferredAudioSpec()?.let(ctrl::setPreferredAudio)
+        val (origLangHint, origTitleHint) = resolveAudioOriginalHints(
+            item = item,
+            detailItem = readDetails().currentItem,
+            metadata = readDetails().metadata,
+            danmakuOriginalTitle = initialDanmakuOrigTitle,
+        )
+        val audioPolicy = AudioTrackPreferencePolicy.fromSettings(
+            settings = latestSettings,
+            originalLanguageHint = origLangHint,
+            originalTitleHint = origTitleHint,
+        )
+        val savedAudioSpec = savedSeriesPref?.toPreferredAudioSpec()
+        if (savedAudioSpec != null) {
+            ctrl.setPreferredAudio(savedAudioSpec, fallbackPolicy = audioPolicy)
+        } else {
+            val policyPreferredTrack = chosenVersion?.audioTracks
+                ?.takeIf { it.size > 1 }
+                ?.let { selectPreferredAudioTrack(it, audioPolicy) }
+            if (policyPreferredTrack != null) {
+                ctrl.setPreferredAudio(
+                    spec = policyPreferredTrack.toPreferredAudioSpec(),
+                    fallbackPolicy = audioPolicy,
+                )
+            } else {
+                ctrl.setAudioTrackPolicy(audioPolicy)
+            }
+        }
         val savedSubtitleSpec = savedSeriesPref?.toPreferredSubtitleSpec()
         if (savedSubtitleSpec != null) {
             ctrl.setPreferredSubtitle(

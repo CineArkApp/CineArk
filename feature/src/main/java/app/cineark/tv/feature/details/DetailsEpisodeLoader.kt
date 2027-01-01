@@ -34,6 +34,7 @@ internal class DetailsEpisodeLoader(
     private val currentSessionItemSeriesId: () -> String?,
 ) {
     private var episodesJob: Job? = null
+    private var previewJob: Job? = null
     // 选季、详情和播放回调都可能补充分集。离开详情或重新选季时，旧请求一并失效。
     private var episodeGeneration = 0L
 
@@ -41,6 +42,7 @@ internal class DetailsEpisodeLoader(
     fun cancelEpisodes() {
         episodeGeneration++
         episodesJob?.cancel()
+        previewJob?.cancel()
     }
 
     /** 详情页：载入剧集的季列表（series 类型条目）并智能定位在追季（跳过 Season 0 特别篇与已看完季）。 */
@@ -82,6 +84,41 @@ internal class DetailsEpisodeLoader(
             ?: currentSessionItemSeriesId()
             ?: cur?.id?.takeIf { cur.type == ItemType.SERIES }
         loadEpisodes(seasonId, seriesId)
+    }
+
+    /** 详情页手机端单击分集卡/网格：同步预览集并在缺少完整片源/音轨信息时按需补拉该集详情。 */
+    fun previewEpisode(ep: LibraryItem) {
+        previewJob?.cancel()
+        updateDetails { it.copy(detailsPreviewEpisode = ep) }
+        val needsDetail = ep.mediaVersions.isEmpty() || ep.mediaVersions.all { it.audioTracks.isEmpty() }
+        if (!needsDetail) return
+        val server = detailServer() ?: return
+        val epoch = currentEpoch()
+        val generation = episodeGeneration
+        val targetItemId = readDetails().currentItem?.id
+        previewJob = scope.launch {
+            val fetched = runCatching { serverRepository().itemDetail(server, ep.id) }.getOrNull() ?: return@launch
+            ensureActive()
+            if (epoch != currentEpoch() || generation != episodeGeneration) return@launch
+            if (readDetails().currentItem?.id != targetItemId) return@launch
+            val detailed = if (!fetched.userDataPlayed &&
+                (fetched.playbackPositionTicks ?: 0L) <= 0L &&
+                (ep.playbackPositionTicks ?: 0L) > 0L
+            ) {
+                fetched.copy(playbackPositionTicks = ep.playbackPositionTicks)
+            } else {
+                fetched
+            }
+            updateDetails { state ->
+                if (state.detailsPreviewEpisode?.id != ep.id) state
+                else state.copy(
+                    detailsPreviewEpisode = detailed,
+                    episodes = state.episodes.map { existing ->
+                        if (existing.id == detailed.id) detailed else existing
+                    },
+                )
+            }
+        }
     }
 
     /** 整剧标记已看/未看后按当前选中季重新加载分集与预览集。 */
@@ -146,7 +183,9 @@ internal class DetailsEpisodeLoader(
             val (mergedList, inferredLastPlayedId) = mergeEpisodesWithLocalPositions(server.id, list)
             ensureActive()
             if (!stillSelected()) return@launch
-            val effectiveLastPlayedId = readDetails().lastPlayedEpisodeId ?: inferredLastPlayedId
+            val effectiveLastPlayedId = readDetails().lastPlayedEpisodeId
+                ?: readDetails().currentItem?.takeIf { it.type == ItemType.EPISODE }?.id
+                ?: inferredLastPlayedId
             updateDetails {
                 it.copy(
                     episodes = mergedList,

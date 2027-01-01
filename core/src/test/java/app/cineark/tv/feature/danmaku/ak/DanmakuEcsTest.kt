@@ -225,4 +225,82 @@ class DanmakuEcsTest {
         ctx.update(positionMs = 12_500L, deltaTimeMs = 0L, canvasWidth = 1920, canvasHeight = 1080)
         assertEquals(listOf("晚段弹幕"), ctx.pendingDrawOps.map { it.text })
     }
+
+    @Test
+    fun portraitCanvasDoesNotOverscaleFontAndBurstSeekAvoidsSameLaneOverlap() {
+        val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f, maxLanes = 6))
+        ctx.loadDanmaku(
+            listOf(
+                dm("第一条密集弹幕测试", timeMs = 1_000L),
+                dm("第二条密集弹幕测试", timeMs = 1_100L),
+                dm("第三条密集弹幕测试", timeMs = 1_200L),
+            ),
+        )
+        // 即使传入竖屏高画布 1440x3168，字号也不得按 3168 放大成 105px 巨字
+        ctx.update(positionMs = 4_000L, deltaTimeMs = 0L, canvasWidth = 1440, canvasHeight = 3168)
+        assertEquals(3, ctx.pendingDrawOps.size)
+        assertTrue("竖屏字号应按短边定标而非按 3168 暴涨: ${ctx.pendingDrawOps[0].size}", ctx.pendingDrawOps[0].size <= 60f)
+        // 跳转/旋转瞬间 3 条相近时刻的在屏滚动弹幕必须错开到不同轨道，绝不重叠
+        val ys = ctx.pendingDrawOps.map { it.y }.toSet()
+        assertEquals("三条同时刻滚动弹幕应分配到 3 条不重叠轨道", 3, ys.size)
+    }
+
+    @Test
+    fun flyingRollingDanmakuKeepsLockedLaneAndNeverDisappearsUnderBurst() {
+        val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f, maxLanes = 3))
+        val items = mutableListOf(
+            dm("先入场的长弹幕甲", timeMs = 0L, durMs = 5_000L),
+            dm("先入场的长弹幕乙", timeMs = 100L, durMs = 5_000L),
+        )
+        // t=1500ms 后密集涌入 12 条新弹幕，超过 maxLanes=3 上限
+        repeat(12) { idx ->
+            items += dm("突发密集弹幕_$idx", timeMs = 1_500L + idx * 40L, durMs = 5_000L)
+        }
+        ctx.loadDanmaku(items)
+        ctx.update(positionMs = 500L, deltaTimeMs = 500L, canvasWidth = 1920, canvasHeight = 1080)
+        val initialYByText = ctx.pendingDrawOps.associate { it.text to it.y }
+        assertEquals(2, initialYByText.size)
+
+        // 密集弹幕涌入后的连续多帧：已在飞的甲/乙绝不得换道跳变，也不得中途消失
+        for (t in 1_600L..4_200L step 200L) {
+            ctx.update(positionMs = t, deltaTimeMs = 200L, canvasWidth = 1920, canvasHeight = 1080)
+            val opsByText = ctx.pendingDrawOps.associateBy { it.text }
+            for ((text, lockedY) in initialYByText) {
+                val op = opsByText[text]
+                assertTrue("在飞弹幕「$text」在 t=$t 不得中途消失", op != null)
+                assertEquals("在飞弹幕「$text」在 t=$t 不得中途换道", lockedY, op!!.y, 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun hd720pCanvasDoesNotInflateFontSizeBy21Percent() {
+        val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f))
+        ctx.loadDanmaku(listOf(dm("720p盒端字号测试", timeMs = 0L, durMs = 5_000L)))
+        ctx.update(positionMs = 500L, deltaTimeMs = 500L, canvasWidth = 1280, canvasHeight = 720)
+        val op720 = ctx.pendingDrawOps.single()
+        // 720p 上 42f * (720 / 1080) = 28f；若误套用移动端 1.21x 放大则会变成 ~33.9f
+        assertEquals("720p TV 应保持原生 28px 比例字号而非移动端 1.21x 放大", 28f, op720.size, 0.5f)
+    }
+
+    @Test
+    fun bottomFixedDanmakuAcrossFramesUseDistinctLanesWithoutOverlap() {
+        val ctx = DanmakuContext(DanmakuConfig(fontSize = 42f, speedMultiplier = 1.0f, maxLanes = 6))
+        ctx.loadDanmaku(
+            listOf(
+                dm("底部弹幕甲", timeMs = 0L, durMs = 4_000L, mode = DanmakuMode.BOTTOM),
+                dm("底部弹幕乙", timeMs = 500L, durMs = 4_000L, mode = DanmakuMode.BOTTOM),
+            ),
+        )
+        ctx.update(positionMs = 200L, deltaTimeMs = 200L, canvasWidth = 1920, canvasHeight = 1080)
+        assertEquals(1, ctx.pendingDrawOps.size)
+        val firstY = ctx.pendingDrawOps.single().y
+
+        ctx.update(positionMs = 700L, deltaTimeMs = 500L, canvasWidth = 1920, canvasHeight = 1080)
+        assertEquals("跨帧入场的两条底部弹幕应同时在场", 2, ctx.pendingDrawOps.size)
+        val byText = ctx.pendingDrawOps.associateBy { it.text }
+        assertEquals("先入场的底部弹幕应保持原轨道不跳变", firstY, byText.getValue("底部弹幕甲").y, 0.01f)
+        val diffY = kotlin.math.abs(byText.getValue("底部弹幕甲").y - byText.getValue("底部弹幕乙").y)
+        assertTrue("跨帧入场的底部弹幕应分配不同轨道防重叠，实际 y 差值=$diffY", diffY >= 20f)
+    }
 }

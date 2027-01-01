@@ -137,6 +137,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 startMs = (ticks / 10_000L).coerceAtLeast(0L),
                 markerType = ch.str("MarkerType").takeIf { it.isNotBlank() },
                 imageTag = ch.str("ImageTag").takeIf { it.isNotBlank() },
+                chapterIndex = ch.int("ChapterIndex")?.takeIf { it >= 0 },
             )
         }.orEmpty()
         val trickplay = parseTrickplay(o["Trickplay"] as? JsonObject)
@@ -160,6 +161,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             parentIndexNumber = o.int("ParentIndexNumber")?.takeIf { it >= 0 },
             indexNumber = o.int("IndexNumber")?.takeIf { it >= 0 },
             userDataPlayed = userData?.bool("Played") ?: false,
+            dateCreatedMs = o.str("DateCreated").takeIf { it.isNotBlank() }?.let {
+                runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
+            },
             lastPlayedMs = userData?.str("LastPlayedDate")?.takeIf { it.isNotBlank() }?.let {
                 runCatching { Instant.parse(it).toEpochMilli() }.getOrNull()
             },
@@ -300,6 +304,13 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             var vRange: String? = null
             var vDvProfile: String? = null
             var vFrameRate: Float? = null
+            var vWidth: Int? = null
+            var vHeight: Int? = null
+            var vProfile: String? = null
+            var vLevel: String? = null
+            var vBitDepth: Int? = null
+            var vBitrate: Long? = null
+            var vColorSpace: String? = null
             val audioCodecs = mutableListOf<String>()
             val audioTracks = mutableListOf<MediaAudioTrack>()
             var audioOrder = 0
@@ -307,6 +318,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             var bestAudioSummary: String? = null
             var bestAudioRank = -1
             val extSubs = mutableListOf<ExternalSubtitle>()
+            val subtitleTracks = mutableListOf<MediaSubtitleTrack>()
             for (se in streams) {
                 val s = se as? JsonObject ?: continue
                 when (s.str("Type")) {
@@ -318,6 +330,13 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                         vDvProfile = parseVideoDvProfile(s)
                         vFrameRate = (s.float("RealFrameRate") ?: s.float("AverageFrameRate"))
                             ?.takeIf { it.isFinite() && it in 10f..240f }
+                        vWidth = s.int("Width")?.takeIf { it > 0 }
+                        vHeight = s.int("Height")?.takeIf { it > 0 }
+                        vProfile = s.str("Profile").trim().takeIf { it.isNotEmpty() }
+                        vLevel = formatVideoCodecLevel(vCodec, s.str("Level").trim())
+                        vBitDepth = s.int("BitDepth")?.takeIf { it > 0 }
+                        vBitrate = s.long("Bitrate")?.takeIf { it > 0 }
+                        vColorSpace = parseVideoColorSpaceLabel(s)
                     }
                     "Audio" -> {
                         val (codecLabel, codecRank) = parseAudioCodecProfile(s)
@@ -337,6 +356,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                             channelLayout = chLabel,
                             channels = chCount,
                             isDefault = s.bool("IsDefault"),
+                            isForced = s.bool("IsForced"),
+                            sampleRate = s.int("SampleRate")?.takeIf { it > 0 },
+                            bitrate = s.long("Bitrate")?.takeIf { it > 0 },
                         )
                         audioOrder += 1
                         val rank = codecRank * 100 + (chCount ?: 0)
@@ -349,6 +371,20 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                         }
                     }
                     "Subtitle" -> {
+                        val isExt = s.bool("IsExternal")
+                        val subLang = s.str("Language").takeIf { it.isNotBlank() && !it.equals("und", true) }
+                        val subCodec = s.str("Codec").trim().takeIf { it.isNotEmpty() }?.uppercase()
+                        val subTitle = s.str("Title").trim().takeIf { it.isNotEmpty() }
+                            ?: s.str("DisplayTitle").trim().takeIf { it.isNotEmpty() }
+                        subtitleTracks += MediaSubtitleTrack(
+                            streamIndex = s.int("Index") ?: subtitleTracks.size,
+                            language = subLang,
+                            title = subTitle,
+                            codec = subCodec,
+                            isExternal = isExt,
+                            isDefault = s.bool("IsDefault"),
+                            isForced = s.bool("IsForced"),
+                        )
                         parseExternalSubtitleStream(
                             stream = s,
                             itemId = itemId,
@@ -361,6 +397,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 }
             }
             val rawName = src.str("Name")
+            val rawPath = src.str("Path").trim().takeIf { it.isNotEmpty() }
             val fileNameFromPath = extractFileNameFromPath(src.str("Path"))
             val nameHint = extractVersionMetadataHint(rawName, titleHints, itemYear)
             val pathHint = extractVersionMetadataHint(fileNameFromPath, titleHints, itemYear)
@@ -384,7 +421,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             val resolvedRange = resolveSourceRange(vRange, nameHint.orEmpty(), pathHint, resolvedDvProfile)
             MediaVersion(
                 id = srcId,
-                name = rawName.ifBlank { resolvedRes ?: "默认版本" },
+                name = rawName.ifBlank { resolvedRes ?: "默认片源" },
                 container = src.str("Container").takeIf { it.isNotBlank() },
                 bitrate = src.long("Bitrate")?.takeIf { it > 0 },
                 sizeBytes = src.long("Size")?.takeIf { it > 0 },
@@ -398,6 +435,16 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 audioSummary = bestAudioSummary,
                 audioTracks = audioTracks,
                 videoFrameRate = vFrameRate,
+                fileName = fileNameFromPath ?: rawName.trim().takeIf { it.isNotEmpty() },
+                filePath = rawPath,
+                videoWidth = vWidth,
+                videoHeight = vHeight,
+                videoProfile = vProfile,
+                videoLevel = vLevel,
+                videoBitDepth = vBitDepth,
+                videoBitrate = vBitrate,
+                videoColorSpace = vColorSpace,
+                subtitleTracks = subtitleTracks,
             )
         }
     }
@@ -435,6 +482,47 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
             best = candidate
         }
         return best
+    }
+
+    private fun parseVideoColorSpaceLabel(s: JsonObject): String? {
+        val primaries = s.str("ColorPrimaries").trim().lowercase()
+        val space = s.str("ColorSpace").trim().lowercase()
+        val transfer = s.str("ColorTransfer").trim().lowercase()
+        val gamut = when {
+            primaries.startsWith("bt2020") || space.startsWith("bt2020") -> "BT.2020"
+            primaries.startsWith("bt709") || space.startsWith("bt709") -> "BT.709"
+            primaries.contains("p3") || space.contains("p3") -> "Display P3"
+            primaries.isNotEmpty() -> primaries.uppercase()
+            else -> null
+        }
+        val eotf = when (transfer) {
+            "smpte2084" -> "PQ"
+            "arib-std-b67" -> "HLG"
+            "bt709" -> null
+            else -> null
+        }
+        return listOfNotNull(gamut, eotf).joinToString(" · ").takeIf { it.isNotBlank() }
+    }
+
+    private fun formatVideoCodecLevel(codec: String?, rawLevel: String): String? {
+        if (rawLevel.isEmpty() || rawLevel == "0" || rawLevel.startsWith("-")) return null
+        val num = rawLevel.toDoubleOrNull() ?: return "L$rawLevel"
+        if (num <= 0.0) return null
+        val isHevc = codec?.contains("HEVC", ignoreCase = true) == true || codec?.contains("H265", ignoreCase = true) == true
+        return when {
+            '.' in rawLevel -> "L$rawLevel"
+            isHevc && num >= 30.0 -> {
+                val major = (num.toInt() / 30)
+                val minor = ((num.toInt() % 30) / 3)
+                "L$major.$minor"
+            }
+            num >= 10.0 && num < 100.0 -> {
+                val major = num.toInt() / 10
+                val minor = num.toInt() % 10
+                "L$major.$minor"
+            }
+            else -> "L${num.toInt()}"
+        }
     }
 
     private fun parseVideoDynamicRange(s: JsonObject): String? {
@@ -513,7 +601,10 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
 
     private fun parseAudioChannelProfile(s: JsonObject): Pair<Int?, String?> {
         val rawLayout = s.str("ChannelLayout").trim()
-        val meta = "$rawLayout ${s.str("DisplayTitle")} ${s.str("Title")}"
+        val cleanedLayout = rawLayout
+            .replace(Regex("""\s*\((side|back|rear|default)\)""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        val meta = "$cleanedLayout ${s.str("DisplayTitle")} ${s.str("Title")}"
         val ch = s.int("Channels") ?: when {
             "7.2" in meta || "7.1" in meta -> 8
             "5.1" in meta -> 6
@@ -523,9 +614,9 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
         }
         val label = when {
             "7.2" in meta -> "7.2"
-            rawLayout.equals("stereo", ignoreCase = true) -> "2.0"
-            rawLayout.equals("mono", ignoreCase = true) -> "1.0"
-            rawLayout.isNotBlank() -> rawLayout
+            cleanedLayout.equals("stereo", ignoreCase = true) -> "2.0"
+            cleanedLayout.equals("mono", ignoreCase = true) -> "1.0"
+            cleanedLayout.isNotBlank() -> cleanedLayout
             ch == 8 -> "7.1"
             ch == 6 -> "5.1"
             ch == 2 -> "2.0"
@@ -643,6 +734,7 @@ internal fun parseExternalSubtitleStream(
     apiRoot: String,
     encodedToken: String?,
 ): ExternalSubtitle? {
+    if (!stream.str("Type").equals("Subtitle", ignoreCase = true)) return null
     val isExternal = (stream["IsExternal"] as? JsonPrimitive)?.contentOrNull?.toBooleanStrictOrNull() == true
     if (!isExternal) return null
     val idx = stream.int("Index") ?: return null
