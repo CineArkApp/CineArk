@@ -33,11 +33,15 @@ internal class HeroTrailerCoordinator(
     private val readActiveServer: () -> MediaServer?,
     private val currentEpoch: () -> Long,
     private val clockMs: () -> Long,
+    private val autoPlayHeroTrailerProvider: () -> Boolean = { true },
 ) {
     private data class CachedTrailer(val urls: List<String>, val storedAtMs: Long)
 
     private val _heroMetadata = MutableStateFlow<AggregatedMetadata?>(null)
     val heroMetadata: StateFlow<AggregatedMetadata?> = _heroMetadata.asStateFlow()
+
+    private val _heroMetadataItemId = MutableStateFlow<String?>(null)
+    val heroMetadataItemId: StateFlow<String?> = _heroMetadataItemId.asStateFlow()
 
     private val _heroTrailerUrl = MutableStateFlow<String?>(null)
     val heroTrailerUrl: StateFlow<String?> = _heroTrailerUrl.asStateFlow()
@@ -48,6 +52,8 @@ internal class HeroTrailerCoordinator(
     private var heroFocusJob: Job? = null
     @Volatile
     private var currentHeroFocusId: String? = null
+    @Volatile
+    private var lastFetchTrailers: Boolean = true
     private val trailerLock = Any()
     private val activeTrailerCandidates = mutableListOf<String>()
     private val failedTrailerUrls = mutableSetOf<String>()
@@ -56,6 +62,7 @@ internal class HeroTrailerCoordinator(
 
     fun clearPresentation() {
         _heroMetadata.value = null
+        _heroMetadataItemId.value = null
         _heroTrailerUrl.value = null
         _heroTrailerUrls.value = emptyList()
     }
@@ -76,7 +83,7 @@ internal class HeroTrailerCoordinator(
         val curHero = heroItems.firstOrNull { it.id == curHeroId }
             ?: heroItems.firstOrNull()
         if (!settingsState().hideHomeRecommendations && curHero != null) {
-            onHeroItemFocused(curHero, forceRefresh = true)
+            onHeroItemFocused(curHero, forceRefresh = true, fetchTrailers = autoPlayHeroTrailerProvider())
         }
     }
 
@@ -104,25 +111,37 @@ internal class HeroTrailerCoordinator(
      * - 本地/直链预告片与已知外部 ID 预告片无需等待慢速评分聚合；豆瓣与 IMDb 并发解析、先到先播，
      *   避免国内/海外任一网络慢或超时拖死另一条可用直链。
      */
-    fun onHeroItemFocused(item: LibraryItem, forceRefresh: Boolean = false) {
+    fun onHeroItemFocused(
+        item: LibraryItem,
+        forceRefresh: Boolean = false,
+        fetchTrailers: Boolean = autoPlayHeroTrailerProvider(),
+    ) {
         if (settingsState().hideHomeRecommendations) return
-        if (!forceRefresh && currentHeroFocusId == item.id &&
-            (heroFocusJob?.isActive == true || !_heroTrailerUrl.value.isNullOrBlank())
+        val sameItem = currentHeroFocusId == item.id
+        val metaSatisfied = heroMetaCache[item.id] != null && _heroMetadataItemId.value == item.id
+        val trailerSatisfied = !fetchTrailers || !_heroTrailerUrl.value.isNullOrBlank()
+        if (!forceRefresh && sameItem && lastFetchTrailers == fetchTrailers &&
+            (heroFocusJob?.isActive == true || (metaSatisfied && trailerSatisfied))
         ) {
             return
         }
         heroFocusJob?.cancel()
+        lastFetchTrailers = fetchTrailers
         val cachedMeta = heroMetaCache[item.id]
         val now = clockMs()
-        val cachedTrailerEntry = heroTrailerCache[item.id]
+        val cachedTrailerEntry = if (fetchTrailers) heroTrailerCache[item.id] else null
         val trailerTtl = if (!cachedTrailerEntry?.urls.isNullOrEmpty()) {
             CachePolicy.TRAILER_MEMORY_TTL_MS
         } else {
             CachePolicy.TRAILER_MISS_MEMORY_TTL_MS
         }
-        val hasFreshTrailerCache = cachedTrailerEntry != null && (now - cachedTrailerEntry.storedAtMs) in 0L until trailerTtl
-        val cachedUrls = if (hasFreshTrailerCache) cachedTrailerEntry?.urls.orEmpty() else emptyList()
-        if (cachedTrailerEntry != null && !hasFreshTrailerCache) {
+        val hasFreshTrailerCache = if (!fetchTrailers) {
+            true
+        } else {
+            cachedTrailerEntry != null && (now - cachedTrailerEntry.storedAtMs) in 0L until trailerTtl
+        }
+        val cachedUrls = if (fetchTrailers && hasFreshTrailerCache) cachedTrailerEntry?.urls.orEmpty() else emptyList()
+        if (fetchTrailers && cachedTrailerEntry != null && !hasFreshTrailerCache) {
             heroTrailerCache.remove(item.id)
         }
         synchronized(trailerLock) {
@@ -132,6 +151,7 @@ internal class HeroTrailerCoordinator(
             failedTrailerUrls.clear()
         }
         _heroMetadata.value = cachedMeta
+        _heroMetadataItemId.value = if (cachedMeta != null) item.id else null
         _heroTrailerUrls.value = cachedUrls
         _heroTrailerUrl.value = cachedUrls.firstOrNull()
         if (cachedMeta != null && hasFreshTrailerCache) return
@@ -170,10 +190,11 @@ internal class HeroTrailerCoordinator(
                     if (md != null) heroMetaCache[item.id] = md
                     if (currentHeroFocusId == item.id && md != null) {
                         _heroMetadata.value = md
+                        _heroMetadataItemId.value = item.id
                     }
                 }
 
-                if (hasFreshTrailerCache) {
+                if (!fetchTrailers || hasFreshTrailerCache) {
                     metaPublishJob.join()
                     return@coroutineScope
                 }

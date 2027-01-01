@@ -81,6 +81,7 @@ enum class PlayerBackAction {
     CLOSE_INFO_HUD,
     CANCEL_SEEK_PREVIEW,
     HIDE_OSD,
+    DISMISS_AUTO_NEXT,
     DISMISS_SKIP_PROMPT,
     EXIT_PLAYER,
 }
@@ -96,6 +97,7 @@ fun resolvePlayerBackAction(
     skipPromptVisible: Boolean = false,
     screenLocked: Boolean = false,
     chapterDrawerVisible: Boolean = false,
+    autoNextCardVisible: Boolean = false,
 ): PlayerBackAction = when {
     screenLocked -> PlayerBackAction.BLOCKED_BY_LOCK
     hasPanelSub && !panelOpenedDirectlyToSub -> PlayerBackAction.POP_PANEL_SUB
@@ -105,6 +107,7 @@ fun resolvePlayerBackAction(
     infoHudVisible -> PlayerBackAction.CLOSE_INFO_HUD
     seekPreviewActive -> PlayerBackAction.CANCEL_SEEK_PREVIEW
     osdVisible -> PlayerBackAction.HIDE_OSD
+    autoNextCardVisible -> PlayerBackAction.DISMISS_AUTO_NEXT
     skipPromptVisible -> PlayerBackAction.DISMISS_SKIP_PROMPT
     else -> PlayerBackAction.EXIT_PLAYER
 }

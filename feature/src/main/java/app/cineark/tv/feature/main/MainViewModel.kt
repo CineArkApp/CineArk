@@ -78,6 +78,7 @@ class MainViewModel(
     app: Application,
     private val graph: AppGraph,
     private val disableExoFrameRateSwitching: () -> Boolean = { false },
+    private val autoPlayHeroTrailerProvider: () -> Boolean = { true },
 ) : AndroidViewModel(app) {
 
     val previewHttpClient: OkHttpClient get() = graph.previewHttpClient
@@ -209,6 +210,7 @@ class MainViewModel(
         readLocalLastPlayedByServer = {
             graph.playbackPositionDao.latestPlayedByServer().associate { it.serverId to it.lastPlayedMs }
         },
+        autoPlayHeroTrailerProvider = autoPlayHeroTrailerProvider,
     )
 
     private val detailsNavigationCoordinator: DetailsNavigationCoordinator = DetailsNavigationCoordinator(
@@ -301,6 +303,7 @@ class MainViewModel(
     )
 
     val heroMetadata: StateFlow<AggregatedMetadata?> get() = homeAndAccountCoordinator.heroMetadata
+    val heroMetadataItemId: StateFlow<String?> get() = homeAndAccountCoordinator.heroMetadataItemId
     val heroTrailerUrl: StateFlow<String?> get() = homeAndAccountCoordinator.heroTrailerUrl
     val heroTrailerUrls: StateFlow<List<String>> get() = homeAndAccountCoordinator.heroTrailerUrls
     val detailsTrailerUrl: StateFlow<String?> get() = detailsNavigationCoordinator.detailsTrailerUrl
@@ -404,7 +407,8 @@ class MainViewModel(
     fun loginServer(server: MediaServer, username: String, password: String, autoDetectType: Boolean = true, onDone: (MediaServer) -> Unit = {}) =
         homeAndAccountCoordinator.loginServer(server, username, password, autoDetectType, onDone)
     fun clearLoginState() = homeAndAccountCoordinator.clearLoginState()
-    fun onHeroItemFocused(item: LibraryItem) = homeAndAccountCoordinator.onHeroItemFocused(item)
+    fun onHeroItemFocused(item: LibraryItem, fetchTrailers: Boolean? = null) =
+        homeAndAccountCoordinator.onHeroItemFocused(item, fetchTrailers = fetchTrailers)
     fun onHeroTrailerPlaybackError(failedUrl: String) = homeAndAccountCoordinator.onHeroTrailerPlaybackError(failedUrl)
 
     suspend fun observePersonal(tab: DashboardTab) = personalShelfCoordinator.observePersonal(tab)
@@ -643,13 +647,14 @@ class MainViewModel(
             app: Application,
             graph: AppGraph,
             disableExoFrameRateSwitching: () -> Boolean = { false },
+            autoPlayHeroTrailerProvider: () -> Boolean = { true },
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
                 require(modelClass.isAssignableFrom(MainViewModel::class.java)) {
                     "Unsupported ViewModel class: ${modelClass.name}"
                 }
-                return MainViewModel(app, graph, disableExoFrameRateSwitching) as T
+                return MainViewModel(app, graph, disableExoFrameRateSwitching, autoPlayHeroTrailerProvider) as T
             }
         }
     }

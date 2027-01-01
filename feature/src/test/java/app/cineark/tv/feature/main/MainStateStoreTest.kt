@@ -16,6 +16,8 @@ import app.cineark.tv.feature.state.MainUiState
 import app.cineark.tv.feature.state.MainStateStore
 import app.cineark.tv.feature.state.PersonalServerFeedState
 import app.cineark.tv.feature.state.PersonalState
+import app.cineark.tv.feature.state.applyItemFavoriteLocally
+import app.cineark.tv.feature.state.applyItemPlayedLocally
 import app.cineark.tv.feature.state.applyItemProgressLocally
 import app.cineark.tv.feature.state.clearItemFavoriteOverride
 import app.cineark.tv.feature.state.forAccount
@@ -292,5 +294,49 @@ class MainStateStoreTest {
         assertTrue(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(rateLimited))
         assertTrue(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(noAsset))
         assertTrue(AppMaintenanceCoordinator.shouldRecordAutoUpdateThrottle(ok))
+    }
+
+    @Test
+    fun applyItemPlayedAndFavoriteLocallyKeepPersonalFavoritesByServerInSync() {
+        val srv = MediaServer("s1", "主服", "https://s1.test", ServerType.JELLYFIN, "tok", "u1")
+        val movie = LibraryItem("m1", "Movie 1", ItemType.MOVIE, userDataFavorite = false, userDataPlayed = false)
+        val store = MainStateStore(
+            MainUiState(
+                servers = listOf(srv),
+                activeServer = srv,
+                personal = PersonalState(
+                    favoritesByServer = mapOf(
+                        srv.id to PersonalServerFeedState(items = listOf(movie.copy(userDataFavorite = true)), loaded = true),
+                    ),
+                ),
+            ),
+        )
+
+        // 1) 在影库「收藏」页标为已看时，favoritesByServer 必须立即同步 userDataPlayed
+        store.applyItemPlayedLocally(
+            serverId = srv.id,
+            item = movie,
+            nextPlayed = true,
+            isSeries = false,
+            sameDetailServer = false,
+            sameSeries = false,
+        )
+        assertTrue(
+            "applyItemPlayedLocally 必须即时同步 personal.favoritesByServer 中的已看标记",
+            store.personalState.value.personal.favoritesByServer[srv.id]?.items?.single()?.userDataPlayed == true,
+        )
+
+        // 2) 在尚未访问收藏页前点击收藏，活跃服顶层 favorites 也应同步加入
+        val movie2 = LibraryItem("m2", "Movie 2", ItemType.MOVIE, userDataFavorite = false)
+        store.applyItemFavoriteLocally(
+            serverId = srv.id,
+            item = movie2,
+            nextFav = true,
+            sameDetailServer = false,
+            isActiveServer = true,
+            insertIfMissingInPersonal = true,
+        )
+        assertTrue(store.personalState.value.favorites.any { it.id == "m2" })
+        assertEquals(true, store.detailsState.value.itemFavoriteOverrides[srv.id to "m2"])
     }
 }

@@ -35,9 +35,10 @@ data class RouteProbeResult(
     val identityMismatch: Boolean = false,
     val errorMessage: String? = null,
     val identityUnverified: Boolean = false,
+    val invalidUrl: Boolean = false,
 ) {
     val eligibleForFailover: Boolean
-        get() = reachable && !identityMismatch && !identityUnverified
+        get() = reachable && !identityMismatch && !identityUnverified && !invalidUrl
 }
 
 /** 格式化线路胶囊右侧尾标（组合测速延迟与当前选中 ✓ 标记）。 */
@@ -206,6 +207,7 @@ internal object ServerRouteFailover {
                 url = base,
                 reachable = false,
                 errorMessage = "无效的服务器地址",
+                invalidUrl = true,
             )
         }
         val probeHttp = http.newBuilder()
@@ -266,10 +268,14 @@ internal object ServerRouteFailover {
                 if (parsed != null) {
                     val latencyMs = ((System.nanoTime() - startNs) / 1_000_000L).coerceAtLeast(0L)
                     val (remoteId, detectedType) = parsed
-                    val idMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
-                        (remoteId.isNullOrBlank() || !remoteId.equals(expectedPhysicalServerId, ignoreCase = true))
                     val typeMismatch = detectedType != null && detectedType != expectedType
-                    val mismatch = idMismatch || typeMismatch
+                    val explicitIdMismatch = !expectedPhysicalServerId.isNullOrBlank() &&
+                        !remoteId.isNullOrBlank() &&
+                        !remoteId.equals(expectedPhysicalServerId, ignoreCase = true)
+                    val missingPublicId = !expectedPhysicalServerId.isNullOrBlank() &&
+                        remoteId.isNullOrBlank() &&
+                        !typeMismatch
+                    val mismatch = explicitIdMismatch || typeMismatch
                     return RouteProbeResult(
                         url = base,
                         reachable = true,
@@ -277,9 +283,11 @@ internal object ServerRouteFailover {
                         physicalServerId = remoteId,
                         serverType = detectedType,
                         identityMismatch = mismatch,
+                        identityUnverified = missingPublicId,
                         errorMessage = when {
-                            idMismatch -> "物理服务器 ID 不匹配"
+                            explicitIdMismatch -> "物理服务器 ID 不匹配"
                             typeMismatch -> "服务器类型不匹配（检测到 $detectedType）"
+                            missingPublicId -> "服务端未返回物理服务器 ID，无法自动核验身份"
                             else -> null
                         },
                     )

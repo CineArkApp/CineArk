@@ -253,9 +253,25 @@ internal class ServerAuthService(
         internal fun normalizeBaseUrl(url: String): String =
             MediaBrowserApiClient.normalizeScheme(url)
 
-        /** 规范化线路地址：无 scheme 时按主机/端口特征自动补全 `https://` 或 `http://`。 */
+        private val EXPLICIT_SCHEME_REGEX = Regex("^([a-zA-Z][a-zA-Z0-9+.-]*)://(.*)$")
+        private val BARE_HTTP_SCHEME_REGEX = Regex("^https?:/?$", RegexOption.IGNORE_CASE)
+
+        /** 规范化线路地址：拒绝非 http(s) 协议与空主机，无 scheme 时按主机/端口特征自动补全 `https://` 或 `http://`。 */
         fun normalizeRouteUrl(url: String): String {
-            val cleaned = normalizeBaseUrl(url)
+            val preCleaned = url.trim()
+                .replace('：', ':')
+                .replace('／', '/')
+                .replace('．', '.')
+                .substringBefore('#')
+                .substringBefore('?')
+                .trim()
+            if (preCleaned.isEmpty() || BARE_HTTP_SCHEME_REGEX.matches(preCleaned)) return ""
+            EXPLICIT_SCHEME_REGEX.matchEntire(preCleaned)?.let { match ->
+                val scheme = match.groupValues[1].lowercase()
+                val rest = match.groupValues[2].trim().trimStart('/')
+                if ((scheme != "http" && scheme != "https") || rest.isEmpty()) return ""
+            }
+            val cleaned = normalizeBaseUrl(preCleaned)
             if (cleaned.isBlank()) return ""
             return if (cleaned.startsWith("http://") || cleaned.startsWith("https://")) {
                 cleaned

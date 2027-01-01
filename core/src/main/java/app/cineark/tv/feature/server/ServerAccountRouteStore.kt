@@ -7,6 +7,7 @@ import app.cineark.tv.core.auth.store.db.ServerAccount
 import app.cineark.tv.core.auth.store.db.ServerAccountDao
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.net.MediaNetworkPolicy
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import java.io.File
 
@@ -101,7 +102,7 @@ internal class ServerAccountRouteStore(
     suspend fun updateBaseUrl(serverId: String, newBaseUrl: String): MediaServer? {
         val existing = dao.byServerId(serverId) ?: return null
         val cleaned = ServerAuthService.normalizeRouteUrl(newBaseUrl)
-        if (cleaned.isBlank()) return existing.toServer()
+        if (cleaned.isBlank() || cleaned.toHttpUrlOrNull() == null) return existing.toServer()
         val updated = existing.copy(
             baseUrl = cleaned,
             selectedUrl = if (existing.selectedUrl != null) cleaned else null,
@@ -122,7 +123,7 @@ internal class ServerAccountRouteStore(
     ): MediaServer? {
         val existing = dao.byServerId(serverId) ?: return null
         val cleanedUrl = ServerAuthService.normalizeRouteUrl(routeUrl)
-        if (cleanedUrl.isBlank()) return existing.toServer()
+        if (cleanedUrl.isBlank() || cleanedUrl.toHttpUrlOrNull() == null) return existing.toServer()
         val cleanedName = routeName.trim().ifBlank { cleanedUrl }
         val defUrl = existing.effectiveDefaultBaseUrl()
         val currentRoutes = AccountAvatarPresets.decodeRoutes(existing.routesJson).toMutableList()
@@ -183,7 +184,7 @@ internal class ServerAccountRouteStore(
     ): MediaServer? {
         val existing = dao.byServerId(serverId) ?: return null
         val cleanedUrl = ServerAuthService.normalizeRouteUrl(routeUrl)
-        if (cleanedUrl.isBlank()) return existing.toServer()
+        if (cleanedUrl.isBlank() || cleanedUrl.toHttpUrlOrNull() == null) return existing.toServer()
         val cleanedName = routeName.trim().ifBlank { cleanedUrl }
         val defUrl = existing.effectiveDefaultBaseUrl()
         val currentRoutes = AccountAvatarPresets.decodeRoutes(existing.routesJson)

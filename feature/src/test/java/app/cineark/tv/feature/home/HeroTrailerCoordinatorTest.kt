@@ -9,6 +9,7 @@ import app.cineark.tv.feature.details.DetailsMetadataLoader
 import app.cineark.tv.feature.details.DetailsSnapshotStack
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.ExternalIds
+import app.cineark.tv.feature.metadata.MetadataRepository
 import app.cineark.tv.feature.metadata.providers.ExternalVideoProvider
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -31,6 +32,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
@@ -210,6 +212,72 @@ class HeroTrailerCoordinatorTest {
             assertEquals("https://imdb-video.media-imdb.com/hd720.mp4", details.externalVideos.single().url)
         } finally {
             release.countDown()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun onHeroItemFocusedWithFetchTrailersFalseRefreshesMetadataWithoutFetchingTrailers() = runBlocking {
+        var trailerHits = 0
+        val http = mockHttp { req ->
+            val path = req.url.encodedPath
+            when {
+                path.contains("/Trailers") || path.contains("douban") || path.contains("imdb") -> {
+                    trailerHits++
+                    200 to "{}"
+                }
+                path.contains("/3/movie/101") -> 200 to """{"id":101,"title":"影片 A","genres":[{"id":1,"name":"科幻"}],"vote_average":8.2}"""
+                path.contains("/3/movie/202") -> 200 to """{"id":202,"title":"影片 B","genres":[{"id":2,"name":"悬疑"}],"vote_average":8.9}"""
+                else -> 200 to "{}"
+            }
+        }
+        val emptyMetaDao = object : app.cineark.tv.core.data.cache.db.MetadataCacheDao {
+            override suspend fun get(p: String, k: String): app.cineark.tv.core.data.cache.db.MetadataCache? = null
+            override suspend fun put(entry: app.cineark.tv.core.data.cache.db.MetadataCache) {}
+            override suspend fun prune(cutoff: Long) {}
+            override suspend fun pruneExpired(nowMs: Long) {}
+            override suspend fun clearProvider(p: String) {}
+            override suspend fun clearAllTables() {}
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val heroA = LibraryItem("h-a", "影片 A", ItemType.MOVIE, year = 2024, tmdbId = "101")
+            val heroB = LibraryItem("h-b", "影片 B", ItemType.MOVIE, year = 2025, tmdbId = "202")
+            val metaRepo = MetadataRepository(cache = emptyMetaDao, http = http, tmdbKey = "test-tmdb-key")
+            val server = MediaServer("s1", "Srv", "https://emby.test", ServerType.EMBY, "tok", "u1")
+            val coordinator = HeroTrailerCoordinator(
+                serverRepository = { ServerRepository(EmptyDao(), http) },
+                metadataRepository = { metaRepo },
+                externalVideoProvider = { ExternalVideoProvider(http) },
+                settingsState = { AppSettingsStore.Settings() },
+                scope = scope,
+                readHeroItems = { listOf(heroA, heroB) },
+                readActiveServer = { server },
+                currentEpoch = { 1L },
+                clockMs = { 1_000L },
+                autoPlayHeroTrailerProvider = { false },
+            )
+            coordinator.onHeroItemFocused(heroA)
+            repeat(80) {
+                if (coordinator.heroMetadataItemId.value == heroA.id) return@repeat
+                delay(25)
+            }
+            assertEquals(listOf("科幻"), coordinator.heroMetadata.value?.genres)
+            assertEquals(heroA.id, coordinator.heroMetadataItemId.value)
+            assertNull(coordinator.heroTrailerUrl.value)
+
+            coordinator.onHeroItemFocused(heroB)
+            // 切换瞬间先清空旧条目元数据，避免短暂展示上一条评分/类型
+            assertNull(coordinator.heroMetadataItemId.value)
+            repeat(80) {
+                if (coordinator.heroMetadataItemId.value == heroB.id) return@repeat
+                delay(25)
+            }
+            assertEquals(listOf("悬疑"), coordinator.heroMetadata.value?.genres)
+            assertEquals(heroB.id, coordinator.heroMetadataItemId.value)
+            assertNull(coordinator.heroTrailerUrl.value)
+            assertEquals("关闭自动预告片时不得发起预告片网络请求", 0, trailerHits)
+        } finally {
             scope.cancel()
         }
     }

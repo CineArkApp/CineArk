@@ -144,10 +144,18 @@ internal fun MainStateStore.applyItemFavoriteLocally(
         cur.personal.favoritesByServer + (serverId to existing.copy(items = updatedItems))
     } ?: cur.personal.favoritesByServer
     val sameItem = sameDetailServer && cur.currentItem?.id == item.id
-    val nextTopFavorites = if (removeFromTopLevelFavoritesWhenUnfavorited && isActiveServer && !nextFav) {
-        cur.favorites.filterNot { it.id == item.id }
-    } else {
-        cur.favorites
+    val nextTopFavorites = when {
+        removeFromTopLevelFavoritesWhenUnfavorited && isActiveServer && !nextFav ->
+            cur.favorites.filterNot { it.id == item.id }
+        isActiveServer && nextFav -> {
+            if (cur.favorites.any { it.id == item.id }) {
+                cur.favorites.map { if (it.id == item.id) it.copy(userDataFavorite = true) else it }
+            } else {
+                listOf(item.copy(userDataFavorite = true)) + cur.favorites
+            }
+        }
+        isActiveServer && !nextFav -> cur.favorites.filterNot { it.id == item.id }
+        else -> cur.favorites
     }
     val nextHistoryByServer = cur.personal.historyByServer[serverId]?.let { existing ->
         cur.personal.historyByServer + (serverId to existing.copy(
@@ -209,6 +217,11 @@ internal fun MainStateStore.applyItemPlayedLocally(
     } else {
         cur.personal.historyByServer
     }
+    val nextFavoritesByServer = cur.personal.favoritesByServer[serverId]?.let { existing ->
+        cur.personal.favoritesByServer + (serverId to existing.copy(
+            items = existing.items.map { if (it.id == item.id) updated else it },
+        ))
+    } ?: cur.personal.favoritesByServer
     cur.copy(
         currentItem = if (sameDetailServer && cur.currentItem?.id == item.id) updated else cur.currentItem,
         libraryViewItems = if (isActive) cur.libraryViewItems?.map {
@@ -227,7 +240,10 @@ internal fun MainStateStore.applyItemPlayedLocally(
             sec.copy(items = sec.items.map { if (it.id == item.id) updated else it })
         } else cur.librarySections,
         favorites = if (isActive) cur.favorites.map { if (it.id == item.id) updated else it } else cur.favorites,
-        personal = cur.personal.copy(historyByServer = nextHistoryByServer),
+        personal = cur.personal.copy(
+            historyByServer = nextHistoryByServer,
+            favoritesByServer = nextFavoritesByServer,
+        ),
         serverLastWatchedMs = if (nextPlayed && serverId.isNotBlank()) {
             cur.serverLastWatchedMs + (serverId to System.currentTimeMillis())
         } else cur.serverLastWatchedMs,

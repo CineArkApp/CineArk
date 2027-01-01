@@ -109,22 +109,22 @@ class SeekThumbnailSession internal constructor(
 
     @Volatile private var released = false
 
-    suspend fun thumbnailAt(positionMs: Long): Bitmap? = withContext(Dispatchers.IO) {
-        if (released || token.isBlank()) return@withContext null
-
+    private suspend fun loadScrubFrame(positionMs: Long): Bitmap? {
         // 1. Jellyfin Trickplay 雪碧图
         if (trickplayEntry != null) {
-            loadTrickplayFrame(trickplayEntry.first, trickplayEntry.second, positionMs)?.let { return@withContext it }
+            loadTrickplayFrame(trickplayEntry.first, trickplayEntry.second, positionMs)?.let { return it }
         }
 
         // 2. Emby BIF（或 Jellyfin 兼容插件）
-        loadBifFrame(positionMs)?.let { return@withContext it }
-
-        // 3. 章节缩略图兜底
-        loadChapterFrame(positionMs)
+        return loadBifFrame(positionMs)
     }
 
-    /** 章节卡片缩略图：优先读取服务端对应章节封面图（单张直取），未命中时回退 Trickplay / BIF，最后单次探测无 tag 章节图。 */
+    suspend fun thumbnailAt(positionMs: Long): Bitmap? = withContext(Dispatchers.IO) {
+        if (released || token.isBlank()) return@withContext null
+        loadScrubFrame(positionMs) ?: loadChapterFrame(positionMs)
+    }
+
+    /** 章节卡片缩略图：优先读取服务端对应章节封面图（单张直取），未命中时仅回退 Trickplay / BIF，避免误用前序带 tag 章节图并允许单次探测无 tag 章节图。 */
     suspend fun chapterThumbnailAt(
         serverChapterIndex: Int,
         imageTag: String?,
@@ -135,7 +135,7 @@ class SeekThumbnailSession internal constructor(
         if (tag != null && serverChapterIndex >= 0) {
             loadChapterFrameByIndex(serverChapterIndex, tag)?.let { return@withContext it }
         }
-        thumbnailAt(startMs)?.let { return@withContext it }
+        loadScrubFrame(startMs)?.let { return@withContext it }
         if (tag == null && serverChapterIndex >= 0 && taglessChapterSupported != false) {
             val supported = taglessChapterSupported
             if (supported == true) {

@@ -5,13 +5,18 @@ import android.net.Uri
 import android.os.Handler
 import androidx.core.net.toUri
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.TrackGroup
+import androidx.media3.datasource.DataSource
 import androidx.media3.decoder.DecoderInputBuffer
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.FormatHolder
+import androidx.media3.exoplayer.LoadingInfo
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.RenderersFactory
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -19,11 +24,17 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.metadata.MetadataOutput
 import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SampleStream
+import androidx.media3.exoplayer.source.SingleSampleMediaSource
+import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.text.TextOutput
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.trackselection.FixedTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import androidx.media3.exoplayer.video.MediaCodecVideoRenderer
 import androidx.media3.exoplayer.video.VideoRendererEventListener
@@ -31,6 +42,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.extractor.Extractor
 import androidx.media3.extractor.ExtractorsFactory
 import androidx.media3.extractor.mkv.MatroskaExtractor
+import androidx.media3.extractor.text.SubtitleExtractor
 import androidx.media3.extractor.text.SubtitleParser
 import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
@@ -84,6 +96,9 @@ private class SubtitleOffsetRendererWrapper(
 internal class SubtitleOffsetMediaSourceFactory(
     private val delegate: MediaSource.Factory,
     private val subtitleOffsetMsProvider: () -> Long,
+    private val externalSubtitleDataSourceFactory: DataSource.Factory? = null,
+    private val subtitleParserFactory: SubtitleParser.Factory? = null,
+    private var loadErrorHandlingPolicy: LoadErrorHandlingPolicy = DefaultLoadErrorHandlingPolicy(),
 ) : MediaSource.Factory {
     override fun setDrmSessionManagerProvider(
         drmSessionManagerProvider: DrmSessionManagerProvider,
@@ -95,14 +110,373 @@ internal class SubtitleOffsetMediaSourceFactory(
     override fun setLoadErrorHandlingPolicy(
         loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
     ): MediaSource.Factory {
+        this.loadErrorHandlingPolicy = loadErrorHandlingPolicy
         delegate.setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
         return this
     }
 
     override fun getSupportedTypes(): IntArray = delegate.supportedTypes
 
-    override fun createMediaSource(mediaItem: MediaItem): MediaSource =
-        SubtitleOffsetMediaSource(delegate.createMediaSource(mediaItem), subtitleOffsetMsProvider)
+    override fun createMediaSource(mediaItem: MediaItem): MediaSource {
+        val extDs = externalSubtitleDataSourceFactory
+        val parserFactory = subtitleParserFactory
+        val externalSubs = mediaItem.localConfiguration?.subtitleConfigurations.orEmpty()
+        val nonAssExternalSubs = if (extDs != null && parserFactory != null) {
+            externalSubs.filterNot { it.mimeType == MimeTypes.TEXT_SSA }
+        } else {
+            emptyList()
+        }
+        if (nonAssExternalSubs.isEmpty()) {
+            return SubtitleOffsetMediaSource(delegate.createMediaSource(mediaItem), subtitleOffsetMsProvider)
+        }
+        val assExternalSubs = externalSubs.filter { it.mimeType == MimeTypes.TEXT_SSA }
+        val baseItem = mediaItem.buildUpon().setSubtitleConfigurations(assExternalSubs).build()
+        val mainSource = SubtitleOffsetMediaSource(delegate.createMediaSource(baseItem), subtitleOffsetMsProvider)
+        val sources = ArrayList<MediaSource>(1 + nonAssExternalSubs.size)
+        sources += mainSource
+        for (subConfig in nonAssExternalSubs) {
+            sources += buildExternalSubtitleOffsetMediaSource(
+                subConfig = subConfig,
+                dataSourceFactory = extDs!!,
+                subtitleParserFactory = parserFactory!!,
+                loadErrorHandlingPolicy = loadErrorHandlingPolicy,
+                subtitleOffsetMsProvider = subtitleOffsetMsProvider,
+            )
+        }
+        return MergingMediaSource(*sources.toTypedArray())
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun buildExternalSubtitleOffsetMediaSource(
+    subConfig: MediaItem.SubtitleConfiguration,
+    dataSourceFactory: DataSource.Factory,
+    subtitleParserFactory: SubtitleParser.Factory,
+    loadErrorHandlingPolicy: LoadErrorHandlingPolicy,
+    subtitleOffsetMsProvider: () -> Long,
+): MediaSource {
+    val rawFormat = Format.Builder()
+        .setSampleMimeType(subConfig.mimeType)
+        .setLanguage(subConfig.language)
+        .setSelectionFlags(subConfig.selectionFlags)
+        .setRoleFlags(subConfig.roleFlags)
+        .setLabel(subConfig.label)
+        .setId(subConfig.id)
+        .build()
+    val supportsTranscoding = subtitleParserFactory.supportsFormat(rawFormat)
+    val exposedFormat = if (supportsTranscoding) {
+        rawFormat.buildUpon()
+            .setSampleMimeType(MimeTypes.APPLICATION_MEDIA3_CUES)
+            .setCodecs(rawFormat.sampleMimeType)
+            .setCueReplacementBehavior(subtitleParserFactory.getCueReplacementBehavior(rawFormat))
+            .build()
+    } else {
+        rawFormat
+    }
+    @Suppress("DEPRECATION")
+    val innerSource: MediaSource = if (supportsTranscoding) {
+        val subExtractorsFactory = ExtractorsFactory {
+            arrayOf(SubtitleExtractor(subtitleParserFactory.create(rawFormat), rawFormat))
+        }
+        ProgressiveMediaSource.Factory(dataSourceFactory, subExtractorsFactory)
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            .setLoadOnlySelectedTracks(true)
+            .createMediaSource(MediaItem.fromUri(subConfig.uri))
+    } else {
+        SingleSampleMediaSource.Factory(dataSourceFactory)
+            .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+            .createMediaSource(subConfig, C.TIME_UNSET)
+    }
+    return ExternalSubtitleOffsetMediaSource(
+        mediaSource = innerSource,
+        trackFormat = exposedFormat,
+        subtitleOffsetMsProvider = subtitleOffsetMsProvider,
+    )
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class ExternalSubtitleOffsetMediaSource(
+    mediaSource: MediaSource,
+    private val trackFormat: Format,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : WrappingMediaSource(mediaSource) {
+    override fun createPeriod(
+        id: MediaSource.MediaPeriodId,
+        allocator: Allocator,
+        startPositionUs: Long,
+    ): MediaPeriod = LazyExternalSubtitleOffsetMediaPeriod(
+        innerSource = mediaSource,
+        periodId = id,
+        allocator = allocator,
+        trackFormat = trackFormat,
+        subtitleOffsetMsProvider = subtitleOffsetMsProvider,
+    )
+
+    override fun releasePeriod(mediaPeriod: MediaPeriod) {
+        val lazyPeriod = mediaPeriod as? LazyExternalSubtitleOffsetMediaPeriod
+        val inner = lazyPeriod?.detachInnerPeriod()
+        if (inner != null) {
+            super.releasePeriod(inner)
+        }
+    }
+}
+
+/**
+ * 外挂非 ASS 字幕专用懒加载偏移周期：
+ * - 未选中前不触发网络请求，避免损坏的未选外挂字幕阻塞或打断主视频起播；
+ * - 选中与 seek 时仅对字幕子周期按 (positionUs - offsetUs) 定位，并向 MergingMediaPeriod 返回原始 positionUs 维持契约；
+ * - 读取样本时通过 SubtitleOffsetSampleStream 施加 +offsetUs，实现正负偏移与任意 Seek 全区间零丢词。
+ */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal class LazyExternalSubtitleOffsetMediaPeriod(
+    private val innerSource: MediaSource,
+    private val periodId: MediaSource.MediaPeriodId,
+    private val allocator: Allocator,
+    private val trackFormat: Format,
+    private val subtitleOffsetMsProvider: () -> Long,
+) : MediaPeriod {
+    private val trackGroupArray = TrackGroupArray(TrackGroup(trackFormat.id ?: "", trackFormat))
+    private var parentCallback: MediaPeriod.Callback? = null
+    private var innerPeriod: MediaPeriod? = null
+    private var innerPrepared = false
+    private var trackSelected = false
+    private var lastPositionUs = 0L
+    private var activeLazyStream: LazyOffsetSampleStream? = null
+
+    fun detachInnerPeriod(): MediaPeriod? {
+        activeLazyStream?.clearDelegate()
+        activeLazyStream = null
+        trackSelected = false
+        innerPrepared = false
+        val p = innerPeriod
+        innerPeriod = null
+        return p
+    }
+
+    override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
+        parentCallback = callback
+        lastPositionUs = positionUs
+        callback.onPrepared(this)
+    }
+
+    override fun maybeThrowPrepareError() {
+        if (trackSelected) {
+            innerPeriod?.maybeThrowPrepareError()
+        }
+    }
+
+    override fun getTrackGroups(): TrackGroupArray = trackGroupArray
+
+    override fun selectTracks(
+        selections: Array<out ExoTrackSelection?>,
+        mayRetainStreamFlags: BooleanArray,
+        streams: Array<SampleStream?>,
+        streamResetFlags: BooleanArray,
+        positionUs: Long,
+    ): Long {
+        lastPositionUs = positionUs
+        var selectedSlot = -1
+        for (i in selections.indices) {
+            if (selections[i] != null) {
+                selectedSlot = i
+                break
+            }
+        }
+        if (selectedSlot < 0) {
+            trackSelected = false
+            activeLazyStream?.clearDelegate()
+            activeLazyStream = null
+            for (i in streams.indices) streams[i] = null
+            val inner = innerPeriod
+            if (inner != null && innerPrepared) {
+                inner.selectTracks(
+                    arrayOfNulls(1),
+                    BooleanArray(1),
+                    arrayOfNulls(1),
+                    BooleanArray(1),
+                    computeSubtitleSeekPositionUs(positionUs, subtitleOffsetMsProvider()),
+                )
+            }
+            return positionUs
+        }
+
+        val retainExisting = mayRetainStreamFlags[selectedSlot] && streams[selectedSlot] === activeLazyStream && activeLazyStream != null
+        val lazyStream = if (retainExisting) {
+            activeLazyStream!!
+        } else {
+            LazyOffsetSampleStream(subtitleOffsetMsProvider).also {
+                activeLazyStream = it
+                streamResetFlags[selectedSlot] = true
+            }
+        }
+        for (i in streams.indices) {
+            streams[i] = if (i == selectedSlot) lazyStream else null
+        }
+        trackSelected = true
+        val shiftedPosUs = computeSubtitleSeekPositionUs(positionUs, subtitleOffsetMsProvider())
+        val existingInner = innerPeriod
+        if (existingInner == null) {
+            val created = innerSource.createPeriod(periodId, allocator, shiftedPosUs)
+            innerPeriod = created
+            created.prepare(
+                object : MediaPeriod.Callback {
+                    override fun onPrepared(mediaPeriod: MediaPeriod) {
+                        if (innerPeriod !== mediaPeriod) return
+                        innerPrepared = true
+                        if (trackSelected) {
+                            bindInnerTrack(mediaPeriod, computeSubtitleSeekPositionUs(lastPositionUs, subtitleOffsetMsProvider()))
+                            parentCallback?.onContinueLoadingRequested(this@LazyExternalSubtitleOffsetMediaPeriod)
+                        }
+                    }
+
+                    override fun onContinueLoadingRequested(source: MediaPeriod) {
+                        if (innerPeriod !== source || !trackSelected) return
+                        parentCallback?.onContinueLoadingRequested(this@LazyExternalSubtitleOffsetMediaPeriod)
+                    }
+                },
+                shiftedPosUs,
+            )
+        } else if (innerPrepared) {
+            bindInnerTrack(existingInner, shiftedPosUs, retainStream = retainExisting)
+        }
+        return positionUs
+    }
+
+    private fun bindInnerTrack(
+        inner: MediaPeriod,
+        shiftedPosUs: Long,
+        retainStream: Boolean = false,
+    ) {
+        val groups = inner.trackGroups
+        if (groups.length == 0) {
+            activeLazyStream?.clearDelegate()
+            return
+        }
+        val group = groups[0]
+        if (group.length == 0) {
+            activeLazyStream?.clearDelegate()
+            return
+        }
+        val existingDelegate = if (retainStream) activeLazyStream?.currentRawDelegate() else null
+        val innerStreams = arrayOf<SampleStream?>(existingDelegate)
+        val innerReset = BooleanArray(1)
+        val innerRetain = booleanArrayOf(existingDelegate != null)
+        inner.selectTracks(
+            arrayOf(FixedTrackSelection(group, 0)),
+            innerRetain,
+            innerStreams,
+            innerReset,
+            shiftedPosUs,
+        )
+        val raw = innerStreams[0]
+        if (raw != null) {
+            activeLazyStream?.bindDelegate(raw)
+        } else {
+            activeLazyStream?.clearDelegate()
+        }
+    }
+
+    override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {
+        val inner = innerPeriod ?: return
+        if (innerPrepared && trackSelected) {
+            inner.discardBuffer(computeSubtitleSeekPositionUs(positionUs, subtitleOffsetMsProvider()), toKeyframe)
+        }
+    }
+
+    override fun readDiscontinuity(): Long {
+        val inner = innerPeriod ?: return C.TIME_UNSET
+        if (!innerPrepared || !trackSelected) return C.TIME_UNSET
+        val raw = inner.readDiscontinuity()
+        return if (raw == C.TIME_UNSET) C.TIME_UNSET else computeShiftedSubtitleSampleTimeUs(raw, subtitleOffsetMsProvider()).coerceAtLeast(0L)
+    }
+
+    override fun seekToUs(positionUs: Long): Long {
+        lastPositionUs = positionUs
+        val inner = innerPeriod
+        if (inner != null && innerPrepared && trackSelected) {
+            val shifted = computeSubtitleSeekPositionUs(positionUs, subtitleOffsetMsProvider())
+            inner.seekToUs(shifted)
+        }
+        return positionUs
+    }
+
+    override fun getAdjustedSeekPositionUs(positionUs: Long, seekParameters: SeekParameters): Long = positionUs
+
+    override fun getBufferedPositionUs(): Long {
+        val inner = innerPeriod ?: return C.TIME_END_OF_SOURCE
+        if (!innerPrepared || !trackSelected) return C.TIME_END_OF_SOURCE
+        val raw = inner.bufferedPositionUs
+        return if (raw == C.TIME_END_OF_SOURCE || raw == C.TIME_UNSET) raw
+        else computeShiftedSubtitleSampleTimeUs(raw, subtitleOffsetMsProvider()).coerceAtLeast(0L)
+    }
+
+    override fun getNextLoadPositionUs(): Long {
+        val inner = innerPeriod ?: return C.TIME_END_OF_SOURCE
+        if (!innerPrepared || !trackSelected) return C.TIME_END_OF_SOURCE
+        val raw = inner.nextLoadPositionUs
+        return if (raw == C.TIME_END_OF_SOURCE || raw == C.TIME_UNSET) raw
+        else computeShiftedSubtitleSampleTimeUs(raw, subtitleOffsetMsProvider()).coerceAtLeast(0L)
+    }
+
+    override fun continueLoading(loadingInfo: LoadingInfo): Boolean {
+        val inner = innerPeriod ?: return false
+        if (!innerPrepared || !trackSelected) return false
+        val shiftedInfo = loadingInfo.buildUpon()
+            .setPlaybackPositionUs(computeSubtitleSeekPositionUs(loadingInfo.playbackPositionUs, subtitleOffsetMsProvider()))
+            .build()
+        return inner.continueLoading(shiftedInfo)
+    }
+
+    override fun isLoading(): Boolean {
+        val inner = innerPeriod ?: return false
+        return innerPrepared && trackSelected && inner.isLoading
+    }
+
+    override fun reevaluateBuffer(positionUs: Long) {
+        val inner = innerPeriod ?: return
+        if (innerPrepared && trackSelected) {
+            inner.reevaluateBuffer(computeSubtitleSeekPositionUs(positionUs, subtitleOffsetMsProvider()))
+        }
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+private class LazyOffsetSampleStream(
+    private val subtitleOffsetMsProvider: () -> Long,
+) : SampleStream {
+    private var rawDelegate: SampleStream? = null
+    private var wrappedDelegate: SubtitleOffsetSampleStream? = null
+
+    fun currentRawDelegate(): SampleStream? = rawDelegate
+
+    fun bindDelegate(raw: SampleStream) {
+        if (rawDelegate === raw && wrappedDelegate != null) return
+        rawDelegate = raw
+        wrappedDelegate = SubtitleOffsetSampleStream(
+            delegate = raw,
+            subtitleOffsetMsProvider = subtitleOffsetMsProvider,
+            enableReplayBuffer = false,
+        )
+    }
+
+    fun clearDelegate() {
+        rawDelegate = null
+        wrappedDelegate = null
+    }
+
+    override fun isReady(): Boolean = wrappedDelegate?.isReady ?: false
+
+    override fun maybeThrowError() {
+        wrappedDelegate?.maybeThrowError()
+    }
+
+    override fun readData(
+        formatHolder: FormatHolder,
+        buffer: DecoderInputBuffer,
+        readFlags: Int,
+    ): Int = wrappedDelegate?.readData(formatHolder, buffer, readFlags) ?: C.RESULT_NOTHING_READ
+
+    override fun skipData(positionUs: Long): Int = wrappedDelegate?.skipData(positionUs) ?: 0
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -120,16 +494,24 @@ private class SubtitleOffsetMediaSource(
     )
 
     override fun releasePeriod(mediaPeriod: MediaPeriod) {
-        val unwrapped = (mediaPeriod as? SubtitleOffsetMediaPeriod)?.delegate ?: mediaPeriod
-        super.releasePeriod(unwrapped)
+        val wrapped = mediaPeriod as? SubtitleOffsetMediaPeriod
+        wrapped?.clearActiveStreams()
+        super.releasePeriod(wrapped?.delegate ?: mediaPeriod)
     }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-private class SubtitleOffsetMediaPeriod(
+internal class SubtitleOffsetMediaPeriod(
     val delegate: MediaPeriod,
     private val subtitleOffsetMsProvider: () -> Long,
 ) : MediaPeriod by delegate {
+    private val activeOffsetStreams = mutableListOf<SubtitleOffsetSampleStream>()
+
+    fun clearActiveStreams() {
+        activeOffsetStreams.forEach { it.clearCache() }
+        activeOffsetStreams.clear()
+    }
+
     override fun prepare(callback: MediaPeriod.Callback, positionUs: Long) {
         delegate.prepare(
             object : MediaPeriod.Callback {
@@ -166,19 +548,38 @@ private class SubtitleOffsetMediaPeriod(
             streamResetFlags,
             positionUs,
         )
+        val retainedSet = HashSet<SubtitleOffsetSampleStream>()
+        activeOffsetStreams.clear()
         for (i in streams.indices) {
             val raw = rawStreams[i]
             val selection = selections.getOrNull(i)
             val shouldWrap = raw != null &&
                 selection?.trackGroup?.type == C.TRACK_TYPE_TEXT &&
                 !isAssSubtitleSelection(selection)
-            streams[i] = when {
+            val next = when {
                 !shouldWrap -> raw
-                existingWrappers[i]?.delegate === raw -> existingWrappers[i]
-                else -> SubtitleOffsetSampleStream(raw!!, subtitleOffsetMsProvider)
+                existingWrappers[i]?.delegate === raw -> existingWrappers[i]!!.also { retainedSet += it }
+                else -> SubtitleOffsetSampleStream(raw!!, subtitleOffsetMsProvider, enableReplayBuffer = true)
+            }
+            streams[i] = next
+            if (next is SubtitleOffsetSampleStream) {
+                activeOffsetStreams += next
+            }
+        }
+        for (old in existingWrappers) {
+            if (old != null && old !in retainedSet) {
+                old.clearCache()
             }
         }
         return resultPosUs
+    }
+
+    override fun seekToUs(positionUs: Long): Long {
+        val actualPosUs = delegate.seekToUs(positionUs)
+        for (stream in activeOffsetStreams) {
+            stream.onSeekToUs(actualPosUs)
+        }
+        return actualPosUs
     }
 
     private fun isAssSubtitleSelection(selection: ExoTrackSelection): Boolean {
@@ -191,17 +592,142 @@ private class SubtitleOffsetMediaPeriod(
 internal class SubtitleOffsetSampleStream(
     val delegate: SampleStream,
     private val subtitleOffsetMsProvider: () -> Long,
+    private val enableReplayBuffer: Boolean = true,
 ) : SampleStream by delegate {
+    constructor(
+        delegate: SampleStream,
+        subtitleOffsetMsProvider: () -> Long,
+    ) : this(delegate, subtitleOffsetMsProvider, enableReplayBuffer = true)
+    private data class CachedSubtitleSample(
+        val rawTimeUs: Long,
+        val flags: Int,
+        val payload: ByteArray,
+    )
+
+    private val history = ArrayDeque<CachedSubtitleSample>()
+    private var historyBytes = 0
+    private val replayQueue = ArrayDeque<CachedSubtitleSample>()
+    private var replayCutoffRawTimeUs = Long.MIN_VALUE
+
+    fun clearCache() {
+        history.clear()
+        historyBytes = 0
+        replayQueue.clear()
+        replayCutoffRawTimeUs = Long.MIN_VALUE
+    }
+
+    fun onSeekToUs(seekPosUs: Long) {
+        replayQueue.clear()
+        replayCutoffRawTimeUs = Long.MIN_VALUE
+        if (!enableReplayBuffer) return
+        val offsetMs = clampSubtitleOffsetMs(subtitleOffsetMsProvider())
+        if (offsetMs <= 0L || history.isEmpty()) return
+        val offsetUs = offsetMs * 1_000L
+        val windowStartRawUs = (seekPosUs - offsetUs - REPLAY_ACTIVE_CUE_MARGIN_US).coerceAtLeast(0L)
+        val candidates = history
+            .filter { it.rawTimeUs in windowStartRawUs until seekPosUs }
+            .sortedBy { it.rawTimeUs }
+        if (candidates.isEmpty()) return
+        for (sample in candidates) {
+            replayQueue.addLast(sample)
+        }
+        replayCutoffRawTimeUs = candidates.last().rawTimeUs
+    }
+
+    override fun isReady(): Boolean = replayQueue.isNotEmpty() || delegate.isReady
+
     override fun readData(
         formatHolder: FormatHolder,
         buffer: DecoderInputBuffer,
         readFlags: Int,
     ): Int {
-        val result = delegate.readData(formatHolder, buffer, readFlags)
-        if (result == C.RESULT_BUFFER_READ && !buffer.isEndOfStream && buffer.timeUs != C.TIME_UNSET) {
-            buffer.timeUs = computeShiftedSubtitleSampleTimeUs(buffer.timeUs, subtitleOffsetMsProvider())
+        if (replayQueue.isNotEmpty() && (readFlags and SampleStream.FLAG_REQUIRE_FORMAT) == 0) {
+            val sample = if ((readFlags and SampleStream.FLAG_PEEK) != 0) replayQueue.first() else replayQueue.removeFirst()
+            buffer.clear()
+            buffer.setFlags(sample.flags)
+            buffer.timeUs = computeShiftedSubtitleSampleTimeUs(sample.rawTimeUs, subtitleOffsetMsProvider())
+            if ((readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA) == 0) {
+                buffer.ensureSpaceForWrite(sample.payload.size)
+                buffer.data?.put(sample.payload)
+            }
+            return C.RESULT_BUFFER_READ
         }
-        return result
+        while (true) {
+            val result = delegate.readData(formatHolder, buffer, readFlags)
+            if (result != C.RESULT_BUFFER_READ || buffer.isEndOfStream || buffer.timeUs == C.TIME_UNSET) {
+                return result
+            }
+            val rawTimeUs = buffer.timeUs
+            val isPeek = (readFlags and SampleStream.FLAG_PEEK) != 0
+            if (!isPeek && replayCutoffRawTimeUs != Long.MIN_VALUE && rawTimeUs <= replayCutoffRawTimeUs) {
+                buffer.clear()
+                continue
+            }
+            if (!isPeek && rawTimeUs > replayCutoffRawTimeUs) {
+                replayCutoffRawTimeUs = Long.MIN_VALUE
+            }
+            if (enableReplayBuffer && !isPeek && (readFlags and SampleStream.FLAG_OMIT_SAMPLE_DATA) == 0) {
+                recordRawSample(rawTimeUs, buffer)
+            }
+            buffer.timeUs = computeShiftedSubtitleSampleTimeUs(rawTimeUs, subtitleOffsetMsProvider())
+            return result
+        }
+    }
+
+    override fun skipData(positionUs: Long): Int {
+        var skipped = 0
+        val offsetMs = subtitleOffsetMsProvider()
+        while (replayQueue.isNotEmpty()) {
+            val shifted = computeShiftedSubtitleSampleTimeUs(replayQueue.first().rawTimeUs, offsetMs)
+            if (shifted < positionUs) {
+                replayQueue.removeFirst()
+                skipped++
+            } else {
+                break
+            }
+        }
+        if (replayQueue.isNotEmpty()) return skipped
+        return skipped + delegate.skipData(computeSubtitleSeekPositionUs(positionUs, offsetMs))
+    }
+
+    private fun recordRawSample(rawTimeUs: Long, buffer: DecoderInputBuffer) {
+        val data = buffer.data ?: return
+        val size = data.position()
+        if (size <= 0 || size > MAX_SINGLE_CACHED_SAMPLE_BYTES) return
+        val bytes = ByteArray(size)
+        val dup = data.duplicate()
+        dup.flip()
+        dup.get(bytes)
+        val flags = resolvePreservedSampleFlags(buffer)
+        val existingLast = history.lastOrNull()
+        if (existingLast != null && existingLast.rawTimeUs == rawTimeUs && existingLast.payload.contentEquals(bytes)) {
+            return
+        }
+        history.addLast(CachedSubtitleSample(rawTimeUs, flags, bytes))
+        historyBytes += bytes.size
+        val minKeepRawUs = rawTimeUs - MAX_CACHED_WINDOW_US
+        while (
+            history.size > MAX_CACHED_SAMPLES ||
+            historyBytes > MAX_CACHED_BYTES ||
+            (history.size > 1 && history.first().rawTimeUs < minKeepRawUs)
+        ) {
+            historyBytes -= history.removeFirst().payload.size
+        }
+    }
+
+    private fun resolvePreservedSampleFlags(buffer: DecoderInputBuffer): Int {
+        var flags = 0
+        if (buffer.isKeyFrame) flags = flags or C.BUFFER_FLAG_KEY_FRAME
+        if (buffer.hasSupplementalData()) flags = flags or C.BUFFER_FLAG_HAS_SUPPLEMENTAL_DATA
+        return flags
+    }
+
+    companion object {
+        private const val REPLAY_ACTIVE_CUE_MARGIN_US = 5_000_000L
+        private const val MAX_CACHED_WINDOW_US = 65_000_000L
+        private const val MAX_CACHED_SAMPLES = 512
+        private const val MAX_CACHED_BYTES = 2 * 1024 * 1024
+        private const val MAX_SINGLE_CACHED_SAMPLE_BYTES = 512 * 1024
     }
 }
 

@@ -186,10 +186,17 @@ internal fun buildCineArkPlayerPipeline(
         subtitleOffsetMsProvider = subtitleOffsetMsProvider,
     )
     val (assParserFactory, extractorsFactory) = buildCineArkExtractorsFactory(newAssHandler, onAssIntroHints)
+    val loadErrorHandlingPolicy = ResilientLoadErrorHandlingPolicy()
     val baseMediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
         .setSubtitleParserFactory(assParserFactory)
-        .setLoadErrorHandlingPolicy(ResilientLoadErrorHandlingPolicy())
-    val mediaSourceFactory = SubtitleOffsetMediaSourceFactory(baseMediaSourceFactory, subtitleOffsetMsProvider)
+        .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+    val mediaSourceFactory = SubtitleOffsetMediaSourceFactory(
+        delegate = baseMediaSourceFactory,
+        subtitleOffsetMsProvider = subtitleOffsetMsProvider,
+        externalSubtitleDataSourceFactory = dataSourceFactory,
+        subtitleParserFactory = assParserFactory,
+        loadErrorHandlingPolicy = loadErrorHandlingPolicy,
+    )
     val isolatedBandwidthMeter = DefaultBandwidthMeter.Builder(context)
         .setResetOnNetworkTypeChange(true)
         .build()

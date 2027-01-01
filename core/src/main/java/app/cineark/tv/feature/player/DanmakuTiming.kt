@@ -49,6 +49,14 @@ internal fun computeShiftedSubtitleSampleTimeUs(rawTimeUs: Long, offsetMs: Long)
     return (rawTimeUs + offsetUs).coerceAtLeast(minUs)
 }
 
+/** 计算外挂非 ASS 字幕子周期或 skipData 对应的原始媒体查询时间戳（us）：+offset 向前多查，-offset 向后跳查。 */
+internal fun computeSubtitleSeekPositionUs(positionUs: Long, offsetMs: Long): Long {
+    val clampedMs = clampSubtitleOffsetMs(offsetMs)
+    if (clampedMs == 0L || positionUs == Long.MIN_VALUE || positionUs == Long.MIN_VALUE + 1L) return positionUs
+    val offsetUs = clampedMs * 1_000L
+    return (positionUs - offsetUs).coerceAtLeast(0L)
+}
+
 fun formatSubtitleOffsetShort(offsetMs: Long): String {
     val clamped = clampSubtitleOffsetMs(offsetMs)
     if (clamped == 0L) return "0.0s"

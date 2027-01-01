@@ -1011,4 +1011,71 @@ class PublicEmbyEnhancementsCoreTest {
         assertEquals("简体中文外挂", parsed.single().title)
         assertEquals("srt", parsed.single().codec)
     }
+
+    @Test
+    fun probeRouteIdentityMarksHiddenPublicIdAsUnverifiedAndMalformedUrlAsInvalid() = runBlocking {
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                when (req.url.host) {
+                    "privacy.pub.test" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("""{"ServerName":"PrivacyEmby","ProductName":"Emby Server","Version":"4.8.0"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    "wrong-id.pub.test" -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(200)
+                        .message("OK")
+                        .body("""{"Id":"other-srv-id","ServerName":"Other","ProductName":"Emby Server"}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    else -> Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(404)
+                        .message("Not Found")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+            }
+            .build()
+
+        val hiddenProbe = ServerRouteFailover.probeRouteIdentity(
+            http = http,
+            rawUrl = "https://privacy.pub.test",
+            expectedType = ServerType.EMBY,
+            expectedPhysicalServerId = "phys-expected",
+            deviceId = "dev-1",
+        )
+        assertTrue(hiddenProbe.reachable)
+        assertFalse("隐藏 Id 不应误判为硬性 identityMismatch", hiddenProbe.identityMismatch)
+        assertTrue("隐藏 Id 应标记为 identityUnverified 供二次确认", hiddenProbe.identityUnverified)
+        assertFalse("未核验线路不得直接用于自动容灾", hiddenProbe.eligibleForFailover)
+
+        val mismatchProbe = ServerRouteFailover.probeRouteIdentity(
+            http = http,
+            rawUrl = "https://wrong-id.pub.test",
+            expectedType = ServerType.EMBY,
+            expectedPhysicalServerId = "phys-expected",
+            deviceId = "dev-1",
+        )
+        assertTrue("明确不匹配的物理 Id 仍须硬拦截", mismatchProbe.identityMismatch)
+        assertFalse(mismatchProbe.identityUnverified)
+
+        for (badUrl in listOf("http://", "https://", "ftp://bad.pub.test", "my nas:abc")) {
+            val invalidProbe = ServerRouteFailover.probeRouteIdentity(
+                http = http,
+                rawUrl = badUrl,
+                expectedType = ServerType.EMBY,
+                expectedPhysicalServerId = "phys-expected",
+                deviceId = "dev-1",
+            )
+            assertTrue("语法非法 URL ($badUrl) 必须标记 invalidUrl", invalidProbe.invalidUrl)
+            assertFalse(invalidProbe.reachable)
+            assertFalse(invalidProbe.eligibleForFailover)
+        }
+    }
 }

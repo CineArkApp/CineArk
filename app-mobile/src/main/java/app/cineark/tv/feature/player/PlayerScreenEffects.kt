@@ -227,6 +227,7 @@ internal fun executePlayerBackAction(
         }
         // 手机端收起控制栏或跳过提示的这次返回也计入退出确认。
         PlayerBackAction.HIDE_OSD,
+        PlayerBackAction.DISMISS_AUTO_NEXT,
         PlayerBackAction.DISMISS_SKIP_PROMPT,
         PlayerBackAction.EXIT_PLAYER -> {
             if (action == PlayerBackAction.HIDE_OSD) onHideOsd()

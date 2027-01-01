@@ -1103,7 +1103,114 @@ class NonP0HardeningTest {
             assertEquals(listOf("https://waf-403.example.com"), repo.account("srv-1")!!.routes.map { it.url })
             assertEquals("https://primary.example.com", store.accountState.value.activeServer?.baseUrl)
             assertTrue("确认不可达线路仅保存不激活时也不得发送访问令牌", leakedTokenRequests.isEmpty())
+
+            // 4) 语法非法 URL 必须直接硬拦截，绝不弹出二次确认或污染数据库
+            coordinator.addServerRoute("srv-1", "坏地址", "http://")
+            coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            assertNotNull("非法 URL 必须报错", store.accountState.value.routeError)
+            assertNull("非法 URL 绝不得弹出可强制保存的二次确认", store.accountState.value.pendingRouteConfirmation)
+            assertEquals(listOf("https://waf-403.example.com"), repo.account("srv-1")!!.routes.map { it.url })
         } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun addServerRouteAllowsConfirmationForHiddenPublicIdAndClearRouteErrorCancelsInFlightProbe() = runBlocking {
+        val dir = java.nio.file.Files.createTempDirectory("route_hidden_id_cancel").toFile()
+        val accounts = mutableListOf(
+            ServerAccount(
+                id = 1,
+                serverId = "srv-1",
+                name = "Primary",
+                baseUrl = "https://primary.example.com",
+                defaultBaseUrl = "https://primary.example.com",
+                type = ServerType.EMBY,
+                physicalServerId = "phys-real",
+                accessToken = "tok-secret",
+                userId = "u1",
+            ),
+        )
+        val dao = object : ServerAccountDao {
+            override suspend fun all() = accounts.toList()
+            override suspend fun byServerId(serverId: String) = accounts.firstOrNull { it.serverId == serverId }
+            override suspend fun active() = accounts.firstOrNull()
+            override suspend fun upsert(account: ServerAccount): Long {
+                val idx = accounts.indexOfFirst { it.serverId == account.serverId }
+                if (idx >= 0) accounts[idx] = account else accounts += account
+                return account.id.takeIf { it > 0 } ?: 1L
+            }
+            override suspend fun delete(id: Long) { accounts.removeAll { it.id == id } }
+            override suspend fun deleteByServerId(serverId: String) { accounts.removeAll { it.serverId == serverId } }
+            override suspend fun updateProfileFields(profile: ServerProfileUpdate) = 1
+            override suspend fun touch(id: Long, ts: Long) {}
+        }
+        val slowEntered = java.util.concurrent.CountDownLatch(1)
+        val releaseSlow = java.util.concurrent.CountDownLatch(1)
+        val http = mockHttp { req ->
+            when (req.url.host) {
+                "hidden-id.example.com" -> jsonResponse(
+                    req,
+                    200,
+                    """{"ServerName":"PrivacyEmby","ProductName":"Emby Server","Version":"4.8.0"}""",
+                )
+                "slow-probe.example.com" -> {
+                    slowEntered.countDown()
+                    releaseSlow.await(3, java.util.concurrent.TimeUnit.SECONDS)
+                    Response.Builder()
+                        .request(req)
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(503)
+                        .message("Slow Fail")
+                        .body("".toResponseBody("text/plain".toMediaType()))
+                        .build()
+                }
+                else -> jsonResponse(req, 200, """{"Id":"phys-real","ServerName":"Primary"}""")
+            }
+        }
+        val repo = ServerRepository(dao, http)
+        val initialServer = repo.account("srv-1")!!
+        val store = MainStateStore(MainUiState(servers = listOf(initialServer), activeServer = initialServer))
+        var reloadedServer: MediaServer? = null
+        val coordScope = kotlinx.coroutines.CoroutineScope(
+            kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO,
+        )
+        val coordinator = AccountAndRouteCoordinator(
+            appContext = object : Application() { override fun getFilesDir(): File = dir },
+            serverRepository = { repo },
+            accountIconCatalogRepository = { error("unused") },
+            scope = coordScope,
+            readAccount = { store.accountState.value },
+            updateAccount = store::updateAccount,
+            onReloadServerHome = { reloadedServer = it },
+            reportError = { _, e -> e.message ?: "err" },
+            clockMs = { 1000L },
+            onServerRemoved = {},
+            onRemoveHomeCacheTimestamp = {},
+        )
+        try {
+            // 1) 隐藏 Id 的可达 Emby 服应进入二次确认且 reachable = true，确认后保存并切换激活
+            coordinator.addServerRoute("srv-1", "隐私服", "https://hidden-id.example.com")
+            coordScope.coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            val pending = store.accountState.value.pendingRouteConfirmation
+            assertNotNull("隐藏 Id 的可达服务器应弹出二次确认", pending)
+            assertTrue("可达服务器二次确认 reachable 应为 true", pending!!.reachable)
+            coordinator.confirmPendingRoute()
+            coordScope.coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            assertEquals("https://hidden-id.example.com", repo.account("srv-1")!!.baseUrl)
+            assertEquals("https://hidden-id.example.com", reloadedServer?.baseUrl)
+
+            // 2) 在途慢探测期间调用 clearRouteError() 关闭浮层后，旧探测完成后不得弹出过期二次确认
+            coordinator.addServerRoute("srv-1", "慢探测线路", "https://slow-probe.example.com")
+            assertTrue(slowEntered.await(3, java.util.concurrent.TimeUnit.SECONDS))
+            coordinator.clearRouteError()
+            releaseSlow.countDown()
+            coordScope.coroutineContext[kotlinx.coroutines.Job]!!.children.toList().joinAll()
+            assertNull("关闭浮层后在途探测绝不得延迟弹出过期确认框", store.accountState.value.pendingRouteConfirmation)
+            assertNull("取消后不得写入过期 routeError", store.accountState.value.routeError)
+        } finally {
+            releaseSlow.countDown()
+            coordScope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
             dir.deleteRecursively()
         }
     }

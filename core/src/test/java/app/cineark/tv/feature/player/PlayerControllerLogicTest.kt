@@ -547,4 +547,220 @@ class PlayerControllerLogicTest {
         assertEquals(androidx.media3.common.C.RESULT_FORMAT_READ, wrapped.readData(fmtHolder, buf, 0))
         assertEquals(5_000_000L, buf.timeUs)
     }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun subtitleOffsetSampleStreamReplaysCachedCuesOnPositiveSeekAndDeduplicatesDelegate() {
+        var offsetMs = 0L
+        val incoming = ArrayDeque<Pair<Long, ByteArray>>()
+        incoming.addLast(92_000_000L to "cue-92".encodeToByteArray())
+        incoming.addLast(96_000_000L to "cue-96".encodeToByteArray())
+        incoming.addLast(99_000_000L to "cue-99".encodeToByteArray())
+        var skippedToUs = -1L
+        val fakeDelegate = object : androidx.media3.exoplayer.source.SampleStream {
+            override fun isReady(): Boolean = incoming.isNotEmpty()
+            override fun maybeThrowError() {}
+            override fun skipData(positionUs: Long): Int {
+                skippedToUs = positionUs
+                return 0
+            }
+            override fun readData(
+                formatHolder: androidx.media3.exoplayer.FormatHolder,
+                buffer: androidx.media3.decoder.DecoderInputBuffer,
+                readFlags: Int,
+            ): Int {
+                val next = incoming.removeFirstOrNull() ?: return androidx.media3.common.C.RESULT_NOTHING_READ
+                buffer.clear()
+                buffer.timeUs = next.first
+                buffer.ensureSpaceForWrite(next.second.size)
+                buffer.data?.put(next.second)
+                return androidx.media3.common.C.RESULT_BUFFER_READ
+            }
+        }
+        val wrapped = SubtitleOffsetSampleStream(fakeDelegate, { offsetMs }, enableReplayBuffer = true)
+        val fmtHolder = androidx.media3.exoplayer.FormatHolder()
+        val buf = androidx.media3.decoder.DecoderInputBuffer(
+            androidx.media3.decoder.DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_NORMAL,
+        )
+
+        // 正常顺序播放，缓存 92s / 96s / 99s 原始字幕样本
+        val initialTimes = mutableListOf<Long>()
+        repeat(3) {
+            assertEquals(androidx.media3.common.C.RESULT_BUFFER_READ, wrapped.readData(fmtHolder, buf, 0))
+            initialTimes += buf.timeUs
+        }
+        assertEquals(listOf(92_000_000L, 96_000_000L, 99_000_000L), initialTimes)
+
+        // 用户在 100s 处设置 +5.0s 正偏移并触发 seekTo(100s)；底层流从视频关键帧 98s 重新吐出 99s 和 101s
+        offsetMs = 5_000L
+        incoming.addLast(99_000_000L to "cue-99".encodeToByteArray())
+        incoming.addLast(101_000_000L to "cue-101".encodeToByteArray())
+        wrapped.onSeekToUs(100_000_000L)
+
+        // 回放队列先交付 92s(+5=97s)、96s(+5=101s)、99s(+5=104s)，再跳过底层重复的 99s，直接交付 101s(+5=106s)
+        val replayed = mutableListOf<Pair<Long, String>>()
+        repeat(4) {
+            assertEquals(androidx.media3.common.C.RESULT_BUFFER_READ, wrapped.readData(fmtHolder, buf, 0))
+            buf.flip()
+            val bytes = ByteArray(buf.data!!.remaining())
+            buf.data!!.get(bytes)
+            replayed += buf.timeUs to String(bytes)
+        }
+        assertEquals(
+            listOf(
+                97_000_000L to "cue-92",
+                101_000_000L to "cue-96",
+                104_000_000L to "cue-99",
+                106_000_000L to "cue-101",
+            ),
+            replayed,
+        )
+        assertEquals(androidx.media3.common.C.RESULT_NOTHING_READ, wrapped.readData(fmtHolder, buf, 0))
+
+        // skipData 应按偏移换算原始媒体时间
+        wrapped.skipData(110_000_000L)
+        assertEquals(105_000_000L, skippedToUs)
+    }
+
+    @Test
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    fun lazyExternalSubtitleOffsetMediaPeriodShiftsSeekAndPreservesMergingContract() {
+        var offsetMs = 5_000L
+        var innerCreatedCount = 0
+        var lastInnerPreparePosUs = -1L
+        var lastInnerSeekUs = -1L
+        val fmt = androidx.media3.common.Format.Builder()
+            .setSampleMimeType(androidx.media3.common.MimeTypes.APPLICATION_MEDIA3_CUES)
+            .setCodecs(androidx.media3.common.MimeTypes.APPLICATION_SUBRIP)
+            .setId("ext:1")
+            .build()
+        val innerTrackGroups = androidx.media3.exoplayer.source.TrackGroupArray(
+            androidx.media3.common.TrackGroup("ext:1", fmt),
+        )
+        val innerSampleStream = object : androidx.media3.exoplayer.source.SampleStream {
+            override fun isReady(): Boolean = true
+            override fun maybeThrowError() {}
+            override fun skipData(positionUs: Long): Int = 0
+            override fun readData(
+                formatHolder: androidx.media3.exoplayer.FormatHolder,
+                buffer: androidx.media3.decoder.DecoderInputBuffer,
+                readFlags: Int,
+            ): Int {
+                buffer.clear()
+                buffer.timeUs = 95_000_000L
+                return androidx.media3.common.C.RESULT_BUFFER_READ
+            }
+        }
+        val fakeInnerPeriod = object : androidx.media3.exoplayer.source.MediaPeriod {
+            override fun prepare(callback: androidx.media3.exoplayer.source.MediaPeriod.Callback, positionUs: Long) {
+                lastInnerPreparePosUs = positionUs
+                callback.onPrepared(this)
+            }
+            override fun maybeThrowPrepareError() {}
+            override fun getTrackGroups(): androidx.media3.exoplayer.source.TrackGroupArray = innerTrackGroups
+            override fun selectTracks(
+                selections: Array<out androidx.media3.exoplayer.trackselection.ExoTrackSelection?>,
+                mayRetainStreamFlags: BooleanArray,
+                streams: Array<androidx.media3.exoplayer.source.SampleStream?>,
+                streamResetFlags: BooleanArray,
+                positionUs: Long,
+            ): Long {
+                streams[0] = if (selections.firstOrNull() != null) innerSampleStream else null
+                return positionUs
+            }
+            override fun discardBuffer(positionUs: Long, toKeyframe: Boolean) {}
+            override fun readDiscontinuity(): Long = androidx.media3.common.C.TIME_UNSET
+            override fun seekToUs(positionUs: Long): Long {
+                lastInnerSeekUs = positionUs
+                return positionUs
+            }
+            override fun getAdjustedSeekPositionUs(
+                positionUs: Long,
+                seekParameters: androidx.media3.exoplayer.SeekParameters,
+            ): Long = positionUs
+            override fun getBufferedPositionUs(): Long = androidx.media3.common.C.TIME_END_OF_SOURCE
+            override fun getNextLoadPositionUs(): Long = androidx.media3.common.C.TIME_END_OF_SOURCE
+            override fun continueLoading(loadingInfo: androidx.media3.exoplayer.LoadingInfo): Boolean = false
+            override fun isLoading(): Boolean = false
+            override fun reevaluateBuffer(positionUs: Long) {}
+        }
+        val fakeInnerSource = object : androidx.media3.exoplayer.source.BaseMediaSource() {
+            override fun getMediaItem(): androidx.media3.common.MediaItem =
+                androidx.media3.common.MediaItem.fromUri("https://sub.test/a.srt")
+            override fun prepareSourceInternal(mediaTransferListener: androidx.media3.datasource.TransferListener?) {}
+            override fun maybeThrowSourceInfoRefreshError() {}
+            override fun releaseSourceInternal() {}
+            override fun createPeriod(
+                id: androidx.media3.exoplayer.source.MediaSource.MediaPeriodId,
+                allocator: androidx.media3.exoplayer.upstream.Allocator,
+                startPositionUs: Long,
+            ): androidx.media3.exoplayer.source.MediaPeriod {
+                innerCreatedCount++
+                return fakeInnerPeriod
+            }
+            override fun releasePeriod(mediaPeriod: androidx.media3.exoplayer.source.MediaPeriod) {}
+        }
+        val allocator = androidx.media3.exoplayer.upstream.DefaultAllocator(true, 1024)
+        val period = LazyExternalSubtitleOffsetMediaPeriod(
+            innerSource = fakeInnerSource,
+            periodId = androidx.media3.exoplayer.source.MediaSource.MediaPeriodId("sub"),
+            allocator = allocator,
+            trackFormat = fmt,
+            subtitleOffsetMsProvider = { offsetMs },
+        )
+        var prepared = false
+        period.prepare(
+            object : androidx.media3.exoplayer.source.MediaPeriod.Callback {
+                override fun onPrepared(mediaPeriod: androidx.media3.exoplayer.source.MediaPeriod) { prepared = true }
+                override fun onContinueLoadingRequested(source: androidx.media3.exoplayer.source.MediaPeriod) {}
+            },
+            0L,
+        )
+        assertTrue(prepared)
+        assertEquals("未选中外挂字幕前不得提前创建/下载子周期", 0, innerCreatedCount)
+        assertEquals(androidx.media3.common.C.TIME_END_OF_SOURCE, period.bufferedPositionUs)
+
+        // 选中字幕轨在 100s，+5s 正偏移应以 95s 准备子周期，但向 MergingMediaPeriod 返回原始 100s
+        val sel = androidx.media3.exoplayer.trackselection.FixedTrackSelection(period.trackGroups[0], 0)
+        val streams = arrayOfNulls<androidx.media3.exoplayer.source.SampleStream>(1)
+        val selectedRetPos = period.selectTracks(arrayOf(sel), booleanArrayOf(false), streams, booleanArrayOf(false), 100_000_000L)
+        assertEquals(100_000_000L, selectedRetPos)
+        assertEquals(1, innerCreatedCount)
+        assertEquals(95_000_000L, lastInnerPreparePosUs)
+
+        // 读取到的原始 95s 样本经 +5s 偏移后变为 100s
+        val buf = androidx.media3.decoder.DecoderInputBuffer(
+            androidx.media3.decoder.DecoderInputBuffer.BUFFER_REPLACEMENT_MODE_DISABLED,
+        )
+        assertEquals(
+            androidx.media3.common.C.RESULT_BUFFER_READ,
+            streams[0]!!.readData(androidx.media3.exoplayer.FormatHolder(), buf, 0),
+        )
+        assertEquals(100_000_000L, buf.timeUs)
+
+        // 正偏移 seekToUs(120s) -> 子周期 seek 115s，返回 120s
+        assertEquals(120_000_000L, period.seekToUs(120_000_000L))
+        assertEquals(115_000_000L, lastInnerSeekUs)
+
+        // 负偏移 (-4s) seekToUs(120s) -> 子周期 seek 124s，返回 120s
+        offsetMs = -4_000L
+        assertEquals(120_000_000L, period.seekToUs(120_000_000L))
+        assertEquals(124_000_000L, lastInnerSeekUs)
+    }
+
+    @Test
+    fun resolvePlayerBackActionDismissesAutoNextBeforeExit() {
+        assertEquals(
+            PlayerBackAction.DISMISS_AUTO_NEXT,
+            resolvePlayerBackAction(
+                hasPanelSub = false,
+                hasPanel = false,
+                episodeDrawerVisible = false,
+                infoHudVisible = false,
+                seekPreviewActive = false,
+                osdVisible = false,
+                autoNextCardVisible = true,
+            ),
+        )
+    }
 }

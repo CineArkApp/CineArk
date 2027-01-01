@@ -50,6 +50,7 @@ internal class HomeAndAccountCoordinator(
     onServerRemoved: (MediaServer) -> Unit = {},
     sectionRetryDelayMs: Long = 3_200L,
     readLocalLastPlayedByServer: suspend () -> Map<String, Long> = { emptyMap() },
+    autoPlayHeroTrailerProvider: () -> Boolean = { true },
 ) {
     private val heroCoordinator = HeroTrailerCoordinator(
         serverRepository = serverRepository,
@@ -61,6 +62,7 @@ internal class HomeAndAccountCoordinator(
         readActiveServer = { readAccount().activeServer },
         currentEpoch = currentEpoch,
         clockMs = clockMs,
+        autoPlayHeroTrailerProvider = autoPlayHeroTrailerProvider,
     )
 
     private val homeFeedCoordinator = HomeFeedCoordinator(
@@ -83,7 +85,7 @@ internal class HomeAndAccountCoordinator(
         reportError = reportError,
         clockMs = clockMs,
         sectionRetryDelayMs = sectionRetryDelayMs,
-        onHeroItemFocused = heroCoordinator::onHeroItemFocused,
+        onHeroItemFocused = { item, force -> heroCoordinator.onHeroItemFocused(item, force) },
         onClearHeroPresentation = heroCoordinator::clearPresentation,
         onCancelHeroJob = heroCoordinator::cancelFocusJob,
     )
@@ -104,6 +106,7 @@ internal class HomeAndAccountCoordinator(
     )
 
     val heroMetadata: StateFlow<AggregatedMetadata?> get() = heroCoordinator.heroMetadata
+    val heroMetadataItemId: StateFlow<String?> get() = heroCoordinator.heroMetadataItemId
     val heroTrailerUrl: StateFlow<String?> get() = heroCoordinator.heroTrailerUrl
     val heroTrailerUrls: StateFlow<List<String>> get() = heroCoordinator.heroTrailerUrls
 
@@ -228,7 +231,8 @@ internal class HomeAndAccountCoordinator(
         filter: String = settingsState().homeRecFilter,
         sections: List<HomeLibrarySection> = readHome().librarySections,
     ): List<LibraryItem> = homeFeedCoordinator.buildDailyHeroItems(pool, filter, sections)
-    fun onHeroItemFocused(item: LibraryItem, forceRefresh: Boolean = false) =
-        heroCoordinator.onHeroItemFocused(item, forceRefresh)
+    fun onHeroItemFocused(item: LibraryItem, forceRefresh: Boolean = false, fetchTrailers: Boolean? = null) =
+        if (fetchTrailers != null) heroCoordinator.onHeroItemFocused(item, forceRefresh, fetchTrailers)
+        else heroCoordinator.onHeroItemFocused(item, forceRefresh)
     fun onHeroTrailerPlaybackError(failedUrl: String) = heroCoordinator.onHeroTrailerPlaybackError(failedUrl)
 }

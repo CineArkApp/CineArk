@@ -786,4 +786,48 @@ class SeekThumbnailProviderTest {
             session.release()
         }
     }
+
+    @Test
+    fun chapterThumbnailAtDoesNotFallBackToEarlierTaggedChapterWhenUntagged() = runBlocking {
+        SeekThumbnailSession.clearBifNegativeCache()
+        val requestedPaths = mutableListOf<String>()
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url
+                requestedPaths += url.encodedPath + (url.encodedQuery?.let { "?$it" }.orEmpty())
+                okHttpResponse(chain, 404)
+            }
+            .build()
+        val server = MediaServer(
+            id = "jf-ch-mixed",
+            name = "Jellyfin",
+            baseUrl = "https://jf.test",
+            type = ServerType.JELLYFIN,
+            userId = "u1",
+            accessToken = "tok-jf",
+        )
+        val item = LibraryItem(
+            id = "m-ch-mixed",
+            name = "Movie",
+            type = ItemType.MOVIE,
+            chapters = listOf(
+                MediaChapter(name = "Ch 0", startMs = 0L, imageTag = "tag0", chapterIndex = 0),
+                MediaChapter(name = "Ch 1", startMs = 60_000L, imageTag = null, chapterIndex = 1),
+            ),
+        )
+        val session = SeekThumbnailSession(server = server, item = item, mediaSourceId = "src-1", http = http)
+        try {
+            assertNull(session.chapterThumbnailAt(1, null, 60_000L))
+            assertFalse(
+                "无 tag 的章节 1 绝不能错拿前序章节 0 的封面图",
+                requestedPaths.any { it.contains("/Images/Chapter/0") },
+            )
+            assertTrue(
+                "无 tag 的章节 1 应直接尝试探测自身的 /Images/Chapter/1",
+                requestedPaths.any { it.contains("/Images/Chapter/1") },
+            )
+        } finally {
+            session.release()
+        }
+    }
 }

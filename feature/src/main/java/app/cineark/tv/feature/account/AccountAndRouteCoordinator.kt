@@ -39,6 +39,8 @@ internal class AccountAndRouteCoordinator(
     private val loginSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private var profileSyncJob: Job? = null
     private var routeTestJob: Job? = null
+    private var routeMutationJob: Job? = null
+    private val routeMutationSeq = java.util.concurrent.atomic.AtomicLong(0L)
     private val profileSyncedAtMs = ConcurrentHashMap<String, Long>()
     // 未查询 / 最近成功 / 最近失败。旧缓存用于展示，但不能覆盖失败后的补拉标记。
     private val watchedSyncSucceeded = ConcurrentHashMap<String, Boolean>()
@@ -266,10 +268,23 @@ internal class AccountAndRouteCoordinator(
     }
 
 
-    /** 清空线路管理浮层的验证错误提示、待确认弹窗与测速状态。 */
+    private fun launchRouteMutation(block: suspend CoroutineScope.(Long) -> Unit) {
+        val seq = routeMutationSeq.incrementAndGet()
+        routeMutationJob?.cancel()
+        routeMutationJob = scope.launch {
+            block(seq)
+        }
+    }
+
+    private fun isRouteMutationCurrent(seq: Long): Boolean = routeMutationSeq.get() == seq
+
+    /** 清空线路管理浮层的验证错误提示、待确认弹窗与测速状态，并取消在途线路探测任务。 */
     fun clearRouteError() {
         routeTestJob?.cancel()
         routeTestJob = null
+        routeMutationSeq.incrementAndGet()
+        routeMutationJob?.cancel()
+        routeMutationJob = null
         updateAccount {
             it.copy(
                 routeError = null,
@@ -281,6 +296,9 @@ internal class AccountAndRouteCoordinator(
     }
 
     fun dismissPendingRouteConfirmation() {
+        routeMutationSeq.incrementAndGet()
+        routeMutationJob?.cancel()
+        routeMutationJob = null
         updateAccount { it.copy(pendingRouteConfirmation = null) }
     }
 
@@ -336,6 +354,15 @@ internal class AccountAndRouteCoordinator(
                 reachable = false,
             )
         }
+        if (probe.invalidUrl) {
+            updateAccount {
+                it.copy(
+                    routeError = "线路地址格式无效，请输入有效的 http:// 或 https:// 地址",
+                    pendingRouteConfirmation = null,
+                )
+            }
+            return SaveRouteProbeDecision(allowedImmediately = false)
+        }
         if (probe.identityMismatch) {
             updateAccount {
                 it.copy(
@@ -390,10 +417,12 @@ internal class AccountAndRouteCoordinator(
 
     /** 更新服务器连接线路（直接修改 baseUrl）。 */
     fun updateAccountRoute(serverId: String, newBaseUrl: String, confirmUnverified: Boolean = false) {
-        scope.launch {
+        launchRouteMutation { seq ->
             updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
             if (!confirmUnverified) {
                 val decision = checkRouteIdentityForSave(serverId, newBaseUrl)
+                ensureActive()
+                if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
                 if (!decision.allowedImmediately) {
                     if (decision.needsConfirmation) {
                         updateAccount {
@@ -408,10 +437,12 @@ internal class AccountAndRouteCoordinator(
                             )
                         }
                     }
-                    return@launch
+                    return@launchRouteMutation
                 }
             }
             val updated = runCatching { serverRepository().updateBaseUrl(serverId, newBaseUrl) }.getOrNull()
+            ensureActive()
+            if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
     }
@@ -425,11 +456,13 @@ internal class AccountAndRouteCoordinator(
         confirmUnverified: Boolean = false,
         selectOnConfirm: Boolean = false,
     ) {
-        scope.launch {
+        launchRouteMutation { seq ->
             updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
             var shouldSelect = true
             if (!confirmUnverified) {
                 val decision = checkRouteIdentityForSave(serverId, routeUrl)
+                ensureActive()
+                if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
                 if (!decision.allowedImmediately) {
                     if (decision.needsConfirmation) {
                         updateAccount {
@@ -445,7 +478,7 @@ internal class AccountAndRouteCoordinator(
                             )
                         }
                     }
-                    return@launch
+                    return@launchRouteMutation
                 }
             } else {
                 shouldSelect = selectOnConfirm
@@ -453,6 +486,8 @@ internal class AccountAndRouteCoordinator(
             val updated = runCatching {
                 serverRepository().addServerRoute(serverId, routeName, routeUrl, select = shouldSelect)
             }.getOrNull()
+            ensureActive()
+            if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
             applyServerListUpdate(serverId, updated, reloadIfActive = shouldSelect)
         }
     }
@@ -460,10 +495,14 @@ internal class AccountAndRouteCoordinator(
 
     /** 切换服务器线路（`routeUrl == null` 切回默认线路）。 */
     fun selectServerRoute(serverId: String, routeUrl: String?) {
-        scope.launch {
+        launchRouteMutation { seq ->
             updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
-            if (!ensureRouteIdentitySafe(serverId, routeUrl, selecting = true)) return@launch
+            if (!ensureRouteIdentitySafe(serverId, routeUrl, selecting = true)) return@launchRouteMutation
+            ensureActive()
+            if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
             val updated = runCatching { serverRepository().selectServerRoute(serverId, routeUrl) }.getOrNull()
+            ensureActive()
+            if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
             applyServerListUpdate(serverId, updated, reloadIfActive = true)
         }
     }
@@ -478,11 +517,13 @@ internal class AccountAndRouteCoordinator(
         confirmUnverified: Boolean = false,
         reloadOnConfirm: Boolean = true,
     ) {
-        scope.launch {
+        launchRouteMutation { seq ->
             updateAccount { it.copy(routeError = null, pendingRouteConfirmation = null) }
             var shouldReload = true
             if (!confirmUnverified) {
                 val decision = checkRouteIdentityForSave(serverId, routeUrl)
+                ensureActive()
+                if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
                 if (!decision.allowedImmediately) {
                     if (decision.needsConfirmation) {
                         updateAccount {
@@ -499,7 +540,7 @@ internal class AccountAndRouteCoordinator(
                             )
                         }
                     }
-                    return@launch
+                    return@launchRouteMutation
                 }
             } else {
                 shouldReload = reloadOnConfirm
@@ -507,6 +548,8 @@ internal class AccountAndRouteCoordinator(
             val updated = runCatching {
                 serverRepository().updateServerRoute(serverId, routeId, routeName, routeUrl)
             }.getOrNull()
+            ensureActive()
+            if (!isRouteMutationCurrent(seq)) return@launchRouteMutation
             applyServerListUpdate(serverId, updated, reloadIfActive = shouldReload)
         }
     }
