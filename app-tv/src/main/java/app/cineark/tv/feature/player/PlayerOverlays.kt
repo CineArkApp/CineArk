@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -63,6 +64,7 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.feature.server.LibraryItem
@@ -141,7 +143,7 @@ internal fun PlayerLoadingOverlay(
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 internal fun PlayerErrorOverlay(
     errorMessage: String,
     onRetry: () -> Unit,
@@ -151,8 +153,17 @@ internal fun PlayerErrorOverlay(
 ) {
     val profile = LocalArkUiProfile.current
     val retryFocus = remember { FocusRequester() }
-    LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { retryFocus.requestFocus() }
+    var overlayHasFocus by remember { mutableStateOf(false) }
+    val latestOverlayHasFocus by rememberUpdatedState(overlayHasFocus)
+    LaunchedEffect(profile.isTv, errorMessage) {
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            val ok = runCatching { retryFocus.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && latestOverlayHasFocus) break
+            if (attempt >= 3) kotlinx.coroutines.delay(16)
+        }
     }
     Column(
         modifier = modifier
@@ -166,6 +177,9 @@ internal fun PlayerErrorOverlay(
             .clip(PlayerCardShape18)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassBorder, PlayerCardShape18)
+            .focusProperties { exit = { FocusRequester.Cancel } }
+            .focusGroup()
+            .onFocusChanged { overlayHasFocus = it.hasFocus }
             .padding(horizontal = if (profile.isTv) 28.dp else 20.dp, vertical = if (profile.isTv) 24.dp else 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -215,8 +229,8 @@ internal fun PlayerPillButton(
             .clip(PlayerPillShape)
             .background(if (focused) OsdCircleFocus else Color.White.copy(alpha = 0.16f))
             .border(
-                width = if (focused) 0.dp else 1.dp,
-                color = if (focused) Color.Transparent else Color.White.copy(alpha = 0.22f),
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) CineArkGoldLight else Color.White.copy(alpha = 0.16f),
                 shape = PlayerPillShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
@@ -234,7 +248,7 @@ internal fun PlayerPillButton(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = if (focused) OsdCircleIconOnFocus else Color.White,
+                tint = if (focused) CineArkGoldLight else Color.White,
                 modifier = Modifier.size(16.dp),
             )
         }
@@ -275,7 +289,7 @@ internal fun SkipIntroFloatingPill(
             .background(if (focused) OsdCircleFocus else CineArkGlassFillStrong)
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else CineArkBorderSubtle,
+                color = if (focused) CineArkGoldLight else CineArkBorderSubtle,
                 shape = PlayerPillShape,
             )
             .focusRequester(focusRequester)

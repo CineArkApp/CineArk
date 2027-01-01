@@ -14,11 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -44,43 +43,18 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.feature.state.DashboardTab
 
-/** 手机竖屏/窄窗精简顶栏：服务器身份卡（左），设置图标按钮（右）；搜索已下沉底栏。 */
-@Composable
-internal fun DashboardCompactTopBar(
-    accountLabel: String?,
-    accountAvatarUrl: String?,
-    onAccountClick: () -> Unit,
-    onSettingsClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Row(
-        modifier = modifier.height(44.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        DashboardServerIdentityChip(
-            label = accountLabel,
-            avatarUrl = accountAvatarUrl,
-            onClick = onAccountClick,
-            modifier = Modifier
-                .weight(1f, fill = false)
-                .padding(end = 12.dp),
-        )
-        DashboardGlassIconButton(
-            icon = Icons.Filled.Settings,
-            contentDescription = "设置",
-            onClick = onSettingsClick,
-        )
-    }
-}
-
 internal val FloatingDockShape = RoundedCornerShape(28.dp)
 internal val FloatingDockTabShape = RoundedCornerShape(20.dp)
 internal val FloatingDockBottomScrim = Brush.verticalGradient(
-    listOf(Color.Transparent, CineArkBg.copy(alpha = 0.84f), CineArkBg),
+    colorStops = arrayOf(
+        0.0f to Color.Transparent,
+        0.34f to CineArkBg.copy(alpha = 0.72f),
+        0.74f to CineArkBg.copy(alpha = 0.94f),
+        1.0f to CineArkBg,
+    ),
 )
 
-/** 手机竖屏/窄窗底部悬浮磨砂胶囊坞（四键）：首页 / 历史 / 收藏 / 搜索。 */
+/** 手机竖屏/窄窗底部悬浮磨砂胶囊坞（四键）：首页 / 影库 / 搜索 / 设置。 */
 @Composable
 internal fun DashboardMobileBottomBar(
     selectedTab: DashboardTab?,
@@ -88,6 +62,9 @@ internal fun DashboardMobileBottomBar(
     onSearchClick: () -> Unit,
     modifier: Modifier = Modifier,
     searchSelected: Boolean = false,
+    settingsSelected: Boolean = false,
+    onSettingsClick: () -> Unit = {},
+    hubTargetTab: DashboardTab = DashboardTab.HISTORY,
 ) {
     data class DockItem(
         val label: String,
@@ -95,11 +72,14 @@ internal fun DashboardMobileBottomBar(
         val selected: Boolean,
         val onClick: () -> Unit,
     )
+    val hubSelected = selectedTab != null && isDashboardHubTab(selectedTab)
     val items = listOf(
         DockItem("首页", Icons.Filled.Home, selectedTab == DashboardTab.HOME) { onTabSelected(DashboardTab.HOME) },
-        DockItem("历史", Icons.Filled.History, selectedTab == DashboardTab.HISTORY) { onTabSelected(DashboardTab.HISTORY) },
-        DockItem("收藏", Icons.Filled.Favorite, selectedTab == DashboardTab.FAVORITES) { onTabSelected(DashboardTab.FAVORITES) },
+        DockItem("影库", Icons.Filled.VideoLibrary, hubSelected) {
+            onTabSelected(if (hubSelected) selectedTab!! else hubTargetTab)
+        },
         DockItem("搜索", Icons.Filled.Search, searchSelected, onSearchClick),
+        DockItem("设置", Icons.Filled.Settings, settingsSelected, onSettingsClick),
     )
     Box(
         modifier = modifier
@@ -107,16 +87,16 @@ internal fun DashboardMobileBottomBar(
             .background(FloatingDockBottomScrim)
             .horizontalDisplayCutoutPadding()
             .navigationBarsPadding()
-            .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 12.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 22.dp, bottom = 10.dp),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(58.dp)
+                .height(56.dp)
                 .clip(FloatingDockShape)
                 .background(CineArkGlassFillStrong, FloatingDockShape)
                 .border(1.dp, CineArkGlassBorder, FloatingDockShape)
-                .padding(horizontal = 8.dp, vertical = 5.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -141,11 +121,11 @@ internal fun DashboardMobileBottomBar(
                         imageVector = item.icon,
                         contentDescription = item.label,
                         tint = if (item.selected) CineArkPrimary else ArkTextSecondary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(21.dp),
                     )
                     Text(
                         text = item.label,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 14.sp),
                         fontWeight = if (item.selected) FontWeight.SemiBold else FontWeight.Medium,
                         color = if (item.selected) CineArkGoldLight else ArkTextSecondary,
                         maxLines = 1,

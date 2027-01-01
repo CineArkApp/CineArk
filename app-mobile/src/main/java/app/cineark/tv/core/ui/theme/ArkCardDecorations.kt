@@ -46,25 +46,27 @@ fun ArkSectionTitle(
     modifier: Modifier = Modifier,
     sourceLabel: String? = null,
 ) {
+    val profile = LocalArkUiProfile.current
+    val isCompact = profile.isCompact
     val titleScaleState = animateFloatAsState(
-        targetValue = if (rowFocused) 1f else 0.94f,
+        targetValue = if (rowFocused) 1f else 0.96f,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "arkSectionTitleScale",
     )
     val titleAlphaState = animateFloatAsState(
-        targetValue = if (rowFocused) 1f else 0.78f,
+        targetValue = if (rowFocused) 1f else 0.84f,
         animationSpec = tween(durationMillis = 120, easing = FastOutSlowInEasing),
         label = "arkSectionTitleAlpha",
     )
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp),
     ) {
         Box(
             modifier = Modifier
-                .width(3.5.dp)
-                .height(18.dp)
+                .width(if (isCompact) 3.dp else 3.5.dp)
+                .height(if (isCompact) 15.dp else 18.dp)
                 .clip(RoundedCornerShape(2.dp))
                 .background(
                     Brush.verticalGradient(
@@ -84,11 +86,12 @@ fun ArkSectionTitle(
         ) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontSize = 21.sp,
-                    lineHeight = 26.sp,
-                ),
-                fontWeight = if (rowFocused) FontWeight.SemiBold else FontWeight.Medium,
+                style = if (isCompact) {
+                    MaterialTheme.typography.titleLarge.copy(fontSize = 16.5.sp, lineHeight = 22.sp)
+                } else {
+                    MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 25.sp)
+                },
+                fontWeight = FontWeight.SemiBold,
                 color = ArkTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -98,14 +101,14 @@ fun ArkSectionTitle(
                 Text(
                     text = sourceLabel,
                     style = MaterialTheme.typography.labelSmall.copy(
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
+                        fontSize = 12.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.Normal,
                     ),
-                    color = ArkTextSecondary.copy(alpha = 0.78f),
+                    color = ArkTextSecondary.copy(alpha = 0.80f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(bottom = 2.dp),
+                    modifier = Modifier.padding(bottom = 1.dp),
                 )
             }
         }
@@ -144,7 +147,7 @@ fun ArkCardWatchBadge(
     } else if (count != null) {
         Box(
             modifier = modifier
-                .padding(7.dp)
+                .padding(6.dp)
                 .defaultMinSize(minWidth = 22.dp, minHeight = 20.dp)
                 .background(ArkWatchPillBrush, ArkWatchPillShape)
                 .border(0.8.dp, CineArkGoldLight.copy(alpha = 0.75f), ArkWatchPillShape)
@@ -154,12 +157,12 @@ fun ArkCardWatchBadge(
             Text(
                 text = count.toString(),
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.sp,
-                    lineHeight = 11.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 12.sp,
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                 ),
-                color = ArkFocusText,
+                color = ArkTextOnGold,
                 maxLines = 1,
             )
         }
@@ -185,8 +188,8 @@ fun ArkCardRatingText(
         Text(
             text = "★",
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 10.sp,
-                lineHeight = 12.sp,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Bold,
             ),
             color = CineArkGoldLight,
@@ -195,8 +198,8 @@ fun ArkCardRatingText(
         Text(
             text = String.format(Locale.ROOT, "%.1f", score),
             style = MaterialTheme.typography.labelSmall.copy(
-                fontSize = 11.sp,
-                lineHeight = 12.sp,
+                fontSize = 11.5.sp,
+                lineHeight = 13.sp,
                 fontWeight = FontWeight.Bold,
                 fontFeatureSettings = "tnum",
             ),

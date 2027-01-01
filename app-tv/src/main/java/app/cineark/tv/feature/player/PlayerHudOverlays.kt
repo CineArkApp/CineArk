@@ -44,6 +44,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
@@ -58,6 +59,7 @@ import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.core.model.DvProfileRisk
@@ -142,12 +144,12 @@ internal fun PlayerInfoHud(
 
     Column(
         modifier = Modifier
-            .width(370.dp)
+            .width(386.dp)
             .clip(PlayerCardShape14)
             .background(CineArkGlassFillStrong)
             .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 15.dp, vertical = 11.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -211,12 +213,17 @@ internal fun PlayerInfoHud(
 @Composable
 internal fun InfoHudRow(label: String, value: String, valueColor: Color = OsdTextPrimary) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary, modifier = Modifier.width(72.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
+            color = OsdTextSecondary,
+            modifier = Modifier.width(74.dp),
+        )
         Text(
             value,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 16.sp),
             color = valueColor,
-            maxLines = 2,
+            maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -232,7 +239,15 @@ internal fun SeekPreviewHud(
     delayLabel: String,
     introSegments: List<IntroSegment>,
     previewBitmap: ImageBitmap? = null,
+    chapters: List<MediaChapter> = emptyList(),
 ) {
+    val displayChapters = remember(chapters, totalDurMs) {
+        if (hasNavigableChapters(chapters)) buildDisplayChapters(chapters, totalDurMs) else emptyList()
+    }
+    val activeChapterTitle = remember(displayChapters, previewPosMs) {
+        val idx = resolveActiveChapterIndex(displayChapters, previewPosMs)
+        displayChapters.getOrNull(idx)?.title
+    }
     Box(Modifier.fillMaxSize()) {
         val abs = kotlin.math.abs(deltaMs) / 1000
         val sign = when {
@@ -250,8 +265,8 @@ internal fun SeekPreviewHud(
             if (previewBitmap != null) {
                 Box(
                     Modifier
-                        .width(240.dp)
-                        .height(135.dp)
+                        .width(248.dp)
+                        .height(140.dp)
                         .clip(PlayerThumbShape10)
                         .background(Color.Black)
                         .border(2.dp, ArkAccentGold.copy(alpha = 0.85f), PlayerThumbShape10),
@@ -262,13 +277,24 @@ internal fun SeekPreviewHud(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    Box(
+                    Column(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .background(PlayerSeekThumbScrimBrush)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        if (!activeChapterTitle.isNullOrBlank()) {
+                            Text(
+                                text = activeChapterTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = CineArkGoldLight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -313,12 +339,23 @@ internal fun SeekPreviewHud(
                         .border(1.dp, CineArkGlassHighlight, PlayerPillShape)
                         .padding(horizontal = 20.dp, vertical = 7.dp),
                 ) {
-                    Text(
-                        deltaText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            deltaText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                        if (!activeChapterTitle.isNullOrBlank()) {
+                            Text(
+                                text = activeChapterTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CineArkGoldLight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
             if (delayLabel.isNotBlank()) {
@@ -362,6 +399,9 @@ internal fun SeekPreviewHud(
                 }
                 if (introSegments.isNotEmpty()) {
                     ProgressBarIntroMarkers(introSegments, totalDurMs, Modifier.fillMaxWidth().height(6.dp))
+                }
+                if (chapters.isNotEmpty()) {
+                    ProgressBarChapterMarkers(chapters, totalDurMs, Modifier.fillMaxWidth().height(6.dp))
                 }
                 Box(Modifier.fillMaxWidth(targetFrac.coerceAtLeast(0.004f)).wrapContentWidth(Alignment.End)) {
                     Box(Modifier.width(3.dp).height(18.dp).background(Color.White))

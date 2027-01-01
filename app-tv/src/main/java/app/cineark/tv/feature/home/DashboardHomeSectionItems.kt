@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -44,18 +45,20 @@ internal fun LazyListScope.dashboardHomeBodyItems(
     bodyRowFocusRequester: (String) -> FocusRequester,
     bodyRowNavModifier: (String, Boolean) -> Modifier,
     returnCardFocusRequester: FocusRequester,
+    returnCardFocusAttachment: FocusAttachmentCounter? = null,
     resolvedHomeReturn: ResolvedDashboardReturnTarget?,
     navBarBottom: Dp,
     onHeroIndexChange: (Int) -> Unit,
     onHeroFocusChanged: (LibraryItem) -> Unit,
     onHeroTrailerError: (String) -> Unit,
+    onHeroTrailerImmersiveChanged: (Boolean) -> Unit = {},
     onHeroFocusStateUpdate: (Boolean) -> Unit,
     onSaveReturnFocus: ((DashboardReturnFocus) -> Unit)?,
     onItemClick: (LibraryItem) -> Unit,
     onChartWorkClick: (ChartWork) -> Unit,
     onOpenLibrary: (ItemType?, String?) -> Unit,
     onLibraryViewClick: (MediaLibraryView) -> Unit,
-    onResumeLongPress: (Int, LibraryItem) -> Unit,
+    onResumeLongPress: (String, Int, LibraryItem) -> Unit,
     onBodyCardFocused: (String?) -> Unit,
     onCardTargetFocusChanged: (String, String, Boolean) -> Unit,
     onNavigateUpToTopBar: () -> Unit,
@@ -77,9 +80,14 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                     heroTrailerUrl = data.heroTrailerUrl,
                     heroMetadataFlow = data.heroMetadataFlow,
                     heroTrailerUrlFlow = data.heroTrailerUrlFlow,
+                    heroTrailerUrlsFlow = data.heroTrailerUrlsFlow,
                     heroTrailerAuthUrl = data.heroTrailerAuthUrl,
                     heroTrailerAuthHeaders = data.heroTrailerAuthHeaders,
+                    autoPlayHeroTrailer = data.autoPlayHeroTrailer,
                     trailerAudioEnabled = data.trailerAudioEnabled,
+                    trailerImmersiveAllowed = data.trailerImmersiveAllowed,
+                    trailerUserActivityTick = data.trailerUserActivityTick,
+                    onTrailerImmersiveChanged = onHeroTrailerImmersiveChanged,
                     onHeroActiveItemVisible = onHeroFocusChanged,
                     onHeroTrailerError = onHeroTrailerError,
                     heroVisible = data.heroVisible,
@@ -124,6 +132,7 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                     firstCardFocusRequester = bodyRowFocusRequester(DASHBOARD_RESUME_SECTION_KEY),
                     returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == DASHBOARD_RESUME_SECTION_KEY }?.itemIndex,
                     returnCardFocusRequester = returnCardFocusRequester,
+                    returnCardFocusAttachment = returnCardFocusAttachment,
                     items = data.resumeItems,
                     showCardWatchIndicators = cardAppearance.showWatchIndicators,
                     showCardRatings = cardAppearance.showRatings,
@@ -133,7 +142,7 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_RESUME_SECTION_KEY, item.id, idx))
                         onItemClick(item)
                     },
-                    onItemLongPress = onResumeLongPress,
+                    onItemLongPress = { idx, item -> onResumeLongPress(DASHBOARD_RESUME_SECTION_KEY, idx, item) },
                     onCardFocused = onBodyCardFocused,
                     onItemFocusChanged = { id, focused ->
                         onCardTargetFocusChanged(DASHBOARD_RESUME_SECTION_KEY, id, focused)
@@ -151,6 +160,7 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                     firstCardFocusRequester = bodyRowFocusRequester(DASHBOARD_NEXT_UP_SECTION_KEY),
                     returnFocusTargetIndex = resolvedHomeReturn?.takeIf { it.sectionKey == DASHBOARD_NEXT_UP_SECTION_KEY }?.itemIndex,
                     returnCardFocusRequester = returnCardFocusRequester,
+                    returnCardFocusAttachment = returnCardFocusAttachment,
                     items = data.nextUpItems,
                     showCardWatchIndicators = cardAppearance.showWatchIndicators,
                     showCardRatings = cardAppearance.showRatings,
@@ -160,6 +170,7 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_NEXT_UP_SECTION_KEY, item.id, idx))
                         onItemClick(item)
                     },
+                    onItemLongPress = { idx, item -> onResumeLongPress(DASHBOARD_NEXT_UP_SECTION_KEY, idx, item) },
                     onCardFocused = onBodyCardFocused,
                     onItemFocusChanged = { id, focused ->
                         onCardTargetFocusChanged(DASHBOARD_NEXT_UP_SECTION_KEY, id, focused)

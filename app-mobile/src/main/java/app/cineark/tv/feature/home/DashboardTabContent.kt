@@ -94,6 +94,15 @@ internal fun DashboardContent(
     onPersonalMoreClick: (PersonalCard, PersonalFeed) -> Unit,
     onRetryHistoryServer: (String) -> Unit,
     onRetryFavoritesServer: (String) -> Unit,
+    hubServers: List<MediaServer> = emptyList(),
+    activeServerId: String? = null,
+    hubServerFilterId: String? = null,
+    onSelectHubServerFilterId: (String?) -> Unit = {},
+    hubServerLibraries: List<HubServerLibrariesSection> = emptyList(),
+    onSelectHubSubTab: (DashboardTab) -> Unit = {},
+    onOpenServerLibraryView: (MediaServer, MediaLibraryView) -> Unit = { _, view -> onLibraryViewClick(view) },
+    onManageServerLibraries: ((MediaServer) -> Unit)? = null,
+    onRetryLibraryServer: (String) -> Unit = {},
     onOpenPersonalExpandedGrid: (server: MediaServer, feed: PersonalFeed, itemType: ItemType?, title: String) -> Unit,
     onNavigateUpToTopBar: () -> Unit = {},
     loading: Boolean = false,
@@ -104,6 +113,8 @@ internal fun DashboardContent(
     listState: LazyListState = rememberLazyListState(),
     historyListState: LazyListState = rememberLazyListState(),
     historyGridState: LazyGridState = rememberLazyGridState(),
+    hubLibraryGridState: LazyGridState = rememberLazyGridState(),
+    hubFavoritesGridState: LazyGridState = rememberLazyGridState(),
     favoritesListState: LazyListState = rememberLazyListState(),
     rowListStates: MutableMap<String, LazyListState> = remember { mutableMapOf() },
     externalHeroIndex: Int? = null,
@@ -194,79 +205,33 @@ internal fun DashboardContent(
     val horizontalPivotSpec = LocalBringIntoViewSpec.current
     val verticalPivotSpec = LocalBringIntoViewSpec.current
 
-    if (tab == DashboardTab.LIBRARY) {
-        DashboardLibraryDirectoriesGrid(
-            views = libraryViews,
-            totalViewsCount = totalLibraryViewsCount,
-            onManageLibraries = onManageLibrariesClick,
-            loading = loading,
-            error = error,
-            cardGlowEnabled = cardAppearance.cardGlowEnabled,
-            cardBorderBreathingEnabled = cardAppearance.cardBorderBreathingEnabled,
-            entryFocusRequester = contentFocusRequester,
-            returnFocus = returnFocus?.takeIf { it.sectionKey == "library_views" },
-            onViewClick = { idx, view ->
-                onSaveReturnFocus?.invoke(DashboardReturnFocus("library_views", view.id, idx))
-                onLibraryViewClick(view)
-            },
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
-            onCardFocused = onBodyCardFocused,
-            onReturnFocusConsumed = onReturnFocusConsumed,
-            modifier = modifier,
-        )
-        return
-    }
-
-    if (tab == DashboardTab.HISTORY) {
-        DashboardHistoryList(
-            shelf = historyShelf,
-            isCompactChrome = isCompactChrome,
-            horizontalPivotSpec = horizontalPivotSpec,
-            historyListState = historyListState,
+    if (isDashboardHubTab(tab)) {
+        LaunchedEffect(returnFocus) {
+            if (returnFocus != null && returnFocus.sectionKey != DASHBOARD_RETURN_TOPBAR_SECTION) {
+                onReturnFocusConsumed?.invoke()
+            }
+        }
+        MobileDashboardHubContent(
+            selectedSubTab = tab,
+            onSelectSubTab = onSelectHubSubTab,
+            servers = hubServers,
+            activeServerId = activeServerId,
+            selectedServerFilterId = hubServerFilterId,
+            onSelectServerFilterId = onSelectHubServerFilterId,
+            historyShelf = historyShelf,
+            favoritesShelf = favoritesShelf,
+            librarySections = hubServerLibraries,
+            cardAppearance = cardAppearance,
             historyGridState = historyGridState,
-            rowListState = ::rowListState,
-            contentFocusRequester = contentFocusRequester,
-            sectionEntryRequester = ::sectionEntryRequester,
-            returnCardFocusRequester = returnCardFocusRequester,
-            returnFocus = returnFocus,
-            activeReturnFocus = activeReturnFocus,
-            cardAppearance = cardAppearance,
-            onClearActiveReturnFocus = { activeReturnFocus = null },
-            onReturnFocusConsumed = onReturnFocusConsumed,
-            onSaveReturnFocus = onSaveReturnFocus,
-            onItemClick = onPersonalClick,
-            onItemMoreClick = { card -> onPersonalMoreClick(card, PersonalFeed.RESUME) },
-            onRetryServer = onRetryHistoryServer,
-            onOpenExpandedGrid = onOpenPersonalExpandedGrid,
-            onBodyCardFocused = onBodyCardFocused,
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
-            modifier = modifier,
-        )
-        return
-    }
-
-    if (tab == DashboardTab.FAVORITES) {
-        DashboardFavoritesList(
-            shelf = favoritesShelf,
-            isCompactChrome = isCompactChrome,
-            horizontalPivotSpec = horizontalPivotSpec,
-            favoritesListState = favoritesListState,
-            rowListState = ::rowListState,
-            contentFocusRequester = contentFocusRequester,
-            sectionEntryRequester = ::sectionEntryRequester,
-            returnCardFocusRequester = returnCardFocusRequester,
-            returnFocus = returnFocus,
-            activeReturnFocus = activeReturnFocus,
-            cardAppearance = cardAppearance,
-            onClearActiveReturnFocus = { activeReturnFocus = null },
-            onReturnFocusConsumed = onReturnFocusConsumed,
-            onSaveReturnFocus = onSaveReturnFocus,
-            onItemClick = onPersonalClick,
-            onItemMoreClick = { card -> onPersonalMoreClick(card, PersonalFeed.FAVORITES) },
-            onRetryServer = onRetryFavoritesServer,
-            onOpenExpandedGrid = onOpenPersonalExpandedGrid,
-            onBodyCardFocused = onBodyCardFocused,
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
+            libraryGridState = hubLibraryGridState,
+            favoritesGridState = hubFavoritesGridState,
+            onPersonalClick = onPersonalClick,
+            onPersonalMoreClick = onPersonalMoreClick,
+            onOpenServerLibraryView = onOpenServerLibraryView,
+            onManageServerLibraries = onManageServerLibraries,
+            onRetryHistoryServer = onRetryHistoryServer,
+            onRetryFavoritesServer = onRetryFavoritesServer,
+            onRetryLibraryServer = onRetryLibraryServer,
             modifier = modifier,
         )
         return

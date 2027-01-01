@@ -1,6 +1,5 @@
 package app.cineark.tv.app
 
-import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -11,6 +10,7 @@ import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
 import app.cineark.tv.feature.home.DashboardReturnFocus
 import app.cineark.tv.feature.home.DashboardScreen
+import app.cineark.tv.feature.home.HubServerLibrariesSection
 import app.cineark.tv.feature.home.MobileServerLibraryLayoutSheet
 import app.cineark.tv.feature.home.TOPBAR_IDX_FAVORITES
 import app.cineark.tv.feature.home.TOPBAR_IDX_HISTORY
@@ -19,6 +19,7 @@ import app.cineark.tv.feature.home.applyServerLibraryLayout
 import app.cineark.tv.feature.home.applyServerSectionLayout
 import app.cineark.tv.feature.home.filterHeroItemsExcludingHiddenSections
 import app.cineark.tv.feature.home.filterHomeItemsForLibraryLayout
+import app.cineark.tv.feature.home.isDashboardHubTab
 import app.cineark.tv.feature.home.resolveServerLibraryLayout
 import app.cineark.tv.feature.library.LibraryScreen
 import app.cineark.tv.feature.main.MainViewModel
@@ -28,9 +29,11 @@ import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.settings.rememberMobileSettings
 import app.cineark.tv.feature.state.AccountUiState
 import app.cineark.tv.feature.state.DashboardTab
-import app.cineark.tv.feature.state.personalExpandedGridCards
+import app.cineark.tv.feature.state.orderedServerLibraries
 import app.cineark.tv.feature.state.personalFavoritesShelf
 import app.cineark.tv.feature.state.personalHistoryShelf
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.feature.state.rawServerLibraries
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -72,7 +75,32 @@ internal fun DashboardRouteHost(
             loading = homeState.loading,
         )
     }
-    var showLibraryLayoutSheet by remember { mutableStateOf(false) }
+    var managingLayoutServer by remember { mutableStateOf<app.cineark.tv.feature.server.MediaServer?>(null) }
+    val hubServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
+        accountState.personalServers()
+    }
+    val hubServerLibraries = remember(
+        hubServers, accountState, personalState, homeState.libraryViews, mobileSettings.serverLibraryLayouts,
+    ) {
+        hubServers.map { srv ->
+            val rawLib = rawServerLibraries(srv.id, accountState, personalState, homeState.libraryViews)
+            val cfg = resolveServerLibraryLayout(mobileSettings.serverLibraryLayouts, srv.id)
+            val projectedViews = if (cfg.orderedIds.isNotEmpty()) {
+                applyServerLibraryLayout(rawLib.views, cfg)
+            } else {
+                val orderedLib = orderedServerLibraries(srv.id, accountState, personalState, homeState.libraryViews)
+                if (cfg.hiddenIds.isEmpty()) orderedLib.views
+                else orderedLib.views.filterNot { it.id in cfg.hiddenIds }
+            }
+            HubServerLibrariesSection(
+                server = srv,
+                views = projectedViews,
+                rawViewsCount = rawLib.views.size,
+                loading = rawLib.loading,
+                error = rawLib.error,
+            )
+        }
+    }
     DashboardScreen(
         personalHistoryShelf = remember(
             accountState.activeServer, accountState.servers, accountState.isolatedAccountMode,
@@ -115,48 +143,51 @@ internal fun DashboardRouteHost(
             }
         },
         onRemoveResume = { item -> vm.removeFromResume(item) },
+        isResumeItemFavorite = { item ->
+            val targetId = app.cineark.tv.feature.state.resolveFavoriteTargetItem(item).id
+            val serverFavs = accountState.activeServer?.id?.let { personalState.personal.favoritesByServer[it]?.items }
+            if (serverFavs != null) {
+                serverFavs.any { it.id == targetId }
+            } else {
+                personalState.favorites.any { it.id == targetId }
+            }
+        },
+        onToggleResumeFavorite = { item -> accountState.activeServer?.let { vm.toggleItemFavorite(item, it) } },
+        onToggleResumePlayed = { item -> accountState.activeServer?.let { vm.toggleItemPlayed(item, it) } },
+        isCardFavorite = { card ->
+            val targetId = app.cineark.tv.feature.state.resolveFavoriteTargetItem(card.item).id
+            val serverFavs = personalState.personal.favoritesByServer[card.server.id]?.items
+            if (serverFavs != null) {
+                serverFavs.any { it.id == targetId }
+            } else {
+                card.server.id == accountState.activeServer?.id && personalState.favorites.any { it.id == targetId }
+            }
+        },
+        onTogglePersonalFavorite = { card -> vm.togglePersonalFavorite(card) },
+        onTogglePersonalPlayed = { card -> vm.togglePersonalPlayed(card) },
         onRemovePersonalResume = { card -> vm.removePersonalResumeItem(card) },
         onRemovePersonalFavorite = { card -> vm.removePersonalFavorite(card) },
         onRetryHistoryServer = { serverId -> vm.retryPersonalHistoryServer(serverId) },
         onRetryFavoritesServer = { serverId -> vm.retryPersonalFavoritesServer(serverId) },
-        personalExpandedGrid = personalState.personalExpandedGrid,
-        personalExpandedGridCards = remember(
-            personalState.personalExpandedGrid, accountState.activeServer, accountState.servers,
-            accountState.isolatedAccountMode, personalState.personal, personalState.favorites,
-            homeState.resumeItems, homeState.nextUpItems,
-        ) {
-            personalState.personalExpandedGrid?.let {
-                personalExpandedGridCards(it, accountState, personalState, homeState.resumeItems, homeState.nextUpItems)
-            }.orEmpty()
+        hubServers = hubServers,
+        activeServerId = activeServer?.id,
+        hubServerFilterId = nav.hubServerFilterId,
+        onSelectHubServerFilterId = { nav.hubServerFilterId = it },
+        hubServerLibraries = hubServerLibraries,
+        hubTargetTab = nav.lastHubTab,
+        onOpenServerLibraryView = { srv, view ->
+            nav.openLibraryFromDrawerOrGrid(srv, view, hasServers, accountState.activeServer, Route.Dashboard)
         },
-        personalExpandedGridState = nav.personalExpandedGridState,
-        personalExpandedReturnCardKey = nav.personalExpandedReturnCardKey,
-        onPersonalExpandedItemClick = { card ->
-            nav.personalExpandedReturnCardKey = card.key
-            nav.openItemOrContainer(
-                item = card.item,
-                hasServers = hasServers,
-                targetServer = card.server,
-                fromCrossServer = card.server.id != accountState.activeServer?.id,
-            )
-        },
-        onPersonalExpandedReturnFocusConsumed = { nav.personalExpandedReturnCardKey = null },
-        onOpenPersonalExpandedGrid = { server, feed, itemType, title ->
-            nav.personalExpandedGridState = LazyGridState()
-            nav.personalExpandedReturnCardKey = null
-            vm.openPersonalExpandedGrid(server, feed, itemType, title)
-        },
-        onClosePersonalExpandedGrid = {
-            nav.personalExpandedReturnCardKey = null
-            vm.closePersonalExpandedGrid()
-        },
-        hasExternalOverlay = hasRootOverlay || showLibraryLayoutSheet,
+        onManageServerLibraries = { srv -> managingLayoutServer = srv },
+        onRetryLibraryServer = { serverId -> vm.retryServerLibraries(serverId) },
+        hasExternalOverlay = hasRootOverlay || managingLayoutServer != null,
         items = if (nav.dashboardTab == DashboardTab.FAVORITES) personalState.favorites else visibleHomeItems,
         selectedTab = nav.dashboardTab,
         onTabSelected = { tab ->
+            if (isDashboardHubTab(tab)) nav.lastHubTab = tab
             nav.dashboardTab = tab
             nav.dashboardReturnFocus = null
-            if (tab == DashboardTab.LIBRARY) vm.refreshLibraryViewsIfNeeded()
+            if (tab == DashboardTab.LIBRARY) vm.loadAllServerLibraries()
         },
         onItemClick = { item -> nav.openItemOrContainer(item, hasServers) },
         onSearchClick = {
@@ -165,7 +196,7 @@ internal fun DashboardRouteHost(
             nav.navigateTo(Route.Search, hasServers)
         },
         onSettingsClick = { nav.navigateTo(Route.Settings, hasServers) },
-        onAccountClick = { nav.serverDrawerVisible = true },
+        onAccountClick = { nav.navigateTo(Route.WhoIsWatching, hasServers) },
         onOpenLibrary = { type, title ->
             nav.resetLibraryBrowseState()
             nav.activeLibraryView = null
@@ -189,9 +220,6 @@ internal fun DashboardRouteHost(
         onChartWorkClick = { work -> nav.openDetails(hasServers) { vm.openChartWork(work) } },
         libraryViews = visibleLibraryViews,
         totalLibraryViewsCount = homeState.libraryViews.size,
-        onManageLibrariesClick = if (activeServer != null && homeState.libraryViews.isNotEmpty()) {
-            { showLibraryLayoutSheet = true }
-        } else null,
         librarySections = if (nav.dashboardTab != DashboardTab.HOME) emptyList() else visibleLibrarySections,
         landscapePoster = appSettings.landscapePoster,
         homeChartLayouts = appSettings.homeChartLayouts,
@@ -216,6 +244,8 @@ internal fun DashboardRouteHost(
         listState = nav.dashboardListState,
         historyListState = nav.historyListState,
         historyGridState = nav.historyGridState,
+        hubLibraryGridState = nav.hubLibraryGridState,
+        hubFavoritesGridState = nav.hubFavoritesGridState,
         favoritesListState = nav.favoritesListState,
         rowListStates = nav.dashboardRowListStates,
         externalHeroIndex = nav.dashboardHeroIndex,
@@ -226,14 +256,16 @@ internal fun DashboardRouteHost(
         onSaveReturnFocus = { nav.dashboardReturnFocus = it },
         onReturnFocusConsumed = { nav.dashboardReturnFocus = null },
     )
-    if (showLibraryLayoutSheet && activeServer != null) {
+    val layoutTarget = managingLayoutServer
+    if (layoutTarget != null) {
+        val rawTargetLibs = rawServerLibraries(layoutTarget.id, accountState, personalState, homeState.libraryViews)
         MobileServerLibraryLayoutSheet(
-            serverId = activeServer.id,
-            serverName = activeServer.name.ifBlank { displayUserName(activeServer) },
-            rawViews = homeState.libraryViews,
+            serverId = layoutTarget.id,
+            serverName = layoutTarget.name.ifBlank { displayUserName(layoutTarget) },
+            rawViews = rawTargetLibs.views,
             rawLayoutsJson = mobileSettings.serverLibraryLayouts,
             settingsStore = vm.settingsStore,
-            onDismiss = { showLibraryLayoutSheet = false },
+            onDismiss = { managingLayoutServer = null },
         )
     }
 }
@@ -264,8 +296,9 @@ internal fun SearchRouteHost(
         onPick = { hit -> nav.openDetails(hasServers) { vm.openSearchHit(hit) } },
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
         onTabSelected = { tab ->
-            nav.dashboardTab = tab
-            val tabIdx = when (tab) {
+            val targetTab = if (isDashboardHubTab(tab)) nav.lastHubTab else DashboardTab.HOME
+            nav.dashboardTab = targetTab
+            val tabIdx = when (targetTab) {
                 DashboardTab.HISTORY -> TOPBAR_IDX_HISTORY
                 DashboardTab.FAVORITES -> TOPBAR_IDX_FAVORITES
                 else -> TOPBAR_IDX_HOME
@@ -274,7 +307,7 @@ internal fun SearchRouteHost(
             nav.resetTo(Route.Dashboard)
         },
         onSettingsClick = { nav.navigateTo(Route.Settings, hasServers) },
-        onAccountClick = { nav.serverDrawerVisible = true },
+        onAccountClick = { nav.navigateTo(Route.WhoIsWatching, hasServers) },
         hasExternalOverlay = hasRootOverlay,
         crossServerSearch = appSettings.crossServerSearch && !appSettings.isolatedAccountMode,
         onToggleCrossServerSearch = { enabled -> vm.setCrossServerSearch(enabled, nav.searchQuery) },

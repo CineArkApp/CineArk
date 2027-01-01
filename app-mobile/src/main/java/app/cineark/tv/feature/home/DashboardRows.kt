@@ -3,6 +3,7 @@ package app.cineark.tv.feature.home
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -284,7 +285,7 @@ internal fun DashboardLibraryViewCard(
                 ) {
                     Text(
                         text = badgeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                         color = CineArkGoldLight,
                         maxLines = 1,
                     )
@@ -294,6 +295,11 @@ internal fun DashboardLibraryViewCard(
         val keepCaption = true
         ArkCardCaption(
             title = view.name,
+            modifier = Modifier.clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
             subtitle = badgeLabel,
             rowFocused = if (keepCaption) true else rowFocused,
             cardFocused = hovered,

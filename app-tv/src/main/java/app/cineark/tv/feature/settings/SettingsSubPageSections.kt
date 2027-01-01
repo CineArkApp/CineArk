@@ -143,6 +143,7 @@ internal fun DanmakuSourcesSubPageContent(
     SettingsSectionCard("弹弹play 密钥（官方源必填）", accent, onInspect, inspectorSection = subPage.title) {
         var appIdInput by remember(s.dandanAppId) { mutableStateOf(s.dandanAppId) }
         var appSecretInput by remember(s.dandanAppSecret) { mutableStateOf(s.dandanAppSecret) }
+        var showAppSecret by remember { mutableStateOf(false) }
         var credSavedMsg by remember { mutableStateOf<String?>(null) }
         val hasCreds = s.dandanAppId.isNotBlank() && s.dandanAppSecret.isNotBlank()
         val saveCreds: () -> Unit = {
@@ -166,21 +167,36 @@ internal fun DanmakuSourcesSubPageContent(
             },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
         )
-        SettingsDeferredTextField(
-            value = appSecretInput, onValueChange = { appSecretInput = it; credSavedMsg = null },
-            label = "AppSecret", placeholder = "填写弹弹play AppSecret",
-            accent = accent, onDoneCommit = saveCreds,
-            onFocusInspect = {
-                onInspect(
-                    SettingInspectorInfo(
-                        section = subPage.title, title = "弹弹play AppSecret",
-                        description = "弹弹play 官方接口 AppSecret。",
-                        valueBadge = if (hasCreds) "已配置" else "未配置", hint = "确定输入",
-                    ),
-                )
-            },
+        androidx.compose.foundation.layout.Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
-        )
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.Bottom,
+        ) {
+            SettingsDeferredTextField(
+                value = appSecretInput, onValueChange = { appSecretInput = it; credSavedMsg = null },
+                label = "AppSecret", placeholder = "填写弹弹play AppSecret",
+                accent = accent, onDoneCommit = saveCreds,
+                visualTransformation = if (showAppSecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+                onFocusInspect = {
+                    onInspect(
+                        SettingInspectorInfo(
+                            section = subPage.title, title = "弹弹play AppSecret",
+                            description = "弹弹play 官方接口 AppSecret。",
+                            valueBadge = if (hasCreds) "已配置" else "未配置", hint = "确定输入",
+                        ),
+                    )
+                },
+                modifier = Modifier.weight(1f),
+            )
+            SettingsSecretVisibilityToggleButton(
+                visible = showAppSecret,
+                section = subPage.title,
+                title = " AppSecret",
+                onInspect = onInspect,
+                onToggle = { showAppSecret = !showAppSecret },
+            )
+        }
         Action(
             label = "保存密钥", subtitle = credSavedMsg ?: if (hasCreds) "已配置 AppId / AppSecret" else "未配置",
             icon = Icons.Rounded.Save, statusTag = credSavedMsg ?: if (hasCreds) "已配置" else "未配置",

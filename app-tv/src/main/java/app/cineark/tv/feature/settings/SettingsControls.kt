@@ -54,6 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
@@ -61,8 +62,9 @@ import app.cineark.tv.core.ui.theme.CineArkControlIdle
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
-import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
-import app.cineark.tv.core.ui.theme.CineArkTextSubtle
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CinemaGoldButtonBrush
+import app.cineark.tv.core.ui.theme.CinemaPrimaryFocusBorder
 
 /** 高对比开关行：整行聚焦，内部 Switch 禁用独立焦点避免遥控器二次停留。 */
 @Composable
@@ -94,11 +96,11 @@ internal fun SettingToggleRow(
                 .focusProperties { canFocus = false },
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
-                checkedTrackColor = if (focused) CineArkSurfaceElevated else accent,
+                checkedTrackColor = accent,
                 checkedBorderColor = Color.Transparent,
-                uncheckedThumbColor = if (focused) CineArkTextSubtle else ArkTextSecondary,
-                uncheckedTrackColor = if (focused) CineArkBg.copy(alpha = 0.16f) else CineArkControlIdle,
-                uncheckedBorderColor = if (focused) CineArkBg.copy(alpha = 0.22f) else CineArkGlassBorder,
+                uncheckedThumbColor = ArkTextSecondary,
+                uncheckedTrackColor = CineArkControlIdle,
+                uncheckedBorderColor = CineArkGlassBorder,
             ),
         )
     }
@@ -231,9 +233,8 @@ internal fun <T> SettingStepperRow(
                                 .clip(SettingDotShape)
                                 .background(
                                     when {
-                                        active && focused -> SettingsDeckPalette.RowFocusText
                                         active -> accent
-                                        focused -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.22f)
+                                        focused -> SettingsDeckPalette.RowFocusText.copy(alpha = 0.24f)
                                         else -> CineArkGlassHighlightStrong
                                     },
                                 ),
@@ -277,14 +278,14 @@ internal fun SettingDrillRow(
                 Box(
                     modifier = Modifier
                         .clip(SettingBadgeShape)
-                        .background(if (focused) SettingsDeckPalette.ChipFocusBg else accent.copy(alpha = 0.16f))
+                        .background(accent.copy(alpha = if (focused) 0.24f else 0.16f))
                         .padding(horizontal = 7.dp, vertical = 2.dp),
                 ) {
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (focused) SettingsDeckPalette.RowFocusText else accent,
+                        color = if (focused) CineArkGoldLight else accent,
                         maxLines = 1,
                     )
                 }
@@ -292,7 +293,7 @@ internal fun SettingDrillRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
-                tint = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextSecondary,
+                tint = if (focused) CineArkGoldLight else SettingsDeckPalette.TextSecondary,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -329,13 +330,13 @@ internal fun SettingActionRow(
                 modifier = Modifier
                     .size(28.dp)
                     .clip(SettingIconBoxShape)
-                    .background(if (focused) SettingsDeckPalette.ChipFocusBg else accent.copy(alpha = 0.14f)),
+                    .background(accent.copy(alpha = if (focused) 0.22f else 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = if (focused) SettingsDeckPalette.RowFocusText else accent,
+                    tint = accent,
                     modifier = Modifier.size(16.dp),
                 )
             }
@@ -348,8 +349,7 @@ internal fun SettingActionRow(
                     .clip(SettingBadgeShape)
                     .background(
                         when {
-                            focused -> SettingsDeckPalette.ChipFocusBg
-                            statusHighlight -> SettingsDeckPalette.StatusGreen.copy(alpha = 0.16f)
+                            statusHighlight -> SettingsDeckPalette.StatusGreen.copy(alpha = if (focused) 0.24f else 0.16f)
                             else -> SettingsDeckPalette.ChipBg
                         },
                     )
@@ -360,8 +360,8 @@ internal fun SettingActionRow(
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = when {
-                        focused -> SettingsDeckPalette.RowFocusText
                         statusHighlight -> SettingsDeckPalette.StatusGreen
+                        focused -> SettingsDeckPalette.RowFocusText
                         else -> SettingsDeckPalette.TextSecondary
                     },
                     maxLines = 1,
@@ -372,7 +372,7 @@ internal fun SettingActionRow(
         Icon(
             imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = null,
-            tint = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextMuted,
+            tint = if (focused) CineArkGoldLight else SettingsDeckPalette.TextMuted,
             modifier = Modifier.size(16.dp),
         )
     }
@@ -406,9 +406,8 @@ internal fun SettingCheckRow(
             imageVector = if (checked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
             contentDescription = null,
             tint = when {
-                focused && checked -> SettingsDeckPalette.RowFocusText
-                focused -> SettingsDeckPalette.RowFocusSubText
                 checked -> accent
+                focused -> SettingsDeckPalette.RowFocusSubText
                 else -> SettingsDeckPalette.TextMuted
             },
             modifier = Modifier.size(20.dp),
@@ -439,13 +438,9 @@ internal fun SettingCompactActionButton(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 700f),
         label = "compactBtnScale",
     )
-    val bg = when {
-        focused -> SettingsDeckPalette.RowFocusBg
-        primary -> accent.copy(alpha = 0.20f)
-        else -> CineArkControlIdle
-    }
     val borderColor = when {
-        focused -> Color.Transparent
+        focused && primary -> CinemaPrimaryFocusBorder
+        focused -> SettingsDeckPalette.RowFocusBorder
         primary -> accent.copy(alpha = 0.45f)
         else -> SettingsDeckPalette.CardBorder
     }
@@ -457,8 +452,15 @@ internal fun SettingCompactActionButton(
                 scaleY = s
             }
             .clip(SettingCompactBtnShape)
-            .background(bg)
-            .border(1.dp, borderColor, SettingCompactBtnShape)
+            .then(
+                when {
+                    focused && primary -> Modifier.background(CinemaGoldButtonBrush)
+                    focused -> Modifier.background(SettingsDeckPalette.RowFocusBg)
+                    primary -> Modifier.background(accent.copy(alpha = 0.20f))
+                    else -> Modifier.background(CineArkControlIdle)
+                },
+            )
+            .border(if (focused) 2.dp else 1.dp, borderColor, SettingCompactBtnShape)
             .focusProperties {
                 if (leftFocusTarget != null) left = leftFocusTarget
             }
@@ -479,7 +481,8 @@ internal fun SettingCompactActionButton(
             imageVector = icon,
             contentDescription = null,
             tint = when {
-                focused -> SettingsDeckPalette.RowFocusText
+                focused && primary -> ArkTextOnGold
+                focused -> CineArkGoldLight
                 primary -> accent
                 else -> SettingsDeckPalette.TextPrimary
             },
@@ -490,7 +493,11 @@ internal fun SettingCompactActionButton(
             text = label,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            color = if (focused) SettingsDeckPalette.RowFocusText else SettingsDeckPalette.TextPrimary,
+            color = when {
+                focused && primary -> ArkTextOnGold
+                focused -> SettingsDeckPalette.RowFocusText
+                else -> SettingsDeckPalette.TextPrimary
+            },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -499,7 +506,11 @@ internal fun SettingCompactActionButton(
             Text(
                 text = badge,
                 style = MaterialTheme.typography.labelSmall,
-                color = if (focused) SettingsDeckPalette.RowFocusSubText else SettingsDeckPalette.TextSecondary,
+                color = when {
+                    focused && primary -> ArkTextOnGold.copy(alpha = 0.80f)
+                    focused -> SettingsDeckPalette.RowFocusSubText
+                    else -> SettingsDeckPalette.TextSecondary
+                },
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )

@@ -75,8 +75,10 @@ internal fun rememberHeroTrailerPlayer(
     val context = LocalContext.current
     val latestOnTrailerError by rememberUpdatedState(onTrailerError)
     val latestTrailerAudioEnabled by rememberUpdatedState(trailerAudioEnabled)
+    val latestEffectiveHeroVisible by rememberUpdatedState(effectiveHeroVisible)
     var trailerActive by remember(heroId, collectedTrailer, allowAutoTrailer) { mutableStateOf(false) }
-    var trailerReady by remember(heroId, collectedTrailer, trailerActive) { mutableStateOf(false) }
+    var activeTrailerPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var trailerReady by remember(heroId, collectedTrailer, trailerActive, activeTrailerPlayer) { mutableStateOf(false) }
     LaunchedEffect(effectiveHeroVisible, lifecycleStarted, heroId, collectedTrailer, allowAutoTrailer, initialDelayMs) {
         if (!lifecycleStarted) {
             trailerActive = false
@@ -89,61 +91,69 @@ internal fun rememberHeroTrailerPlayer(
         }
     }
     val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
-    val activeTrailerSession = remember(heroId, collectedTrailer, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
-        if (!collectedTrailer.isNullOrBlank() && trailerActive) {
-            val callRegistry = SessionCallRegistry()
-            val player = runCatching {
-                val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
-                    ?: fallbackHttpClientLazy.value
-                val trailerHttp = createStreamingHttpClient(
-                    baseClient = baseHttp,
-                    primaryUrl = heroTrailerAuthUrl,
-                    primaryHostHeaders = heroTrailerAuthHeaders,
-                )
-                val httpFactory = buildSessionTrackedHttpDataSourceFactory(
-                    streamingClient = trailerHttp,
-                    userAgent = "CineArk/${BuildConfig.VERSION_NAME}",
-                    sessionCallRegistry = callRegistry,
-                )
-                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
-                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
-                    .build()
-                ExoPlayer.Builder(context)
-                    .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
-                    .setAudioAttributes(audioAttrs, false)
-                    .build()
-                    .apply {
-                        volume = if (latestTrailerAudioEnabled) 1f else 0f
-                        repeatMode = Player.REPEAT_MODE_ONE
-                        addListener(object : Player.Listener {
-                            override fun onRenderedFirstFrame() {
-                                trailerReady = true
-                            }
-                            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-                                app.cineark.tv.feature.player.PlayerDiagnosticLogger.w(
-                                    app.cineark.tv.feature.player.PlayerDiagnosticLogger.TAG_PLAYER,
-                                    "hero_trailer_error code=${error.errorCodeName} (${error.errorCode})",
-                                    error,
-                                )
-                                trailerReady = false
-                                latestOnTrailerError(collectedTrailer)
-                            }
-                        })
-                        setMediaItem(MediaItem.fromUri(collectedTrailer))
-                        prepare()
-                        playWhenReady = effectiveHeroVisible
-                    }
-            }.getOrNull()
-            if (player != null) {
-                player to callRegistry
-            } else {
-                callRegistry.cancelAll()
-                null
-            }
-        } else null
+    DisposableEffect(heroId, collectedTrailer, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
+        if (collectedTrailer.isNullOrBlank() || !trailerActive) {
+            activeTrailerPlayer = null
+            trailerReady = false
+            return@DisposableEffect onDispose {}
+        }
+        val callRegistry = SessionCallRegistry()
+        val player = runCatching {
+            val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
+                ?: fallbackHttpClientLazy.value
+            val trailerHttp = createStreamingHttpClient(
+                baseClient = baseHttp,
+                primaryUrl = heroTrailerAuthUrl,
+                primaryHostHeaders = heroTrailerAuthHeaders,
+            )
+            val httpFactory = buildSessionTrackedHttpDataSourceFactory(
+                streamingClient = trailerHttp,
+                userAgent = "CineArk/${BuildConfig.VERSION_NAME}",
+                sessionCallRegistry = callRegistry,
+            )
+            val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+            ExoPlayer.Builder(context)
+                .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
+                .setAudioAttributes(audioAttrs, false)
+                .build()
+                .apply {
+                    volume = if (latestTrailerAudioEnabled) 1f else 0f
+                    repeatMode = Player.REPEAT_MODE_ONE
+                    addListener(object : Player.Listener {
+                        override fun onRenderedFirstFrame() {
+                            trailerReady = true
+                        }
+                        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                            app.cineark.tv.feature.player.PlayerDiagnosticLogger.w(
+                                app.cineark.tv.feature.player.PlayerDiagnosticLogger.TAG_PLAYER,
+                                "hero_trailer_error code=${error.errorCodeName} (${error.errorCode})",
+                                error,
+                            )
+                            trailerReady = false
+                            latestOnTrailerError(collectedTrailer)
+                        }
+                    })
+                    setMediaItem(MediaItem.fromUri(collectedTrailer))
+                    prepare()
+                    playWhenReady = latestEffectiveHeroVisible
+                }
+        }.getOrNull()
+        if (player != null) {
+            activeTrailerPlayer = player
+        } else {
+            callRegistry.cancelAll()
+            activeTrailerPlayer = null
+        }
+        onDispose {
+            activeTrailerPlayer = null
+            trailerReady = false
+            callRegistry.cancelAll()
+            runCatching { player?.release() }
+        }
     }
-    val activeTrailerPlayer = activeTrailerSession?.first
     LaunchedEffect(activeTrailerPlayer, effectiveHeroVisible) {
         activeTrailerPlayer?.let { p ->
             runCatching { p.playWhenReady = effectiveHeroVisible }
@@ -152,12 +162,6 @@ internal fun rememberHeroTrailerPlayer(
     LaunchedEffect(activeTrailerPlayer, trailerAudioEnabled) {
         activeTrailerPlayer?.let { p ->
             runCatching { p.volume = if (trailerAudioEnabled) 1f else 0f }
-        }
-    }
-    DisposableEffect(activeTrailerSession) {
-        onDispose {
-            activeTrailerSession?.second?.cancelAll()
-            runCatching { activeTrailerSession?.first?.release() }
         }
     }
     return activeTrailerPlayer to trailerReady
@@ -259,7 +263,7 @@ internal fun HeroFacts(summary: String, badges: List<RatingBadgeModel>, compact:
         Text(
             text = summary,
             modifier = modifier,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
             color = CineArkTextBody,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -295,20 +299,20 @@ internal fun HeroFacts(summary: String, badges: List<RatingBadgeModel>, compact:
 internal fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Box(
             Modifier
                 .clip(HeroRatingPillShape)
                 .background(bg)
-                .padding(horizontal = 4.dp, vertical = 1.dp),
+                .padding(horizontal = 5.dp, vertical = 1.5.dp),
         ) {
             Text(
                 text = label,
                 maxLines = 1,
                 softWrap = false,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
-                fontWeight = FontWeight.ExtraBold,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 12.sp),
+                fontWeight = FontWeight.Bold,
                 color = fg,
             )
         }
@@ -316,7 +320,8 @@ internal fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) 
             text = score,
             maxLines = 1,
             softWrap = false,
-            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+            fontWeight = FontWeight.SemiBold,
             color = ArkTextPrimary,
         )
     }

@@ -49,6 +49,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -205,16 +207,19 @@ fun ArkMediaCard(
     strongVignette: Boolean = false,
     ratingBottomPadding: Dp = 0.dp,
     rowFocused: Boolean = false,
-    alwaysShowCaption: Boolean = false,
+    alwaysShowCaption: Boolean = true,
     twoLineCaption: Boolean = true,
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
+    focusScale: Float? = null,
+    keepHighlighted: Boolean = false,
     cardFocusRequester: FocusRequester? = null,
     secondaryFocusRequester: FocusRequester? = null,
     focusModifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
     onLongClickLabel: String? = null,
     onFocused: ((String?) -> Unit)? = null,
+    onImageCoordinates: ((LayoutCoordinates) -> Unit)? = null,
     overlayContent: (@Composable BoxScope.(focused: Boolean) -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
@@ -222,6 +227,7 @@ fun ArkMediaCard(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
+    val visuallyFocused = focused || keepHighlighted
     val resolvedUrl = remember(imageUrl, optimizeMaxWidth) {
         if (optimizeMaxWidth != null) optimizeCardImageUrl(imageUrl, optimizeMaxWidth) else imageUrl
     }
@@ -243,13 +249,14 @@ fun ArkMediaCard(
     Column(
         modifier = modifier
             .then(if (cardWidth != null) Modifier.width(cardWidth) else Modifier.fillMaxWidth())
-            .zIndex(if (focused) 1f else 0f),
+            .zIndex(if (visuallyFocused) 1f else 0f),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(aspectRatio)
+                .then(if (onImageCoordinates != null) Modifier.onGloballyPositioned(onImageCoordinates) else Modifier)
                 .optionalFocusRequesters(cardFocusRequester, secondaryFocusRequester)
                 .then(focusModifier)
                 .onFocusChanged {
@@ -258,14 +265,15 @@ fun ArkMediaCard(
                 }
                 .then(clickModifier)
                 .arkCardHighlight(
-                    focused = focused,
+                    focused = visuallyFocused,
                     hovered = hovered,
                     pressed = pressed,
+                    scale = focusScale,
                     shape = ArkCardShape,
                     imageUrl = resolvedUrl,
                     enableGlow = cardGlowEnabled,
-                    enableBreathing = cardBorderBreathingEnabled,
-                    dimmed = rowFocused && !focused,
+                    enableBreathing = cardBorderBreathingEnabled && !keepHighlighted,
+                    dimmed = rowFocused && !visuallyFocused,
                 )
                 .then(bgModifier)
                 .clip(ArkCardShape),
@@ -277,7 +285,7 @@ fun ArkMediaCard(
                     text = placeholderText,
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold,
-                    color = if (focused) CineArkGoldLight else CineArkTextDim,
+                    color = if (visuallyFocused) CineArkGoldLight else CineArkTextDim,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -361,13 +369,13 @@ fun ArkMediaCard(
                         .then(if (ratingBottomPadding > 0.dp) Modifier.padding(bottom = ratingBottomPadding) else Modifier),
                 )
             }
-            overlayContent?.invoke(this, focused)
+            overlayContent?.invoke(this, visuallyFocused)
         }
         ArkCardCaption(
             title = title,
             subtitle = subtitle,
-            rowFocused = if (profile.useFocusZoom) rowFocused else true,
-            cardFocused = if (profile.useFocusZoom) focused else hovered,
+            rowFocused = if (profile.useFocusZoom) (rowFocused || keepHighlighted) else true,
+            cardFocused = if (profile.useFocusZoom) visuallyFocused else hovered,
             twoLines = twoLineCaption,
             alwaysShow = alwaysShowCaption || !profile.useFocusZoom,
         )
@@ -390,7 +398,7 @@ fun <T> ArkMediaBookshelfRow(
     sourceLabel: String? = null,
     spacing: Dp = LocalArkDimens.current.landscapeSpacing,
     horizontalPadding: Dp = LocalArkDimens.current.pageMarginHorizontal,
-    topPadding: Dp = 10.dp,
+    topPadding: Dp = 6.dp,
     rowTopPadding: Dp = LocalArkDimens.current.rowTopPadding,
     rowBottomPadding: Dp = LocalArkDimens.current.rowBottomPadding,
     listState: LazyListState = rememberLazyListState(),
@@ -398,6 +406,7 @@ fun <T> ArkMediaBookshelfRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    highlightedItemKey: Any? = null,
     trailingItemKey: Any? = null,
     trailingItem: (@Composable (rowFocused: Boolean, returnRequester: FocusRequester?) -> Unit)? = null,
     itemContent: @Composable (
@@ -410,6 +419,10 @@ fun <T> ArkMediaBookshelfRow(
 ) {
     val profile = LocalArkUiProfile.current
     var rowFocused by remember { mutableStateOf(false) }
+    val rowEntryFocus = rememberArkHorizontalRowEntryFocus(
+        listState = listState,
+        itemCount = items.size,
+    )
     val entryFocusIdxState = remember(listState, items.size) {
         derivedStateOf { listState.firstVisibleItemIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)) }
     }
@@ -435,8 +448,12 @@ fun <T> ArkMediaBookshelfRow(
                     bottom = rowBottomPadding,
                 ),
                 modifier = Modifier
-                    .arkHorizontalKeyThrottle()
-                    .onFocusChanged { rowFocused = it.hasFocus },
+                    .arkHorizontalRowEntryContainer(
+                        entryFocus = rowEntryFocus,
+                        enabled = profile.isTv,
+                        onRowFocusChanged = { rowFocused = it },
+                    )
+                    .arkHorizontalKeyThrottle(),
             ) {
                 itemsIndexed(items, key = { _, it -> itemKey(it) }) { idx, item ->
                     val entryRequester = if (firstCardFocusRequester != null && idx == entryFocusIdxState.value) {
@@ -447,10 +464,12 @@ fun <T> ArkMediaBookshelfRow(
                     } else null
                     val isFirst = idx == 0
                     val isLast = trailingItem == null && idx == items.lastIndex
+                    val isHighlighted = highlightedItemKey != null && itemKey(item) == highlightedItemKey
                     var itemFocused by remember { mutableStateOf(false) }
                     Box(
                         modifier = Modifier
-                            .zIndex(if (itemFocused) 1f else 0f)
+                            .zIndex(if (itemFocused || isHighlighted) 1f else 0f)
+                            .arkHorizontalRowEntryItem(rowEntryFocus, idx, attachRequester = true)
                             .onFocusChanged { itemFocused = it.hasFocus }
                             .arkHorizontalRowBoundaryTrap(isFirst = isFirst, isLast = isLast),
                     ) {

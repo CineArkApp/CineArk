@@ -22,6 +22,8 @@ import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -36,11 +39,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkAccentGold
-import app.cineark.tv.core.ui.theme.ArkFocusBg
-import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkFocusSurfaceStrong
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
@@ -57,44 +61,49 @@ internal val MobileConsoleShapePort = RoundedCornerShape(22.dp)
 internal val MobileHudShape = RoundedCornerShape(18.dp)
 internal val MobileBadgeShape = RoundedCornerShape(5.dp)
 internal val MobileTrackShape = RoundedCornerShape(99.dp)
-internal val MobileSheetSideShape = RoundedCornerShape(24.dp)
-internal val MobileSheetBottomShape = RoundedCornerShape(26.dp)
-internal val MobileSheetRowShape = RoundedCornerShape(14.dp)
-internal val MobileSheetTabBarShape = RoundedCornerShape(14.dp)
-internal val MobileSheetTabShape = RoundedCornerShape(10.dp)
+internal val MobileSheetSideShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
+internal val MobileSheetBottomShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+internal val MobileSheetRowShape = RoundedCornerShape(12.dp)
+internal val MobileSheetTabBarShape = RoundedCornerShape(12.dp)
+internal val MobileSheetTabShape = RoundedCornerShape(9.dp)
 internal val MobileConsoleGlassBrushV2 = Brush.verticalGradient(
     listOf(
         app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ConsoleGlassV2Top,
         app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ConsoleGlassV2Bottom,
     ),
 )
-internal val MobileConsoleRimV2 = Color.White.copy(alpha = 0.11f)
-internal val MobileTopOrbBg = app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.TopOrbBg
-internal val MobileTopOrbBorder = Color.White.copy(alpha = 0.26f)
-internal val MobilePillV2Bg = Color.White.copy(alpha = 0.16f)
-internal val MobilePillV2Border = Color.White.copy(alpha = 0.22f)
-internal val MobilePillV2OffBg = Color.White.copy(alpha = 0.09f)
-internal val MobilePillV2OffBorder = Color.White.copy(alpha = 0.14f)
-internal val MobilePillV2OffContent = Color.White.copy(alpha = 0.74f)
-internal val MobilePlayOrbPlayingBg = Color.White.copy(alpha = 0.22f)
-internal val MobilePlayOrbPlayingBorder = Color.White.copy(alpha = 0.38f)
+internal val MobileConsoleRimV2 = Color.White.copy(alpha = 0.08f)
+internal val MobileTopOrbBg = app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.TopOrbV2Bg
+internal val MobileTopOrbBorder = Color.White.copy(alpha = 0.14f)
+internal val MobilePillV2Bg = Color.White.copy(alpha = 0.11f)
+internal val MobilePillV2Border = Color.White.copy(alpha = 0.10f)
+internal val MobilePillV2OffBg = Color.White.copy(alpha = 0.06f)
+internal val MobilePillV2OffBorder = Color.Transparent
+internal val MobilePillV2OffContent = Color.White.copy(alpha = 0.68f)
+internal val MobilePlayOrbPlayingBg = Color.White.copy(alpha = 0.16f)
+internal val MobilePlayOrbPlayingBorder = Color.White.copy(alpha = 0.18f)
 internal val MobileDmFontSteps = listOf("小", "标准", "大")
 internal val MobileDmSpeedSteps = listOf("0.75×", "1×", "1.25×", "1.5×")
 internal val MobileDmAreaSteps = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
+internal val MobileDmDensitySteps = listOf("清爽", "标准", "不限")
 internal val MobileSubSizeSteps = listOf("小", "标准", "大", "特大")
+internal val MobileSubPosSteps = listOf("底部", "标准", "偏高")
+internal val MobileSubColorSteps = listOf("白色", "黄色", "浅灰")
 
 internal val MobileTopScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
-        0.0f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.62f),
-        0.65f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.20f),
+        0.0f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.TopScrimStrong,
+        0.58f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.TopScrimMid,
+        0.86f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.TopScrimSoft,
         1.0f to Color.Transparent,
     ),
 )
 internal val MobileBottomScrimBrush = Brush.verticalGradient(
     colorStops = arrayOf(
         0.0f to Color.Transparent,
-        0.48f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.34f),
-        1.0f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.ScrimBase.copy(alpha = 0.72f),
+        0.30f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.OsdScrimSoft,
+        0.72f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.OsdScrimMidHigh,
+        1.0f to app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.OsdScrimStrong,
     ),
 )
 internal val MobileCapsuleGlassBrush = Brush.verticalGradient(
@@ -119,7 +128,10 @@ internal val MobilePlayGoldBrush = Brush.linearGradient(
     listOf(CineArkGoldLight, CineArkPrimary),
 )
 internal val MobileSheetGlassBrush = Brush.verticalGradient(
-    listOf(CineArkSurfaceElevated.copy(alpha = 0.96f), CineArkBg.copy(alpha = 0.98f)),
+    listOf(
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.SheetGlassTop,
+        app.cineark.tv.core.ui.theme.CineArkPalette.MobilePlayerChrome.SheetGlassBottom,
+    ),
 )
 
 
@@ -153,10 +165,10 @@ internal fun MobileTopOrbButton(
             modifier = Modifier
                 .size(visualSizeDp.dp)
                 .clip(CircleShape)
-                .background(if (active) Color.White.copy(alpha = 0.28f) else MobileTopOrbBg)
+                .background(if (active) CineArkPrimary.copy(alpha = 0.26f) else MobileTopOrbBg)
                 .border(
-                    width = 1.dp,
-                    color = if (active) Color.White.copy(alpha = 0.45f) else MobileTopOrbBorder,
+                    width = 0.75.dp,
+                    color = if (active) ArkAccentGold.copy(alpha = 0.62f) else MobileTopOrbBorder,
                     shape = CircleShape,
                 ),
             contentAlignment = Alignment.Center,
@@ -164,14 +176,14 @@ internal fun MobileTopOrbButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = Color.White,
+                tint = if (active) CineArkGoldLight else Color.White,
                 modifier = Modifier.size(iconSizeDp.dp),
             )
         }
     }
 }
 
-/** 方案 A 主播放/暂停圆钮：视觉 38dp，外层 44dp 触控热区；暂停呈琥珀金高亮，播放呈提亮磨砂圆钮。 */
+/** 方案 A 主播放/暂停圆钮：视觉 42dp，外层 48dp 触控热区；暂停呈琥珀金高亮，播放呈提亮磨砂圆钮。 */
 @Composable
 internal fun MobilePlayPauseOrb(
     isPlaying: Boolean,
@@ -179,13 +191,13 @@ internal fun MobilePlayPauseOrb(
 ) {
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .arkInteractive(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
+                .size(42.dp)
                 .clip(CircleShape)
                 .then(
                     if (isPlaying) {
@@ -203,8 +215,8 @@ internal fun MobilePlayPauseOrb(
             Icon(
                 imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                 contentDescription = if (isPlaying) "暂停" else "播放",
-                tint = if (isPlaying) Color.White else ArkFocusText,
-                modifier = Modifier.size(20.dp),
+                tint = if (isPlaying) Color.White else ArkTextOnGold,
+                modifier = Modifier.size(23.dp),
             )
         }
     }
@@ -235,11 +247,9 @@ internal fun MobileChromeIcon(
                 .then(
                     when {
                         active -> Modifier
-                            .background(Color.White.copy(alpha = 0.28f))
-                            .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+                            .background(CineArkPrimary.copy(alpha = 0.26f))
                         subtleGlass -> Modifier
-                            .background(MobilePillV2Bg)
-                            .border(1.dp, MobilePillV2Border, CircleShape)
+                            .background(Color.White.copy(alpha = 0.08f))
                         else -> Modifier
                     },
                 ),
@@ -255,12 +265,12 @@ internal fun MobileChromeIcon(
     }
 }
 
-/** 方案 A 紧凑提亮功能胶囊：视觉 32dp 高、外层 38dp 触控热区，去黄底去圆点。 */
+/** 方案 A 紧凑提亮功能胶囊：视觉 38dp 高、外层 42dp 触控热区，完整保留前置矢量图标。 */
 @Composable
 internal fun MobileCompactActionPill(
     feature: MobileOsdFeature,
     modifier: Modifier = Modifier,
-    minWidthDp: Int = 58,
+    minWidthDp: Int = 64,
     maxWidthDp: Int? = null,
 ) {
     val contentTint = when {
@@ -270,7 +280,7 @@ internal fun MobileCompactActionPill(
     }
     Box(
         modifier = modifier
-            .height(38.dp)
+            .height(42.dp)
             .then(
                 if (maxWidthDp != null) {
                     Modifier.widthIn(min = minWidthDp.dp, max = maxWidthDp.dp)
@@ -284,28 +294,23 @@ internal fun MobileCompactActionPill(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(32.dp)
+                .height(38.dp)
                 .clip(MobilePillShape)
                 .background(if (feature.offState) MobilePillV2OffBg else MobilePillV2Bg)
-                .border(
-                    width = 1.dp,
-                    color = if (feature.offState) MobilePillV2OffBorder else MobilePillV2Border,
-                    shape = MobilePillShape,
-                )
-                .padding(horizontal = 10.dp),
+                .padding(horizontal = 13.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
         ) {
             Icon(
                 imageVector = feature.icon,
                 contentDescription = null,
                 tint = contentTint,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(17.dp),
             )
             Text(
                 text = feature.label,
                 style = MaterialTheme.typography.labelLarge.copy(
-                    fontSize = 12.sp,
+                    fontSize = 13.5.sp,
                     fontFeatureSettings = "tnum",
                 ),
                 fontWeight = if (feature.speedHint) FontWeight.SemiBold else FontWeight.Medium,
@@ -316,7 +321,7 @@ internal fun MobileCompactActionPill(
     }
 }
 
-/** 方案 A 竖屏 4–5 项等宽网格单元：视觉 34dp 高、外层 38dp 触控热区。 */
+/** 竖屏无框清爽动作条单元（去重框拥挤感，图标与文字舒展对齐）。 */
 @Composable
 internal fun MobileCompactPortraitCell(
     feature: MobileOsdFeature,
@@ -325,40 +330,31 @@ internal fun MobileCompactPortraitCell(
     val contentTint = when {
         feature.speedHint -> CineArkGoldLight
         feature.offState -> MobilePillV2OffContent
-        else -> Color.White
+        else -> Color.White.copy(alpha = 0.94f)
     }
     Box(
         modifier = modifier
-            .height(38.dp)
+            .height(50.dp)
             .widthIn(min = 52.dp)
+            .clip(RoundedCornerShape(10.dp))
             .arkInteractive(onClick = feature.onClick),
         contentAlignment = Alignment.Center,
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(34.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (feature.offState) MobilePillV2OffBg else MobilePillV2Bg)
-                .border(
-                    width = 1.dp,
-                    color = if (feature.offState) MobilePillV2OffBorder else MobilePillV2Border,
-                    shape = RoundedCornerShape(12.dp),
-                ),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
         ) {
             Icon(
                 imageVector = feature.icon,
                 contentDescription = null,
                 tint = contentTint,
-                modifier = Modifier.size(13.dp),
+                modifier = Modifier.size(21.dp),
             )
             Text(
                 text = feature.label,
                 style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = 10.5.sp,
-                    lineHeight = 12.sp,
+                    fontSize = 12.5.sp,
+                    lineHeight = 15.sp,
                     fontFeatureSettings = "tnum",
                 ),
                 fontWeight = if (feature.speedHint) FontWeight.SemiBold else FontWeight.Medium,
@@ -373,10 +369,10 @@ internal fun MobileCompactPortraitCell(
 internal fun MobileSheetSectionLabel(text: String) {
     Text(
         text = text,
-        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
         fontWeight = FontWeight.SemiBold,
         color = ArkTextSecondary,
-        modifier = Modifier.padding(start = 4.dp, top = 6.dp, bottom = 2.dp),
+        modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 1.dp),
     )
 }
 
@@ -389,19 +385,21 @@ internal fun MobileSheetOptionRow(
     subtitleContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit,
 ) {
+    val profile = LocalArkUiProfile.current
+    val compactLandscape = profile.isMobileLayout && profile.isLandscape
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = if (compactLandscape) 42.dp else 48.dp)
             .clip(MobileSheetRowShape)
             .background(if (selected) CineArkPrimary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.055f))
-            .border(
-                width = 1.dp,
-                color = if (selected) ArkAccentGold.copy(alpha = 0.62f) else CineArkGlassBorder.copy(alpha = 0.45f),
-                shape = MobileSheetRowShape,
+            .then(
+                if (selected) {
+                    Modifier.border(1.dp, ArkAccentGold.copy(alpha = 0.55f), MobileSheetRowShape)
+                } else Modifier,
             )
             .arkInteractive(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (compactLandscape) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -459,18 +457,20 @@ internal fun MobileSheetActionRow(
     icon: ImageVector? = null,
     trailingText: String? = null,
     accent: Color = Color.White,
+    iconTint: Color = Color.White.copy(alpha = 0.84f),
     showChevron: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val profile = LocalArkUiProfile.current
+    val compactLandscape = profile.isMobileLayout && profile.isLandscape
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 52.dp)
+            .heightIn(min = if (compactLandscape) 42.dp else 48.dp)
             .clip(MobileSheetRowShape)
             .background(Color.White.copy(alpha = 0.055f))
-            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
             .arkInteractive(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = if (compactLandscape) 7.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -478,13 +478,13 @@ internal fun MobileSheetActionRow(
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = accent.copy(alpha = 0.92f),
-                modifier = Modifier.size(20.dp),
+                tint = iconTint,
+                modifier = Modifier.size(19.dp),
             )
         }
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp),
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
             color = Color.White,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -497,7 +497,7 @@ internal fun MobileSheetActionRow(
                 color = if (accent == Color.White) ArkTextSecondary else accent,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 140.dp),
+                modifier = Modifier.widthIn(max = 152.dp),
             )
         }
         if (showChevron) {
@@ -505,9 +505,69 @@ internal fun MobileSheetActionRow(
                 imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
                 contentDescription = null,
                 tint = ArkTextSecondary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(19.dp),
             )
         }
+    }
+}
+
+@Composable
+internal fun MobileSheetToggleRow(
+    title: String,
+    checked: Boolean,
+    icon: ImageVector? = null,
+    subtitle: String? = null,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 46.dp)
+            .clip(MobileSheetRowShape)
+            .background(Color.White.copy(alpha = 0.055f))
+            .arkInteractive(onClick = onToggle)
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (checked) CineArkGoldLight else Color.White.copy(alpha = 0.84f),
+                modifier = Modifier.size(19.dp),
+            )
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                color = Color.White,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = ArkTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            modifier = Modifier.scale(0.80f),
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ArkTextOnGold,
+                checkedTrackColor = ArkAccentGold,
+                uncheckedThumbColor = Color.White.copy(alpha = 0.78f),
+                uncheckedTrackColor = Color.White.copy(alpha = 0.14f),
+                uncheckedBorderColor = Color.White.copy(alpha = 0.22f),
+            ),
+        )
     }
 }
 
@@ -521,8 +581,7 @@ internal fun MobileSheetSegmentedRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MobileSheetRowShape)
-            .background(Color.Black.copy(alpha = 0.26f))
-            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
+            .background(Color.White.copy(alpha = 0.05f))
             .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -531,17 +590,21 @@ internal fun MobileSheetSegmentedRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(40.dp)
+                    .height(38.dp)
                     .clip(MobileSheetTabShape)
-                    .background(if (active) ArkFocusBg else Color.Transparent)
+                    .background(if (active) CineArkPrimary.copy(alpha = 0.24f) else Color.Transparent)
+                    .then(
+                        if (active) Modifier.border(1.dp, ArkAccentGold.copy(alpha = 0.62f), MobileSheetTabShape)
+                        else Modifier,
+                    )
                     .arkInteractive(onClick = { onSelect(opt) }),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = opt,
                     fontSize = 13.sp,
-                    fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                    color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.78f),
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) CineArkGoldLight else CineArkOnDark.copy(alpha = 0.78f),
                     maxLines = 1,
                 )
             }
@@ -559,10 +622,9 @@ internal fun MobileDanmakuOffsetRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MobileSheetRowShape)
-            .background(Color.Black.copy(alpha = 0.24f))
-            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .background(Color.White.copy(alpha = 0.055f))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -600,7 +662,11 @@ internal fun MobileDanmakuOffsetRow(
                         .weight(1f)
                         .height(36.dp)
                         .clip(MobileSheetTabShape)
-                        .background(if (isResetActive) ArkFocusBg else Color.White.copy(alpha = 0.08f))
+                        .background(if (isResetActive) CineArkFocusSurfaceStrong else Color.White.copy(alpha = 0.08f))
+                        .then(
+                            if (isResetActive) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.65f), MobileSheetTabShape)
+                            else Modifier,
+                        )
                         .arkInteractive(onClick = action),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -608,7 +674,7 @@ internal fun MobileDanmakuOffsetRow(
                         text = label,
                         fontSize = 12.sp,
                         fontWeight = if (isResetActive) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isResetActive) ArkFocusText else Color.White,
+                        color = if (isResetActive) CineArkGoldLight else Color.White,
                         maxLines = 1,
                     )
                 }
@@ -627,10 +693,9 @@ internal fun MobileSubtitleOffsetRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MobileSheetRowShape)
-            .background(Color.Black.copy(alpha = 0.24f))
-            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.45f), MobileSheetRowShape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .background(Color.White.copy(alpha = 0.055f))
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -668,7 +733,11 @@ internal fun MobileSubtitleOffsetRow(
                         .weight(1f)
                         .height(36.dp)
                         .clip(MobileSheetTabShape)
-                        .background(if (isResetActive) ArkFocusBg else Color.White.copy(alpha = 0.08f))
+                        .background(if (isResetActive) CineArkFocusSurfaceStrong else Color.White.copy(alpha = 0.08f))
+                        .then(
+                            if (isResetActive) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.65f), MobileSheetTabShape)
+                            else Modifier,
+                        )
                         .arkInteractive(onClick = action),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -676,7 +745,7 @@ internal fun MobileSubtitleOffsetRow(
                         text = label,
                         fontSize = 12.sp,
                         fontWeight = if (isResetActive) FontWeight.Bold else FontWeight.Medium,
-                        color = if (isResetActive) ArkFocusText else Color.White,
+                        color = if (isResetActive) CineArkGoldLight else Color.White,
                         maxLines = 1,
                     )
                 }
@@ -693,7 +762,7 @@ internal fun MobileSheetBackRow(onClick: () -> Unit) {
             .heightIn(min = 48.dp)
             .clip(MobileSheetRowShape)
             .background(Color.White.copy(alpha = 0.07f))
-            .border(1.dp, CineArkGlassBorder.copy(alpha = 0.50f), MobileSheetRowShape)
+            .border(1.dp, CineArkGlassBorder, MobileSheetRowShape)
             .arkInteractive(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {

@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.settings
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -10,6 +11,10 @@ import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackedFocusRequester
+import app.cineark.tv.feature.home.formatServerLibraryLayoutSummary
 import kotlin.math.abs
 
 // —— 6 大分类内容区（全部仅展示真实已接线的设置项）——
@@ -21,11 +26,16 @@ internal fun DisplayVisualContent(
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
-    recFilterFocus: FocusRequester,
-    ratingSourcesFocus: FocusRequester,
+    recFilterFocus: TrackedFocusRequester,
+    ratingSourcesFocus: TrackedFocusRequester,
+    libraryLayoutFocus: TrackedFocusRequester = rememberTrackedFocusRequester(),
+    activeServerId: String? = null,
+    libraryViewsCount: Int = 0,
+    firstRowFocus: TrackedFocusRequester? = null,
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenRecFilter: () -> Unit,
     onOpenRatingSources: () -> Unit,
+    onOpenLibraryLayout: (() -> Unit)? = null,
 ) {
     SettingsSectionCard("启动与首页", accent, onInspect, railFocus) {
         Stepper(
@@ -33,6 +43,7 @@ internal fun DisplayVisualContent(
             options = STARTUP_PAGE_OPTIONS,
             current = s.startupPage,
             description = "应用启动后进入的默认页面。",
+            modifier = Modifier.trackedFocusRequester(firstRowFocus),
             onSelect = { store?.setStartupPage(it) },
         )
         Toggle(
@@ -45,21 +56,45 @@ internal fun DisplayVisualContent(
             onChange = { store?.setHideHomeRecommendations(it) },
         )
         Toggle(
+            label = "自动播放背景预告片",
+            subtitle = "首页 Hero 与详情页停留时自动静音播放预告片",
+            checked = tv.autoPlayHeroTrailer,
+            description = "关闭后仅展示高清剧照，不拉取或解码背景预告片，更省流量与盒子内存。",
+            onBadge = "开启",
+            offBadge = "关闭",
+            onChange = { store?.setAutoPlayHeroTrailer(it) },
+        )
+        Toggle(
             label = "预告片播放声音",
-            subtitle = "首页与详情页自动播预告片时开启声音",
+            subtitle = if (tv.autoPlayHeroTrailer) {
+                "首页与详情页自动播预告片时开启声音"
+            } else {
+                "需先开启「自动播放背景预告片」才会生效"
+            },
             checked = s.trailerAudioEnabled,
-            description = "默认静音自动播放背景预告片；开启后将输出原声音频。",
+            description = "默认静音自动播放背景预告片（禁用音轨防功放切换爆音）；开启后输出原声音频并申请音频焦点。",
             onBadge = "有声",
             offBadge = "静音",
             onChange = { store?.setTrailerAudioEnabled(it) },
         )
+        if (onOpenLibraryLayout != null) {
+            Drill(
+                label = "首页媒体库栏目管理",
+                summary = formatServerLibraryLayoutSummary(tv.serverLibraryLayouts, activeServerId, libraryViewsCount),
+                badgeText = "显隐/排序",
+                description = "按服务器隐藏不需要的媒体库并自定义首页与影库栏目顺序，同时联动过滤首页 Hero 轮播。",
+                hint = "进入管理",
+                modifier = Modifier.trackedFocusRequester(libraryLayoutFocus),
+                onClick = onOpenLibraryLayout,
+            )
+        }
         Drill(
             label = "首页推荐过滤",
             summary = formatHomeRecSummary(s.homeRecFilter),
             badgeText = "筛选",
             description = "按类型、媒体库或分级过滤推荐。",
             hint = "进入筛选",
-            modifier = Modifier.focusRequester(recFilterFocus),
+            modifier = Modifier.trackedFocusRequester(recFilterFocus),
             onClick = onOpenRecFilter,
         )
     }
@@ -98,7 +133,7 @@ internal fun DisplayVisualContent(
             summary = formatRatingSourcesSummary(s.ratingSources),
             badgeText = "$enabledRatingCount/${AppSettingsStore.ALL_RATING_SOURCES.size}",
             description = "默认启用 TMDB、Bangumi 与媒体库，其余按需开启。",
-            modifier = Modifier.focusRequester(ratingSourcesFocus),
+            modifier = Modifier.trackedFocusRequester(ratingSourcesFocus),
             onClick = onOpenRatingSources,
         )
         DeviceFocusRows(tv, store)
@@ -123,20 +158,21 @@ internal fun PlaybackDecodeContent(
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
-    videoVersionFocus: FocusRequester,
-    preferredSubtitlesFocus: FocusRequester,
+    videoVersionFocus: TrackedFocusRequester,
+    preferredSubtitlesFocus: TrackedFocusRequester,
+    firstRowFocus: TrackedFocusRequester? = null,
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenVideoVersionPolicy: () -> Unit,
     onOpenPreferredSubtitles: () -> Unit,
 ) {
     SettingsSectionCard("画质与音频", accent, onInspect, railFocus) {
         Drill(
-            label = "默认视频版本",
+            label = "默认片源",
             summary = formatVideoVersionRuleSummary(s, isTv = true),
             badgeText = "选流规则",
-            description = "多版本片源按分辨率、HDR、音轨与码率自动选择。",
+            description = "多片源按分辨率、HDR、音轨与码率自动选择。",
             hint = "进入配置",
-            modifier = Modifier.focusRequester(videoVersionFocus),
+            modifier = Modifier.trackedFocusRequester(videoVersionFocus).trackedFocusRequester(firstRowFocus),
             onClick = onOpenVideoVersionPolicy,
         )
         val audioOptions = AudioOutputMode.entriesForPlatform(isTv = true)
@@ -229,7 +265,7 @@ internal fun PlaybackDecodeContent(
             summary = formatSubtitlePrefSummary(s.preferredSubtitleVersion),
             badgeText = "多选",
             description = "开播自动选择字幕时的语言优先级。",
-            modifier = Modifier.focusRequester(preferredSubtitlesFocus),
+            modifier = Modifier.trackedFocusRequester(preferredSubtitlesFocus),
             onClick = onOpenPreferredSubtitles,
         )
         Stepper(
@@ -263,12 +299,13 @@ internal fun ControlsSkipContent(
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
-    introSourcesFocus: FocusRequester,
+    introSourcesFocus: TrackedFocusRequester,
+    firstRowFocus: TrackedFocusRequester? = null,
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenIntroSources: () -> Unit,
 ) {
     SettingsSectionCard("进度跳转与退出", accent, onInspect, railFocus) {
-        DeviceSeekRows(tv, store)
+        DeviceSeekRows(tv, store, firstRowFocus = firstRowFocus)
         Toggle(
             label = "进度条标记片头尾",
             subtitle = "在进度条上高亮片头与片尾区间",
@@ -319,7 +356,7 @@ internal fun ControlsSkipContent(
             summary = formatIntroSourceSummary(s.introDataSource),
             badgeText = "$enabledIntroCount/${AppSettingsStore.ALL_INTRO_SOURCES.size}",
             description = "默认启用前 5 项，其余按需开启。",
-            modifier = Modifier.focusRequester(introSourcesFocus),
+            modifier = Modifier.trackedFocusRequester(introSourcesFocus),
             onClick = onOpenIntroSources,
         )
     }
@@ -331,7 +368,8 @@ internal fun DanmakuContent(
     store: AppSettingsStore?,
     accent: Color,
     railFocus: FocusRequester,
-    danmakuSourcesFocus: FocusRequester,
+    danmakuSourcesFocus: TrackedFocusRequester,
+    firstRowFocus: TrackedFocusRequester? = null,
     onInspect: (SettingInspectorInfo) -> Unit,
     onOpenDanmakuSources: () -> Unit,
 ) {
@@ -341,6 +379,7 @@ internal fun DanmakuContent(
             subtitle = "弹幕总开关",
             checked = s.danmakuEnabled,
             description = "关闭后不加载也不显示弹幕。",
+            modifier = Modifier.trackedFocusRequester(firstRowFocus),
             onChange = { store?.setDanmakuEnabled(it) },
         )
         Toggle(
@@ -366,7 +405,7 @@ internal fun DanmakuContent(
             badgeText = "$dmCount/${AppSettingsStore.ALL_DANMAKU_SOURCES.size}",
             description = "支持弹弹play、自建服务与本地 XML 弹幕。",
             hint = "进入配置",
-            modifier = Modifier.focusRequester(danmakuSourcesFocus),
+            modifier = Modifier.trackedFocusRequester(danmakuSourcesFocus),
             onClick = onOpenDanmakuSources,
         )
     }

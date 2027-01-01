@@ -2,7 +2,6 @@ package app.cineark.tv.feature.account
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -16,7 +15,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.auth.store.db.ServerType
-import app.cineark.tv.core.ui.theme.ArkBgDeep
+import app.cineark.tv.core.ui.theme.CinemaAmbientBackdrop
 
 internal val AddAccountLogoShape = RoundedCornerShape(6.dp)
 internal val AddAccountFieldShape = RoundedCornerShape(12.dp)
@@ -38,26 +37,11 @@ fun AddAccountScreen(
     onConfirmRestoreData: (suspend (app.cineark.tv.core.data.backup.BackupManager.RestoreData) -> Result<app.cineark.tv.core.data.backup.BackupManager.BackupResult>)? = null,
     localBackupExists: Boolean = false,
     onLoginWithTypeMode: ((name: String, baseUrl: String, explicitType: ServerType?, user: String, pass: String) -> Unit)? = null,
-    onLoginWithOptions: ((name: String, baseUrl: String, explicitType: ServerType?, allowInsecureHttp: Boolean, user: String, pass: String) -> Unit)? = null,
     onBack: (() -> Unit)? = null,
 ) {
     var baseUrl by remember { mutableStateOf("") }
     // null = 自动探测（默认），也可手动切为 Emby / Jellyfin 绕过反代屏蔽探测导致的误判。
     var explicitType by remember { mutableStateOf<ServerType?>(null) }
-    var allowInsecureHttp by remember { mutableStateOf(false) }
-    val serverTypeLabel = when (explicitType) {
-        null -> "类型: 自动"
-        ServerType.EMBY -> "类型: Emby"
-        ServerType.JELLYFIN -> "类型: Jellyfin"
-    }
-    val cleartextLabel = if (allowInsecureHttp) "明文 HTTP: 已允许（公网/跨协议直链）" else "明文 HTTP: 仅限内网直连"
-    fun cycleServerType() {
-        explicitType = when (explicitType) {
-            null -> ServerType.EMBY
-            ServerType.EMBY -> ServerType.JELLYFIN
-            ServerType.JELLYFIN -> null
-        }
-    }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     val serverFocus = remember { FocusRequester() }
@@ -65,11 +49,11 @@ fun AddAccountScreen(
     val passFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
     var screenHasFocus by remember { mutableStateOf(false) }
+
     fun submitLogin() {
         val url = baseUrl.trim().trimEnd('/')
         val cleanUser = user.trim()
         when {
-            onLoginWithOptions != null -> onLoginWithOptions("", url, explicitType, allowInsecureHttp, cleanUser, pass)
             onLoginWithTypeMode != null -> onLoginWithTypeMode("", url, explicitType, cleanUser, pass)
             else -> onLogin("", url, explicitType ?: ServerType.JELLYFIN, cleanUser, pass)
         }
@@ -80,22 +64,29 @@ fun AddAccountScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ArkBgDeep)
             .onFocusChanged { screenHasFocus = it.hasFocus },
     ) {
+        CinemaAmbientBackdrop()
         DeviceAddAccountLayout(
-            baseUrl = baseUrl, user = user, pass = pass,
-            serverTypeLabel = serverTypeLabel, submitEnabled = submitEnabled,
-            loginLoading = loginLoading, loginError = loginError,
+            baseUrl = baseUrl,
+            user = user,
+            pass = pass,
+            explicitType = explicitType,
+            submitEnabled = submitEnabled,
+            loginLoading = loginLoading,
+            loginError = loginError,
             localBackupExists = localBackupExists,
-            serverFocus = serverFocus, userFocus = userFocus,
-            passFocus = passFocus, submitFocus = submitFocus,
-            onBaseUrlChange = { baseUrl = it }, onUserChange = { user = it },
-            onPassChange = { pass = it }, onSubmitLogin = ::submitLogin,
-            onCycleServerType = ::cycleServerType,
-            cleartextLabel = cleartextLabel,
-            onToggleCleartext = { allowInsecureHttp = !allowInsecureHttp },
-            onConfirmRestoreData = onConfirmRestoreData, onRestoreBackup = onRestoreBackup,
+            serverFocus = serverFocus,
+            userFocus = userFocus,
+            passFocus = passFocus,
+            submitFocus = submitFocus,
+            onBaseUrlChange = { baseUrl = it },
+            onUserChange = { user = it },
+            onPassChange = { pass = it },
+            onSubmitLogin = ::submitLogin,
+            onSelectServerType = { explicitType = it },
+            onConfirmRestoreData = onConfirmRestoreData,
+            onRestoreBackup = onRestoreBackup,
             onBack = onBack,
         )
     }

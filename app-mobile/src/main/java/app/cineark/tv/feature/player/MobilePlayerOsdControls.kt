@@ -22,9 +22,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.MediaChapter
 
 @Composable
 internal fun BoxScope.MobilePlayerOsdBottomConsole(
@@ -47,6 +49,8 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
     hasNextEpisode: Boolean,
     danmakuSourceSetting: String,
     activeIntroPrompt: IntroSegment?,
+    previewBitmap: ImageBitmap? = null,
+    chapters: List<MediaChapter> = emptyList(),
     onUserInteraction: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onQuickSeekDelta: (Long) -> Unit,
@@ -63,7 +67,7 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
     playbackIdentity: PlaybackSeekIdentity? = null,
     playbackIdentityProvider: () -> PlaybackSeekIdentity? = { playbackIdentity },
 ) {
-    // 底部柔和暗场渐晕 + 单层紧凑磨砂控制台
+    // 底部柔和暗场渐晕（无外层漂浮硬框，与画面自然衔接不漏底边视频缝隙）
     Box(
         modifier = Modifier
             .align(Alignment.BottomCenter)
@@ -72,12 +76,12 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
             .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
             .navigationBarsPadding()
             .padding(horizontal = outerHPad)
-            .padding(top = 18.dp, bottom = if (isLandscape) 12.dp else 14.dp),
+            .padding(top = 24.dp, bottom = if (isLandscape) 12.dp else 22.dp),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Column(
             modifier = Modifier
-                .then(if (isLandscape) Modifier.widthIn(max = 860.dp) else Modifier)
+                .then(if (isLandscape) Modifier.widthIn(max = 880.dp) else Modifier)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -86,26 +90,22 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
                 displayPos = displayPos,
                 duration = duration,
                 activeIntroPrompt = activeIntroPrompt,
+                previewBitmap = previewBitmap,
+                chapters = chapters,
                 onSkipIntro = onSkipIntro,
             )
 
-            // 方案 A 核心：单层紧凑控制台（底色退暗，按键提亮加细白边）
+            // 影院无框控制台：直接承载在底部渐晕上，彻底消除框套框的线框堆叠感
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(MobileConsoleShapeCompact)
-                    .background(MobileConsoleGlassBrushV2)
-                    .border(1.dp, MobileConsoleRimV2, MobileConsoleShapeCompact)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = onUserInteraction,
                     )
-                    .padding(
-                        horizontal = if (isLandscape) 12.dp else 10.dp,
-                        vertical = 8.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                    .padding(horizontal = if (isLandscape) 6.dp else 4.dp, vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isLandscape) 6.dp else 8.dp),
             ) {
                 MobileOsdScrubBarRow(
                     controller = controller,
@@ -123,6 +123,7 @@ internal fun BoxScope.MobilePlayerOsdBottomConsole(
                     playbackIdentity = playbackIdentity,
                     playbackIdentityProvider = playbackIdentityProvider,
                     markIntroOnBar = markIntroOnBar,
+                    chapters = chapters,
                     onSetScrubbingPosMs = onSetScrubbingPosMs,
                     onSetScrubLastPosMs = onSetScrubLastPosMs,
                     onSetTrackWidthPx = onSetTrackWidthPx,

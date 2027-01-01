@@ -9,30 +9,39 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
+import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.ArkDashboardNavChrome
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveDashboardNavChrome
+import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
 import app.cineark.tv.core.ui.theme.arkVerticalKeyThrottle
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
@@ -85,8 +94,10 @@ fun DashboardScreen(
     heroTrailerUrl: String? = null,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
+    heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     heroTrailerAuthUrl: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
+    autoPlayHeroTrailer: Boolean = true,
     trailerAudioEnabled: Boolean = false,
     onHeroFocusChanged: (LibraryItem) -> Unit = {},
     onHeroTrailerError: (String) -> Unit = {},
@@ -95,6 +106,8 @@ fun DashboardScreen(
     onChartWorkClick: (ChartWork) -> Unit = {},
     libraryViews: List<MediaLibraryView> = emptyList(),
     librarySections: List<HomeLibrarySection> = emptyList(),
+    settingsStore: AppSettingsStore? = null,
+    layoutServerOptions: List<TvLibraryLayoutServerOption> = emptyList(),
     landscapePoster: Boolean = false,
     homeChartLayouts: String = "",
     showCardWatchIndicators: Boolean = true,
@@ -103,16 +116,31 @@ fun DashboardScreen(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
+    mediaPrefetch: Boolean = true,
     onLibraryViewClick: (MediaLibraryView) -> Unit = {},
     onRemoveResume: (LibraryItem) -> Unit = {},
+    isResumeItemFavorite: (LibraryItem) -> Boolean = { false },
+    onToggleResumeFavorite: (LibraryItem) -> Unit = {},
+    onToggleResumePlayed: (LibraryItem) -> Unit = {},
     personalHistoryShelf: PersonalHistoryShelf? = null,
     personalFavoritesShelf: PersonalFavoritesShelf? = null,
     onPersonalClick: (PersonalCard) -> Unit = { onItemClick(it.item) },
     onPersonalPlay: (PersonalCard) -> Unit = { onPersonalClick(it) },
+    isCardFavorite: (PersonalCard) -> Boolean = { false },
+    onTogglePersonalFavorite: (PersonalCard) -> Unit = {},
+    onTogglePersonalPlayed: (PersonalCard) -> Unit = {},
     onRemovePersonalResume: (PersonalCard) -> Unit = { onRemoveResume(it.item) },
     onRemovePersonalFavorite: (PersonalCard) -> Unit = {},
     onRetryHistoryServer: (String) -> Unit = {},
     onRetryFavoritesServer: (String) -> Unit = {},
+    hubServers: List<MediaServer> = emptyList(),
+    activeServerId: String? = null,
+    hubServerFilterId: String? = null,
+    onSelectHubServerFilterId: (String?) -> Unit = {},
+    hubServerLibraries: List<HubServerLibrariesSection> = emptyList(),
+    hubTargetTab: DashboardTab = DashboardTab.HISTORY,
+    onOpenServerLibraryView: (MediaServer, MediaLibraryView) -> Unit = { _, view -> onLibraryViewClick(view) },
+    onRetryLibraryServer: (String) -> Unit = {},
     personalExpandedGrid: PersonalExpandedGridTarget? = null,
     personalExpandedGridCards: List<PersonalCard> = emptyList(),
     personalExpandedGridState: LazyGridState? = null,
@@ -132,6 +160,8 @@ fun DashboardScreen(
     listState: LazyListState? = null,
     historyListState: LazyListState? = null,
     historyGridState: LazyGridState? = null,
+    hubLibraryGridState: LazyGridState? = null,
+    hubFavoritesGridState: LazyGridState? = null,
     favoritesListState: LazyListState? = null,
     rowListStates: MutableMap<String, LazyListState>? = null,
     externalHeroIndex: Int? = null,
@@ -182,9 +212,7 @@ fun DashboardScreen(
     }
 
     val hasFocusableContent = when (selectedTab) {
-        DashboardTab.LIBRARY -> libraryViews.isNotEmpty()
-        DashboardTab.HISTORY -> effectiveHistoryShelf.sections.isNotEmpty()
-        DashboardTab.FAVORITES -> effectiveFavoritesShelf.sections.isNotEmpty()
+        DashboardTab.LIBRARY, DashboardTab.HISTORY, DashboardTab.FAVORITES -> true
         DashboardTab.HOME -> contentItems.isNotEmpty() || homeCharts.isNotEmpty() || libraryViews.isNotEmpty() || resumeItems.isNotEmpty() || nextUpItems.isNotEmpty()
     }
 
@@ -193,13 +221,30 @@ fun DashboardScreen(
     var returnToHeroSignal by remember { mutableIntStateOf(0) }
     val focusedBodyImageUrlFlow = remember { MutableStateFlow<String?>(null) }
 
+    val anchorRegistry = remember { CardMenuAnchorRegistry() }
+    var actionAnchorRect by remember { mutableStateOf<Rect?>(null) }
     var homeResumeMenuTarget by remember { mutableStateOf<LibraryItem?>(null) }
     var personalActionTarget by remember { mutableStateOf<Pair<PersonalCard, PersonalFeed>?>(null) }
-    val hasAnySheet = homeResumeMenuTarget != null || personalActionTarget != null
+    var showLibraryLayoutOverlay by remember { mutableStateOf(false) }
+    var hubServerPopoverTopBarBlocked by remember { mutableStateOf(false) }
+    var libraryLayoutInitialServerId by remember { mutableStateOf<String?>(null) }
+    var localHomeResumeReturnFocus by remember { mutableStateOf<DashboardReturnFocus?>(null) }
+    LaunchedEffect(selectedTab) {
+        if (!isDashboardHubTab(selectedTab)) hubServerPopoverTopBarBlocked = false
+    }
+    val hasAnySheet = homeResumeMenuTarget != null || personalActionTarget != null || showLibraryLayoutOverlay
     val hasModal = hasAnySheet || personalExpandedGrid != null || hasExternalOverlay
-
-    ArkBackHandler(enabled = homeResumeMenuTarget != null) { homeResumeMenuTarget = null }
-    ArkBackHandler(enabled = personalActionTarget != null) { personalActionTarget = null }
+    val modalReturnGate = remember { OverlayReturnFocusGate() }
+    SideEffect { modalReturnGate.onCommittedOverlayState(hasModal) }
+    val rawBodyReturnFocus = (returnFocus ?: localHomeResumeReturnFocus)
+        ?.takeUnless { it.sectionKey == DASHBOARD_RETURN_TOPBAR_SECTION }
+    LaunchedEffect(hasModal, rawBodyReturnFocus, selectedTab) {
+        if (!hasModal && modalReturnGate.isAwaitingReturn && !isDashboardHubTab(selectedTab) && rawBodyReturnFocus == null) {
+            val epoch = modalReturnGate.currentEpoch()
+            withFrameNanos { }
+            modalReturnGate.disarmReturn(epoch)
+        }
+    }
 
     val internalListState = rememberLazyListState()
     val effectiveListState = listState ?: internalListState
@@ -207,6 +252,10 @@ fun DashboardScreen(
     val effectiveHistoryListState = historyListState ?: internalHistoryListState
     val internalHistoryGridState = rememberLazyGridState()
     val effectiveHistoryGridState = historyGridState ?: internalHistoryGridState
+    val internalHubLibraryGridState = rememberLazyGridState()
+    val effectiveHubLibraryGridState = hubLibraryGridState ?: internalHubLibraryGridState
+    val internalHubFavoritesGridState = rememberLazyGridState()
+    val effectiveHubFavoritesGridState = hubFavoritesGridState ?: internalHubFavoritesGridState
     val internalExpandedGridState = rememberLazyGridState()
     val effectiveExpandedGridState = personalExpandedGridState ?: internalExpandedGridState
     val internalFavListState = rememberLazyListState()
@@ -215,6 +264,9 @@ fun DashboardScreen(
     val effectiveRowListStates = rowListStates ?: internalRowListStates
     val effectiveHeroItems = if (selectedTab == DashboardTab.HOME && heroItems.isNotEmpty()) heroItems else contentItems
     val showHero = selectedTab == DashboardTab.HOME && !hideHomeRecommendations && effectiveHeroItems.isNotEmpty()
+    var heroTrailerImmersive by remember { mutableStateOf(false) }
+    var swallowNextImmersiveKeyUp by remember { mutableStateOf<Key?>(null) }
+    var heroTrailerUserActivityTick by remember { mutableLongStateOf(0L) }
 
     DashboardTopBarReturnFocusEffect(
         returnFocus = returnFocus,
@@ -245,6 +297,10 @@ fun DashboardScreen(
         if (selectedTab != DashboardTab.HOME) onTabSelected(DashboardTab.HOME)
         returnToHeroSignal++
     }
+    ArkBackHandler(enabled = !hasModal && heroTrailerImmersive) {
+        heroTrailerUserActivityTick++
+        heroTrailerImmersive = false
+    }
     val showAmbientBackdrop by remember(selectedTab, showHero, effectiveListState) {
         derivedStateOf {
             selectedTab != DashboardTab.HOME || !showHero ||
@@ -253,10 +309,15 @@ fun DashboardScreen(
     }
     val returnToTopBar: () -> Unit = {
         scope.launch {
+            val safeIdx = if (lastTopBarIndex == TOPBAR_IDX_SEARCH) {
+                if (isDashboardHubTab(selectedTab)) TOPBAR_IDX_HUB else TOPBAR_IDX_HOME
+            } else {
+                lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)
+            }
             scrollAndFocusDashboardTopBar(
                 selectedTab = selectedTab,
                 effectiveListState = effectiveListState,
-                targetRequester = topBarRequesters[lastTopBarIndex.coerceIn(0, TOPBAR_ITEM_COUNT - 1)],
+                targetRequester = topBarRequesters[safeIdx],
                 isTopBarFocused = { topBarFocused },
                 onSetRequestingTopBarFocus = { requestingTopBarFocus = it },
             )
@@ -269,45 +330,51 @@ fun DashboardScreen(
         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
     )
 
+    CompositionLocalProvider(LocalCardMenuAnchorRegistry provides anchorRegistry) {
     Box(
         modifier
             .fillMaxSize()
             .background(DashboardBg)
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) anchorRegistry.rootOriginInWindow = coords.positionInWindow()
+            }
             .arkVerticalKeyThrottle(repeatIntervalMs = 225L, enabled = { !hasModal })
             .onPreviewKeyEvent { event ->
+                if (heroTrailerImmersive && event.key != Key.Back && event.key != Key.Escape) {
+                    val isDirectional = event.key == Key.DirectionUp ||
+                        event.key == Key.DirectionDown ||
+                        event.key == Key.DirectionLeft ||
+                        event.key == Key.DirectionRight
+                    if (event.type == KeyEventType.KeyDown) {
+                        heroTrailerUserActivityTick++
+                        heroTrailerImmersive = false
+                        if (!isDirectional) swallowNextImmersiveKeyUp = event.key
+                    }
+                    if (!isDirectional) return@onPreviewKeyEvent true
+                }
+                if (event.type == KeyEventType.KeyUp && swallowNextImmersiveKeyUp == event.key) {
+                    swallowNextImmersiveKeyUp = null
+                    return@onPreviewKeyEvent true
+                }
+                if (event.type == KeyEventType.KeyDown && event.key != Key.Back && event.key != Key.Escape) {
+                    heroTrailerUserActivityTick++
+                }
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
                     topBarFocused && !hasModal && hasFocusableContent
                 ) {
                     scope.launch {
-                        when (selectedTab) {
-                            DashboardTab.HOME -> {
-                                if (showHero) {
-                                    val stripState = effectiveRowListStates.getOrPut(DASHBOARD_RETURN_HERO_SECTION) {
-                                        LazyListState()
-                                    }
-                                    val targetIdx = (externalHeroIndex ?: 0).coerceIn(0, (effectiveHeroItems.size - 1).coerceAtLeast(0))
-                                    if (stripState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                                        stripState.scrollToItem(targetIdx)
-                                    }
-                                } else if (effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 0) {
-                                    effectiveListState.scrollToItem(0, 0)
+                        if (selectedTab == DashboardTab.HOME) {
+                            if (showHero) {
+                                val stripState = effectiveRowListStates.getOrPut(DASHBOARD_RETURN_HERO_SECTION) {
+                                    LazyListState()
                                 }
-                            }
-                            DashboardTab.HISTORY -> {
-                                if (effectiveHistoryShelf.isMultiServer) {
-                                    if (effectiveHistoryListState.firstVisibleItemIndex > 0 || effectiveHistoryListState.firstVisibleItemScrollOffset > 0) {
-                                        effectiveHistoryListState.scrollToItem(0, 0)
-                                    }
-                                } else if (effectiveHistoryGridState.firstVisibleItemIndex > 0 || effectiveHistoryGridState.firstVisibleItemScrollOffset > 0) {
-                                    effectiveHistoryGridState.scrollToItem(0, 0)
+                                val targetIdx = (externalHeroIndex ?: 0).coerceIn(0, (effectiveHeroItems.size - 1).coerceAtLeast(0))
+                                if (stripState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                                    stripState.scrollToItem(targetIdx)
                                 }
+                            } else if (effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 0) {
+                                effectiveListState.scrollToItem(0, 0)
                             }
-                            DashboardTab.FAVORITES -> {
-                                if (effectiveFavListState.firstVisibleItemIndex > 0 || effectiveFavListState.firstVisibleItemScrollOffset > 0) {
-                                    effectiveFavListState.scrollToItem(0, 0)
-                                }
-                            }
-                            DashboardTab.LIBRARY -> Unit
                         }
                         for (attempt in 0 until 6) {
                             yield()
@@ -323,7 +390,7 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties {
-                    enter = { if (hasModal) FocusRequester.Cancel else FocusRequester.Default }
+                    enter = { modalReturnGate.resolveEnter(hasModal) }
                 }
                 .focusGroup(),
         ) {
@@ -339,11 +406,16 @@ fun DashboardScreen(
                 heroTrailerUrl = heroTrailerUrl,
                 heroMetadataFlow = heroMetadataFlow,
                 heroTrailerUrlFlow = heroTrailerUrlFlow,
+                heroTrailerUrlsFlow = heroTrailerUrlsFlow,
                 heroTrailerAuthUrl = heroTrailerAuthUrl,
                 heroTrailerAuthHeaders = heroTrailerAuthHeaders,
+                autoPlayHeroTrailer = autoPlayHeroTrailer,
                 trailerAudioEnabled = trailerAudioEnabled,
+                trailerImmersiveAllowed = autoPlayHeroTrailer && !topBarFocused && !hasModal && selectedTab == DashboardTab.HOME,
+                trailerUserActivityTick = heroTrailerUserActivityTick,
                 onHeroFocusChanged = onHeroFocusChanged,
                 onHeroTrailerError = onHeroTrailerError,
+                onHeroTrailerImmersiveChanged = { heroTrailerImmersive = it },
                 onHeroFocusStateChanged = { heroFocused = it },
                 returnToHeroSignal = returnToHeroSignal,
                 onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
@@ -359,21 +431,41 @@ fun DashboardScreen(
                 homeChartLayouts = homeChartLayouts,
                 cardAppearance = cardAppearance,
                 ratingSources = ratingSources,
+                mediaPrefetch = mediaPrefetch,
                 unpinLeftFocus = unpinLeftFocus,
                 onLibraryViewClick = onLibraryViewClick,
-                onHomeResumeLongPress = { idx, item ->
-                    onSaveReturnFocus?.invoke(
-                        DashboardReturnFocus(DASHBOARD_RESUME_SECTION_KEY, item.id, idx),
-                    )
+                onHomeResumeLongPress = { sectionKey, idx, item ->
+                    actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                    val rf = DashboardReturnFocus(sectionKey, item.id, idx)
+                    localHomeResumeReturnFocus = rf
+                    onSaveReturnFocus?.invoke(rf)
                     homeResumeMenuTarget = item
                 },
                 historyShelf = effectiveHistoryShelf,
                 favoritesShelf = effectiveFavoritesShelf,
                 onPersonalClick = onPersonalClick,
-                onPersonalMoreClick = { card, feed -> personalActionTarget = card to feed },
+                onPersonalMoreClick = { card, feed ->
+                    actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                    personalActionTarget = card to feed
+                },
                 onRetryHistoryServer = onRetryHistoryServer,
                 onRetryFavoritesServer = onRetryFavoritesServer,
+                hubServers = hubServers,
+                activeServerId = activeServerId,
+                hubServerFilterId = hubServerFilterId,
+                onSelectHubServerFilterId = onSelectHubServerFilterId,
+                hubServerLibraries = hubServerLibraries,
+                onSelectHubSubTab = onTabSelected,
+                onOpenServerLibraryView = onOpenServerLibraryView,
+                onRetryLibraryServer = onRetryLibraryServer,
+                onOpenLibraryLayout = if (settingsStore != null && layoutServerOptions.isNotEmpty()) {
+                    { targetServerId ->
+                        libraryLayoutInitialServerId = targetServerId ?: activeServerId
+                        showLibraryLayoutOverlay = true
+                    }
+                } else null,
                 onOpenPersonalExpandedGrid = onOpenPersonalExpandedGrid,
+                onServerPopoverTopBarBlockedChanged = { hubServerPopoverTopBarBlocked = it },
                 onNavigateUpToTopBar = returnToTopBar,
                 loading = loading,
                 error = error,
@@ -383,6 +475,8 @@ fun DashboardScreen(
                 listState = effectiveListState,
                 historyListState = effectiveHistoryListState,
                 historyGridState = effectiveHistoryGridState,
+                hubLibraryGridState = effectiveHubLibraryGridState,
+                hubFavoritesGridState = effectiveHubFavoritesGridState,
                 favoritesListState = effectiveFavListState,
                 rowListStates = effectiveRowListStates,
                 externalHeroIndex = externalHeroIndex,
@@ -390,10 +484,15 @@ fun DashboardScreen(
                 initialHeroLandedExternal = initialHeroLandedExternal,
                 onInitialHeroLanded = onInitialHeroLanded,
                 hasModal = hasModal,
-                suppressInitialHeroFocus = returnFocus?.sectionKey == DASHBOARD_RETURN_TOPBAR_SECTION || requestingTopBarFocus,
-                returnFocus = if (hasModal) null else returnFocus?.takeUnless { it.sectionKey == DASHBOARD_RETURN_TOPBAR_SECTION },
+                modalReturnGate = modalReturnGate,
+                suppressInitialHeroFocus = returnFocus?.sectionKey == DASHBOARD_RETURN_TOPBAR_SECTION || requestingTopBarFocus || topBarFocused,
+                returnFocus = if (hasModal) null else rawBodyReturnFocus,
+                pendingReturnFocusHint = rawBodyReturnFocus,
                 onSaveReturnFocus = onSaveReturnFocus,
-                onReturnFocusConsumed = onReturnFocusConsumed,
+                onReturnFocusConsumed = {
+                    localHomeResumeReturnFocus = null
+                    onReturnFocusConsumed?.invoke()
+                },
                 modifier = Modifier.fillMaxSize(),
             )
             val saveTopBarFocus: (Int) -> Unit = { idx ->
@@ -401,14 +500,15 @@ fun DashboardScreen(
                     DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, idx.toString(), idx),
                 )
             }
-            val blockTopBarForBodyReturn = returnFocus != null &&
-                returnFocus.sectionKey != DASHBOARD_RETURN_TOPBAR_SECTION &&
-                !topBarFocused
+            val blockTopBarForBodyReturn = (rawBodyReturnFocus != null && !topBarFocused) ||
+                (isDashboardHubTab(selectedTab) && hubServerPopoverTopBarBlocked)
             DashboardTopAndBottomChrome(
                 selectedTab = selectedTab,
                 effectiveListState = effectiveListState,
                 personalExpandedGrid = personalExpandedGrid,
                 hasModal = hasModal,
+                trailerImmersive = heroTrailerImmersive && selectedTab == DashboardTab.HOME && showHero && !topBarFocused && !hasModal,
+                hubTargetTab = hubTargetTab,
                 blockTopBarForBodyReturn = blockTopBarForBodyReturn,
                 topBarFocused = topBarFocused,
                 requestingTopBarFocus = requestingTopBarFocus,
@@ -422,7 +522,7 @@ fun DashboardScreen(
                 onSaveTopBarFocus = saveTopBarFocus,
                 onReturnFocusConsumed = onReturnFocusConsumed,
                 onTopBarItemFocused = {
-                    lastTopBarIndex = it
+                    if (it != TOPBAR_IDX_SEARCH) lastTopBarIndex = it
                     focusedTopBarIndex = it
                 },
                 onTopBarFocusChanged = {
@@ -442,18 +542,39 @@ fun DashboardScreen(
             cardAppearance = cardAppearance,
             personalActionTarget = personalActionTarget,
             homeResumeMenuTarget = homeResumeMenuTarget,
+            actionAnchorRect = actionAnchorRect,
             onPersonalExpandedItemClick = onPersonalExpandedItemClick,
             onPersonalClick = onPersonalClick,
             onPersonalPlay = onPersonalPlay,
+            isCardFavorite = isCardFavorite,
+            onTogglePersonalFavorite = onTogglePersonalFavorite,
+            onTogglePersonalPlayed = onTogglePersonalPlayed,
             onRemovePersonalResume = onRemovePersonalResume,
             onRemovePersonalFavorite = onRemovePersonalFavorite,
+            isResumeItemFavorite = isResumeItemFavorite,
+            onToggleResumeFavorite = onToggleResumeFavorite,
+            onToggleResumePlayed = onToggleResumePlayed,
             onRemoveResume = onRemoveResume,
-            onSetPersonalActionTarget = { personalActionTarget = it },
-            onSetHomeResumeMenuTarget = { homeResumeMenuTarget = it },
+            onSetPersonalActionTarget = { target ->
+                if (target != null) actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                personalActionTarget = target
+            },
+            onSetHomeResumeMenuTarget = { target ->
+                if (target != null) actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                homeResumeMenuTarget = target
+            },
             onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
             onClosePersonalExpandedGrid = onClosePersonalExpandedGrid,
             onSavePersonalExpandedReturnCardKey = onSavePersonalExpandedReturnCardKey,
             onPersonalExpandedReturnFocusConsumed = onPersonalExpandedReturnFocusConsumed,
         )
+        TvServerLibraryLayoutOverlay(
+            visible = showLibraryLayoutOverlay,
+            initialServerId = libraryLayoutInitialServerId ?: hubServerFilterId ?: activeServerId,
+            serverOptions = layoutServerOptions,
+            settingsStore = settingsStore,
+            onDismiss = { showLibraryLayoutOverlay = false },
+        )
+    }
     }
 }

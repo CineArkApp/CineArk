@@ -12,7 +12,10 @@ internal val BENTO_OPACITY_STEPS = listOf(0.2f, 0.4f, 0.6f, 0.8f, 1.0f)
 internal val BENTO_DM_FONT_STEPS = listOf("小", "标准", "大")
 internal val BENTO_DM_SPEED_STEPS = listOf("0.75×", "1×", "1.25×", "1.5×")
 internal val BENTO_DM_AREA_STEPS = listOf("1/4 屏", "半屏", "3/4 屏", "全屏")
+internal val BENTO_DM_DENSITY_STEPS = listOf("清爽", "标准", "不限")
 internal val BENTO_SUB_SIZE_STEPS = listOf("小", "标准", "大", "特大")
+internal val BENTO_SUB_POS_STEPS = listOf("底部", "标准", "偏高")
+internal val BENTO_SUB_COLOR_STEPS = listOf("白色", "黄色", "浅灰")
 /**
  * 尽快把焦点交给已挂载节点：提交帧立即可用则 0ms 抢回焦点，
  * 避免子页面切换时出现可见闪烁；若尚未附着则等下一帧重试。

@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.theme.ArkCardCaption
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
@@ -196,6 +197,11 @@ internal fun DetailsCastRow(
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
+    val dimens = LocalArkDimens.current
+    val isCompactMobile = LocalArkUiProfile.current.isMobileLayout
+    val avatarSize = if (isCompactMobile) dimens.castAvatarSize else ArkCardMetrics.CastAvatarSize
+    val itemColWidth = if (isCompactMobile) avatarSize + 12.dp else 156.dp
+    val itemSpacing = if (isCompactMobile) dimens.castSpacing else 18.dp
     Column(modifier.fillMaxWidth()) {
         ArkSectionTitle(
             title = "演职员",
@@ -204,11 +210,11 @@ internal fun DetailsCastRow(
         )
         LazyRow(
             state = listState,
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(itemSpacing),
             contentPadding = PaddingValues(
                 start = sideMargin,
                 end = sideMargin,
-                top = 16.dp,
+                top = if (isCompactMobile) 12.dp else 16.dp,
                 bottom = 8.dp,
             ),
             modifier = Modifier.onFocusChanged { rowFocused = it.hasFocus },
@@ -219,7 +225,7 @@ internal fun DetailsCastRow(
                 var focused by remember { mutableStateOf(false) }
                 Column(
                     Modifier
-                        .width(156.dp)
+                        .width(itemColWidth)
                         .zIndex(if (focused) 1f else 0f)
                         .then(
                             if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
@@ -247,7 +253,7 @@ internal fun DetailsCastRow(
                 ) {
                     Box(
                         Modifier
-                            .size(ArkCardMetrics.CastAvatarSize)
+                            .size(avatarSize)
                             .arkCardHighlight(
                                 focused = focused,
                                 shape = CircleShape,
@@ -434,7 +440,7 @@ private fun TrailerCard(
                 ) {
                     Text(
                         text = badge,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, lineHeight = 12.sp),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 13.sp),
                         fontWeight = FontWeight.SemiBold,
                         color = ArkTextPrimary,
                         maxLines = 1,

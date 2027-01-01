@@ -3,9 +3,7 @@ package app.cineark.tv.feature.player
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -31,6 +29,8 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.core.model.isDolbyVisionRange
 import app.cineark.tv.core.model.normalizeDvProfile
@@ -47,114 +47,98 @@ internal fun BentoPlaybackRootTab(
     showInfoHud: Boolean,
     livePosMs: Long = 0L,
     liveDurMs: Long = 0L,
-    firstContentFocus: FocusRequester,
-    versionRowFocus: FocusRequester,
-    chaptersRowFocus: FocusRequester,
-    introMarksRowFocus: FocusRequester,
+    firstContentFocus: TrackedFocusRequester,
+    versionRowFocus: TrackedFocusRequester,
+    introMarksRowFocus: TrackedFocusRequester,
     focusTab: () -> Unit,
     onAspectModeChange: (PlayerAspectMode) -> Unit,
     onToggleInfoHud: () -> Unit,
     onSubRouteChange: (PlaybackSubPanel?) -> Unit,
     onClosePanel: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BentoTileContainer(
-                active = false,
-                focusRequester = firstContentFocus,
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BentoHorizontalMetricTile(
+                icon = Icons.Rounded.Speed,
+                title = "倍速",
+                value = formatSpeedLabel(currentSpeed),
+                focusRequester = firstContentFocus.requester,
                 onMoveUp = focusTab,
                 onClick = { onSubRouteChange(PlaybackSubPanel.SPEED) },
                 modifier = Modifier
                     .weight(1f)
-                    .height(74.dp),
-            ) { _ ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Icon(Icons.Rounded.Speed, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
-                    Column {
-                        Text("倍速", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
-                        Text(
-                            text = formatSpeedLabel(currentSpeed),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                        )
-                    }
-                }
-            }
+                    .trackFocusAttachment(firstContentFocus.attachment),
+            )
 
-            BentoTileContainer(
-                active = false,
+            BentoHorizontalMetricTile(
+                icon = Icons.Rounded.AspectRatio,
+                title = "画幅",
+                value = aspectMode.label,
                 onMoveUp = focusTab,
                 onClick = { onAspectModeChange(aspectMode.next()) },
-                modifier = Modifier
-                    .weight(1f)
-                    .height(74.dp),
-            ) { _ ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Icon(Icons.Rounded.AspectRatio, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
-                    Column {
-                        Text("画幅", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
-                        Text(aspectMode.label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    }
-                }
-            }
+                modifier = Modifier.weight(1f),
+            )
         }
 
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (session.item.mediaVersions.size > 1) {
-                BentoTileContainer(
-                    active = false,
-                    focusRequester = versionRowFocus,
+        if (session.item.mediaVersions.size > 1) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                BentoHorizontalMetricTile(
+                    icon = Icons.Rounded.VideoSettings,
+                    title = "片源",
+                    value = "共 ${session.item.mediaVersions.size} 个",
+                    valueColor = CineArkInfoSoft,
+                    focusRequester = versionRowFocus.requester,
                     onMoveLeft = onClosePanel,
                     onClick = { onSubRouteChange(PlaybackSubPanel.VERSION) },
                     modifier = Modifier
                         .weight(1f)
-                        .height(74.dp),
-                ) { _ ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(horizontal = 13.dp, vertical = 11.dp),
-                        verticalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Icon(Icons.Rounded.VideoSettings, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
-                        Column {
-                            Text("视频版本", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
-                            Text("共 ${session.item.mediaVersions.size} 版", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = CineArkInfoSoft)
-                        }
-                    }
-                }
-            }
+                        .trackFocusAttachment(versionRowFocus.attachment),
+                )
 
+                BentoHorizontalMetricTile(
+                    icon = Icons.Rounded.Info,
+                    title = "播放信息",
+                    value = if (showInfoHud) "已开启" else "已关闭",
+                    active = showInfoHud,
+                    iconTint = if (showInfoHud) CineArkGoldLight else ArkTextSecondary,
+                    valueColor = if (showInfoHud) CineArkGoldLight else Color.White,
+                    onClick = onToggleInfoHud,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        } else {
             BentoTileContainer(
                 active = showInfoHud,
-                onMoveLeft = if (session.item.mediaVersions.size <= 1) onClosePanel else null,
+                onMoveLeft = onClosePanel,
                 onClick = onToggleInfoHud,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(74.dp),
+                modifier = Modifier.fillMaxWidth(),
             ) { _ ->
-                Column(
+                Row(
                     modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Icon(Icons.Rounded.Info, null, tint = if (showInfoHud) Color.White else CineArkGoldLight, modifier = Modifier.size(18.dp))
-                    Column {
-                        Text("播放信息", style = MaterialTheme.typography.labelSmall, color = ArkTextSecondary)
-                        Text(if (showInfoHud) "已开启" else "已关闭", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, color = Color.White)
-                    }
+                    Icon(
+                        Icons.Rounded.Info,
+                        null,
+                        tint = if (showInfoHud) CineArkGoldLight else ArkTextSecondary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Text(
+                        text = "播放信息",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Text(
+                        text = if (showInfoHud) "已开启" else "已关闭",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (showInfoHud) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (showInfoHud) CineArkGoldLight else ArkTextSecondary,
+                    )
                 }
             }
         }
@@ -188,52 +172,11 @@ internal fun BentoPlaybackRootTab(
             )
         }
 
-        val displayChapters = remember(session.item.chapters, liveDurMs) {
-            buildDisplayChapters(session.item.chapters, liveDurMs)
-        }
-        if (hasNavigableChapters(session.item.chapters) && displayChapters.isNotEmpty()) {
-            val activeChapterIdx = resolveActiveChapterIndex(displayChapters, livePosMs)
-            val chapterBrief = displayChapters.getOrNull(activeChapterIdx)?.title
-                ?.let { "${activeChapterIdx + 1}/${displayChapters.size} · $it" }
-                ?: "共 ${displayChapters.size} 章"
-            BentoTileContainer(
-                active = false,
-                focusRequester = chaptersRowFocus,
-                onMoveLeft = onClosePanel,
-                onClick = { onSubRouteChange(PlaybackSubPanel.CHAPTERS) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { _ ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(Icons.Rounded.Bookmarks, null, tint = CineArkGoldLight, modifier = Modifier.size(18.dp))
-                    Text(
-                        text = "章节列表",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = Color.White,
-                    )
-                    Text(
-                        text = chapterBrief,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CineArkInfoSoft,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ArkTextSecondary, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-
+        val hasMarks = controller.introSegments.isNotEmpty()
         BentoTileContainer(
             active = false,
-            focusRequester = introMarksRowFocus,
+            focusRequester = introMarksRowFocus.requester,
+            focusAttachment = introMarksRowFocus.attachment,
             onMoveLeft = onClosePanel,
             onClick = { onSubRouteChange(PlaybackSubPanel.INTRO_MARKS) },
             modifier = Modifier.fillMaxWidth(),
@@ -241,11 +184,16 @@ internal fun BentoPlaybackRootTab(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Icon(Icons.Rounded.Bookmarks, null, tint = CineArkSuccessSoft, modifier = Modifier.size(18.dp))
+                Icon(
+                    Icons.Rounded.Bookmarks,
+                    null,
+                    tint = if (hasMarks) CineArkSuccessSoft else ArkTextSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
                 Text(
                     text = "片头片尾标记",
                     style = MaterialTheme.typography.bodyMedium,
@@ -256,7 +204,7 @@ internal fun BentoPlaybackRootTab(
                 Text(
                     text = formatIntroStatusBrief(controller.introSegments),
                     style = MaterialTheme.typography.labelSmall,
-                    color = CineArkSuccessSoft,
+                    color = if (hasMarks) CineArkSuccessSoft else ArkTextSecondary,
                 )
                 Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, tint = ArkTextSecondary, modifier = Modifier.size(18.dp))
             }

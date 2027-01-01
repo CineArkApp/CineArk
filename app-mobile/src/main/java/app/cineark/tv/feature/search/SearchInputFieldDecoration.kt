@@ -52,9 +52,10 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBorderStrong
-import app.cineark.tv.core.ui.theme.CineArkControlHover
-import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkFocusSurface
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.CinemaInputFieldIdleBg
 
 @Composable
 internal fun DirectArkSearchField(
@@ -72,10 +73,10 @@ internal fun DirectArkSearchField(
             .fillMaxWidth()
             .height(44.dp)
             .clip(SearchFieldShape)
-            .background(if (containerFocused) CineArkControlHover else CineArkControlIdle)
+            .background(if (containerFocused) CineArkFocusSurface else CinemaInputFieldIdleBg)
             .border(
                 width = if (containerFocused) 1.5.dp else 1.dp,
-                color = if (containerFocused) ArkAccentGold else CineArkBorderStrong,
+                color = if (containerFocused) ArkAccentGold else CineArkGlassBorder,
                 shape = SearchFieldShape,
             )
             .padding(start = 14.dp, end = 6.dp),
@@ -115,76 +116,5 @@ internal fun DirectArkSearchField(
                 Icon(Icons.Filled.Close, contentDescription = "清除", tint = Color.White, modifier = Modifier.size(16.dp))
             }
         }
-    }
-}
-
-@Composable
-internal fun SearchFieldActionButtons(
-    onSearch: () -> Unit,
-    onClear: () -> Unit,
-    onMoveUp: () -> Unit,
-    onMoveDown: () -> Unit,
-) {
-    var searchBtnFocused by remember { mutableStateOf(false) }
-    val searchBtnScaleState = animateFloatAsState(
-        targetValue = if (searchBtnFocused) 1.06f else 1f,
-        animationSpec = SearchFocusScaleSpec, label = "searchBtnScale",
-    )
-    Box(
-        Modifier
-            .padding(start = 6.dp)
-            .height(30.dp)
-            .graphicsLayer { val s = searchBtnScaleState.value; scaleX = s; scaleY = s }
-            .clip(SearchPillShape)
-            .background(if (searchBtnFocused) ArkFocusBg else CineArkControlHover)
-            .onFocusChanged { searchBtnFocused = it.isFocused || it.hasFocus }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown) {
-                    when (ev.key) {
-                        Key.DirectionUp -> { onMoveUp(); true }
-                        Key.DirectionDown -> { onMoveDown(); true }
-                        else -> false
-                    }
-                } else false
-            }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSearch)
-            .padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = "搜索", style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (searchBtnFocused) FontWeight.Bold else FontWeight.Medium,
-            color = if (searchBtnFocused) ArkFocusText else ArkTextPrimary,
-        )
-    }
-    var clearFocused by remember { mutableStateOf(false) }
-    val clearScaleState = animateFloatAsState(
-        targetValue = if (clearFocused) 1.10f else 1f,
-        animationSpec = SearchFocusScaleSpec, label = "searchClearScale",
-    )
-    Box(
-        Modifier
-            .padding(horizontal = 6.dp)
-            .size(30.dp)
-            .graphicsLayer { val s = clearScaleState.value; scaleX = s; scaleY = s }
-            .clip(CircleShape)
-            .background(if (clearFocused) ArkFocusBg else CineArkBorderStrong)
-            .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
-            .onPreviewKeyEvent { ev ->
-                if (ev.type == KeyEventType.KeyDown) {
-                    when (ev.key) {
-                        Key.DirectionUp -> { onMoveUp(); true }
-                        Key.DirectionDown -> { onMoveDown(); true }
-                        else -> false
-                    }
-                } else false
-            }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClear),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            Icons.Filled.Close, contentDescription = "清除",
-            tint = if (clearFocused) ArkFocusText else Color.White, modifier = Modifier.size(18.dp),
-        )
     }
 }

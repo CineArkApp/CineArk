@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,9 +115,9 @@ internal fun SettingsRightStage(
     )
     Column(
         modifier = modifier.fillMaxHeight(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // 顶部：分类专属实时视觉预览卡
+        // 顶部：分类专属实时视觉预览卡（严控高度，避免在 540dp TV 视口下挤占底部说明区）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -129,8 +130,8 @@ internal fun SettingsRightStage(
                     )
                 }
                 .border(1.dp, SettingsDeckPalette.CardBorder, PreviewCardShape16)
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 11.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -165,7 +166,7 @@ internal fun SettingsRightStage(
             }
         }
 
-        // 底部：当前聚焦设置项动态说明卡
+        // 底部：当前聚焦设置项动态说明卡（保障说明主体与当前值/按键提示绝不重叠裁断）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -173,10 +174,13 @@ internal fun SettingsRightStage(
                 .clip(PreviewCardShape16)
                 .background(SettingsDeckPalette.CardBg)
                 .border(1.dp, SettingsDeckPalette.CardBorder, PreviewCardShape16)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 13.dp, vertical = 11.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
                 Box(
                     modifier = Modifier
                         .clip(PreviewChipShape6)
@@ -193,7 +197,7 @@ internal fun SettingsRightStage(
                 }
                 Text(
                     text = inspector.title,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, lineHeight = 20.sp),
                     fontWeight = FontWeight.SemiBold,
                     color = SettingsDeckPalette.TextPrimary,
                     maxLines = 2,
@@ -201,14 +205,14 @@ internal fun SettingsRightStage(
                 )
                 Text(
                     text = inspector.description,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(lineBreak = LineBreak.Heading),
                     color = SettingsDeckPalette.TextSecondary,
-                    lineHeight = 18.sp,
-                    maxLines = 4,
+                    lineHeight = 17.sp,
+                    maxLines = 5,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (!inspector.valueBadge.isNullOrBlank()) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -313,7 +317,7 @@ internal fun PreviewMiniChip(
     ) {
         Text(
             text = text,
-            fontSize = 9.5.sp,
+            fontSize = 11.5.sp,
             color = SettingsDeckPalette.TextSecondary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

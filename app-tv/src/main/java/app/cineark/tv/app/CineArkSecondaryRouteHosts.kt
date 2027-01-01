@@ -21,6 +21,7 @@ import app.cineark.tv.feature.account.WatchAccount
 import app.cineark.tv.feature.account.WhoIsWatchingScreen
 import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.details.PersonDetailsScreen
+import app.cineark.tv.feature.home.TvLibraryLayoutServerOption
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.player.PlayerScreen
 import app.cineark.tv.feature.server.MediaServer
@@ -28,6 +29,8 @@ import app.cineark.tv.feature.settings.SettingsScreenV2
 import app.cineark.tv.feature.settings.TvSettings
 import app.cineark.tv.feature.settings.resolveBackupRestoreSourceLabel
 import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.personalServers
+import app.cineark.tv.feature.state.rawServerLibraries
 
 @Composable
 internal fun DetailsRouteHost(
@@ -48,6 +51,7 @@ internal fun DetailsRouteHost(
         favorites = personalState.favorites,
         loading = detailsState.loading,
         onPlay = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio); nav.navigateTo(Route.Player, hasServers) },
+        onPlayFromStart = { ver -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         onLoadExternal = { vm.loadExternalVideos() },
         onPlayExternal = { url -> vm.playExternal(url); nav.navigateTo(Route.Player, hasServers) },
@@ -66,6 +70,7 @@ internal fun DetailsRouteHost(
         onFetchSeasons = { seriesId -> vm.loadSeasons(seriesId) },
         onSelectSeason = { seasonId -> vm.selectSeason(seasonId) },
         onPlayEpisode = { ep -> vm.play(ep); nav.navigateTo(Route.Player, hasServers) },
+        onPlayEpisodeFromStart = { ep -> vm.play(ep, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
         onPlayEpisodeVersion = { ep, ver -> vm.play(ep, ver); nav.navigateTo(Route.Player, hasServers) },
         onToggleEpisodeFavorite = { ep -> vm.toggleItemFavorite(ep) },
         onToggleEpisodePlayed = { ep -> vm.toggleItemPlayed(ep) },
@@ -74,6 +79,7 @@ internal fun DetailsRouteHost(
         onPlayCrossServerCandidate = { cand -> vm.playCrossServerCandidate(cand); nav.navigateTo(Route.Player, hasServers) },
         onSimilarClick = { sim -> nav.openDetails(hasServers, allowSameRoute = true) { vm.openSimilarItem(sim) } },
         detailsTrailerUrlFlow = vm.detailsTrailerUrl,
+        detailsTrailerUrlsFlow = vm.detailsTrailerUrls,
         onRequestDetailsTrailer = { vm.requestDetailsTrailer() },
         onDetailsTrailerError = { url -> vm.onDetailsTrailerPlaybackError(url) },
         returnFocus = nav.detailsReturnFocus,
@@ -85,6 +91,7 @@ internal fun DetailsRouteHost(
         cardGlowEnabled = tvSettings.cardGlowEnabled,
         cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
         unpinLeftFocus = tvSettings.expUnpinLeftFocus,
+        autoPlayHeroTrailer = tvSettings.autoPlayHeroTrailer,
     )
 }
 
@@ -126,6 +133,19 @@ internal fun PlayerRouteHost(
     val detailsState by vm.detailsState.collectAsStateWithLifecycle()
     val session by vm.currentSession.collectAsState()
     val controller by vm.controller.collectAsState()
+    val exitToDetails: () -> Unit = {
+        val sessionItem = vm.currentSession.value?.item
+        val targetItem = if (sessionItem != null && sessionItem.id != "ext") {
+            sessionItem
+        } else {
+            vm.detailsState.value.currentItem
+        }
+        if (sessionItem?.id == "ext") {
+            nav.navigateBack(hasServers, detailsState.currentItem != null)
+        } else {
+            nav.exitPlayerOnComplete(hasServers, targetItem)
+        }
+    }
     PlayerScreen(
         session = session,
         controller = controller,
@@ -143,7 +163,7 @@ internal fun PlayerRouteHost(
         onMarkIntroEnd = { item, pos, dur -> vm.saveManualIntroMark(item, introEndMs = pos, durationMs = dur) },
         onMarkOutroStart = { item, pos, dur -> vm.saveManualIntroMark(item, outroStartMs = pos, durationMs = dur) },
         onClearIntroMark = { item, dur -> vm.clearManualIntroMark(item, dur) },
-        onOpenItemDetails = { nav.exitPlayerOnComplete(hasServers, vm.currentSession.value?.item ?: vm.detailsState.value.currentItem) },
+        onOpenItemDetails = exitToDetails,
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
     )
 }
@@ -159,8 +179,21 @@ internal fun SettingsRouteHost(
 ) {
     val maintenanceState by vm.maintenanceState.collectAsStateWithLifecycle()
     val homeState by vm.homeState.collectAsStateWithLifecycle()
+    val personalState by vm.personalState.collectAsStateWithLifecycle()
     val localBackupExists = remember(activeRoute) { BackupManager.defaultBackupFile(context).exists() }
     val settingsUiProfile = LocalArkUiProfile.current
+    val layoutServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
+        accountState.personalServers()
+    }
+    val layoutServerOptions = remember(layoutServers, accountState, personalState, homeState.libraryViews) {
+        layoutServers.map { srv ->
+            TvLibraryLayoutServerOption(
+                serverId = srv.id,
+                serverName = srv.name,
+                views = rawServerLibraries(srv.id, accountState, personalState, homeState.libraryViews).views,
+            )
+        }
+    }
     LaunchedEffect(Unit) { vm.refreshCacheStatus() }
     SettingsScreenV2(
         onBack = { nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null) },
@@ -182,6 +215,8 @@ internal fun SettingsRouteHost(
         libraryViews = homeState.libraryViews,
         activeAccountLabel = accountState.activeServer?.let { displayUserName(it) },
         activeServerLabel = accountState.activeServer?.name,
+        activeServerId = accountState.activeServer?.id,
+        libraryLayoutServerOptions = layoutServerOptions,
     )
 }
 
@@ -279,6 +314,8 @@ internal fun WhoIsWatchingRouteHost(
                 homeState.items.isNotEmpty()
             if (srv != null && !sameActive) {
                 vm.openServer(srv); nav.resetTo(Route.Dashboard, resetScroll = true)
+            } else if (nav.navState.backStack.isNotEmpty()) {
+                nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null)
             } else {
                 nav.resetTo(Route.Dashboard, resetScroll = false)
             }
@@ -321,17 +358,6 @@ internal fun AddAccountRouteHost(
         onLoginWithTypeMode = { name, base, explicitType, user, pass ->
             val cleanBase = base.trim().trimEnd('/')
             val srv = MediaServer("srv-${System.currentTimeMillis()}", name.ifBlank { cleanBase }, cleanBase, type = explicitType ?: ServerType.JELLYFIN)
-            vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
-        },
-        onLoginWithOptions = { name, base, explicitType, allowHttp, user, pass ->
-            val cleanBase = base.trim().trimEnd('/')
-            val srv = MediaServer(
-                id = "srv-${System.currentTimeMillis()}",
-                name = name.ifBlank { cleanBase },
-                baseUrl = cleanBase,
-                type = explicitType ?: ServerType.JELLYFIN,
-                allowInsecureHttp = allowHttp,
-            )
             vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
         },
         onRestoreBackup = {

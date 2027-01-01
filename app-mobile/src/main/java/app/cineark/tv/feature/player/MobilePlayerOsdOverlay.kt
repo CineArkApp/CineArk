@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.arkInteractive
@@ -60,14 +61,18 @@ internal fun MobilePlayerOsdOverlay(
     hasNextEpisode: Boolean,
     activeIntroPrompt: IntroSegment?,
     modifier: Modifier = Modifier,
+    previewBitmap: ImageBitmap? = null,
     danmakuSourceSetting: String = AppSettingsStore.DEFAULT_DANMAKU_SOURCES,
     onUserInteraction: () -> Unit,
     onScrubStateChange: (Boolean) -> Unit,
+    onScrubPreviewChange: (Long?) -> Unit = {},
     onExitPlayer: () -> Unit,
+    onOpenItemDetails: (() -> Unit)? = null,
     onTogglePlayPause: () -> Unit,
     onQuickSeekDelta: (Long) -> Unit,
     onNextEpisode: () -> Unit,
     onOpenEpisodes: () -> Unit,
+    onOpenChapters: () -> Unit = {},
     onSkipIntro: (IntroSegment) -> Unit,
     onOpenPanelTab: (OsdPanel, PlaybackSubPanel?) -> Unit,
     onToggleInfoHud: () -> Unit,
@@ -92,7 +97,7 @@ internal fun MobilePlayerOsdOverlay(
     val visibleFeatures = remember(capabilities, speed, isNonDefaultSpeed, hasActiveSub, danmakuActive) {
         buildList {
             if (capabilities.showEpisodes) add(MobileOsdFeature("episodes", "选集", Icons.AutoMirrored.Rounded.PlaylistPlay, onClick = onOpenEpisodes))
-            if (capabilities.showChapters) add(MobileOsdFeature("chapters", "章节", Icons.Rounded.Bookmarks, onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.CHAPTERS) }))
+            if (capabilities.showChapters) add(MobileOsdFeature("chapters", "章节", Icons.Rounded.Bookmarks, onClick = onOpenChapters))
             add(MobileOsdFeature("speed", formatSpeedLabel(speed), Icons.Rounded.Speed, speedHint = isNonDefaultSpeed, onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED) }))
             if (capabilities.showSubtitle) add(MobileOsdFeature("subtitle", "字幕", if (hasActiveSub) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff, offState = !hasActiveSub, onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null) }))
             if (capabilities.showAudio) add(MobileOsdFeature("audio", "音轨", Icons.Rounded.Audiotrack, onClick = { onOpenPanelTab(OsdPanel.AUDIO, null) }))
@@ -122,10 +127,12 @@ internal fun MobilePlayerOsdOverlay(
     val curPlayer by rememberUpdatedState(player)
     val curOnUserInteraction by rememberUpdatedState(onUserInteraction)
     val curOnScrubStateChange by rememberUpdatedState(onScrubStateChange)
+    val curOnScrubPreviewChange by rememberUpdatedState(onScrubPreviewChange)
 
     LaunchedEffect(playbackIdentity) {
         if (scrubbingPosMs != null) {
             scrubbingPosMs = null
+            curOnScrubPreviewChange(null)
             curOnScrubStateChange(false)
         }
     }
@@ -134,6 +141,7 @@ internal fun MobilePlayerOsdOverlay(
         onDispose {
             if (scrubbingPosMs != null) {
                 scrubbingPosMs = null
+                curOnScrubPreviewChange(null)
                 curOnScrubStateChange(false)
             }
         }
@@ -181,7 +189,9 @@ internal fun MobilePlayerOsdOverlay(
             effectiveVideoRange = effectiveVideoRange, showDvFallback = showDvFallback,
             videoBaseCodec = stats.videoBaseCodec, hasAnyTopBadge = hasAnyTopBadge,
             metaLine = metaLine, showInfoHud = showInfoHud,
-            onExitPlayer = onExitPlayer, onToggleInfoHud = onToggleInfoHud,
+            onExitPlayer = onExitPlayer,
+            onOpenItemDetails = onOpenItemDetails,
+            onToggleInfoHud = onToggleInfoHud,
             onLockScreen = onLockScreen, onOpenMore = { onOpenPanelTab(OsdPanel.PLAYBACK, null) },
             onUserInteraction = onUserInteraction, modifier = Modifier.align(Alignment.TopCenter),
         )
@@ -189,14 +199,14 @@ internal fun MobilePlayerOsdOverlay(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(58.dp)
+                    .size(64.dp)
                     .clip(CircleShape)
                     .background(MobileCapsuleGlassBrush)
                     .border(1.5.dp, CineArkPrimary.copy(alpha = 0.72f), CircleShape)
                     .arkInteractive(onClick = { onTogglePlayPause(); onUserInteraction() }),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.PlayArrow, "继续播放", tint = CineArkGoldLight, modifier = Modifier.size(30.dp))
+                Icon(Icons.Rounded.PlayArrow, "继续播放", tint = CineArkGoldLight, modifier = Modifier.size(34.dp))
             }
         }
         MobilePlayerOsdBottomConsole(
@@ -207,11 +217,17 @@ internal fun MobilePlayerOsdOverlay(
             curOnUserInteraction = curOnUserInteraction, curOnScrubStateChange = curOnScrubStateChange,
             markIntroOnBar = markIntroOnBar, hasEpisodes = hasEpisodes, hasNextEpisode = hasNextEpisode,
             danmakuSourceSetting = danmakuSourceSetting, activeIntroPrompt = activeIntroPrompt,
+            previewBitmap = previewBitmap,
+            chapters = session.item.chapters,
             onUserInteraction = onUserInteraction, onTogglePlayPause = onTogglePlayPause,
             onQuickSeekDelta = onQuickSeekDelta, onNextEpisode = onNextEpisode,
             onOpenEpisodes = onOpenEpisodes, onSkipIntro = onSkipIntro,
             onOpenPanelTab = onOpenPanelTab, onToggleOrientation = onToggleOrientation,
-            onSetScrubbingPosMs = { scrubbingPosMs = it }, onSetScrubLastPosMs = { scrubLastPosMs = it },
+            onSetScrubbingPosMs = { pos ->
+                scrubbingPosMs = pos
+                curOnScrubPreviewChange(pos)
+            },
+            onSetScrubLastPosMs = { scrubLastPosMs = it },
             onSetTrackWidthPx = { trackWidthPx = it }, outerHPad = outerHPad, visibleFeatures = visibleFeatures,
             playbackIdentity = playbackIdentity,
             playbackIdentityProvider = { resolvePlaybackSeekIdentity(latestSession, latestController) },

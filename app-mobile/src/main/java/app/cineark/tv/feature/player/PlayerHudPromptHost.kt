@@ -13,6 +13,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -82,7 +86,9 @@ internal fun BoxScope.PlayerHudPromptHost(
     onRetryPlayback: (Boolean) -> Unit,
     onCancelAutoNext: (String) -> Unit,
     onBack: () -> Unit,
+    onPinchAspectMode: ((PlayerAspectMode) -> Unit)? = null,
 ) {
+        var centerGestureHudActive by remember { mutableStateOf(false) }
         PlaybackInteraction(
             controller, player, displayTitle, windowChrome,
             hasModalOverlay, hasError, isPaused, osdVisible,
@@ -90,6 +96,9 @@ internal fun BoxScope.PlayerHudPromptHost(
             seekPreviewMs, onSetOsdVisible, onBumpOsdHide, onSetLockOverlayVisible,
             onBumpLockOverlay, onSetPreBoostSpeed, onTouchSeekPreview, onTouchSeekCommit,
             onTouchSeekCancel, onSetScreenLocked, onShowToast,
+            aspectMode = aspectMode,
+            onPinchAspectMode = onPinchAspectMode,
+            onCenterGestureHudActiveChange = { centerGestureHudActive = it },
         )
 
         val err = controller?.playerError ?: session.setupError
@@ -103,12 +112,16 @@ internal fun BoxScope.PlayerHudPromptHost(
             )
         } else if (controller == null || controller.isBuffering) {
             val isInitialLoad = controller == null || controller.mediaStats.videoWidth == 0
-            PlayerLoadingOverlay(
-                title = displayTitle,
-                subtitle = if (isInitialLoad) "加载视频流…" else "缓冲中…",
-                backdropUrl = session.item.backdropUrl,
-                fullCover = isInitialLoad,
-            )
+            val suppressMidStreamPill = !isInitialLoad && (centerGestureHudActive || isTouchScrubbing || seekPreviewMs != null)
+            if (!suppressMidStreamPill) {
+                PlayerLoadingOverlay(
+                    title = displayTitle,
+                    subtitle = if (isInitialLoad) "加载视频流…" else "缓冲中…",
+                    backdropUrl = session.item.backdropUrl,
+                    fullCover = isInitialLoad,
+                    avoidCenterControl = !isInitialLoad && osdVisible && isPaused,
+                )
+            }
         }
 
         // 顶部居中状态短提示
@@ -158,7 +171,7 @@ internal fun BoxScope.PlayerHudPromptHost(
             }
         }
 
-        // 左上角播放信息 HUD（移动端顶栏信息按钮呼出）
+        // 左上角播放信息 HUD（移动端顶栏信息按钮呼出，严格限制底边距避免与底栏控制台重叠）
         AnimatedVisibility(
             visible = showInfoHud && controller != null && !hasError,
             enter = fadeIn(),
@@ -166,7 +179,13 @@ internal fun BoxScope.PlayerHudPromptHost(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .displayCutoutPadding()
-                .padding(start = 18.dp, top = 74.dp, end = 18.dp),
+                .navigationBarsPadding()
+                .padding(
+                    start = 18.dp,
+                    top = 56.dp,
+                    end = 18.dp,
+                    bottom = if (osdVisible) 86.dp else 18.dp,
+                ),
         ) {
             if (controller != null) {
                 PlayerInfoHud(
@@ -193,6 +212,7 @@ internal fun BoxScope.PlayerHudPromptHost(
                 delayLabel = if (isTouchScrubbing) "松手立即跳转" else "",
                 introSegments = if (settings.markIntroOnBar) controller?.introSegments.orEmpty() else emptyList(),
                 previewBitmap = previewBitmap,
+                chapters = session.item.chapters,
             )
         }
 

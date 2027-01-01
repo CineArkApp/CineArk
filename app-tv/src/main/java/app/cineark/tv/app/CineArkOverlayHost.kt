@@ -1,35 +1,13 @@
 package app.cineark.tv.app
 
-import androidx.compose.foundation.focusGroup
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusProperties
-import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.feature.account.AccountEditProfileOverlay
 import app.cineark.tv.feature.account.AccountMenuAction
 import app.cineark.tv.feature.account.AccountMenuOverlay
 import app.cineark.tv.feature.account.AccountServerRouteOverlay
+import app.cineark.tv.feature.account.WatchAccount
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.state.AccountUiState
-import app.cineark.tv.feature.home.DASHBOARD_RETURN_TOPBAR_SECTION
-import app.cineark.tv.feature.home.DashboardLibraryDirectoriesGrid
-import app.cineark.tv.feature.home.DashboardReturnFocus
-import app.cineark.tv.feature.state.DashboardTab
-import app.cineark.tv.feature.account.DrawerServerLibraries
-import app.cineark.tv.feature.account.ServerLibraryDrawerOverlay
-import app.cineark.tv.feature.home.TOPBAR_IDX_ACCOUNT
-import app.cineark.tv.feature.account.WatchAccount
-import app.cineark.tv.feature.server.MediaLibraryView
-import app.cineark.tv.feature.settings.TvSettings
-import app.cineark.tv.feature.state.PersonalShelfUiState
-import app.cineark.tv.feature.state.orderedServerLibraries
-import app.cineark.tv.feature.state.personalServers
-import app.cineark.tv.feature.state.rawServerLibraries
 
 @Composable
 internal fun CineArkAccountOverlaysHost(
@@ -43,6 +21,7 @@ internal fun CineArkAccountOverlaysHost(
     if (menu != null) {
         AccountMenuOverlay(
             account = menu,
+            canReorder = accounts.size > 1,
             onAction = { action ->
                 when (action) {
                     AccountMenuAction.EDIT_PROFILE -> nav.editingProfileAccount = menu
@@ -92,123 +71,16 @@ internal fun CineArkAccountOverlaysHost(
             onDeleteRoute = { routeId -> vm.deleteServerRoute(editRoute.id, routeId) },
             onDismiss = {
                 vm.clearRouteError()
+                vm.dismissPendingRouteConfirmation()
                 nav.editingRouteAccount = null
             },
             routeError = accountState.routeError,
             routeTesting = accountState.routeTesting,
             routeProbeResults = accountState.routeProbeResults,
             onTestRoutes = { vm.testServerRoutes(editRoute.id) },
-            onToggleAllowInsecureHttp = { enabled -> vm.setServerAllowInsecureHttp(editRoute.id, enabled) },
+            pendingRouteConfirmation = accountState.pendingRouteConfirmation,
+            onConfirmPendingRoute = { vm.confirmPendingRoute() },
+            onDismissPendingRouteConfirmation = { vm.dismissPendingRouteConfirmation() },
         )
     }
-}
-
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-internal fun CineArkDrawerAndLibraryGridHost(
-    activeRoute: Route,
-    hasServers: Boolean,
-    accountState: AccountUiState,
-    personalState: PersonalShelfUiState,
-    homeLibraryViews: List<MediaLibraryView>,
-    hasHomeItems: Boolean,
-    appSettings: AppSettingsStore.Settings,
-    tvSettings: TvSettings,
-    vm: MainViewModel,
-    nav: AppNavigationController,
-) {
-    if (activeRoute != Route.Dashboard && activeRoute != Route.Search) return
-    val allLibServer = personalState.allLibrariesGridServer
-    if (allLibServer != null) {
-        val rawLibs = rawServerLibraries(allLibServer.id, accountState, personalState, homeLibraryViews)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .focusProperties {
-                    enter = { if (nav.serverDrawerVisible) FocusRequester.Cancel else FocusRequester.Default }
-                }
-                .focusGroup(),
-        ) {
-            DashboardLibraryDirectoriesGrid(
-                server = allLibServer,
-                views = rawLibs.views,
-                onOpenLibraryView = { srv, view ->
-                    vm.closeAllLibrariesGrid()
-                    nav.openLibraryFromDrawerOrGrid(srv, view, hasServers, accountState.activeServer, activeRoute)
-                },
-                onBack = { vm.closeAllLibrariesGrid() },
-                loading = rawLibs.loading,
-                error = rawLibs.error,
-                onRetry = { vm.retryServerLibraries(allLibServer.id) },
-                cardGlowEnabled = tvSettings.cardGlowEnabled,
-                cardBorderBreathingEnabled = tvSettings.cardBorderBreathingEnabled,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-    }
-    val drawerServers = remember(accountState.activeServer, accountState.servers, accountState.isolatedAccountMode) {
-        accountState.personalServers()
-    }
-    ServerLibraryDrawerOverlay(
-        visible = nav.serverDrawerVisible,
-        servers = drawerServers,
-        activeServerId = accountState.activeServer?.id,
-        librariesForServer = { serverId ->
-            val lib = orderedServerLibraries(serverId, accountState, personalState, homeLibraryViews)
-            DrawerServerLibraries(views = lib.views, loading = lib.loading, error = lib.error)
-        },
-        onSelectServer = { srv ->
-            nav.serverDrawerVisible = false
-            if (srv.accessToken.isNullOrBlank() || srv.userId.isNullOrBlank()) {
-                nav.pendingLogin = srv
-                nav.navigateTo(Route.Login, hasServers)
-                return@ServerLibraryDrawerOverlay
-            }
-            val active = accountState.activeServer
-            val sameActive = active != null &&
-                srv.id == active.id &&
-                srv.userId == active.userId &&
-                srv.baseUrl == active.baseUrl &&
-                srv.accessToken == active.accessToken &&
-                hasHomeItems
-            if (!sameActive) {
-                vm.openServer(srv)
-                nav.resetTo(Route.Dashboard, resetScroll = true)
-                if (nav.dashboardTab != DashboardTab.HOME || appSettings.hideHomeRecommendations) {
-                    nav.dashboardReturnFocus = DashboardReturnFocus(
-                        DASHBOARD_RETURN_TOPBAR_SECTION,
-                        TOPBAR_IDX_ACCOUNT.toString(),
-                        TOPBAR_IDX_ACCOUNT,
-                    )
-                }
-            } else if (activeRoute != Route.Dashboard) {
-                nav.dashboardReturnFocus = DashboardReturnFocus(
-                    DASHBOARD_RETURN_TOPBAR_SECTION,
-                    TOPBAR_IDX_ACCOUNT.toString(),
-                    TOPBAR_IDX_ACCOUNT,
-                )
-                nav.resetTo(Route.Dashboard, resetScroll = false)
-            }
-        },
-        onSelectRoute = { serverId, routeUrl -> vm.selectServerRoute(serverId, routeUrl) },
-        onOpenLibraryView = { srv, view ->
-            nav.serverDrawerVisible = false
-            nav.openLibraryFromDrawerOrGrid(srv, view, hasServers, accountState.activeServer, activeRoute)
-        },
-        onOpenAllLibraries = { srv ->
-            nav.serverDrawerVisible = false
-            vm.openAllLibrariesGrid(srv)
-        },
-        onRetryServerLibraries = { serverId -> vm.retryServerLibraries(serverId) },
-        onAddServer = {
-            nav.serverDrawerVisible = false
-            nav.addAccountRoute(hasServers)
-        },
-        onManageAccounts = {
-            nav.serverDrawerVisible = false
-            nav.navigateTo(Route.WhoIsWatching, hasServers)
-        },
-        onDismiss = { nav.serverDrawerVisible = false },
-        modifier = Modifier.fillMaxSize(),
-    )
 }

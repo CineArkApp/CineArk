@@ -29,13 +29,16 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,6 +70,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,9 +81,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
@@ -86,8 +94,10 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
@@ -230,6 +240,93 @@ fun rememberArkPivotBringIntoViewSpec(
 }
 
 /**
+ * 统一横向书架入口焦点控制器：
+ * - 当焦点从行外经由上下方向键切入未获焦的横向 `LazyRow` 时，拦截 Compose 默认 2D 几何寻焦，
+ *   强制落焦至当前最左可见首卡（未滚动过即第 1 张卡片），彻底消除顶部宽控件按 ↓ 误落第 2 张卡并触发左枢轴左滑的问题。
+ * - 通过 `attachedCount` 实时跟踪 `entryRequester` 挂载计数，绝不向 Compose 返回未初始化的 `FocusRequester`。
+ */
+@Stable
+class ArkHorizontalRowEntryFocus internal constructor(
+    val entryRequester: FocusRequester,
+    private val entryIndexState: State<Int>,
+) {
+    var rowFocused: Boolean by mutableStateOf(false)
+        internal set
+    internal val attachmentCounter = FocusAttachmentCounter()
+    internal val isAttached: Boolean get() = attachmentCounter.isAttached
+
+    val entryIndex: Int get() = entryIndexState.value
+
+    fun shouldAttach(index: Int): Boolean = index == entryIndex
+}
+
+@Composable
+fun rememberArkHorizontalRowEntryFocus(
+    listState: LazyListState,
+    itemCount: Int,
+    externalEntryRequester: FocusRequester? = null,
+    customEntryIndex: (() -> Int)? = null,
+): ArkHorizontalRowEntryFocus {
+    val internalRequester = remember { FocusRequester() }
+    val requester = externalEntryRequester ?: internalRequester
+    val entryIndexState = remember(listState, itemCount, customEntryIndex) {
+        derivedStateOf {
+            if (itemCount <= 0) {
+                -1
+            } else {
+                (customEntryIndex?.invoke() ?: listState.firstVisibleItemIndex)
+                    .coerceIn(0, itemCount - 1)
+            }
+        }
+    }
+    return remember(requester, entryIndexState) {
+        ArkHorizontalRowEntryFocus(requester, entryIndexState)
+    }
+}
+
+@OptIn(ExperimentalComposeUiApi::class)
+fun Modifier.arkHorizontalRowEntryContainer(
+    entryFocus: ArkHorizontalRowEntryFocus,
+    enabled: Boolean = true,
+    onRowFocusChanged: ((Boolean) -> Unit)? = null,
+): Modifier = this
+    .focusProperties {
+        enter = { direction ->
+            if (enabled &&
+                !entryFocus.rowFocused &&
+                (direction == FocusDirection.Down || direction == FocusDirection.Up) &&
+                entryFocus.isAttached
+            ) {
+                entryFocus.entryRequester
+            } else {
+                FocusRequester.Default
+            }
+        }
+    }
+    .focusGroup()
+    .onFocusChanged {
+        val hasFocus = it.hasFocus
+        entryFocus.rowFocused = hasFocus
+        onRowFocusChanged?.invoke(hasFocus)
+    }
+
+@Composable
+fun Modifier.arkHorizontalRowEntryItem(
+    entryFocus: ArkHorizontalRowEntryFocus,
+    index: Int,
+    attachRequester: Boolean = true,
+): Modifier {
+    val isEntry = entryFocus.shouldAttach(index)
+    return if (isEntry && attachRequester) {
+        this
+            .trackFocusAttachment(entryFocus.attachmentCounter)
+            .focusRequester(entryFocus.entryRequester)
+    } else {
+        this
+    }
+}
+
+/**
  * CineArk 影院栏目标题组件：
  * 左侧嵌入放映机琥珀金→珊瑚橙竖向灯柱，文字固定 21sp 并通过 GPU graphicsLayer 做 0.88x ↔ 1.0x 缩放与透明度过渡。
  */
@@ -367,7 +464,7 @@ fun ArkCardWatchBadge(
                     fontWeight = FontWeight.Bold,
                     fontFeatureSettings = "tnum",
                 ),
-                color = ArkFocusText,
+                color = ArkTextOnGold,
                 maxLines = 1,
             )
         }
@@ -433,7 +530,7 @@ fun ArkCardCaption(
     val profile = LocalArkUiProfile.current
     val density = LocalDensity.current
     val captionAlphaState = animateFloatAsState(
-        targetValue = if (rowFocused) 1f else if (alwaysShow) 0.86f else 0f,
+        targetValue = if (rowFocused) 1f else if (alwaysShow) 0.72f else 0f,
         animationSpec = tween(
             durationMillis = if (rowFocused) 120 else 90,
             easing = FastOutSlowInEasing,
@@ -446,13 +543,13 @@ fun ArkCardCaption(
         label = "arkCardTitleAlpha",
     )
     val shiftPxState = animateFloatAsState(
-        targetValue = if (cardFocused) with(density) { 9.dp.toPx() } else 0f,
+        targetValue = if (cardFocused) with(density) { 12.dp.toPx() } else 0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 1100f),
         label = "arkCardCaptionShift",
     )
     val minHeight = if (twoLines) {
-        if (subtitleMaxLines > 1) 74.dp else 62.dp
-    } else 40.dp
+        if (subtitleMaxLines > 1) 66.dp else 54.dp
+    } else 34.dp
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -461,7 +558,7 @@ fun ArkCardCaption(
                 alpha = captionAlphaState.value
                 translationY = shiftPxState.value
             }
-            .padding(top = 10.dp),
+            .padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -474,6 +571,18 @@ fun ArkCardCaption(
             textAlign = TextAlign.Center,
             modifier = Modifier
                 .fillMaxWidth()
+                .then(
+                    if (cardFocused) {
+                        Modifier.basicMarquee(
+                            iterations = Int.MAX_VALUE,
+                            initialDelayMillis = 700,
+                            repeatDelayMillis = 1500,
+                            velocity = 30.dp,
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .graphicsLayer { alpha = titleAlphaState.value },
         )
         if (twoLines && !subtitle.isNullOrBlank()) {
@@ -490,6 +599,55 @@ fun ArkCardCaption(
             )
         }
     }
+}
+
+/**
+ * 透明 DstIn 垂直边缘渐隐遮罩：
+ * - 仅在 `showTopFade || showBottomFade` 为真时启用 `CompositingStrategy.Offscreen`，静止未滚动时零离屏开销；
+ * - 相比不透明纯色遮罩，内容通过 alpha 通道平滑淡入任意动态氛围背景，彻底消除背景色差导致的 1px 水平暗线。
+ */
+fun Modifier.arkVerticalEdgeFade(
+    topFadeHeight: Dp = 0.dp,
+    bottomFadeHeight: Dp = 0.dp,
+    showTopFade: Boolean = topFadeHeight > 0.dp,
+    showBottomFade: Boolean = bottomFadeHeight > 0.dp,
+): Modifier {
+    val applyTop = showTopFade && topFadeHeight > 0.dp
+    val applyBottom = showBottomFade && bottomFadeHeight > 0.dp
+    if (!applyTop && !applyBottom) return this
+    return this
+        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            if (applyTop) {
+                val topPx = topFadeHeight.toPx().coerceAtMost(size.height * 0.5f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        1f to Color.Black,
+                        startY = 0f,
+                        endY = topPx,
+                    ),
+                    size = Size(size.width, topPx),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+            if (applyBottom) {
+                val botPx = bottomFadeHeight.toPx().coerceAtMost(size.height * 0.5f)
+                val startY = (size.height - botPx).coerceAtLeast(0f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.Black,
+                        1f to Color.Transparent,
+                        startY = startY,
+                        endY = size.height,
+                    ),
+                    topLeft = Offset(0f, startY),
+                    size = Size(size.width, botPx),
+                    blendMode = BlendMode.DstIn,
+                )
+            }
+        }
 }
 
 

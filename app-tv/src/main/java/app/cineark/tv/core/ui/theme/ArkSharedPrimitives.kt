@@ -27,6 +27,8 @@ internal val DashboardLibraryTileBrush = Brush.linearGradient(
 internal val ResumePillShape = RoundedCornerShape(percent = 50)
 
 private val GlobalHintShape = RoundedCornerShape(percent = 50)
+internal val TvHintSafeEndPadding = 48.dp
+internal val TvHintSafeBottomPadding = 28.dp
 
 /** 右下角 CineArk 遥控键位提示胶囊。 */
 @Composable
@@ -39,7 +41,7 @@ fun GlobalHintText(
         modifier = modifier
             .clip(GlobalHintShape)
             .background(CineArkGlassFill, GlobalHintShape)
-            .border(1.dp, CineArkBorderSubtle, GlobalHintShape)
+            .border(1.dp, CineArkGlassBorder, GlobalHintShape)
             .padding(horizontal = 14.dp, vertical = 6.dp),
     ) {
         Text(

@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.BrightnessHigh
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Lock
@@ -59,7 +62,7 @@ import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.core.ui.theme.ArkAccentGold
-import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
@@ -97,6 +100,9 @@ internal fun PlayerTouchGestureLayer(
     onTouchSeekCancel: (identity: PlaybackSeekIdentity?) -> Unit,
     modifier: Modifier = Modifier,
     playbackIdentity: PlaybackSeekIdentity? = null,
+    aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    onPinchAspectMode: ((PlayerAspectMode) -> Unit)? = null,
+    onCenterGestureHudActiveChange: (Boolean) -> Unit = {},
 ) {
     val density = LocalDensity.current
     val edgeGuardPx = with(density) { 28.dp.toPx() }
@@ -104,9 +110,12 @@ internal fun PlayerTouchGestureLayer(
     var transientHudTick by remember { mutableIntStateOf(0) }
     var speedBoostActive by remember { mutableStateOf(false) }
     var seekDragActive by remember { mutableStateOf(false) }
+    var pinchActive by remember { mutableStateOf(false) }
     var activeSeekIdentity by remember { mutableStateOf<PlaybackSeekIdentity?>(null) }
 
     val curLocked by rememberUpdatedState(screenLocked)
+    val curAspectMode by rememberUpdatedState(aspectMode)
+    val curPinchAspect by rememberUpdatedState(onPinchAspectMode)
     val curPlaying by rememberUpdatedState(isPlaying)
     val curPlaybackIdentity by rememberUpdatedState(playbackIdentity)
     val curPosProvider by rememberUpdatedState(positionMsProvider)
@@ -120,6 +129,12 @@ internal fun PlayerTouchGestureLayer(
     val curSeekPreview by rememberUpdatedState(onTouchSeekPreview)
     val curSeekCommit by rememberUpdatedState(onTouchSeekCommit)
     val curSeekCancel by rememberUpdatedState(onTouchSeekCancel)
+    val curCenterHudChange by rememberUpdatedState(onCenterGestureHudActiveChange)
+    val isCenterGestureHud = activeHud is TouchGestureHud.Level || activeHud is TouchGestureHud.QuickLabel
+
+    LaunchedEffect(isCenterGestureHud) {
+        curCenterHudChange(isCenterGestureHud)
+    }
 
     LaunchedEffect(playbackIdentity) {
         val staleIdentity = activeSeekIdentity
@@ -148,6 +163,7 @@ internal fun PlayerTouchGestureLayer(
             if (activeHud is TouchGestureHud.Level) {
                 activeHud = null
             }
+            curCenterHudChange(false)
         }
     }
 
@@ -163,6 +179,42 @@ internal fun PlayerTouchGestureLayer(
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    var cumulativeZoom = 1f
+                    var switchedInGesture = false
+                    var multiTouchSeen = false
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedCount = event.changes.count { it.pressed }
+                        if (pressedCount >= 2 && !curLocked && !speedBoostActive && curPinchAspect != null) {
+                            multiTouchSeen = true
+                            pinchActive = true
+                            val zoomChange = event.calculateZoom()
+                            if (zoomChange.isFinite() && zoomChange > 0f) {
+                                cumulativeZoom *= zoomChange
+                            }
+                            if (!switchedInGesture) {
+                                if (cumulativeZoom >= 1.18f && curAspectMode != PlayerAspectMode.ZOOM) {
+                                    switchedInGesture = true
+                                    curPinchAspect?.invoke(PlayerAspectMode.ZOOM)
+                                    activeHud = TouchGestureHud.QuickLabel("画面比例：填满裁切", Icons.Rounded.AspectRatio)
+                                    transientHudTick += 1
+                                } else if (cumulativeZoom <= 0.84f && curAspectMode != PlayerAspectMode.FIT) {
+                                    switchedInGesture = true
+                                    curPinchAspect?.invoke(PlayerAspectMode.FIT)
+                                    activeHud = TouchGestureHud.QuickLabel("画面比例：适应屏幕", Icons.Rounded.AspectRatio)
+                                    transientHudTick += 1
+                                }
+                            }
+                            event.changes.forEach { it.consume() }
+                        }
+                    } while (event.changes.any { it.pressed })
+                    if (multiTouchSeen) {
+                        pinchActive = false
+                    }
+                }
+            }
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = {
@@ -238,7 +290,7 @@ internal fun PlayerTouchGestureLayer(
                         dragSeekIdentity = null
                     },
                     onDrag = { change, dragAmount ->
-                        if (curLocked || speedBoostActive) return@detectDragGestures
+                        if (curLocked || speedBoostActive || pinchActive) return@detectDragGestures
                         totalDx += dragAmount.x
                         totalDy += dragAmount.y
                         if (axis == TouchDragAxis.NONE) {
@@ -367,14 +419,14 @@ internal fun PlayerTouchGestureLayer(
                 Icon(
                     imageVector = Icons.Rounded.Speed,
                     contentDescription = null,
-                    tint = ArkFocusText,
+                    tint = ArkTextOnGold,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = "${formatSpeedLabel(sp)} 倍速播放中",
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp),
                     fontWeight = FontWeight.Bold,
-                    color = ArkFocusText,
+                    color = ArkTextOnGold,
                 )
             }
         }

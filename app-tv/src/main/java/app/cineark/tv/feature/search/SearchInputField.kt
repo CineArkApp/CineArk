@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -52,15 +53,15 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkAccentGold
-import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusBorder
 import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
-import app.cineark.tv.core.ui.theme.CineArkControlHover
-import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkFocusSurface
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.CinemaInputFieldIdleBg
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
@@ -86,112 +87,144 @@ internal fun ArkSearchField(
     val inputFocus = remember { FocusRequester() }
     var containerFocused by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
+    var exitingEdit by remember { mutableStateOf(false) }
     var inputEverFocused by remember(editing) { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
 
-    fun exitEditing(afterExit: (() -> Unit)? = null) {
-        editing = false
+    // 两帧零空窗交接：先将焦点归还给搜索框容器再卸载 BasicTextField，避免回车提交时掉空跳至顶栏账号。
+    fun exitEditing(restoreFocus: Boolean = true, afterExit: (() -> Unit)? = null) {
+        if (!editing && !exitingEdit) return
+        exitingEdit = true
         keyboardController?.hide()
         scope.launch {
-            yield()
-            runCatching { if (afterExit != null) afterExit() else focusRequester.requestFocus() }
+            withFrameNanos { }
+            if (restoreFocus) runCatching { focusRequester.requestFocus() }
+            editing = false
+            exitingEdit = false
+            if (afterExit != null) {
+                withFrameNanos { }
+                runCatching { afterExit() }
+            }
         }
     }
 
-    ArkBackHandler(enabled = editing) { exitEditing() }
+    ArkBackHandler(enabled = editing) { exitEditing(restoreFocus = true) }
     LaunchedEffect(editing) {
-        if (editing) { yield(); runCatching { inputFocus.requestFocus() }; keyboardController?.show() }
+        if (editing) {
+            withFrameNanos { }
+            runCatching { inputFocus.requestFocus() }
+            keyboardController?.show()
+        }
     }
 
     val highlighted = editing || containerFocused
     Row(
-        modifier
-            .fillMaxWidth()
-            .height(47.dp)
-            .clip(SearchFieldShape)
-            .background(if (highlighted) CineArkControlHover else CineArkControlIdle)
-            .border(
-                width = if (highlighted) 2.dp else 1.dp,
-                color = when { editing -> ArkAccentGold; containerFocused -> ArkFocusBg; else -> CineArkBorderStrong },
-                shape = SearchFieldShape,
-            )
-            .padding(start = 16.dp, end = 8.dp),
+        modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Icon(
-            imageVector = Icons.Filled.Search, contentDescription = null,
-            tint = if (highlighted) ArkAccentGold else ArkTextSecondary, modifier = Modifier.size(22.dp),
-        )
-        Spacer(Modifier.width(12.dp))
         Row(
             modifier = Modifier
                 .weight(1f)
-                .focusRequester(focusRequester)
-                .onFocusChanged { containerFocused = it.isFocused }
-                .onPreviewKeyEvent { event ->
-                    if (!editing && event.type == KeyEventType.KeyDown) {
-                        when (event.key) {
-                            Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { editing = true; true }
-                            Key.DirectionUp -> { onMoveUp(); true }
-                            Key.DirectionDown -> { onMoveDown(); true }
-                            else -> false
-                        }
-                    } else false
-                }
-                .clickable(enabled = !editing, interactionSource = remember { MutableInteractionSource() }, indication = null) { editing = true }
-                .focusable(enabled = !editing),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (!editing) {
-                Text(
-                    text = query.ifEmpty { "搜索电影、剧集..." },
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (query.isEmpty()) CineArkTextDim else ArkTextPrimary,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
-                )
-                if (containerFocused && LocalArkUiProfile.current.isTv) {
-                    Text(text = "确定输入", style = MaterialTheme.typography.labelSmall, color = ArkHintGrey)
-                }
-            } else {
-                BasicTextField(
-                    value = query, onValueChange = onValueChange, singleLine = true,
-                    cursorBrush = SolidColor(ArkAccentGold),
-                    textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { exitEditing(onSearch) }, onDone = { exitEditing(onSearch) }),
-                    decorationBox = { inner ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (query.isEmpty()) Text("搜索电影、剧集...", style = MaterialTheme.typography.titleMedium, color = CineArkTextDim)
-                            inner()
-                        }
+                .height(47.dp)
+                .clip(SearchFieldShape)
+                .background(if (highlighted) CineArkFocusSurface else CinemaInputFieldIdleBg)
+                .border(
+                    width = if (highlighted) 2.dp else 1.dp,
+                    color = when {
+                        editing -> ArkAccentGold
+                        containerFocused -> ArkFocusBorder
+                        else -> CineArkGlassBorder
                     },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(inputFocus)
-                        .onFocusChanged { st ->
-                            if (st.isFocused) inputEverFocused = true
-                            else if (inputEverFocused) { editing = false; keyboardController?.hide() }
-                        }
-                        .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                            when {
-                                (event.key == Key.Enter || event.key == Key.NumPadEnter) && query.isNotBlank() -> { exitEditing(onSearch); true }
-                                event.key == Key.DirectionUp -> { exitEditing(onMoveUp); true }
-                                event.key == Key.DirectionDown -> { exitEditing(onMoveDown); true }
-                                event.key == Key.Escape -> { exitEditing(); true }
+                    shape = SearchFieldShape,
+                )
+                .padding(start = 16.dp, end = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Search, contentDescription = null,
+                tint = if (highlighted) ArkAccentGold else ArkTextSecondary, modifier = Modifier.size(22.dp),
+            )
+            Spacer(Modifier.width(12.dp))
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { containerFocused = it.isFocused }
+                    .onPreviewKeyEvent { event ->
+                        if (!editing && event.type == KeyEventType.KeyDown) {
+                            when (event.key) {
+                                Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { editing = true; true }
+                                Key.DirectionUp -> { onMoveUp(); true }
+                                Key.DirectionDown -> { onMoveDown(); true }
                                 else -> false
                             }
+                        } else false
+                    }
+                    .clickable(enabled = !editing, interactionSource = remember { MutableInteractionSource() }, indication = null) { editing = true }
+                    .focusable(enabled = !editing || exitingEdit),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (!editing) {
+                    Text(
+                        text = query.ifEmpty { "搜索电影、剧集..." },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (query.isEmpty()) CineArkTextDim else ArkTextPrimary,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    if (containerFocused && LocalArkUiProfile.current.isTv) {
+                        Text(text = "确定输入", style = MaterialTheme.typography.labelSmall, color = ArkHintGrey)
+                    }
+                } else {
+                    BasicTextField(
+                        value = query, onValueChange = onValueChange, singleLine = true,
+                        cursorBrush = SolidColor(ArkAccentGold),
+                        textStyle = MaterialTheme.typography.titleMedium.copy(color = ArkTextPrimary),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(
+                            onSearch = { exitEditing(restoreFocus = true, afterExit = onSearch) },
+                            onDone = { exitEditing(restoreFocus = true, afterExit = onSearch) },
+                        ),
+                        decorationBox = { inner ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (query.isEmpty()) Text("搜索电影、剧集...", style = MaterialTheme.typography.titleMedium, color = CineArkTextDim)
+                                inner()
+                            }
                         },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(inputFocus)
+                            .onFocusChanged { st ->
+                                if (st.isFocused) inputEverFocused = true
+                                else if (inputEverFocused && !exitingEdit) {
+                                    editing = false
+                                    keyboardController?.hide()
+                                }
+                            }
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when {
+                                    (event.key == Key.Enter || event.key == Key.NumPadEnter) && query.isNotBlank() -> {
+                                        exitEditing(restoreFocus = true, afterExit = onSearch)
+                                        true
+                                    }
+                                    event.key == Key.DirectionUp -> { exitEditing(restoreFocus = true, afterExit = onMoveUp); true }
+                                    event.key == Key.DirectionDown -> { exitEditing(restoreFocus = true, afterExit = onMoveDown); true }
+                                    event.key == Key.Escape -> { exitEditing(restoreFocus = true); true }
+                                    else -> false
+                                }
+                            },
+                    )
+                }
+            }
+            if (searching) {
+                CircularProgressIndicator(
+                    color = ArkAccentGold, strokeWidth = 2.dp,
+                    modifier = Modifier.padding(start = 8.dp).size(16.dp),
                 )
             }
-        }
-        if (searching) {
-            CircularProgressIndicator(
-                color = ArkAccentGold, strokeWidth = 2.dp,
-                modifier = Modifier.padding(horizontal = 6.dp).size(16.dp),
-            )
         }
         if (query.isNotEmpty()) {
             SearchFieldActionButtons(

@@ -33,7 +33,8 @@ internal class AppNavigationController(
     var navState by mutableStateOf(NavState())
     var pendingLogin by mutableStateOf<MediaServer?>(null)
     var dashboardTab by mutableStateOf(DashboardTab.HOME)
-    var serverDrawerVisible by mutableStateOf(false)
+    var lastHubTab by mutableStateOf(DashboardTab.HISTORY)
+    var hubServerFilterId by mutableStateOf<String?>(null)
     var menuAccount by mutableStateOf<WatchAccount?>(null)
     var editingProfileAccount by mutableStateOf<WatchAccount?>(null)
     var editingRouteAccount by mutableStateOf<WatchAccount?>(null)
@@ -45,9 +46,9 @@ internal class AppNavigationController(
     var dashboardListState = LazyListState()
     var historyListState = LazyListState()
     var historyGridState = LazyGridState()
+    var hubLibraryGridState = LazyGridState()
+    var hubFavoritesGridState = LazyGridState()
     var favoritesListState = LazyListState()
-    var personalExpandedGridState = LazyGridState()
-    var personalExpandedReturnCardKey by mutableStateOf<String?>(null)
     var dashboardRowListStates = mutableMapOf<String, LazyListState>()
     var dashboardHeroIndex by mutableIntStateOf(0)
     var dashboardInitialHeroLanded by mutableStateOf(false)
@@ -89,16 +90,13 @@ internal class AppNavigationController(
         dashboardListState = LazyListState()
         historyListState = LazyListState()
         historyGridState = LazyGridState()
+        hubLibraryGridState = LazyGridState()
+        hubFavoritesGridState = LazyGridState()
         favoritesListState = LazyListState()
-        personalExpandedGridState = LazyGridState()
-        personalExpandedReturnCardKey = null
         dashboardRowListStates = mutableMapOf()
         dashboardHeroIndex = 0
         dashboardInitialHeroLanded = false
         dashboardReturnFocus = null
-        serverDrawerVisible = false
-        vm.closePersonalExpandedGrid()
-        vm.closeAllLibrariesGrid()
         resetLibraryBrowseState()
         resetSearchBrowseState()
     }
@@ -132,8 +130,13 @@ internal class AppNavigationController(
             val activeSrv = vm.accountState.value.activeServer
             val switchingServer = targetServer != null &&
                 (activeSrv == null || targetServer.id != activeSrv.id || targetServer.cacheScope() != activeSrv.cacheScope())
+            val isPlaylist = item.serverItemType.equals("Playlist", ignoreCase = true)
             val isBoxSet = item.serverItemType.equals("BoxSet", ignoreCase = true)
-            val containerDefaultSort = if (isBoxSet) LibrarySortBy.PREMIERE else LibrarySortBy.NAME
+            val containerDefaultSort = when {
+                isPlaylist -> LibrarySortBy.PLAYLIST_ORDER
+                isBoxSet -> LibrarySortBy.PREMIERE
+                else -> LibrarySortBy.NAME
+            }
             if (activeRoute == Route.Library && !switchingServer) {
                 libraryContainerScrollStack.addLast(
                     LibraryContainerBackSnapshot(
@@ -163,16 +166,15 @@ internal class AppNavigationController(
                     dashboardListState = LazyListState()
                     historyListState = LazyListState()
                     historyGridState = LazyGridState()
+                    hubLibraryGridState = LazyGridState()
+                    hubFavoritesGridState = LazyGridState()
                     favoritesListState = LazyListState()
-                    personalExpandedGridState = LazyGridState()
-                    personalExpandedReturnCardKey = null
                     dashboardRowListStates = mutableMapOf()
                     dashboardHeroIndex = 0
                     dashboardInitialHeroLanded = false
                     dashboardReturnFocus = if (dashboardTab != DashboardTab.HOME || vm.settingsStore.state.value.hideHomeRecommendations) {
                         DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT)
                     } else null
-                    vm.closePersonalExpandedGrid()
                     resetSearchBrowseState()
                 }
                 resetLibraryBrowseState()
@@ -216,9 +218,9 @@ internal class AppNavigationController(
             dashboardListState = LazyListState()
             historyListState = LazyListState()
             historyGridState = LazyGridState()
+            hubLibraryGridState = LazyGridState()
+            hubFavoritesGridState = LazyGridState()
             favoritesListState = LazyListState()
-            personalExpandedGridState = LazyGridState()
-            personalExpandedReturnCardKey = null
             dashboardRowListStates = mutableMapOf()
             dashboardHeroIndex = 0
             dashboardInitialHeroLanded = false
@@ -227,7 +229,6 @@ internal class AppNavigationController(
             } else {
                 null
             }
-            vm.closePersonalExpandedGrid()
             searchQuery = ""
         }
         resetLibraryBrowseState()

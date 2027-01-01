@@ -1,6 +1,7 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +48,9 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import app.cineark.tv.core.settings.AudioOutputMode
 
 @Composable
@@ -56,20 +60,47 @@ internal fun BentoDanmakuRootTab(
     controller: PlayerController,
     settings: AppSettingsStore.Settings,
     settingsStore: AppSettingsStore?,
-    firstContentFocus: FocusRequester,
-    pickerFocus: FocusRequester,
+    firstContentFocus: TrackedFocusRequester,
+    pickerFocus: TrackedFocusRequester,
     focusTab: () -> Unit,
     onOpenPicker: () -> Unit,
 ) {
     val (dmSub, dmWarn) = formatDanmakuTileStatus(dmState.loading, dmState.count, dmState.message)
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    fun syncDanmakuStyle(
+        opacity: Float = settings.danmakuOpacity,
+        fontSize: String = settings.danmakuFontSize,
+        speed: String = settings.danmakuSpeed,
+        area: String = settings.danmakuArea,
+        blockTop: Boolean = settings.danmakuBlockTop,
+        blockBottom: Boolean = settings.danmakuBlockBottom,
+        blockColor: Boolean = settings.danmakuBlockColor,
+        density: String = settings.danmakuDensity,
+    ) {
+        controller.applyDanmakuStyle(
+            opacity = opacity,
+            fontSizeLabel = fontSize,
+            speedLabel = speed,
+            areaLabel = area,
+            blockTop = blockTop,
+            blockBottom = blockBottom,
+            blockColor = blockColor,
+            densityLabel = density,
+        )
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            BentoTileContainer(
+            BentoHorizontalMetricTile(
+                icon = Icons.Rounded.ChatBubbleOutline,
+                title = "弹幕",
+                value = if (danmakuOn) "已开启" else "已关闭",
                 active = danmakuOn,
-                focusRequester = firstContentFocus,
+                iconTint = if (danmakuOn) CineArkGoldLight else CineArkOnDark.copy(alpha = 0.72f),
+                valueColor = if (danmakuOn) CineArkGoldLight else ArkTextSecondary,
+                titlePrimary = true,
+                focusRequester = firstContentFocus.requester,
                 onMoveUp = focusTab,
                 onClick = {
                     controller.setDanmakuEnabled(!danmakuOn)
@@ -77,77 +108,23 @@ internal fun BentoDanmakuRootTab(
                 },
                 modifier = Modifier
                     .weight(1f)
-                    .height(82.dp),
-            ) { focused ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ChatBubbleOutline,
-                        contentDescription = null,
-                        tint = if (danmakuOn || focused) Color.White else CineArkOnDark.copy(alpha = 0.76f),
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = "弹幕",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = if (danmakuOn) "已开启" else "已关闭",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (danmakuOn) CineArkGoldLight else ArkTextSecondary,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+                    .trackFocusAttachment(firstContentFocus.attachment),
+            )
 
-            BentoTileContainer(
-                active = false,
-                focusRequester = pickerFocus,
+            BentoHorizontalMetricTile(
+                icon = Icons.Rounded.Search,
+                title = if (dmState.loading) "搜索中…" else "搜片 / 选集",
+                value = dmSub,
+                iconTint = CineArkGoldLight,
+                valueColor = if (dmWarn) CineArkWarning else CineArkSuccessSoft,
+                titlePrimary = true,
+                focusRequester = pickerFocus.requester,
                 onMoveUp = focusTab,
                 onClick = onOpenPicker,
                 modifier = Modifier
                     .weight(1f)
-                    .height(82.dp),
-            ) { _ ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null,
-                        tint = CineArkGoldLight,
-                        modifier = Modifier.size(20.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = if (dmState.loading) "搜索中…" else "搜片 / 选集",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color.White,
-                            maxLines = 1,
-                        )
-                        Text(
-                            text = dmSub,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (dmWarn) CineArkWarning else CineArkSuccessSoft,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
+                    .trackFocusAttachment(pickerFocus.attachment),
+            )
         }
 
         BentoOffsetStepperTile(
@@ -160,7 +137,7 @@ internal fun BentoDanmakuRootTab(
             opacity = settings.danmakuOpacity,
             onAdjust = { next ->
                 settingsStore?.setDanmakuOpacity(next)
-                controller.applyDanmakuStyle(next, settings.danmakuFontSize, settings.danmakuSpeed, settings.danmakuArea)
+                syncDanmakuStyle(opacity = next)
             },
         )
 
@@ -177,7 +154,7 @@ internal fun BentoDanmakuRootTab(
                 onStep = { dir ->
                     val next = BENTO_DM_FONT_STEPS[(sizeIdx + dir + BENTO_DM_FONT_STEPS.size) % BENTO_DM_FONT_STEPS.size]
                     settingsStore?.setDanmakuFontSize(next)
-                    controller.applyDanmakuStyle(settings.danmakuOpacity, next, settings.danmakuSpeed, settings.danmakuArea)
+                    syncDanmakuStyle(fontSize = next)
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -191,7 +168,7 @@ internal fun BentoDanmakuRootTab(
                 onStep = { dir ->
                     val next = BENTO_DM_SPEED_STEPS[(speedIdx + dir + BENTO_DM_SPEED_STEPS.size) % BENTO_DM_SPEED_STEPS.size]
                     settingsStore?.setDanmakuSpeed(next)
-                    controller.applyDanmakuStyle(settings.danmakuOpacity, settings.danmakuFontSize, next, settings.danmakuArea)
+                    syncDanmakuStyle(speed = next)
                 },
                 modifier = Modifier.weight(1f),
             )
@@ -211,10 +188,75 @@ internal fun BentoDanmakuRootTab(
                 onStep = { dir ->
                     val next = BENTO_DM_AREA_STEPS[(areaIdx + dir + BENTO_DM_AREA_STEPS.size) % BENTO_DM_AREA_STEPS.size]
                     settingsStore?.setDanmakuArea(next)
-                    controller.applyDanmakuStyle(settings.danmakuOpacity, settings.danmakuFontSize, settings.danmakuSpeed, next)
+                    syncDanmakuStyle(area = next)
                 },
                 modifier = Modifier.weight(1f),
             )
+        }
+
+        val densityIdx = resolveBentoStepIndex(BENTO_DM_DENSITY_STEPS, settings.danmakuDensity, 1)
+        BentoSegmentedOptionTile(
+            label = "密度",
+            options = BENTO_DM_DENSITY_STEPS,
+            selectedIndex = densityIdx,
+            optionFontSize = 12,
+            fixedLabelWidth = true,
+            onMoveLeft = null,
+            onSelectIndex = { nextIdx ->
+                val next = BENTO_DM_DENSITY_STEPS[nextIdx]
+                settingsStore?.setDanmakuDensity(next)
+                syncDanmakuStyle(density = next)
+            },
+        )
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            val filterItems = listOf(
+                Triple("禁顶部", settings.danmakuBlockTop) {
+                    val next = !settings.danmakuBlockTop
+                    settingsStore?.setDanmakuBlockTop(next)
+                    syncDanmakuStyle(blockTop = next)
+                },
+                Triple("禁底部", settings.danmakuBlockBottom) {
+                    val next = !settings.danmakuBlockBottom
+                    settingsStore?.setDanmakuBlockBottom(next)
+                    syncDanmakuStyle(blockBottom = next)
+                },
+                Triple("禁彩色", settings.danmakuBlockColor) {
+                    val next = !settings.danmakuBlockColor
+                    settingsStore?.setDanmakuBlockColor(next)
+                    syncDanmakuStyle(blockColor = next)
+                },
+            )
+            filterItems.forEach { (label, active, toggle) ->
+                BentoTileContainer(
+                    active = active,
+                    onClick = toggle,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(34.dp),
+                ) { focused ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontSize = 12.sp,
+                            fontWeight = if (active || focused) FontWeight.Bold else FontWeight.Medium,
+                            color = when {
+                                active -> CineArkGoldLight
+                                focused -> Color.White
+                                else -> CineArkOnDark.copy(alpha = 0.80f)
+                            },
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -227,42 +269,93 @@ internal fun BentoSubtitleTab(
     settings: AppSettingsStore.Settings,
     settingsStore: AppSettingsStore?,
     listScrollState: ScrollState,
-    firstContentFocus: FocusRequester,
+    firstContentFocus: TrackedFocusRequester,
     focusTab: () -> Unit,
     onClosePanel: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val subIdx = resolveBentoStepIndex(BENTO_SUB_SIZE_STEPS, settings.subtitleSize, 1)
-        BentoSegmentedOptionTile(
-            label = "字号",
-            options = BENTO_SUB_SIZE_STEPS,
-            selectedIndex = subIdx,
-            optionFontSize = 12,
-            fixedLabelWidth = true,
-            focusRequester = firstContentFocus,
-            onMoveUp = focusTab,
-            onMoveLeft = null,
-            onSelectIndex = { nextIdx ->
-                val next = BENTO_SUB_SIZE_STEPS[nextIdx]
-                settingsStore?.setSubtitleSize(next)
-                controller.setAssFontScaleForLabel(next)
-            },
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            val subIdx = resolveBentoStepIndex(BENTO_SUB_SIZE_STEPS, settings.subtitleSize, 1)
+            BentoCompactValueTile(
+                title = "字号",
+                value = settings.subtitleSize,
+                stepTotal = BENTO_SUB_SIZE_STEPS.size,
+                stepIndex = subIdx,
+                focusRequester = firstContentFocus.requester,
+                onMoveUp = focusTab,
+                onMoveLeft = onClosePanel,
+                onStep = { dir ->
+                    val next = BENTO_SUB_SIZE_STEPS[(subIdx + dir + BENTO_SUB_SIZE_STEPS.size) % BENTO_SUB_SIZE_STEPS.size]
+                    settingsStore?.setSubtitleSize(next)
+                    controller.setAssFontScaleForLabel(next)
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .trackFocusAttachment(firstContentFocus.attachment),
+            )
 
-        BentoSubtitleOffsetTile(
+            val posIdx = resolveBentoStepIndex(BENTO_SUB_POS_STEPS, settings.subtitlePosition, 1)
+            BentoCompactValueTile(
+                title = "位置",
+                value = settings.subtitlePosition,
+                stepTotal = BENTO_SUB_POS_STEPS.size,
+                stepIndex = posIdx,
+                onMoveUp = focusTab,
+                onStep = { dir ->
+                    val next = BENTO_SUB_POS_STEPS[(posIdx + dir + BENTO_SUB_POS_STEPS.size) % BENTO_SUB_POS_STEPS.size]
+                    settingsStore?.setSubtitlePosition(next)
+                },
+                modifier = Modifier.weight(1f),
+            )
+
+            val colorIdx = resolveBentoStepIndex(BENTO_SUB_COLOR_STEPS, settings.subtitleColor, 0)
+            val colorSwatch = when (settings.subtitleColor) {
+                "黄色" -> CineArkGoldLight
+                "浅灰" -> Color(0xFFB8C0CE)
+                else -> Color.White
+            }
+            BentoCompactValueTile(
+                title = "颜色",
+                value = settings.subtitleColor,
+                stepTotal = BENTO_SUB_COLOR_STEPS.size,
+                stepIndex = colorIdx,
+                onMoveUp = focusTab,
+                leadingIcon = {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(BentoPillShape)
+                            .background(colorSwatch),
+                    )
+                },
+                onStep = { dir ->
+                    val next = BENTO_SUB_COLOR_STEPS[(colorIdx + dir + BENTO_SUB_COLOR_STEPS.size) % BENTO_SUB_COLOR_STEPS.size]
+                    settingsStore?.setSubtitleColor(next)
+                },
+                modifier = Modifier.weight(1f),
+            )
+        }
+
+        BentoOffsetStepperTile(
             offsetMs = controller.subtitleOffsetMs,
             onAdjust = { delta -> controller.adjustSubtitleOffsetMs(delta) },
             onReset = { controller.setSubtitleOffsetMs(0L) },
+            stepMs = SUBTITLE_OFFSET_MICRO_STEP_MS,
+            formatValue = ::formatSubtitleOffsetLabel,
+            hintText = "← -0.1s · 确定归零 · +0.1s →",
             onMoveLeft = null,
         )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 216.dp)
+                .heightIn(max = 240.dp)
                 .verticalScroll(listScrollState)
-                .padding(vertical = 3.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             BentoListCard(
                 title = "关闭字幕",
@@ -291,85 +384,6 @@ internal fun BentoSubtitleTab(
 }
 
 @Composable
-private fun BentoSubtitleOffsetTile(
-    offsetMs: Long,
-    onAdjust: (Long) -> Unit,
-    onReset: () -> Unit,
-    onMoveLeft: (() -> Unit)? = null,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color.White.copy(alpha = 0.05f))
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "时间偏移",
-                style = MaterialTheme.typography.bodyMedium,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = CineArkOnDark.copy(alpha = 0.88f),
-            )
-            Text(
-                text = formatSubtitleOffsetLabel(offsetMs),
-                style = MaterialTheme.typography.labelMedium,
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = if (offsetMs == 0L) ArkTextSecondary else CineArkGoldLight,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val steps = listOf(
-                "-0.5s" to { onAdjust(-SUBTITLE_OFFSET_COARSE_STEP_MS) },
-                "-0.1s" to { onAdjust(-SUBTITLE_OFFSET_MICRO_STEP_MS) },
-                "归零" to onReset,
-                "+0.1s" to { onAdjust(+SUBTITLE_OFFSET_MICRO_STEP_MS) },
-                "+0.5s" to { onAdjust(+SUBTITLE_OFFSET_COARSE_STEP_MS) },
-            )
-            steps.forEachIndexed { idx, (label, action) ->
-                val isResetActive = label == "归零" && offsetMs != 0L
-                BentoTileContainer(
-                    active = isResetActive,
-                    onMoveLeft = if (idx == 0) onMoveLeft else null,
-                    onClick = action,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(34.dp),
-                ) { focused ->
-                    Box(
-                        modifier = Modifier.fillMaxHeight().fillMaxWidth(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isResetActive || focused) FontWeight.Bold else FontWeight.SemiBold,
-                            color = when {
-                                focused -> Color.White
-                                isResetActive -> CineArkGoldLight
-                                else -> Color.White
-                            },
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 internal fun BentoAudioTab(
     audioTracks: List<Pair<Int, String>>,
     selectedAud: Int?,
@@ -377,11 +391,11 @@ internal fun BentoAudioTab(
     settings: AppSettingsStore.Settings,
     settingsStore: AppSettingsStore?,
     listScrollState: ScrollState,
-    firstContentFocus: FocusRequester,
+    firstContentFocus: TrackedFocusRequester,
     focusTab: () -> Unit,
     onClosePanel: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         val showIec = true
         val audioModes = AudioOutputMode.entriesForPlatform(isTv = showIec)
         val effectiveMode = AudioOutputMode.effectiveForPlatform(settings.audioOutputModeEnum, isTv = showIec)
@@ -392,7 +406,8 @@ internal fun BentoAudioTab(
             selectedIndex = modeIdx,
             optionFontSize = 11,
             fixedLabelWidth = true,
-            focusRequester = firstContentFocus,
+            focusRequester = firstContentFocus.requester,
+            focusAttachment = firstContentFocus.attachment,
             onMoveUp = focusTab,
             onMoveLeft = null,
             onSelectIndex = { nextIdx ->
@@ -407,8 +422,8 @@ internal fun BentoAudioTab(
                 .fillMaxWidth()
                 .heightIn(max = 260.dp)
                 .verticalScroll(listScrollState)
-                .padding(vertical = 3.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (audioTracks.isEmpty()) {
                 BentoListCard(
@@ -422,10 +437,7 @@ internal fun BentoAudioTab(
                     val isSel = selectedAud == idx
                     BentoListCard(
                         title = label,
-                        subtitle = if (isSel) "当前音轨" else null,
-                        badgeRight = if (isSel) "当前" else null,
                         selected = isSel,
-                        useSapphireActive = isSel,
                         onMoveLeft = onClosePanel,
                         onClick = { controller.selectAudioTrack(idx) },
                     )
@@ -443,6 +455,7 @@ internal fun BentoSegmentedOptionTile(
     optionFontSize: Int,
     fixedLabelWidth: Boolean,
     focusRequester: FocusRequester? = null,
+    focusAttachment: FocusAttachmentCounter? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveLeft: (() -> Unit)?,
     onSelectIndex: (Int) -> Unit,
@@ -450,6 +463,7 @@ internal fun BentoSegmentedOptionTile(
     BentoTileContainer(
         active = false,
         focusRequester = focusRequester,
+        focusAttachment = focusAttachment,
         onMoveUp = onMoveUp,
         onMoveLeft = onMoveLeft,
         onKeyEvent = { event ->
@@ -471,9 +485,9 @@ internal fun BentoSegmentedOptionTile(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = label,
@@ -486,28 +500,32 @@ internal fun BentoSegmentedOptionTile(
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(9.dp))
                     .background(CineArkBg.copy(alpha = 0.25f))
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 options.forEachIndexed { idx, step ->
                     val active = idx == selectedIndex
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(7.dp))
                             .background(if (active) ArkFocusBg else Color.Transparent)
+                            .then(
+                                if (active) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+                                else Modifier,
+                            )
                             .focusProperties { canFocus = false }
                             .clickable { onSelectIndex(idx) }
-                            .padding(vertical = 5.dp),
+                            .padding(vertical = 4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = step,
                             fontSize = optionFontSize.sp,
                             fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            color = if (active) ArkFocusText else CineArkOnDark.copy(alpha = 0.72f),
+                            color = if (active) CineArkGoldLight else CineArkOnDark.copy(alpha = 0.72f),
                             maxLines = 1,
                         )
                     }

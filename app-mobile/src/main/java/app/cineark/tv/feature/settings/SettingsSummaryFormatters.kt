@@ -9,22 +9,24 @@ import app.cineark.tv.core.data.home.HomeChart
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
 import app.cineark.tv.core.data.home.HomeChartLayoutPreset
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.theme.ArkFocusBg
-import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
+import app.cineark.tv.core.ui.theme.CineArkFocusBorder
+import app.cineark.tv.core.ui.theme.CineArkFocusSubText
+import app.cineark.tv.core.ui.theme.CineArkFocusSurface
+import app.cineark.tv.core.ui.theme.CineArkFocusText
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkSuccess
 import app.cineark.tv.core.ui.theme.CineArkSurface
-import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.CineArkWarning
 
-/** 「Cinema Control Deck · 影院控制台」设置页专用色板（映射至 CineArkTheme 语义色板）。 */
+/** 「Cinema Control Deck · 影院控制台」设置页专用色板（与 TV 端暖曜石语义色板同源）。 */
 internal object SettingsDeckPalette {
     val CanvasBg = CineArkCanvasElevated
     val HeaderGlassBg = CineArkGlassFill
@@ -32,14 +34,15 @@ internal object SettingsDeckPalette {
     val CardBorder = CineArkGlassBorder
     val StageBg = CineArkBg
     val RowIdleBg = Color.Transparent
-    val RowFocusBg = ArkFocusBg
-    val RowFocusText = ArkFocusText
-    val RowFocusSubText = CineArkTextOnFocusMuted
+    val RowFocusBg = CineArkFocusSurface
+    val RowFocusBorder = CineArkFocusBorder
+    val RowFocusText = CineArkFocusText
+    val RowFocusSubText = CineArkFocusSubText
     val TextPrimary = ArkTextPrimary
     val TextSecondary = ArkTextSecondary
     val TextMuted = ArkHintGrey
     val ChipBg = CineArkGlassHighlight
-    val ChipFocusBg = CineArkBg.copy(alpha = 0.12f)
+    val ChipFocusBg = CineArkPrimary.copy(alpha = 0.20f)
     val StatusGreen = CineArkSuccess
     val StatusAmber = CineArkWarning
 }

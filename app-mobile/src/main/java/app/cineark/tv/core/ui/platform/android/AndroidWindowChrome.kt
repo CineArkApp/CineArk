@@ -6,15 +6,41 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.provider.Settings
+import android.view.Window
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import kotlin.math.roundToInt
+
+internal fun Window.applyPlaybackSystemBars(playing: Boolean) {
+    val insets = ViewCompat.getRootWindowInsets(decorView)
+    val gestures = insets?.getInsets(WindowInsetsCompat.Type.systemGestures())
+    val navigation = insets?.getInsetsIgnoringVisibility(WindowInsetsCompat.Type.navigationBars())
+    // 隐藏手势导航栏会使部分系统在横屏拦截首次侧滑，要求用户再滑一次。
+    val edgeBack = gestures != null && navigation != null &&
+        (gestures.left > navigation.left || gestures.right > navigation.right)
+    WindowCompat.getInsetsController(this, decorView).apply {
+        isAppearanceLightStatusBars = false
+        isAppearanceLightNavigationBars = false
+        systemBarsBehavior = if (playing && edgeBack) {
+            WindowInsetsControllerCompat.BEHAVIOR_DEFAULT
+        } else {
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+        if (playing && !edgeBack) {
+            hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            hide(WindowInsetsCompat.Type.statusBars())
+            show(WindowInsetsCompat.Type.navigationBars())
+        }
+    }
+}
 
 /**
  * Android 端窗口控制实现：屏幕常亮、沉浸式全屏与方向请求。
@@ -34,27 +60,33 @@ class AndroidArkWindowChrome(private val activity: Activity?) : ArkWindowChrome 
 
     override fun setImmersiveFullscreen(enabled: Boolean) {
         val window = activity?.window ?: return
-        runCatching {
-            val controller = WindowCompat.getInsetsController(window, window.decorView)
-            controller.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (enabled) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                // 退出播放页时仅恢复系统导航栏，保持全 App 状态栏沉浸隐藏。
-                controller.show(WindowInsetsCompat.Type.navigationBars())
-                controller.hide(WindowInsetsCompat.Type.statusBars())
-            }
-        }
+        runCatching { window.applyPlaybackSystemBars(enabled) }
     }
 
     override fun requestOrientation(landscape: Boolean?) {
         val act = activity ?: return
         runCatching {
-            act.requestedOrientation = when (landscape) {
-                true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-                false -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                null -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            when (landscape) {
+                true -> act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                false -> act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                null -> {
+                    // PiP 小窗期间 smallestScreenWidthDp 会缩小到 ~150-250dp，绝不能据此误判平板为手机而锁死竖屏。
+                    if (act.isInPictureInPictureMode) {
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        return
+                    }
+                    val isCompactPhone = act.resources.configuration.smallestScreenWidthDp in 1..599
+                    val autoRotateOn = runCatching {
+                        Settings.System.getInt(act.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
+                    }.getOrDefault(true)
+                    if (isCompactPhone && !autoRotateOn) {
+                        // ColorOS 17 等定制系统在关闭自动旋转时请求 SENSOR_LANDSCAPE 会把窗口 mUserRotation 锁在 ROTATION_90，
+                        // 若切回 UNSPECIFIED 会再次弹回横屏；锁定自动旋转的手机在非播放页直接保持 PORTRAIT。
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                    } else {
+                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    }
+                }
             }
         }
     }

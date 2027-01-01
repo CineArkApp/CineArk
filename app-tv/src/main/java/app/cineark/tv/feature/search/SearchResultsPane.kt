@@ -94,6 +94,8 @@ internal fun SearchResultsContentBody(
     onSaveReturnFocus: ((SearchReturnFocus) -> Unit)? = null,
     onReturnFocusConsumed: (() -> Unit)? = null,
     onResultsFocusSettled: () -> Unit = {},
+    onResultsFocusChanged: ((Boolean) -> Unit)? = null,
+    onFallbackToSearchField: (() -> Unit)? = null,
     showCardWatchIndicators: Boolean,
     showCardRatings: Boolean,
     cardGlowEnabled: Boolean,
@@ -157,6 +159,9 @@ internal fun SearchResultsContentBody(
             var focusedCardKey by remember { mutableStateOf<String?>(null) }
             val latestResultsFocused by rememberUpdatedState(resultsFocused)
             val latestFocusedCardKey by rememberUpdatedState(focusedCardKey)
+            LaunchedEffect(resultsFocused) {
+                onResultsFocusChanged?.invoke(resultsFocused)
+            }
             val resolvedReturn = remember(activeReturn, allRows) {
                 val target = activeReturn ?: return@remember null
                 val rowIdx = allRows.indexOfFirst { it.key == target.rowKey }
@@ -177,6 +182,16 @@ internal fun SearchResultsContentBody(
                 }
                 val rowIdx = allRows.indexOfFirst { it.key == pending.rowKey }
                 if (rowIdx < 0 || allRows[rowIdx].cards.isEmpty()) {
+                    withFrameNanos { }
+                    if (allRows.isNotEmpty()) {
+                        resultsListState.scrollToItem(0)
+                        withFrameNanos { }
+                        if (runCatching { firstResultFocus.requestFocus() }.isFailure) {
+                            onFallbackToSearchField?.invoke()
+                        }
+                    } else {
+                        onFallbackToSearchField?.invoke()
+                    }
                     onResultsFocusSettled()
                     onReturnFocusConsumed?.invoke()
                     return@LaunchedEffect
@@ -217,7 +232,17 @@ internal fun SearchResultsContentBody(
                     if (attempt >= 12) delay(16)
                 }
                 if (!landed) {
-                    runCatching { firstResultFocus.requestFocus() }
+                    if (allRows.isNotEmpty()) {
+                        resultsListState.scrollToItem(0)
+                        withFrameNanos { }
+                        val ok = runCatching { firstResultFocus.requestFocus() }.isSuccess
+                        withFrameNanos { }
+                        if (!ok || !latestResultsFocused) {
+                            onFallbackToSearchField?.invoke()
+                        }
+                    } else {
+                        onFallbackToSearchField?.invoke()
+                    }
                 }
                 onResultsFocusSettled()
                 onReturnFocusConsumed?.invoke()
@@ -231,7 +256,7 @@ internal fun SearchResultsContentBody(
                         if (!it.hasFocus) focusedCardKey = null
                     },
                 verticalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(bottom = 32.dp),
+                contentPadding = PaddingValues(bottom = 44.dp),
             ) {
                 itemsIndexed(allRows, key = { _, row -> row.key }) { rowIdx, row ->
                     val hState = remember(row.key, rowListStates) {
@@ -374,7 +399,7 @@ internal fun SearchScopePill(
         label = "searchScopePillScale",
     )
     val bgColor = when { focused -> ArkFocusBg; selected -> CineArkGlassFillWarm; else -> CineArkGlassFill }
-    val borderColor = when { focused -> Color.White; selected -> CineArkPrimary.copy(alpha = 0.55f); else -> CineArkGlassBorder }
+    val borderColor = when { focused -> CineArkGoldLight; selected -> CineArkPrimary.copy(alpha = 0.55f); else -> CineArkGlassBorder }
     val textColor = when { focused -> ArkFocusText; selected -> CineArkGoldLight; else -> ArkTextSecondary }
     Row(
         modifier = modifier
@@ -382,7 +407,7 @@ internal fun SearchScopePill(
             .graphicsLayer { val s = scaleState.value; scaleX = s; scaleY = s }
             .clip(SearchPillShape)
             .background(bgColor, SearchPillShape)
-            .border(1.dp, borderColor, SearchPillShape)
+            .border(if (focused) 2.dp else 1.dp, borderColor, SearchPillShape)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .arkInteractive(onClick = onClick)
@@ -399,7 +424,7 @@ internal fun SearchScopePill(
         if (showRetryIcon) {
             Icon(
                 imageVector = Icons.Filled.Refresh, contentDescription = "重试",
-                tint = if (focused) ArkFocusText else ArkAccentGold, modifier = Modifier.size(13.dp),
+                tint = if (focused) CineArkGoldLight else ArkAccentGold, modifier = Modifier.size(13.dp),
             )
         }
     }

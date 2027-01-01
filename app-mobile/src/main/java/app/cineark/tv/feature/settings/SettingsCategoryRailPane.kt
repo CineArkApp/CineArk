@@ -1,6 +1,8 @@
 package app.cineark.tv.feature.settings
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,22 +15,37 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.ArkFormFactor
 import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
+import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.feature.server.MediaLibraryView
 
 @Composable
@@ -139,6 +156,7 @@ internal fun SettingsMultiPaneLayout(
     middleScrollState: ScrollState,
     activeAccountLabel: String?,
     activeServerLabel: String?,
+    onSwitchServerClick: (() -> Unit)? = null,
     onBack: () -> Unit,
     onRailFocus: (SettingsCategory) -> Unit,
     onRailClick: (SettingsCategory) -> Unit,
@@ -148,6 +166,7 @@ internal fun SettingsMultiPaneLayout(
 ) {
     val hPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 36.dp else 24.dp
     val vPad = if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 16.dp else 14.dp
+    val showBackButton = resolveShouldShowPageBackButton(profile) || profile.formFactor == ArkFormFactor.TABLET || subPage != null
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -162,11 +181,14 @@ internal fun SettingsMultiPaneLayout(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (resolveShouldShowPageBackButton(profile)) ArkCompactBackButton(onClick = onBack)
+            if (showBackButton) ArkCompactBackButton(onClick = onBack)
             Box(modifier = Modifier.weight(1f)) {
                 SettingsDeckHeader(
-                    selected = selected, subPage = subPage,
-                    activeAccountLabel = activeAccountLabel, activeServerLabel = activeServerLabel,
+                    selected = selected,
+                    subPage = subPage,
+                    activeAccountLabel = activeAccountLabel,
+                    activeServerLabel = activeServerLabel,
+                    onSwitchServerClick = onSwitchServerClick,
                 )
             }
         }
@@ -177,10 +199,72 @@ internal fun SettingsMultiPaneLayout(
         ) {
             Column(
                 modifier = Modifier
-                    .width(if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 204.dp else 188.dp)
-                    .fillMaxHeight(),
+                    .width(if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 216.dp else 204.dp)
+                    .fillMaxHeight()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
+                val srvLabel = activeServerLabel?.takeIf { it.isNotBlank() }
+                val accLabel = activeAccountLabel?.takeIf { it.isNotBlank() }
+                if (onSwitchServerClick != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(SettingsDeckPalette.CardBg)
+                            .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(14.dp))
+                            .arkInteractive(onClick = onSwitchServerClick)
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .background(CineArkPalette.SettingsCategories.DisplayVisual.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(SettingsDeckPalette.StatusGreen),
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp),
+                        ) {
+                            Text(
+                                text = srvLabel ?: accLabel ?: "服务器与账号",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = SettingsDeckPalette.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (srvLabel != null && accLabel != null) {
+                                    "$accLabel · 切换服务器"
+                                } else {
+                                    "切换服务器或管理账号"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SettingsDeckPalette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "切换服务器",
+                            tint = SettingsDeckPalette.TextMuted,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
                 SettingsCategory.entries.forEach { category ->
                     CategoryRailItem(
                         category = category,

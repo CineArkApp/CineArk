@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -21,11 +22,15 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
@@ -106,14 +111,29 @@ fun DashboardScreen(
     unpinLeftFocus: Boolean = false,
     onLibraryViewClick: (MediaLibraryView) -> Unit = {},
     onRemoveResume: (LibraryItem) -> Unit = {},
+    isResumeItemFavorite: (LibraryItem) -> Boolean = { false },
+    onToggleResumeFavorite: (LibraryItem) -> Unit = {},
+    onToggleResumePlayed: (LibraryItem) -> Unit = {},
     personalHistoryShelf: PersonalHistoryShelf? = null,
     personalFavoritesShelf: PersonalFavoritesShelf? = null,
     onPersonalClick: (PersonalCard) -> Unit = { onItemClick(it.item) },
     onPersonalPlay: (PersonalCard) -> Unit = { onPersonalClick(it) },
+    isCardFavorite: (PersonalCard) -> Boolean = { false },
+    onTogglePersonalFavorite: (PersonalCard) -> Unit = {},
+    onTogglePersonalPlayed: (PersonalCard) -> Unit = {},
     onRemovePersonalResume: (PersonalCard) -> Unit = { onRemoveResume(it.item) },
     onRemovePersonalFavorite: (PersonalCard) -> Unit = {},
     onRetryHistoryServer: (String) -> Unit = {},
     onRetryFavoritesServer: (String) -> Unit = {},
+    hubServers: List<MediaServer> = emptyList(),
+    activeServerId: String? = null,
+    hubServerFilterId: String? = null,
+    onSelectHubServerFilterId: (String?) -> Unit = {},
+    hubServerLibraries: List<HubServerLibrariesSection> = emptyList(),
+    hubTargetTab: DashboardTab = DashboardTab.HISTORY,
+    onOpenServerLibraryView: (MediaServer, MediaLibraryView) -> Unit = { _, view -> onLibraryViewClick(view) },
+    onManageServerLibraries: ((MediaServer) -> Unit)? = null,
+    onRetryLibraryServer: (String) -> Unit = {},
     personalExpandedGrid: PersonalExpandedGridTarget? = null,
     personalExpandedGridCards: List<PersonalCard> = emptyList(),
     personalExpandedGridState: LazyGridState? = null,
@@ -132,6 +152,8 @@ fun DashboardScreen(
     listState: LazyListState? = null,
     historyListState: LazyListState? = null,
     historyGridState: LazyGridState? = null,
+    hubLibraryGridState: LazyGridState? = null,
+    hubFavoritesGridState: LazyGridState? = null,
     favoritesListState: LazyListState? = null,
     rowListStates: MutableMap<String, LazyListState>? = null,
     externalHeroIndex: Int? = null,
@@ -192,6 +214,9 @@ fun DashboardScreen(
     var returnToHeroSignal by remember { mutableIntStateOf(0) }
     val focusedBodyImageUrlFlow = remember { MutableStateFlow<String?>(null) }
 
+    val anchorRegistry = remember { CardMenuAnchorRegistry() }
+    var actionAnchorRect by remember { mutableStateOf<Rect?>(null) }
+    var actionTouchPoint by remember { mutableStateOf<Offset?>(null) }
     var homeResumeMenuTarget by remember { mutableStateOf<LibraryItem?>(null) }
     var personalActionTarget by remember { mutableStateOf<Pair<PersonalCard, PersonalFeed>?>(null) }
     val hasAnySheet = homeResumeMenuTarget != null || personalActionTarget != null
@@ -206,6 +231,10 @@ fun DashboardScreen(
     val effectiveHistoryListState = historyListState ?: internalHistoryListState
     val internalHistoryGridState = rememberLazyGridState()
     val effectiveHistoryGridState = historyGridState ?: internalHistoryGridState
+    val internalHubLibraryGridState = rememberLazyGridState()
+    val effectiveHubLibraryGridState = hubLibraryGridState ?: internalHubLibraryGridState
+    val internalHubFavoritesGridState = rememberLazyGridState()
+    val effectiveHubFavoritesGridState = hubFavoritesGridState ?: internalHubFavoritesGridState
     val internalExpandedGridState = rememberLazyGridState()
     val effectiveExpandedGridState = personalExpandedGridState ?: internalExpandedGridState
     val internalFavListState = rememberLazyListState()
@@ -267,10 +296,15 @@ fun DashboardScreen(
         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
     )
 
+    CompositionLocalProvider(LocalCardMenuAnchorRegistry provides anchorRegistry) {
     Box(
         modifier
             .fillMaxSize()
             .background(DashboardBg)
+            .trackCardMenuTouchOrigin(anchorRegistry)
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) anchorRegistry.rootOriginInWindow = coords.positionInWindow()
+            }
 
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown &&
@@ -340,13 +374,30 @@ fun DashboardScreen(
                 ratingSources = ratingSources,
                 unpinLeftFocus = unpinLeftFocus,
                 onLibraryViewClick = onLibraryViewClick,
-                onHomeResumeLongPress = { homeResumeMenuTarget = it },
+                onHomeResumeLongPress = { item ->
+                    actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                    actionTouchPoint = anchorRegistry.snapshotTouchPoint()
+                    homeResumeMenuTarget = item
+                },
                 historyShelf = effectiveHistoryShelf,
                 favoritesShelf = effectiveFavoritesShelf,
                 onPersonalClick = onPersonalClick,
-                onPersonalMoreClick = { card, feed -> personalActionTarget = card to feed },
+                onPersonalMoreClick = { card, feed ->
+                    actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                    actionTouchPoint = anchorRegistry.snapshotTouchPoint()
+                    personalActionTarget = card to feed
+                },
                 onRetryHistoryServer = onRetryHistoryServer,
                 onRetryFavoritesServer = onRetryFavoritesServer,
+                hubServers = hubServers,
+                activeServerId = activeServerId,
+                hubServerFilterId = hubServerFilterId,
+                onSelectHubServerFilterId = onSelectHubServerFilterId,
+                hubServerLibraries = hubServerLibraries,
+                onSelectHubSubTab = onTabSelected,
+                onOpenServerLibraryView = onOpenServerLibraryView,
+                onManageServerLibraries = onManageServerLibraries,
+                onRetryLibraryServer = onRetryLibraryServer,
                 onOpenPersonalExpandedGrid = onOpenPersonalExpandedGrid,
                 onNavigateUpToTopBar = returnToTopBar,
                 loading = loading,
@@ -357,6 +408,8 @@ fun DashboardScreen(
                 listState = effectiveListState,
                 historyListState = effectiveHistoryListState,
                 historyGridState = effectiveHistoryGridState,
+                hubLibraryGridState = effectiveHubLibraryGridState,
+                hubFavoritesGridState = effectiveHubFavoritesGridState,
                 favoritesListState = effectiveFavListState,
                 rowListStates = effectiveRowListStates,
                 externalHeroIndex = externalHeroIndex,
@@ -382,6 +435,8 @@ fun DashboardScreen(
                 effectiveListState = effectiveListState,
                 personalExpandedGrid = personalExpandedGrid,
                 hasModal = hasModal,
+                showCompactBar = false,
+                hubTargetTab = hubTargetTab,
                 blockTopBarForBodyReturn = blockTopBarForBodyReturn,
                 topBarFocused = topBarFocused,
                 requestingTopBarFocus = requestingTopBarFocus,
@@ -409,17 +464,38 @@ fun DashboardScreen(
             cardAppearance = cardAppearance,
             personalActionTarget = personalActionTarget,
             homeResumeMenuTarget = homeResumeMenuTarget,
+            actionAnchorRect = actionAnchorRect,
+            actionTouchPoint = actionTouchPoint,
             onPersonalExpandedItemClick = onPersonalExpandedItemClick,
             onPersonalClick = onPersonalClick,
             onPersonalPlay = onPersonalPlay,
+            isCardFavorite = isCardFavorite,
+            onTogglePersonalFavorite = onTogglePersonalFavorite,
+            onTogglePersonalPlayed = onTogglePersonalPlayed,
             onRemovePersonalResume = onRemovePersonalResume,
             onRemovePersonalFavorite = onRemovePersonalFavorite,
+            isResumeItemFavorite = isResumeItemFavorite,
+            onToggleResumeFavorite = onToggleResumeFavorite,
+            onToggleResumePlayed = onToggleResumePlayed,
             onRemoveResume = onRemoveResume,
-            onSetPersonalActionTarget = { personalActionTarget = it },
-            onSetHomeResumeMenuTarget = { homeResumeMenuTarget = it },
+            onSetPersonalActionTarget = { target ->
+                if (target != null) {
+                    actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                    actionTouchPoint = anchorRegistry.snapshotTouchPoint()
+                }
+                personalActionTarget = target
+            },
+            onSetHomeResumeMenuTarget = { target ->
+                if (target != null) {
+                    actionAnchorRect = anchorRegistry.snapshotLocalAnchor()
+                    actionTouchPoint = anchorRegistry.snapshotTouchPoint()
+                }
+                homeResumeMenuTarget = target
+            },
             onBodyCardFocused = { url -> if (!url.isNullOrBlank()) focusedBodyImageUrlFlow.value = url },
             onClosePersonalExpandedGrid = onClosePersonalExpandedGrid,
             onPersonalExpandedReturnFocusConsumed = onPersonalExpandedReturnFocusConsumed,
         )
+    }
     }
 }

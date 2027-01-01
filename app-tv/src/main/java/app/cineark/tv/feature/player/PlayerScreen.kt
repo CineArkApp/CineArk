@@ -105,7 +105,8 @@ fun PlayerScreen(
     }
 
     val displayRateController = rememberPlayerDisplayRateController(controller, session, tvSettings)
-    val previewBitmap = rememberSeekPreviewBitmap(session, httpClient, activeSeekPreviewMs)
+    val seekThumbnailSession = rememberSeekThumbnailSession(session, httpClient)
+    val previewBitmap = rememberSeekPreviewBitmap(seekThumbnailSession, activeSeekPreviewMs)
     val player = controller?.player
     val isBuffering = controller == null || controller.isBuffering
     val promptSeg = controller?.activeIntroSegment
@@ -209,7 +210,7 @@ fun PlayerScreen(
                     event = event,
                     controller = controller,
                     displayRateController = displayRateController,
-                    episodeDrawerVisible = ui.episodeDrawerVisible,
+                    episodeDrawerVisible = ui.episodeDrawerVisible || ui.chapterDrawerVisible,
                     nextEpisode = nextEpisode,
                     episodes = episodes,
                     currentItemId = session?.item?.id,
@@ -218,7 +219,9 @@ fun PlayerScreen(
                     onTriggerSeekStep = triggerSeekStep,
                     onSelectEpisode = handleSelectEpisode,
                     onClosePanel = { ui.resetPanelState() },
-                    onOpenPlaybackPanel = { ui.openPanel(OsdPanel.PLAYBACK, null, false, null) },
+                    onOpenPlaybackPanel = {
+                        if (controller != null) ui.openPanel(OsdPanel.PLAYBACK, null, false, null)
+                    },
                     onToggleInfoHud = { ui.showInfoHud = !ui.showInfoHud },
                 )
             },
@@ -231,8 +234,8 @@ fun PlayerScreen(
         val displayTitle = remember(session.item) { formatPlayerDisplayTitle(session.item) }
         PlayerVideoSurfaceHost(
             controller = controller, player = player, settings = settings, aspectMode = ui.aspectMode,
-            displayRateController = displayRateController, episodeDrawerVisible = ui.episodeDrawerVisible,
-            osdVisible = ui.osdVisible, hasModalOverlay = hasModalOverlay || showAutoNextCard, isPaused = isPaused,
+            displayRateController = displayRateController, episodeDrawerVisible = ui.episodeDrawerVisible || ui.chapterDrawerVisible,
+            osdVisible = ui.osdVisible, bentoPanelOpen = ui.panel != null, hasModalOverlay = hasModalOverlay || showAutoNextCard, isPaused = isPaused,
             seekPreviewMs = activeSeekPreviewMs, videoFocusRequester = videoFocusRequester,
             onTryCommitSeekPreview = {
                 val liveIdentity = resolvePlaybackSeekIdentity(latestSession, latestController)
@@ -248,7 +251,9 @@ fun PlayerScreen(
             onTriggerSeekStep = triggerSeekStep,
         )
 
-        controller?.let { DanmakuOverlay(it) }
+        if (!isPaused) {
+            controller?.let { DanmakuOverlay(it) }
+        }
 
         PlayerHudPromptHost(
             session = session, controller = controller, player = player, displayTitle = displayTitle,
@@ -276,7 +281,10 @@ fun PlayerScreen(
             osdVisible = ui.osdVisible, seekPreviewMs = activeSeekPreviewMs, hasModalOverlay = hasModalOverlay,
             episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
             promptSeg = promptSeg,
-            episodeDrawerVisible = ui.episodeDrawerVisible, episodeViewMode = ui.episodeViewMode,
+            episodeDrawerVisible = ui.episodeDrawerVisible,
+            chapterDrawerVisible = ui.chapterDrawerVisible,
+            seekThumbnailSession = seekThumbnailSession,
+            episodeViewMode = ui.episodeViewMode,
             panel = ui.panel, panelSubRoute = ui.panelSubRoute,
             panelOpenedDirectlyToSub = ui.panelOpenedDirectlyToSub,
             returnToOsdOnOverlayClose = ui.returnToOsdOnOverlayClose,
@@ -284,6 +292,7 @@ fun PlayerScreen(
             onBumpOsdHide = { ui.osdHideTick += 1 },
             onSetOsdVisible = { ui.osdVisible = it },
             onSetEpisodeDrawerVisible = { ui.episodeDrawerVisible = it },
+            onSetChapterDrawerVisible = { ui.chapterDrawerVisible = it },
             onSetEpisodeViewMode = { ui.episodeViewMode = it },
             onSetPanel = { ui.panel = it }, onSetPanelSubRoute = { ui.panelSubRoute = it },
             onSetPanelOpenedDirectlyToSub = { ui.panelOpenedDirectlyToSub = it },
@@ -295,7 +304,9 @@ fun PlayerScreen(
                 controller?.setAspectMode(it)
             },
             onShowToast = ui::showToast,
-            onOpenPanel = ui::openPanel, onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
+            onOpenPanel = ui::openPanel,
+            onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
+            onCloseChapterDrawer = ui::closeChapterDrawer,
             onCloseSidePanelOneStep = ui::closeSidePanelOneStep,
             onSelectEpisode = handleSelectEpisode, onSelectSeason = onSelectSeason,
             onSwitchVersion = handleSwitchVersion, onOpenItemDetails = onOpenItemDetails,

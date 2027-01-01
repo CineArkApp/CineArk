@@ -62,6 +62,7 @@ import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import androidx.compose.runtime.DisposableEffect
 import kotlinx.coroutines.launch
@@ -140,34 +141,39 @@ internal fun SearchHistorySection(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             history.forEachIndexed { index, term ->
-                val chipFocus = if (index == 0) {
-                    firstItemFocus
-                } else {
-                    itemFocusRequesters.getOrPut(term) { FocusRequester() }
-                }
-                SearchHistoryChip(
-                    term = term,
-                    isTv = isTv,
-                    focusRequester = chipFocus,
-                    onClick = { onSelect(term) },
-                    onRemove = {
-                        val nextTarget = if (isTv) {
+                androidx.compose.runtime.key(term) {
+                    val chipFocus = if (index == 0) {
+                        firstItemFocus
+                    } else {
+                        itemFocusRequesters.getOrPut(term) { FocusRequester() }
+                    }
+                    SearchHistoryChip(
+                        term = term,
+                        isTv = isTv,
+                        focusRequester = chipFocus,
+                        onClick = { onSelect(term) },
+                        onRemove = {
                             val remaining = history.filterNot { it == term }
-                            val nextTerm = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))
-                            if (nextTerm != null) {
-                                if (remaining.firstOrNull() == nextTerm) firstItemFocus
-                                else itemFocusRequesters[nextTerm]
+                            val nextTerm = if (isTv) {
+                                remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))
                             } else null
-                        } else null
-                        onRemove(term)
-                        if (nextTarget != null) {
-                            scope.launch {
-                                yield()
-                                runCatching { nextTarget.requestFocus() }
+                            onRemove(term)
+                            if (nextTerm != null) {
+                                val nextTarget = if (remaining.firstOrNull() == nextTerm) {
+                                    firstItemFocus
+                                } else {
+                                    itemFocusRequesters.getOrPut(nextTerm) { FocusRequester() }
+                                }
+                                scope.launch {
+                                    for (attempt in 0 until 4) {
+                                        androidx.compose.runtime.withFrameNanos { }
+                                        if (runCatching { nextTarget.requestFocus() }.isSuccess) break
+                                    }
+                                }
                             }
-                        }
-                    },
-                )
+                        },
+                    )
+                }
             }
         }
     }
@@ -196,7 +202,7 @@ internal fun SearchHistoryClearButton(
             }
             .clip(SearchPillShape)
             .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
-            .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
+            .border(if (focused) 2.dp else 1.dp, if (focused) CineArkGoldLight else CineArkGlassBorder, SearchPillShape)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown) {
@@ -215,7 +221,7 @@ internal fun SearchHistoryClearButton(
         Icon(
             imageVector = Icons.Filled.DeleteOutline,
             contentDescription = null,
-            tint = if (focused) ArkFocusText else ArkTextSecondary,
+            tint = if (focused) CineArkGoldLight else ArkTextSecondary,
             modifier = Modifier.size(14.dp),
         )
         Text(
@@ -253,7 +259,7 @@ internal fun SearchHistoryChip(
                 }
                 .clip(SearchPillShape)
                 .background(if (focused) ArkFocusBg else CineArkGlassFill, SearchPillShape)
-                .border(1.dp, if (focused) Color.White else CineArkGlassBorder, SearchPillShape)
+                .border(if (focused) 2.dp else 1.dp, if (focused) CineArkGoldLight else CineArkGlassBorder, SearchPillShape)
                 .focusRequester(focusRequester)
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
                 .onPreviewKeyEvent { ev ->

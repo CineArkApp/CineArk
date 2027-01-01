@@ -41,17 +41,17 @@ enum class DvBadgeSize(
     val lineHeight: TextUnit,
 ) {
     DETAILS(
-        height = 24.dp,
+        height = 26.dp,
         outerCorner = 6.dp,
         innerCorner = 4.dp,
         startPad = 8.dp,
         endPad = 4.dp,
-        fallbackPadH = 7.dp,
+        fallbackPadH = 8.dp,
         gap = 4.dp,
         chipPadH = 5.dp,
         chipPadV = 2.dp,
-        fontSize = 11.sp,
-        lineHeight = 12.sp,
+        fontSize = 11.5.sp,
+        lineHeight = 12.5.sp,
     ),
     TV_OSD(
         height = 22.dp,
@@ -67,17 +67,17 @@ enum class DvBadgeSize(
         lineHeight = 12.sp,
     ),
     MOBILE_OSD(
-        height = 20.dp,
+        height = 24.dp,
         outerCorner = 5.dp,
-        innerCorner = 3.dp,
-        startPad = 6.dp,
+        innerCorner = 4.dp,
+        startPad = 7.dp,
         endPad = 3.dp,
-        fallbackPadH = 6.dp,
-        gap = 3.dp,
-        chipPadH = 4.dp,
-        chipPadV = 1.dp,
-        fontSize = 10.sp,
-        lineHeight = 11.sp,
+        fallbackPadH = 7.dp,
+        gap = 4.dp,
+        chipPadH = 5.dp,
+        chipPadV = 2.dp,
+        fontSize = 11.5.sp,
+        lineHeight = 12.5.sp,
     ),
 }
 
@@ -240,6 +240,67 @@ fun DolbyVisionSplitBadge(
     }
 }
 
+/**
+ * 尚未探测出具体 Profile 时的杜比视界动态范围双段微标（中性玻璃色，如 `[ DV | HDR10 ]` / `[ DV | HLG ]` / `[ DV ]`）。
+ */
+@Composable
+fun DolbyVisionRangeBadge(
+    videoRange: String,
+    size: DvBadgeSize,
+    modifier: Modifier = Modifier,
+) {
+    val trimmed = videoRange.trim()
+    val plusIdx = trimmed.indexOf('+')
+    val secondaryTag = if (plusIdx >= 0) {
+        trimmed.substring(plusIdx + 1).trim().takeIf { it.isNotEmpty() }
+    } else null
+    val outerShape = RoundedCornerShape(size.outerCorner)
+    val innerShape = RoundedCornerShape(size.innerCorner)
+    Row(
+        modifier = modifier
+            .height(size.height)
+            .clip(outerShape)
+            .background(DvSafeOuterBg)
+            .border(0.8.dp, CineArkGlassBorderStrong, outerShape)
+            .padding(
+                start = size.startPad,
+                end = if (secondaryTag != null) size.endPad else size.startPad,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(size.gap),
+    ) {
+        Text(
+            text = "DV",
+            fontSize = size.fontSize,
+            lineHeight = size.lineHeight,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.3.sp,
+            color = CineArkOnDark,
+            maxLines = 1,
+            softWrap = false,
+        )
+        if (secondaryTag != null) {
+            Box(
+                modifier = Modifier
+                    .clip(innerShape)
+                    .background(DvSafeChipBg)
+                    .padding(horizontal = size.chipPadH, vertical = size.chipPadV),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = secondaryTag,
+                    fontSize = size.fontSize,
+                    lineHeight = size.lineHeight,
+                    fontWeight = FontWeight.Bold,
+                    color = CineArkOnDark,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+    }
+}
+
 /** 版本列表行内嵌杜比视界 Profile 微标（自动适配暗底静息态与浅底高亮态）。 */
 @Composable
 fun DvInlineMicroChip(
@@ -254,7 +315,7 @@ fun DvInlineMicroChip(
             text = label,
             fontSize = fontSize,
             fontWeight = FontWeight.Bold,
-            color = ArkFocusText,
+            color = ArkTextOnGold,
             maxLines = 1,
             softWrap = false,
             style = TextStyle(fontFeatureSettings = "tnum"),

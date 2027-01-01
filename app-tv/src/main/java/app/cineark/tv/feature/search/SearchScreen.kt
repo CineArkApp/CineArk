@@ -144,8 +144,14 @@ fun SearchScreen(
     val topBarRequesters = remember { List(TOPBAR_ITEM_COUNT) { FocusRequester() } }
     var topBarFocused by remember { mutableStateOf(false) }
     var focusedTopBarIndex by remember { mutableStateOf<Int?>(null) }
+    var resultsPaneFocused by remember { mutableStateOf(false) }
     val latestTopBarFocused by rememberUpdatedState(topBarFocused)
     val latestFocusedTopBarIndex by rememberUpdatedState(focusedTopBarIndex)
+    val latestResultsPaneFocused by rememberUpdatedState(resultsPaneFocused)
+    var pendingHistoryAutoFocusQuery by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(topBarFocused) {
+        if (topBarFocused) pendingHistoryAutoFocusQuery = null
+    }
     var wasExternalOverlay by remember { mutableStateOf(false) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val scope = rememberCoroutineScope()
@@ -166,7 +172,7 @@ fun SearchScreen(
         onQueryEdited(query)
     }
     DisposableEffect(Unit) { onDispose { onCancelSearch() } }
-    LaunchedEffect(profile.isTv) {
+    LaunchedEffect(profile.isTv, hasExternalOverlay) {
         if (!profile.isTv || hasExternalOverlay) return@LaunchedEffect
         if (returnFocus != null &&
             (returnFocus.rowKey == SEARCH_RETURN_TOPBAR_ROW_KEY ||
@@ -179,8 +185,10 @@ fun SearchScreen(
             runCatching { focusRequester.requestFocus() }
         } else {
             for (attempt in 0 until 16) {
-                if (runCatching { firstResultFocus.requestFocus() }.isSuccess) break
+                val ok = runCatching { firstResultFocus.requestFocus() }.isSuccess
                 withFrameNanos { }
+                if (ok && latestResultsPaneFocused) break
+                if (attempt >= 5) delay(16)
             }
         }
     }
@@ -215,11 +223,50 @@ fun SearchScreen(
         }
     }
     Box(modifier.fillMaxSize().background(ArkBgDeep)) {
-        Column(Modifier.fillMaxSize().padding(top = 110.dp)) {
+        Column(Modifier.fillMaxSize().padding(top = 94.dp)) {
             val trimmedQuery = query.trim()
             val hasResults = searchState.serverSearchResults.isNotEmpty() || searchState.searchResults.isNotEmpty()
             val hasSearchHistory = trimmedQuery.isEmpty() && searchState.searchHistory.isNotEmpty()
             val isSearchingCurrent = searchState.searchLoading || (trimmedQuery.isNotEmpty() && trimmedQuery != searchState.lastSearchQuery)
+            LaunchedEffect(
+                pendingHistoryAutoFocusQuery,
+                searchState.searchLoading,
+                searchState.lastSearchQuery,
+                searchState.searchError,
+                hasResults,
+                profile.isTv,
+            ) {
+                val pending = pendingHistoryAutoFocusQuery ?: return@LaunchedEffect
+                if (trimmedQuery != pending) {
+                    pendingHistoryAutoFocusQuery = null
+                    return@LaunchedEffect
+                }
+                if (searchState.lastSearchQuery != pending) return@LaunchedEffect
+                // 多服并行搜索时，一旦快服已发布首批结果即立刻落焦首卡（不必苦等慢/离线服超时结束 searchLoading）；
+                // 若尚无结果则继续等待全部服务器结束，无结果或报错时稳留搜索框。
+                if (!hasResults && searchState.searchLoading) return@LaunchedEffect
+                if (!profile.isTv || !hasResults || searchState.searchError != null || latestTopBarFocused) {
+                    pendingHistoryAutoFocusQuery = null
+                    return@LaunchedEffect
+                }
+                // 必须在 requestFocus() 完成后再清空 pendingHistoryAutoFocusQuery，
+                // 否则提前改动 LaunchedEffect 自身 Key 会在下帧 withFrameNanos 处直接取消协程。
+                var focused = false
+                for (attempt in 0 until 20) {
+                    withFrameNanos { }
+                    if (latestTopBarFocused) break
+                    val ok = runCatching { firstResultFocus.requestFocus() }.isSuccess
+                    withFrameNanos { }
+                    if (ok && latestResultsPaneFocused) {
+                        focused = true
+                        break
+                    }
+                    if (attempt >= 6) delay(16)
+                }
+                if (focused || latestTopBarFocused || !searchState.searchLoading) {
+                    pendingHistoryAutoFocusQuery = null
+                }
+            }
             val moveDownFromSearchField: () -> Unit = {
                 keyboardController?.hide()
                 when {
@@ -231,7 +278,17 @@ fun SearchScreen(
             ArkSearchField(
                 query = query, searching = searchState.searchLoading, focusRequester = focusRequester,
                 onValueChange = setQuery, onSearch = submitSearch,
-                onClear = { setQuery(""); onClearSearch() },
+                onClear = {
+                    if (profile.isTv) runCatching { focusRequester.requestFocus() }
+                    setQuery("")
+                    onClearSearch()
+                    if (profile.isTv) {
+                        scope.launch {
+                            withFrameNanos { }
+                            runCatching { focusRequester.requestFocus() }
+                        }
+                    }
+                },
                 onMoveUp = { keyboardController?.hide(); runCatching { topBarRequesters[TOPBAR_IDX_SEARCH].requestFocus() } },
                 onMoveDown = moveDownFromSearchField,
                 modifier = Modifier.padding(horizontal = dimens.pageMarginHorizontal),
@@ -278,10 +335,22 @@ fun SearchScreen(
                 onSaveReturnFocus = onSaveReturnFocus,
                 onReturnFocusConsumed = onReturnFocusConsumed,
                 onResultsFocusSettled = { resultReturnPending = false },
+                onResultsFocusChanged = { resultsPaneFocused = it },
+                onFallbackToSearchField = { runCatching { focusRequester.requestFocus() } },
                 showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
                 cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 unpinLeftFocus = unpinLeftFocus,
-                onSelectHistory = { term -> setQuery(term); keyboardController?.hide(); onSearch(term) },
+                onSelectHistory = { term ->
+                    val normalized = term.trim()
+                    if (profile.isTv) {
+                        // 在 SearchHistorySection 卸载前同步交接焦点给搜索框，彻底阻断焦点逃逸回顶栏「账号」
+                        runCatching { focusRequester.requestFocus() }
+                    }
+                    setQuery(term)
+                    pendingHistoryAutoFocusQuery = if (profile.isTv && normalized.isNotEmpty()) normalized else null
+                    keyboardController?.hide()
+                    onSearch(term)
+                },
                 onRemoveHistory = { term ->
                     val removingLast = searchState.searchHistory.size <= 1
                     onRemoveSearchHistory(term)

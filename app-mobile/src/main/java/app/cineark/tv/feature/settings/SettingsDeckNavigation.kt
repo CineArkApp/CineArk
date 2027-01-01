@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,8 +28,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 
 @Composable
 internal fun SettingsDeckHeader(
@@ -36,6 +39,7 @@ internal fun SettingsDeckHeader(
     subPage: SettingsSubPage?,
     activeAccountLabel: String?,
     activeServerLabel: String?,
+    onSwitchServerClick: (() -> Unit)? = null,
 ) {
     val contextLabel = remember(activeAccountLabel, activeServerLabel) {
         listOfNotNull(
@@ -96,11 +100,15 @@ internal fun SettingsDeckHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (contextLabel.isNotBlank()) {
+            if (contextLabel.isNotBlank() || onSwitchServerClick != null) {
                 Row(
                     modifier = Modifier
                         .clip(StatusBannerShape)
                         .background(CineArkGlassHighlight)
+                        .then(
+                            if (onSwitchServerClick != null) Modifier.arkInteractive(onClick = onSwitchServerClick)
+                            else Modifier,
+                        )
                         .padding(horizontal = 8.dp, vertical = 3.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -112,12 +120,20 @@ internal fun SettingsDeckHeader(
                             .background(SettingsDeckPalette.StatusGreen),
                     )
                     Text(
-                        text = contextLabel,
+                        text = contextLabel.ifBlank { "切换服务器" },
                         style = MaterialTheme.typography.labelSmall,
                         color = SettingsDeckPalette.TextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    if (onSwitchServerClick != null) {
+                        Icon(
+                            imageVector = Icons.Rounded.SwapHoriz,
+                            contentDescription = "切换服务器",
+                            tint = CineArkGoldLight,
+                            modifier = Modifier.size(13.dp),
+                        )
+                    }
                 }
             }
             Box(

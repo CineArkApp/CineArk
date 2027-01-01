@@ -65,10 +65,15 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
+import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.state.PersonalFeed
 import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalExpandedGridTarget
@@ -89,6 +94,8 @@ internal fun PersonalExpandedGridOverlay(
     modifier: Modifier = Modifier,
     gridState: LazyGridState = rememberLazyGridState(),
     focusBlocked: Boolean = false,
+    returnCardFocus: TrackedFocusRequester = rememberTrackedFocusRequester(),
+    overlayReturnGate: OverlayReturnFocusGate? = null,
     returnFocusCardKey: String? = null,
     onReturnFocusConsumed: (() -> Unit)? = null,
 ) {
@@ -97,11 +104,10 @@ internal fun PersonalExpandedGridOverlay(
     val dimens = LocalArkDimens.current
     val isCompactMobile = false
     val topSafe = 24.dp
-    val isPortrait = target.feed == PersonalFeed.FAVORITES
+    val isPortrait = target.feed == PersonalFeed.FAVORITES && target.itemType != ItemType.EPISODE
     val cols = if (isPortrait) 5 else 4
     val backFocus = remember { FocusRequester() }
     val firstCardFocus = remember { FocusRequester() }
-    val returnCardFocus = remember { FocusRequester() }
     var gridFocused by remember { mutableStateOf(false) }
     var focusedCardKey by remember { mutableStateOf<String?>(null) }
     var lastFocusedCardIdx by remember(target) { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -117,81 +123,134 @@ internal fun PersonalExpandedGridOverlay(
             gridFocusSettled = false
         }
     }
-    val returnTargetIdx = remember(cards, activeReturnKey, lastFocusedCardIdx) {
-        if (activeReturnKey.isNullOrBlank() || cards.isEmpty()) {
+    val effectiveActiveReturnKey = returnFocusCardKey ?: activeReturnKey
+    val returnTargetIdx = remember(cards, effectiveActiveReturnKey, lastFocusedCardIdx) {
+        if (effectiveActiveReturnKey.isNullOrBlank() || cards.isEmpty()) {
             -1
         } else {
-            cards.indexOfFirst { it.key == activeReturnKey }
+            cards.indexOfFirst { it.key == effectiveActiveReturnKey }
                 .takeIf { it >= 0 }
                 ?: lastFocusedCardIdx.coerceIn(0, cards.lastIndex)
         }
     }
-    val needsReturnFocus = !activeReturnKey.isNullOrBlank() && !returnConsumedLocal
+    val needsReturnFocus = !effectiveActiveReturnKey.isNullOrBlank() && !returnConsumedLocal
     val awaitingGridFocus = profile.isTv && !focusBlocked && cards.isNotEmpty() && (!gridFocusSettled || needsReturnFocus)
+    var lastFocusedCardKeyStable by remember(target) { mutableStateOf<String?>(null) }
+    LaunchedEffect(focusedCardKey) {
+        if (focusedCardKey != null) lastFocusedCardKeyStable = focusedCardKey
+    }
+    // 异步操作（如「标为已看 / 取消收藏」晚于弹窗关闭才移除卡片）卸载获焦卡片时自动就近补焦，空列表回退返回键。
+    val cardKeySnapshot = remember(cards) { cards.map { it.key } }
+    LaunchedEffect(cardKeySnapshot, focusBlocked) {
+        if (!profile.isTv || focusBlocked || !gridFocusSettled || needsReturnFocus) return@LaunchedEffect
+        val prevKey = lastFocusedCardKeyStable ?: return@LaunchedEffect
+        if (prevKey in cardKeySnapshot) return@LaunchedEffect
+        lastFocusedCardKeyStable = null
+        awaitComposeFrameOrYield()
+        if (latestGridFocused) return@LaunchedEffect
+        if (cards.isEmpty()) {
+            runCatching { backFocus.requestFocus() }
+        } else {
+            val fallbackIdx = lastFocusedCardIdx.coerceIn(0, cards.lastIndex)
+            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == fallbackIdx }) {
+                gridState.scrollToItem(fallbackIdx)
+                awaitComposeFrameOrYield()
+            }
+            for (attempt in 0 until 8) {
+                val ok = if (returnCardFocus.isAttached) {
+                    runCatching { returnCardFocus.requester.requestFocus() }.isSuccess
+                } else {
+                    if (gridState.firstVisibleItemIndex > 0) {
+                        gridState.scrollToItem(0)
+                        awaitComposeFrameOrYield()
+                    }
+                    runCatching { firstCardFocus.requestFocus() }.isSuccess
+                }
+                awaitComposeFrameOrYield()
+                if (ok && latestGridFocused) break
+                if (attempt >= 3) delay(16)
+            }
+            if (!latestGridFocused) runCatching { backFocus.requestFocus() }
+        }
+    }
 
     LaunchedEffect(target, cards.size, profile.isTv, returnTargetIdx, needsReturnFocus, focusBlocked) {
         if (focusBlocked) return@LaunchedEffect
-        if (!profile.isTv) {
+        val returnEpoch = overlayReturnGate?.currentEpoch() ?: 0
+        try {
+            if (!profile.isTv) {
+                gridFocusSettled = true
+                if (needsReturnFocus) {
+                    returnConsumedLocal = true
+                    onReturnFocusConsumed?.invoke()
+                }
+                return@LaunchedEffect
+            }
+            if (gridFocusSettled && !needsReturnFocus) return@LaunchedEffect
+            val restoreIdx = if (needsReturnFocus && returnTargetIdx >= 0) returnTargetIdx else -1
+            val desiredKey = if (restoreIdx >= 0) cards[restoreIdx].key else null
+            if (desiredKey != null && latestGridFocused && latestFocusedCardKey == desiredKey) {
+                gridFocusSettled = true
+                returnConsumedLocal = true
+                onReturnFocusConsumed?.invoke()
+                return@LaunchedEffect
+            }
+            awaitComposeFrameOrYield()
+            var landed = false
+            for (attempt in 0 until 36) {
+                if (restoreIdx >= 0) {
+                    if (gridState.layoutInfo.visibleItemsInfo.none { it.index == restoreIdx }) {
+                        gridState.scrollToItem(restoreIdx)
+                        awaitComposeFrameOrYield()
+                        continue
+                    }
+                    if (attempt == 3 || attempt == 10) {
+                        gridState.scrollToItem(restoreIdx)
+                        awaitComposeFrameOrYield()
+                    }
+                    val requested = runCatching { returnCardFocus.requester.requestFocus() }.isSuccess
+                    awaitComposeFrameOrYield()
+                    if (requested && latestGridFocused && latestFocusedCardKey == desiredKey) {
+                        awaitComposeFrameOrYield()
+                        if (latestGridFocused && latestFocusedCardKey == desiredKey) {
+                            landed = true
+                            break
+                        }
+                    }
+                } else if (cards.isNotEmpty()) {
+                    overlayReturnGate?.disarmReturn(returnEpoch)
+                    val requested = runCatching { firstCardFocus.requestFocus() }.isSuccess
+                    awaitComposeFrameOrYield()
+                    if (requested && latestGridFocused) {
+                        awaitComposeFrameOrYield()
+                        if (latestGridFocused) {
+                            landed = true
+                            break
+                        }
+                    }
+                } else {
+                    gridFocusSettled = true
+                    overlayReturnGate?.disarmReturn(returnEpoch)
+                    awaitComposeFrameOrYield()
+                    if (runCatching { backFocus.requestFocus() }.isSuccess) {
+                        landed = true
+                        break
+                    }
+                }
+                if (attempt >= 12) delay(16)
+            }
             gridFocusSettled = true
             if (needsReturnFocus) {
                 returnConsumedLocal = true
                 onReturnFocusConsumed?.invoke()
             }
-            return@LaunchedEffect
-        }
-        if (gridFocusSettled && !needsReturnFocus) return@LaunchedEffect
-        val restoreIdx = if (needsReturnFocus && returnTargetIdx >= 0) returnTargetIdx else -1
-        val desiredKey = if (restoreIdx >= 0) cards[restoreIdx].key else null
-        awaitComposeFrameOrYield()
-        var landed = false
-        for (attempt in 0 until 36) {
-            if (restoreIdx >= 0) {
-                if (gridState.layoutInfo.visibleItemsInfo.none { it.index == restoreIdx }) {
-                    gridState.scrollToItem(restoreIdx)
-                    awaitComposeFrameOrYield()
-                    continue
-                }
-                if (attempt == 3 || attempt == 10) {
-                    gridState.scrollToItem(restoreIdx)
-                    awaitComposeFrameOrYield()
-                }
-                val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
+            if (!landed && !latestGridFocused) {
+                overlayReturnGate?.disarmReturn(returnEpoch)
                 awaitComposeFrameOrYield()
-                if (requested && latestGridFocused && latestFocusedCardKey == desiredKey) {
-                    awaitComposeFrameOrYield()
-                    if (latestGridFocused && latestFocusedCardKey == desiredKey) {
-                        landed = true
-                        break
-                    }
-                }
-            } else if (cards.isNotEmpty()) {
-                val requested = runCatching { firstCardFocus.requestFocus() }.isSuccess
-                awaitComposeFrameOrYield()
-                if (requested && latestGridFocused) {
-                    awaitComposeFrameOrYield()
-                    if (latestGridFocused) {
-                        landed = true
-                        break
-                    }
-                }
-            } else {
-                gridFocusSettled = true
-                awaitComposeFrameOrYield()
-                if (runCatching { backFocus.requestFocus() }.isSuccess) {
-                    landed = true
-                    break
-                }
+                runCatching { backFocus.requestFocus() }
             }
-            if (attempt >= 12) delay(16)
-        }
-        gridFocusSettled = true
-        if (needsReturnFocus) {
-            returnConsumedLocal = true
-            onReturnFocusConsumed?.invoke()
-        }
-        if (!landed && !latestGridFocused) {
-            awaitComposeFrameOrYield()
-            runCatching { backFocus.requestFocus() }
+        } finally {
+            overlayReturnGate?.disarmReturn(returnEpoch)
         }
     }
 
@@ -290,6 +349,7 @@ internal fun PersonalExpandedGridOverlay(
                     } else Modifier
                     val cardModifier = Modifier
                         .fillMaxWidth()
+                        .then(if (idx == returnTargetIdx) Modifier.trackFocusAttachment(returnCardFocus.attachment) else Modifier)
                         .onFocusChanged {
                             val nowFocused = it.isFocused || it.hasFocus
                             if (nowFocused) {
@@ -307,7 +367,7 @@ internal fun PersonalExpandedGridOverlay(
                             rowFocused = gridFocused,
                             cardAppearance = cardAppearance,
                             cardFocusRequester = if (idx == 0) firstCardFocus else null,
-                            secondaryFocusRequester = if (idx == returnTargetIdx) returnCardFocus else null,
+                            secondaryFocusRequester = if (idx == returnTargetIdx) returnCardFocus.requester else null,
                             focusModifier = edgeNavMod,
                             onClick = { onItemClick(card) },
                             onMoreClick = { onItemMoreClick(card) },
@@ -321,7 +381,7 @@ internal fun PersonalExpandedGridOverlay(
                             rowFocused = gridFocused,
                             cardAppearance = cardAppearance,
                             cardFocusRequester = if (idx == 0) firstCardFocus else null,
-                            secondaryFocusRequester = if (idx == returnTargetIdx) returnCardFocus else null,
+                            secondaryFocusRequester = if (idx == returnTargetIdx) returnCardFocus.requester else null,
                             focusModifier = edgeNavMod,
                             onClick = { onItemClick(card) },
                             onMoreClick = { onItemMoreClick(card) },
@@ -367,14 +427,14 @@ internal fun PersonalGridBackButton(
             }
             .clip(CircleShape)
             .background(if (focused) ArkFocusBg else CineArkGlassFill, CircleShape)
-            .border(1.dp, if (focused) CineArkGoldLight else CineArkGlassBorder, CircleShape)
+            .border(if (focused) 2.dp else 1.dp, if (focused) CineArkGoldLight else CineArkGlassBorder, CircleShape)
             .arkInteractive(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
             contentDescription = "返回",
-            tint = if (focused) ArkFocusText else ArkTextPrimary,
+            tint = if (focused) CineArkGoldLight else ArkTextPrimary,
             modifier = Modifier.size(20.dp),
         )
     }

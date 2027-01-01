@@ -52,9 +52,12 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBorderStrong
-import app.cineark.tv.core.ui.theme.CineArkControlHover
-import app.cineark.tv.core.ui.theme.CineArkControlIdle
+import app.cineark.tv.core.ui.theme.CineArkFocusSurface
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.CinemaInputFieldIdleBg
 
 @Composable
 internal fun DirectArkSearchField(
@@ -72,10 +75,10 @@ internal fun DirectArkSearchField(
             .fillMaxWidth()
             .height(44.dp)
             .clip(SearchFieldShape)
-            .background(if (containerFocused) CineArkControlHover else CineArkControlIdle)
+            .background(if (containerFocused) CineArkFocusSurface else CinemaInputFieldIdleBg)
             .border(
                 width = if (containerFocused) 1.5.dp else 1.dp,
-                color = if (containerFocused) ArkAccentGold else CineArkBorderStrong,
+                color = if (containerFocused) ArkAccentGold else CineArkGlassBorder,
                 shape = SearchFieldShape,
             )
             .padding(start = 14.dp, end = 6.dp),
@@ -132,11 +135,15 @@ internal fun SearchFieldActionButtons(
     )
     Box(
         Modifier
-            .padding(start = 6.dp)
-            .height(30.dp)
+            .height(42.dp)
             .graphicsLayer { val s = searchBtnScaleState.value; scaleX = s; scaleY = s }
             .clip(SearchPillShape)
-            .background(if (searchBtnFocused) ArkFocusBg else CineArkControlHover)
+            .background(if (searchBtnFocused) ArkFocusBg else CineArkGlassFill)
+            .border(
+                width = if (searchBtnFocused) 2.dp else 1.dp,
+                color = if (searchBtnFocused) CineArkGoldLight else CineArkGlassBorder,
+                shape = SearchPillShape,
+            )
             .onFocusChanged { searchBtnFocused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown) {
@@ -148,27 +155,31 @@ internal fun SearchFieldActionButtons(
                 } else false
             }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onSearch)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "搜索", style = MaterialTheme.typography.labelMedium,
+            text = "搜索", style = MaterialTheme.typography.labelLarge,
             fontWeight = if (searchBtnFocused) FontWeight.Bold else FontWeight.Medium,
             color = if (searchBtnFocused) ArkFocusText else ArkTextPrimary,
         )
     }
     var clearFocused by remember { mutableStateOf(false) }
     val clearScaleState = animateFloatAsState(
-        targetValue = if (clearFocused) 1.10f else 1f,
+        targetValue = if (clearFocused) 1.08f else 1f,
         animationSpec = SearchFocusScaleSpec, label = "searchClearScale",
     )
     Box(
         Modifier
-            .padding(horizontal = 6.dp)
-            .size(30.dp)
+            .size(42.dp)
             .graphicsLayer { val s = clearScaleState.value; scaleX = s; scaleY = s }
             .clip(CircleShape)
-            .background(if (clearFocused) ArkFocusBg else CineArkBorderStrong)
+            .background(if (clearFocused) ArkFocusBg else CineArkGlassFill)
+            .border(
+                width = if (clearFocused) 2.dp else 1.dp,
+                color = if (clearFocused) CineArkGoldLight else CineArkGlassBorder,
+                shape = CircleShape,
+            )
             .onFocusChanged { clearFocused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { ev ->
                 if (ev.type == KeyEventType.KeyDown) {
@@ -184,7 +195,7 @@ internal fun SearchFieldActionButtons(
     ) {
         Icon(
             Icons.Filled.Close, contentDescription = "清除",
-            tint = if (clearFocused) ArkFocusText else Color.White, modifier = Modifier.size(18.dp),
+            tint = if (clearFocused) CineArkGoldLight else ArkTextPrimary, modifier = Modifier.size(18.dp),
         )
     }
 }

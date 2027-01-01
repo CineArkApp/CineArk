@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 
 @Composable
 internal fun DeviceSettingsLayout(
@@ -34,11 +35,13 @@ internal fun DeviceSettingsLayout(
     onRailClick: (SettingsCategory) -> Unit,
     onMiddlePaneFocusChanged: (Boolean) -> Unit,
     middlePaneBody: @Composable () -> Unit,
+    middleFirstFocus: TrackedFocusRequester? = null,
 ) {
     SettingsMultiPaneLayout(
         profile, layoutMode, selected, subPage, railFocusEnabled, railFocusRequesters,
         middleScrollState, activeAccountLabel, activeServerLabel, onBack,
         onRailFocus, onRailClick, onMiddlePaneFocusChanged, middlePaneBody,
+        middleFirstFocus = middleFirstFocus,
     ) {
         SettingsRightStage(
             category = selected, settings = settings, tvSettings = tvSettings, inspector = inspector,

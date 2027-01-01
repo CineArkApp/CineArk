@@ -111,11 +111,17 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.password
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -165,9 +171,9 @@ fun TvDeferredTextField(
     hintColor: Color = TvFocusAccent,
     cursorColor: Color = TvFocusAccent,
     containerBgDefault: Color = TvCardBg,
-    containerBgFocused: Color = TvCardFocusedBg,
+    containerBgFocused: Color = CineArkFocusSurface,
     borderDefault: Color = TvCardBorder,
-    borderFocused: Color = TvFocusAccent,
+    borderFocused: Color = CineArkFocusBorder,
     borderEditing: Color = borderFocused,
     borderWidthDefault: Dp = 1.dp,
     borderWidthFocused: Dp = 2.dp,
@@ -178,8 +184,10 @@ fun TvDeferredTextField(
     leadingContent: (@Composable () -> Unit)? = null,
     leftFocusTarget: FocusRequester? = null,
     containerFocusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
     fieldTestTag: String? = null,
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
 ) {
@@ -254,12 +262,20 @@ fun TvDeferredTextField(
         phase = TvDeferredInputPhase.BROWSING
         if (dir != null) {
             withFrameNanos { }
-            runCatching { focusManager.moveFocus(dir) }
+            val jumpedNext = dir == FocusDirection.Down &&
+                nextFocusRequester != null &&
+                runCatching { nextFocusRequester.requestFocus() }.isSuccess
+            if (!jumpedNext) {
+                runCatching { focusManager.moveFocus(dir) }
+            }
         }
     }
 
     val editingLike = phase != TvDeferredInputPhase.BROWSING
     val highlighted = editingLike || containerFocused
+    val isPasswordField = visualTransformation is PasswordVisualTransformation ||
+        keyboardOptions.keyboardType == KeyboardType.Password ||
+        keyboardOptions.keyboardType == KeyboardType.NumberPassword
     val shape = RoundedCornerShape(cornerRadius)
     val borderColor = when {
         editingLike -> borderEditing
@@ -267,14 +283,22 @@ fun TvDeferredTextField(
         else -> borderDefault
     }
     val hasExternalLabel = !labelInside && !label.isNullOrBlank()
+    val effectiveBorderWidth = if (highlighted) borderWidthFocused else borderWidthDefault
+    val showBorder = effectiveBorderWidth > 0.dp && borderColor != Color.Transparent
     val containerModifier = (if (hasExternalLabel) Modifier.fillMaxWidth() else modifier)
         .then(if (height != null) Modifier.height(height) else Modifier)
         .clip(shape)
         .background(if (highlighted) containerBgFocused else containerBgDefault)
-        .border(
-            width = if (highlighted) borderWidthFocused else borderWidthDefault,
-            color = borderColor,
-            shape = shape,
+        .then(
+            if (showBorder) {
+                Modifier.border(
+                    width = effectiveBorderWidth,
+                    color = borderColor,
+                    shape = shape,
+                )
+            } else {
+                Modifier
+            },
         )
         .focusRequester(containerFocus)
         .focusProperties {
@@ -310,6 +334,15 @@ fun TvDeferredTextField(
                 if (phase == TvDeferredInputPhase.BROWSING) requestEnterEdit()
             }
         }
+        .then(
+            if (phase == TvDeferredInputPhase.BROWSING) {
+                Modifier.semantics(mergeDescendants = true) {
+                    if (isPasswordField) password()
+                }
+            } else {
+                Modifier
+            },
+        )
         .focusable()
         .padding(contentPadding)
         .then(if (fieldTestTag != null) Modifier.testTag(fieldTestTag) else Modifier)
@@ -323,8 +356,13 @@ fun TvDeferredTextField(
         ) {
             leadingContent?.invoke()
             if (phase == TvDeferredInputPhase.BROWSING) {
+                val displayText = if (value.isEmpty()) {
+                    placeholder.orEmpty()
+                } else {
+                    visualTransformation.filter(AnnotatedString(value)).text.text
+                }
                 Text(
-                    text = value.ifEmpty { placeholder.orEmpty() },
+                    text = displayText,
                     style = textStyle,
                     color = if (value.isEmpty()) placeholderColor else textColor,
                     maxLines = 1,
@@ -348,6 +386,7 @@ fun TvDeferredTextField(
                     singleLine = true,
                     cursorBrush = SolidColor(cursorColor),
                     textStyle = textStyle.copy(color = textColor),
+                    visualTransformation = visualTransformation,
                     keyboardOptions = keyboardOptions,
                     keyboardActions = KeyboardActions(
                         onDone = {
@@ -391,6 +430,7 @@ fun TvDeferredTextField(
                     },
                     modifier = Modifier
                         .weight(1f)
+                        .then(if (isPasswordField) Modifier.semantics { password() } else Modifier)
                         .focusRequester(inputFocus)
                         .onFocusChanged { st ->
                             if (st.isFocused) {

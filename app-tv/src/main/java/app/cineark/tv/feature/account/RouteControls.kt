@@ -1,33 +1,15 @@
 package app.cineark.tv.feature.account
 
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import app.cineark.tv.core.ui.theme.ArkAccentGold
-import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
-import app.cineark.tv.core.ui.theme.ArkFocusBg
-import app.cineark.tv.core.ui.theme.ArkFocusText
-import app.cineark.tv.core.ui.theme.ArkHintGrey
-import app.cineark.tv.core.ui.theme.ArkTextPrimary
-import app.cineark.tv.core.ui.theme.CineArkBorderStrong
-import app.cineark.tv.core.ui.theme.CineArkControlHover
-import app.cineark.tv.core.ui.theme.CineArkControlIdle
-import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
-import app.cineark.tv.core.ui.theme.CineArkTextDim
-import app.cineark.tv.core.ui.adaptive.ArkTextField
+import app.cineark.tv.core.ui.theme.TvCinemaPrimaryButton
+import app.cineark.tv.core.ui.theme.TvCinemaSecondaryButton
 
 @Composable
 internal fun RouteFormField(
@@ -35,40 +17,26 @@ internal fun RouteFormField(
     onValueChange: (String) -> Unit,
     placeholder: String,
     icon: ImageVector,
+    label: String? = null,
+    ime: ImeAction = ImeAction.Next,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
     focusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
     tag: String? = null,
 ) {
-    ArkTextField(
+    ArkInputField(
         value = value,
         onValueChange = onValueChange,
+        label = label,
         placeholder = placeholder,
-        textStyle = MaterialTheme.typography.titleMedium,
-        textColor = ArkTextPrimary,
-        placeholderColor = CineArkTextDim,
-        hintColor = ArkHintGrey,
-        cursorColor = ArkTextPrimary,
-        containerBgDefault = CineArkControlIdle,
-        containerBgFocused = CineArkControlHover,
-        borderDefault = CineArkBorderStrong,
-        borderFocused = ArkFocusBg,
-        borderEditing = ArkAccentGold,
-        borderWidthDefault = 1.dp,
-        borderWidthFocused = 2.dp,
-        cornerRadius = 12.dp,
-        height = 60.dp,
-        contentPadding = PaddingValues(horizontal = 18.dp),
-        horizontalSpacing = 14.dp,
-        leadingContent = {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = ArkHintGrey,
-                modifier = Modifier.size(20.dp),
-            )
-        },
-        containerFocusRequester = focusRequester,
-        fieldTestTag = tag,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+        icon = icon,
+        ime = ime,
+        keyboardType = keyboardType,
+        keyboardActions = keyboardActions,
+        focusRequester = focusRequester,
+        nextFocusRequester = nextFocusRequester,
+        tag = tag,
     )
 }
 
@@ -80,28 +48,22 @@ internal fun RouteSubmitPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    AccountPillButton(
-        text = text,
-        height = 48.dp,
-        horizontalPadding = 28.dp,
-        textStyle = MaterialTheme.typography.titleMedium,
-        backgroundColor = { focused ->
-            when {
-                !enabled -> CineArkSurfaceDisabled
-                focused || primary -> ArkFocusBg
-                else -> ArkBtnUnfocused
-            }
-        },
-        contentColor = { focused ->
-            when {
-                !enabled -> ArkHintGrey
-                primary || focused -> ArkFocusText
-                else -> ArkTextPrimary
-            }
-        },
-        fontWeight = { FontWeight.Bold },
-        enabled = enabled,
-        onClick = onClick,
-        modifier = modifier,
-    )
+    if (primary) {
+        TvCinemaPrimaryButton(
+            text = text,
+            enabled = enabled,
+            height = 44.dp,
+            onClick = onClick,
+            modifier = modifier,
+        )
+    } else {
+        TvCinemaSecondaryButton(
+            text = text,
+            enabled = enabled,
+            showIdleBorder = false,
+            height = 44.dp,
+            onClick = onClick,
+            modifier = modifier,
+        )
+    }
 }

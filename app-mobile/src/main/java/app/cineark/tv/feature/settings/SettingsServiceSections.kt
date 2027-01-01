@@ -1,28 +1,77 @@
 package app.cineark.tv.feature.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WifiFind
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
+
+internal fun splitMobileCacheStatusDisplay(cacheStatus: String?): Pair<String, String> {
+    val raw = cacheStatus?.trim().orEmpty()
+    if (raw.isEmpty()) return "清理海报、弹幕与缩略图缓存" to "清理"
+    val openIdx = raw.indexOfAny(charArrayOf('（', '('))
+    val summary = (if (openIdx > 0) raw.substring(0, openIdx) else raw).trim().ifBlank { "清理" }
+    val detail = if (openIdx >= 0) {
+        raw.substring(openIdx + 1).trimEnd('）', ')').trim().ifBlank { "清理海报、弹幕与缩略图缓存" }
+    } else {
+        "清理海报、弹幕与缩略图缓存"
+    }
+    return detail to summary
+}
+
+@Composable
+internal fun MobileSecretVisibilityToggle(
+    visible: Boolean,
+    onToggle: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onToggle,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (visible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+            contentDescription = if (visible) "隐藏密钥" else "显示密钥",
+            tint = if (visible) CineArkGoldLight else SettingsDeckPalette.TextSecondary,
+            modifier = Modifier.size(19.dp),
+        )
+    }
+}
 @Composable
 internal fun LibraryServicesContent(
     s: AppSettingsStore.Settings,
@@ -100,6 +149,7 @@ internal fun LibraryServicesContent(
 
     SettingsSectionCard(title = "TMDB 元数据服务", accent = accent) {
         var keyInput by remember(s.tmdbApiKey) { mutableStateOf(s.tmdbApiKey) }
+        var showApiKey by remember { mutableStateOf(false) }
         var savedHint by remember { mutableStateOf<String?>(null) }
 
         SettingsDeferredTextField(
@@ -112,6 +162,14 @@ internal fun LibraryServicesContent(
             placeholder = "留空使用内置 Key 或维基百科",
             accent = accent,
             leftFocusTarget = railFocus,
+            visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardType = KeyboardType.Password,
+            trailingContent = {
+                MobileSecretVisibilityToggle(
+                    visible = showApiKey,
+                    onToggle = { showApiKey = !showApiKey },
+                )
+            },
             onDoneCommit = {
                 store?.setTmdbApiKey(keyInput)
                 savedHint = if (keyInput.trim().isBlank()) "已清空" else "已保存"
@@ -120,7 +178,7 @@ internal fun LibraryServicesContent(
                 onInspect(
                     SettingInspectorInfo(
                         section = "TMDB 元数据服务",
-                        title = "TMDb API 密钥",
+                        title = "TMDB API 密钥",
                         description = "填写个人 API Key 或 Token，提升刮削稳定性。",
                         valueBadge = if (s.tmdbApiKey.isNotBlank()) "已配置" else "未配置",
                         hint = "确定输入",
@@ -213,14 +271,15 @@ internal fun DataAboutContent(
         }
     }
 
+    val (cacheDetailSubtitle, cacheSummaryTag) = splitMobileCacheStatusDisplay(cacheStatus)
     SettingsSectionCard("媒体缓存", accent, onInspect, railFocus) {
         Action(
             label = "清除本地缓存",
-            subtitle = "清理海报、弹幕与缩略图缓存",
+            subtitle = cacheDetailSubtitle,
             icon = Icons.Rounded.CleaningServices,
-            statusTag = cacheStatus ?: "清理",
+            statusTag = cacheSummaryTag,
             description = "仅清理缓存，不影响账号、设置与观看记录。",
-            valueBadge = cacheStatus ?: "待清理",
+            valueBadge = if (cacheStatus.isNullOrBlank()) "待清理" else cacheSummaryTag,
             hint = "立即清理",
             onClick = onClearCache,
         )

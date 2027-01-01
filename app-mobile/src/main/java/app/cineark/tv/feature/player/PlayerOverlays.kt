@@ -84,6 +84,7 @@ internal fun PlayerLoadingOverlay(
     subtitle: String,
     backdropUrl: String?,
     fullCover: Boolean,
+    avoidCenterControl: Boolean = false,
 ) {
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         if (fullCover) {
@@ -119,6 +120,7 @@ internal fun PlayerLoadingOverlay(
         } else {
             Row(
                 modifier = Modifier
+                    .then(if (avoidCenterControl) Modifier.padding(bottom = 128.dp) else Modifier)
                     .clip(PlayerPillShape)
                     .background(CineArkGlassFillStrong)
                     .border(1.dp, CineArkGlassBorder, PlayerPillShape)

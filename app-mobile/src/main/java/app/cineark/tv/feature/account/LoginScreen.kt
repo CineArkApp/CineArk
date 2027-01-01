@@ -1,7 +1,12 @@
 package app.cineark.tv.feature.account
 
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,13 +14,14 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,17 +33,35 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.cineark.tv.R
+import app.cineark.tv.core.auth.store.db.ServerType
+import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
-import app.cineark.tv.core.ui.theme.ArkActionPill
-import app.cineark.tv.core.ui.theme.ArkPrimaryButton
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.adaptive.ArkTextField
+import app.cineark.tv.core.ui.theme.CineArkInfo
+import app.cineark.tv.core.ui.theme.CineArkInfoSoft
+import app.cineark.tv.core.ui.theme.CineArkSuccess
+import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
+import app.cineark.tv.core.ui.theme.CinemaAmbientBackdrop
+import app.cineark.tv.core.ui.theme.CinemaBrandBadge
+import app.cineark.tv.core.ui.theme.CinemaErrorBanner
+import app.cineark.tv.core.ui.theme.CinemaGlassCard
+import app.cineark.tv.core.ui.theme.CinemaPrimaryButton
+import app.cineark.tv.core.ui.theme.CinemaStatusPill
 import app.cineark.tv.feature.server.MediaServer
+
+private val LoginBrandIconShape = RoundedCornerShape(14.dp)
 
 @Composable
 internal fun PasswordVisibilityButton(visible: Boolean, onClick: () -> Unit) {
@@ -52,7 +76,7 @@ internal fun PasswordVisibilityButton(visible: Boolean, onClick: () -> Unit) {
 
 /**
  * 登录页：对已发现或已存但未登录的服务器输入用户名与密码登录。
- * 发现到的服务器没有 token，必须先登录才能拉库——直接 openServer 会鉴权失败。
+ * 影院毛玻璃双卡布局（顶部服务器身份暖金卡 + 下方凭据输入卡），移除多余 HTTP 开关。
  */
 @Composable
 fun LoginScreen(
@@ -67,57 +91,146 @@ fun LoginScreen(
     val profile = LocalArkUiProfile.current
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    var allowInsecureHttp by remember(server.id, server.allowInsecureHttp) {
-        mutableStateOf(server.allowInsecureHttp)
+    val passFocus = remember { FocusRequester() }
+    val isEmby = server.type == ServerType.EMBY
+    val brandIconRes = if (isEmby) R.drawable.ic_server_emby else R.drawable.ic_server_jellyfin
+    val badgeTint = if (isEmby) CineArkSuccessSoft else CineArkInfoSoft
+    val badgeColor = if (isEmby) CineArkSuccess else CineArkInfo
+    val canSubmit = user.isNotBlank() && !loginLoading
+
+    fun submit() {
+        val cleanUser = user.trim()
+        if (onLoginWithCleartext != null) {
+            onLoginWithCleartext(cleanUser, pass, true)
+        } else {
+            onLogin(cleanUser, pass)
+        }
     }
-    val hPad = if (profile.isMobileLayout) 20.dp else 28.dp
-    val topPad = rememberCompactTopSafePadding(extra = 10.dp)
-    Column(
-        modifier
-            .fillMaxSize()
-            .horizontalDisplayCutoutPadding().imePadding().navigationBarsPadding()
-            .verticalScroll(rememberScrollState())
-            .padding(start = hPad, end = hPad, top = topPad, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+
+    Box(modifier = modifier.fillMaxSize()) {
+        CinemaAmbientBackdrop()
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .then(if (!profile.isMobileLayout) Modifier.widthIn(max = 520.dp) else Modifier)
+                .fillMaxSize()
+                .horizontalDisplayCutoutPadding()
+                .imePadding()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = 20.dp,
+                    end = 20.dp,
+                    top = rememberCompactTopSafePadding(extra = 10.dp),
+                    bottom = 28.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(server.name.ifBlank { server.baseUrl }, style = MaterialTheme.typography.headlineSmall)
-                Text(server.baseUrl, style = MaterialTheme.typography.bodySmall)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                ArkCompactBackButton(onClick = onBack)
+                CinemaBrandBadge()
             }
-            if (resolveShouldShowPageBackButton(profile)) {
-                ArkActionPill("返回", onClick = onBack)
+
+            // 顶部服务器身份暖金玻璃卡
+            CinemaGlassCard(
+                warm = true,
+                contentPadding = PaddingValues(16.dp),
+                verticalSpacing = 0.dp,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .background(badgeColor.copy(alpha = 0.16f), LoginBrandIconShape)
+                            .border(1.dp, badgeColor.copy(alpha = 0.42f), LoginBrandIconShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Image(
+                            painter = painterResource(brandIconRes),
+                            contentDescription = null,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = server.name.ifBlank { server.baseUrl },
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.5.sp),
+                                fontWeight = FontWeight.Bold,
+                                color = ArkTextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            CinemaStatusPill(
+                                text = if (isEmby) "Emby" else "Jellyfin",
+                                tint = badgeTint,
+                                containerColor = badgeColor.copy(alpha = 0.18f),
+                                borderColor = badgeColor.copy(alpha = 0.40f),
+                            )
+                        }
+                        Text(
+                            text = server.baseUrl,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ArkTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            // 凭据表单毛玻璃卡
+            CinemaGlassCard(
+                contentPadding = PaddingValues(16.dp),
+                verticalSpacing = 14.dp,
+            ) {
+                Text(
+                    text = "账号凭据",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
+                )
+                ArkInputField(
+                    value = user,
+                    onValueChange = { user = it },
+                    label = "用户名",
+                    placeholder = "输入服务器用户名",
+                    icon = Icons.Filled.Person,
+                    ime = ImeAction.Next,
+                    nextFocusRequester = passFocus,
+                )
+                AccountPasswordField(
+                    value = pass,
+                    onValueChange = { pass = it },
+                    focusRequester = passFocus,
+                    onDone = { if (canSubmit) submit() },
+                )
+                if (!loginError.isNullOrBlank()) {
+                    CinemaErrorBanner(text = loginError)
+                }
+                CinemaPrimaryButton(
+                    text = if (loginLoading) "正在登录…" else "登录此服务器",
+                    onClick = ::submit,
+                    enabled = canSubmit,
+                    loading = loginLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                )
             }
         }
-        ArkTextField(
-            value = user,
-            onValueChange = { user = it },
-            label = "用户名",
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        AccountPasswordField(value = pass, onValueChange = { pass = it })
-        ArkActionPill(
-            text = if (allowInsecureHttp) "明文 HTTP 与跨协议直链：已允许" else "明文 HTTP：仅限局域网直连（点击放行）",
-            onClick = { allowInsecureHttp = !allowInsecureHttp },
-        )
-        ArkPrimaryButton(
-            text = "登录",
-            onClick = {
-                if (onLoginWithCleartext != null) {
-                    onLoginWithCleartext(user.trim(), pass, allowInsecureHttp)
-                } else {
-                    onLogin(user.trim(), pass)
-                }
-            },
-            enabled = user.isNotBlank() && !loginLoading,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        if (loginLoading) CircularProgressIndicator()
-        loginError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     }
 }

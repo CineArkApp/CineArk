@@ -1,8 +1,5 @@
 package app.cineark.tv.feature.home
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +21,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -40,7 +35,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,20 +45,23 @@ import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.data.home.formatChartSourceLabel
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardShape
-import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import app.cineark.tv.core.ui.theme.ArkMediaBookshelfRow
 import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.TvCinemaFocusGlassBrush
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 import app.cineark.tv.core.ui.theme.CineArkBeamBrush
 import app.cineark.tv.core.ui.theme.DashboardLibraryTileBrush
@@ -102,6 +100,7 @@ internal fun DashboardChartRow(
         modifier = modifier,
         sourceLabel = formatChartSourceLabel(chart),
         spacing = cardSpacing,
+        rowTopPadding = if (effectiveIsLandscape) dimens.rowTopPadding else dimens.portraitRowTopPadding,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
@@ -181,6 +180,7 @@ internal fun DashboardLibraryBookshelfRow(
         itemKey = { it.id },
         modifier = modifier,
         spacing = cardSpacing,
+        rowTopPadding = if (isPortrait) dimens.portraitRowTopPadding else dimens.rowTopPadding,
         listState = listState,
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
@@ -280,7 +280,7 @@ internal fun DashboardViewAllCard(
                     dimmed = rowFocused && !focused,
                 )
                 .background(
-                    if (focused) DashboardLibraryTileBrush else ViewAllIdleBrush,
+                    if (focused) TvCinemaFocusGlassBrush else ViewAllIdleBrush,
                     ArkCardShape,
                 )
                 .clip(ArkCardShape),
@@ -309,7 +309,7 @@ internal fun DashboardViewAllCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = "查看全部",
-                        tint = if (focused) ArkFocusText else CineArkGoldLight,
+                        tint = if (focused) ArkTextOnGold else CineArkGoldLight,
                         modifier = Modifier.size(if (isPortrait) 22.dp else 20.dp),
                     )
                 }
@@ -337,8 +337,7 @@ internal fun DashboardViewAllCard(
 }
 
 /**
- * 「继续观看」栏目（严格当前服务器）：16:9 卡 392×220px + 底缘 3.5dp 进度条
- * + 仅聚焦卡左下暗底「继续播放」胶囊 + 居中剧名。
+ * 「继续观看」栏目（严格当前服务器）：16:9 卡 392×220px + 底缘 3.5dp 进度条 + 居中剧名。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -356,8 +355,10 @@ internal fun DashboardResumeRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    returnCardFocusAttachment: FocusAttachmentCounter? = null,
     onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
+    val anchorRegistry = LocalCardMenuAnchorRegistry.current
     ArkMediaBookshelfRow(
         title = "继续观看",
         items = items,
@@ -368,6 +369,7 @@ internal fun DashboardResumeRow(
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
         returnCardFocusRequester = returnCardFocusRequester,
+        highlightedItemKey = anchorRegistry?.activeMenuKey,
     ) { idx, item, rowFocused, entryReq, returnReq ->
         DashboardResumeCard(
             item = item,
@@ -381,15 +383,23 @@ internal fun DashboardResumeRow(
             onCardFocused = onCardFocused,
             cardFocusRequester = entryReq,
             secondaryFocusRequester = returnReq,
-            modifier = if (onItemFocusChanged != null) {
-                Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
-            } else Modifier,
+            modifier = Modifier
+                .then(
+                    if (returnReq != null && returnCardFocusAttachment != null) {
+                        Modifier.trackFocusAttachment(returnCardFocusAttachment)
+                    } else Modifier,
+                )
+                .then(
+                    if (onItemFocusChanged != null) {
+                        Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
+                    } else Modifier,
+                ),
         )
     }
 }
 
 /**
- * 「接下来观看 (Next Up)」追番横栏（严格当前服务器）：16:9 剧集卡 + 聚焦左下「下一集」播放胶囊。
+ * 「接下来观看 (Next Up)」追番横栏（严格当前服务器）：16:9 剧集卡 + 底缘进度条 + 居中剧名。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -397,6 +407,7 @@ internal fun DashboardNextUpRow(
     items: List<LibraryItem>,
     onItemClick: (Int, LibraryItem) -> Unit,
     modifier: Modifier = Modifier,
+    onItemLongPress: ((Int, LibraryItem) -> Unit)? = null,
     onCardFocused: (String?) -> Unit = {},
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -406,8 +417,10 @@ internal fun DashboardNextUpRow(
     firstCardFocusRequester: FocusRequester? = null,
     returnFocusTargetIndex: Int? = null,
     returnCardFocusRequester: FocusRequester? = null,
+    returnCardFocusAttachment: FocusAttachmentCounter? = null,
     onItemFocusChanged: ((String, Boolean) -> Unit)? = null,
 ) {
+    val anchorRegistry = LocalCardMenuAnchorRegistry.current
     ArkMediaBookshelfRow(
         title = "接下来观看",
         items = items,
@@ -418,23 +431,31 @@ internal fun DashboardNextUpRow(
         firstCardFocusRequester = firstCardFocusRequester,
         returnFocusTargetIndex = returnFocusTargetIndex,
         returnCardFocusRequester = returnCardFocusRequester,
+        highlightedItemKey = anchorRegistry?.activeMenuKey,
     ) { idx, item, rowFocused, entryReq, returnReq ->
         DashboardResumeCard(
             item = item,
-            actionPillText = "下一集",
             rowFocused = rowFocused,
             showCardWatchIndicators = showCardWatchIndicators,
             showCardRatings = showCardRatings,
             cardGlowEnabled = cardGlowEnabled,
             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
             onClick = { onItemClick(idx, item) },
-            onLongClick = null,
+            onLongClick = onItemLongPress?.let { cb -> { cb(idx, item) } },
             onCardFocused = onCardFocused,
             cardFocusRequester = entryReq,
             secondaryFocusRequester = returnReq,
-            modifier = if (onItemFocusChanged != null) {
-                Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
-            } else Modifier,
+            modifier = Modifier
+                .then(
+                    if (returnReq != null && returnCardFocusAttachment != null) {
+                        Modifier.trackFocusAttachment(returnCardFocusAttachment)
+                    } else Modifier,
+                )
+                .then(
+                    if (onItemFocusChanged != null) {
+                        Modifier.onFocusChanged { onItemFocusChanged(item.id, it.isFocused || it.hasFocus) }
+                    } else Modifier,
+                ),
         )
     }
 }
@@ -447,7 +468,6 @@ internal fun DashboardNextUpRow(
 internal fun DashboardResumeCard(
     item: LibraryItem,
     modifier: Modifier = Modifier,
-    actionPillText: String = "继续播放",
     rowFocused: Boolean = false,
     showCardWatchIndicators: Boolean = true,
     showCardRatings: Boolean = true,
@@ -464,12 +484,18 @@ internal fun DashboardResumeCard(
     val progress = if (run > 0) (pos.toFloat() / run.toFloat()).coerceIn(0f, 1f) else 0f
     val mainTitle = item.cardTitleText()
     val episodeSub = item.cardSubtitleText()
+    val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
+    val anchorRegistry = LocalCardMenuAnchorRegistry.current
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val effectiveFocusScale = if (profile.useFocusZoom) dimens.defaultCardScale else 1f
+    val keepHighlighted = onLongClick != null && anchorRegistry?.activeMenuKey == item.id
     ArkMediaCard(
         title = mainTitle,
         subtitle = episodeSub,
         imageUrl = item.backdropUrl ?: item.imageTag,
         aspectRatio = 16f / 9f,
-        cardWidth = LocalArkDimens.current.landscapeCardWidth,
+        cardWidth = dimens.landscapeCardWidth,
         placeholderText = mainTitle.take(1),
         optimizeMaxWidth = ArkCardMetrics.LandscapeImageMaxWidth,
         played = item.userDataPlayed,
@@ -483,19 +509,25 @@ internal fun DashboardResumeCard(
         rowFocused = rowFocused,
         cardGlowEnabled = cardGlowEnabled,
         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+        keepHighlighted = keepHighlighted,
         cardFocusRequester = cardFocusRequester,
         secondaryFocusRequester = secondaryFocusRequester,
         onClick = onClick,
-        onLongClick = onLongClick,
+        onLongClick = if (onLongClick != null) {
+            {
+                anchorRegistry?.captureAnchor(
+                    coords = cardCoords,
+                    scale = effectiveFocusScale,
+                    menuKey = item.id,
+                )
+                onLongClick()
+            }
+        } else null,
         onLongClickLabel = if (onLongClick != null) "继续观看选项" else null,
         onFocused = onCardFocused,
+        onImageCoordinates = { coords -> cardCoords = coords },
         modifier = modifier,
-    ) { focused ->
-        val pillAlphaState = animateFloatAsState(
-            targetValue = if (focused) 1f else 0f,
-            animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-            label = "resumePillAlpha",
-        )
+    ) { _ ->
         if (progress > 0f) {
             Box(
                 Modifier
@@ -514,30 +546,6 @@ internal fun DashboardResumeCard(
                         .background(CineArkBeamBrush),
                 )
             }
-        }
-        Row(
-            Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 8.dp, bottom = 14.dp)
-                .graphicsLayer { alpha = pillAlphaState.value }
-                .background(CineArkBg.copy(alpha = 0.86f), ResumePillShape)
-                .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), ResumePillShape)
-                .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = CineArkGoldLight,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                text = actionPillText,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = ArkTextPrimary,
-            )
         }
     }
 }

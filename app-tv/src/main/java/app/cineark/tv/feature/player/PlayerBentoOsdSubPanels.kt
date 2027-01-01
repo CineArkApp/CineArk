@@ -50,6 +50,8 @@ import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import app.cineark.tv.feature.server.IntroKind
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.server.stripVersionTitlePrefix
@@ -66,7 +68,7 @@ internal fun BentoDanmakuPickerSubPanel(
     controller: PlayerController,
     settings: AppSettingsStore.Settings,
     profile: app.cineark.tv.core.ui.adaptive.ArkUiProfile,
-    firstContentFocus: FocusRequester,
+    firstContentFocus: TrackedFocusRequester,
     focusTab: () -> Unit,
     openedDirectlyToSub: Boolean,
     onSubRouteChange: (PlaybackSubPanel?) -> Unit,
@@ -105,7 +107,7 @@ internal fun BentoDanmakuPickerSubPanel(
                         prevPickedAnime = pickedAnime
                         pickerScrollState.scrollTo(0)
                         if (profile.isTv) {
-                            requestFocusAfterAttach(firstContentFocus)
+                            requestFocusAfterAttach(firstContentFocus.requester)
                         }
                     }
                 }
@@ -134,9 +136,11 @@ internal fun BentoDanmakuPickerSubPanel(
                                 value = queryInput,
                                 onValueChange = { queryInput = it },
                                 onSubmit = triggerSearch,
-                                focusRequester = firstContentFocus,
+                                focusRequester = firstContentFocus.requester,
                                 onMoveUp = focusTab,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .trackFocusAttachment(firstContentFocus.attachment),
                             )
                             BentoTileContainer(
                                 active = false,
@@ -309,7 +313,8 @@ internal fun BentoDanmakuPickerSubPanel(
                                     },
                                     selected = isCurrentEp,
                                     useSapphireActive = isCurrentEp,
-                                    focusRequester = if (idx == 0) firstContentFocus else null,
+                                    focusRequester = if (idx == 0) firstContentFocus.requester else null,
+                                    focusAttachment = if (idx == 0) firstContentFocus.attachment else null,
                                     onMoveUp = if (idx == 0) focusTab else null,
                                     onMoveLeft = { pickedAnime = null },
                                     onClick = {
@@ -338,7 +343,7 @@ internal fun BentoPlaybackSubPanel(
     currentSpeed: Float,
     profile: app.cineark.tv.core.ui.adaptive.ArkUiProfile,
     openedDirectlyToSub: Boolean,
-    firstContentFocus: FocusRequester,
+    firstContentFocus: TrackedFocusRequester,
     listScrollState: androidx.compose.foundation.ScrollState,
     focusTab: () -> Unit,
     livePosMs: Long,
@@ -367,7 +372,8 @@ internal fun BentoPlaybackSubPanel(
                                 val isSel = abs(currentSpeed - sp) < 0.02f
                                 BentoTileContainer(
                                     active = isSel,
-                                    focusRequester = if (flatIdx == selectedSpeedIdx) firstContentFocus else null,
+                                    focusRequester = if (flatIdx == selectedSpeedIdx) firstContentFocus.requester else null,
+                                    focusAttachment = if (flatIdx == selectedSpeedIdx) firstContentFocus.attachment else null,
                                     onMoveUp = if (rowIdx == 0) focusTab else null,
                                     onMoveLeft = if (colIdx == 0) {
                                         if (openedDirectlyToSub) onClosePanel else {
@@ -421,7 +427,7 @@ internal fun BentoPlaybackSubPanel(
                         val titleHints = listOfNotNull(session.item.seriesName, session.item.name, session.item.originalTitle)
                         versions.forEachIndexed { pos, ver ->
                             val cleanTitle = stripVersionTitlePrefix(ver.name, titleHints, session.item.year)
-                                .ifBlank { ver.name.ifBlank { "默认版本" } }
+                                .ifBlank { ver.name.ifBlank { "默认片源" } }
                             val bitrateStr = ver.bitrate?.let { "%.1f Mbps".format(it / 1_000_000.0) }
                             val specExtra = bitrateStr ?: ver.videoCodec?.trim()?.takeIf { it.isNotEmpty() }
                             val rangeLabel = formatDynamicRangeLabel(ver.videoRange, ver.dvProfile)
@@ -442,7 +448,8 @@ internal fun BentoPlaybackSubPanel(
                                 badgeRight = if (isCurrent) "当前" else null,
                                 selected = isCurrent,
                                 useSapphireActive = isCurrent,
-                                focusRequester = if (pos == 0) firstContentFocus else null,
+                                focusRequester = if (pos == 0) firstContentFocus.requester else null,
+                                focusAttachment = if (pos == 0) firstContentFocus.attachment else null,
                                 onMoveUp = if (pos == 0) focusTab else null,
                                 onMoveLeft = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
                                 subtitleContent = if (meta.isNotBlank()) {
@@ -460,56 +467,6 @@ internal fun BentoPlaybackSubPanel(
                                     }
                                 } else null,
                                 onClick = { if (!isCurrent) onSwitchVersion(ver) },
-                            )
-                        }
-                    }
-                    BentoBackTile(
-                        label = if (!profile.isTv) "返回" else if (openedDirectlyToSub) "← 返回控制栏" else "← 返回设置",
-                        onClick = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
-                    )
-                }
-            }
-
-            PlaybackSubPanel.CHAPTERS -> {
-                val chapters = remember(session.item.chapters, liveDurMs) {
-                    buildDisplayChapters(session.item.chapters, liveDurMs)
-                }
-                val activeIdx = resolveActiveChapterIndex(chapters, livePosMs)
-                val initialFocusIdx = remember(subRoute, session.item.id, chapters.size) {
-                    activeIdx.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 260.dp)
-                            .verticalScroll(listScrollState)
-                            .padding(vertical = 3.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        chapters.forEachIndexed { pos, ch ->
-                            val isCurrent = pos == activeIdx
-                            val timeSpan = buildString {
-                                append(formatChapterTimestamp(ch.startMs))
-                                ch.endMs?.let {
-                                    append(" – ")
-                                    append(formatChapterTimestamp(it))
-                                }
-                            }
-                            BentoListCard(
-                                title = "${ch.index + 1}. ${ch.title}",
-                                subtitle = timeSpan,
-                                badges = listOfNotNull(ch.markerBadge),
-                                badgeRight = if (isCurrent) "当前" else formatChapterTimestamp(ch.startMs),
-                                selected = isCurrent,
-                                useSapphireActive = isCurrent,
-                                focusRequester = if (pos == initialFocusIdx) firstContentFocus else null,
-                                onMoveUp = if (pos == 0) focusTab else null,
-                                onMoveLeft = { if (openedDirectlyToSub) onClosePanel() else onSubRouteChange(null) },
-                                onClick = {
-                                    controller.player?.seekTo(ch.startMs)
-                                    onSeekChapter(ch)
-                                },
                             )
                         }
                     }
@@ -557,10 +514,12 @@ internal fun BentoPlaybackSubPanel(
                             title = "片头起点",
                             value = fmtMs(livePosMs),
                             accent = Color.White,
-                            focusRequester = firstContentFocus,
+                            focusRequester = firstContentFocus.requester,
                             onMoveUp = focusTab,
                             onClick = { onMarkIntroStart(livePosMs, liveDurMs) },
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .trackFocusAttachment(firstContentFocus.attachment),
                         )
                         BentoActionValueTile(
                             title = "片头结束",
@@ -581,7 +540,7 @@ internal fun BentoPlaybackSubPanel(
                         )
                         BentoActionValueTile(
                             title = if (hasManual) "清除${scopeTag}标记" else "恢复自动识别",
-                            value = if (hasManual) "点击清除" else "无手动标记",
+                            value = if (hasManual) "按确定清除" else "无手动标记",
                             accent = if (hasManual) CineArkErrorSoft else CineArkOnDark.copy(alpha = 0.52f),
                             onClick = { if (hasManual) onClearIntroMark(liveDurMs) },
                             modifier = Modifier.weight(1f),

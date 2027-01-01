@@ -46,7 +46,7 @@ import app.cineark.tv.core.ui.adaptive.resolveShouldShowDisplayRefreshRate
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowDpadSeekSettings
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowIecPassthrough
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvFocusSettings
-import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
@@ -62,8 +62,8 @@ internal fun PosterCardPreview(
     tvSettings: TvSettings,
     accent: Color,
 ) {
-    val cardWidth = if (settings.landscapePoster) 158.dp else 86.dp
-    val cardHeight = if (settings.landscapePoster) 89.dp else 120.dp
+    val cardWidth = if (settings.landscapePoster) 136.dp else 72.dp
+    val cardHeight = if (settings.landscapePoster) 76.dp else 100.dp
     val breathAlphaState: State<Float>? = if (tvSettings.cardBorderBreathingEnabled) {
         rememberInfiniteTransition(label = "previewBorderBreath").animateFloat(
             initialValue = 1.0f,
@@ -87,11 +87,11 @@ internal fun PosterCardPreview(
         )
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(142.dp)
+                .height(114.dp)
                 .clip(PreviewStageShape12)
                 .background(CineArkBg),
             contentAlignment = Alignment.Center,
@@ -157,7 +157,7 @@ internal fun PosterCardPreview(
                             text = "未看 3",
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ArkFocusText,
+                            color = ArkTextOnGold,
                         )
                     }
                 }
@@ -208,15 +208,15 @@ internal fun SubtitleFramePreview(
         else -> 13.sp
     }
     val bottomPad = when (settings.subtitlePosition) {
-        "底部" -> 8.dp
-        "偏高" -> 34.dp
-        else -> 18.dp
+        "底部" -> 6.dp
+        "偏高" -> 26.dp
+        else -> 14.dp
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .height(92.dp)
                 .clip(PreviewFrameShape10)
                 .background(PreviewSubtitleBgBrush)
                 .border(1.dp, CineArkGlassBorder, PreviewFrameShape10),
@@ -279,31 +279,15 @@ internal fun SubtitleFramePreview(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             PreviewMiniChip("音频：${effectiveAudio.shortLabelFor(isTv = true)}", Modifier.weight(1f))
-            PreviewMiniChip("版本：${formatVideoVersionRuleSummary(settings, isTv = true)}")
+            PreviewMiniChip("杜比 P7：${settings.dvCompatModeEnum.shortLabel}")
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            PreviewMiniChip("杜比 P7：${settings.dvCompatModeEnum.shortLabel}", Modifier.weight(1f))
-            PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s")
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            PreviewMiniChip("内存：${settings.customBufferMemoryMb}MB${if (settings.readAheadEnabled) " · 预读" else ""}", Modifier.weight(1f))
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            val rateLabel = if (tvSettings.autoMatchFrameRate) "自动匹配" else "系统默认"
-            val delayLabel = formatRefreshRateDelayLabel(tvSettings.refreshRateSwitchDelayMs)
-            PreviewMiniChip("刷新率：$rateLabel · 延迟 $delayLabel", Modifier.weight(1f))
-            PreviewMiniChip(
-                if (settings.nextEpisodePreload) "下集预载：${settings.nextEpisodePreloadTriggerPercent}%" else "下集预载：关",
-            )
+            val rateLabel = if (tvSettings.autoMatchFrameRate) "自动刷新率" else "系统刷新率"
+            PreviewMiniChip("缓冲：${settings.playbackBufferMode} · ${settings.customBufferDurationSec}s", Modifier.weight(1f))
+            PreviewMiniChip(rateLabel)
         }
     }
 }
@@ -316,11 +300,11 @@ internal fun PlaybackTimelinePreview(
     val stepSec = tvSettings.seekStepMs / 1000L
     val seekPillLabel = "« ${stepSec}s  |  ${stepSec}s »"
     val seekHintLabel = "跳转延迟：${formatSeekDelayLabel(tvSettings.seekDelaySec)}"
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .height(94.dp)
                 .clip(PreviewFrameShape10)
                 .background(PreviewTimelineBgBrush)
                 .border(1.dp, CineArkGlassBorder, PreviewFrameShape10)
@@ -442,11 +426,11 @@ internal fun DanmakuCanvasPreview(
     }
     val textAlpha = if (settings.danmakuEnabled) settings.danmakuOpacity.coerceIn(0.2f, 1f) else 0.14f
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .height(94.dp)
                 .clip(PreviewFrameShape10)
                 .background(PreviewDanmakuBgBrush)
                 .border(1.dp, CineArkGlassBorder, PreviewFrameShape10),
@@ -470,8 +454,8 @@ internal fun DanmakuCanvasPreview(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
                 Text(
                     text = "这镜头构图太绝了！",
@@ -540,10 +524,10 @@ internal fun LibraryTelemetryPreview(
     accent: Color,
 ) {
     val hasCustomKey = settings.tmdbApiKey.isNotBlank()
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         PreviewStatusLine(
             dotColor = if (hasCustomKey) SettingsDeckPalette.StatusGreen else SettingsDeckPalette.TextMuted,
-            title = "TMDb Key",
+            title = "TMDB Key",
             value = if (hasCustomKey) "已配置" else "内置 / 维基",
         )
         if (!tmdbStatus.isNullOrBlank()) {
@@ -552,13 +536,13 @@ internal fun LibraryTelemetryPreview(
                     .fillMaxWidth()
                     .clip(PreviewTagShape7)
                     .background(accent.copy(alpha = 0.12f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
             ) {
                 Text(
                     text = tmdbStatus,
                     style = MaterialTheme.typography.labelSmall,
                     color = accent,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -596,13 +580,13 @@ internal fun DataHealthPreview(
     localBackupExists: Boolean,
     accent: Color,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(PreviewPillShape9)
                 .background(CineArkGlassBorder)
-                .padding(horizontal = 9.dp, vertical = 7.dp),
+                .padding(horizontal = 9.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -631,10 +615,15 @@ internal fun DataHealthPreview(
         if (!backupStatus.isNullOrBlank()) {
             PreviewMiniChip(backupStatus, Modifier.fillMaxWidth())
         }
+        val compactCache = cacheStatus
+            ?.substringBefore(" (")
+            ?.substringBefore("（")
+            ?.trim()
+            ?.takeIf { it.isNotBlank() }
         PreviewStatusLine(
             dotColor = SettingsDeckPalette.TextSecondary,
             title = "媒体缓存",
-            value = cacheStatus ?: "正常",
+            value = compactCache ?: "正常",
         )
     }
 }

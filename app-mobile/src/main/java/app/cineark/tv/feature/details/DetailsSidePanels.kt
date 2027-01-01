@@ -66,7 +66,9 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CinemaSelectionRowIdleBg
 import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
+import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.core.model.normalizeDvProfile
@@ -142,12 +144,12 @@ internal fun DetailsVersionListContent(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        Spacer(Modifier.height(2.dp))
     }
-    Spacer(Modifier.height(4.dp))
     if (versions.isEmpty()) {
         VersionPanelRow(
             primary = "默认流",
-            secondary = "播放默认版本",
+            secondary = "播放默认片源",
             focusRequester = firstFocus,
             onClick = onPlayDefault,
         )
@@ -214,13 +216,14 @@ internal fun DetailsVersionSidePanel(
     }
 }
 
+/** 底部弹层「选择季」列表内容（详情页与播放器选集抽屉共用）。 */
 @Composable
-internal fun DetailsAudioListContent(
-    subtitle: String?,
-    tracks: List<MediaAudioTrack>,
-    selectedAudioOrder: Int?,
-    firstFocus: FocusRequester?,
-    onPick: (MediaAudioTrack) -> Unit,
+internal fun DetailsSeasonListContent(
+    seasons: List<LibraryItem>,
+    selectedSeasonId: String?,
+    currentSeasonEpisodeCount: Int = 0,
+    subtitle: String? = null,
+    onPick: (LibraryItem) -> Unit,
 ) {
     if (!subtitle.isNullOrBlank()) {
         Text(
@@ -230,53 +233,19 @@ internal fun DetailsAudioListContent(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        Spacer(Modifier.height(2.dp))
     }
-    Spacer(Modifier.height(4.dp))
-    tracks.forEachIndexed { idx, track ->
-        val primary = formatAudioTrackCapsuleLabel(track)
-        val rawTitle = track.title?.trim()?.takeIf { it.isNotEmpty() && it != primary }
-        val layoutInText = track.channelLayout?.takeIf { it.isNotBlank() }?.let { lay ->
-            lay in primary || (rawTitle != null && lay in rawTitle)
-        } ?: false
-        val secondary = listOfNotNull(
-            rawTitle,
-            track.channels?.takeIf { it > 0 && !layoutInText && rawTitle == null }?.let { "$it 声道" },
-            if (track.isDefault) "默认轨" else null,
-        ).joinToString(" · ").ifBlank { "音轨 ${track.audioOrderIndex + 1}" }
+    seasons.forEachIndexed { idx, season ->
+        val isSelected = if (selectedSeasonId != null) season.id == selectedSeasonId else idx == 0
         VersionPanelRow(
-            primary = primary,
-            secondary = secondary,
-            selected = selectedAudioOrder != null && track.audioOrderIndex == selectedAudioOrder,
-            focusRequester = if (idx == 0) firstFocus else null,
-            onClick = { onPick(track) },
-        )
-    }
-}
-
-/** 右侧「选择音轨」预选面板。 */
-@Composable
-internal fun DetailsAudioSidePanel(
-    subtitle: String?,
-    tracks: List<MediaAudioTrack>,
-    selectedAudioOrder: Int?,
-    onPick: (MediaAudioTrack) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(tracks.size, selectedAudioOrder) {
-        for (attempt in 0 until 5) {
-            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
-            yield()
-        }
-    }
-    DetailsSidePanelShell(width = 380.dp, modifier = modifier) {
-        Text("选择音轨", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
-        DetailsAudioListContent(
-            subtitle = subtitle,
-            tracks = tracks,
-            selectedAudioOrder = selectedAudioOrder,
-            firstFocus = firstFocus,
-            onPick = onPick,
+            primary = formatSeasonPickerLabel(season),
+            secondary = formatSeasonPickerSecondary(
+                season = season,
+                isSelected = isSelected,
+                currentSeasonEpisodeCount = currentSeasonEpisodeCount,
+            ),
+            selected = isSelected,
+            onClick = { onPick(season) },
         )
     }
 }
@@ -296,7 +265,6 @@ internal fun DetailsCrossServerListContent(
             CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 1.5.dp, color = ArkTextSecondary)
         }
     }
-    Spacer(Modifier.height(4.dp))
     if (warning != null && candidates.isNotEmpty()) {
         Text(warning, style = MaterialTheme.typography.bodySmall, color = ArkTextSecondary)
     }
@@ -305,7 +273,7 @@ internal fun DetailsCrossServerListContent(
             isSearching -> "搜索中…"
             warning != null -> warning
             serverCount == 0 -> "无可搜索服务器"
-            serverCount == 1 -> "未找到其它版本"
+            serverCount == 1 -> "未找到其它片源"
             else -> "无结果"
         }
         var focused by remember { mutableStateOf(false) }
@@ -356,7 +324,7 @@ internal fun DetailsCrossServerVersionPanel(
     val firstFocus = remember { FocusRequester() }
     LaunchedEffect(candidates.isEmpty()) { runCatching { firstFocus.requestFocus() } }
     DetailsSidePanelShell(width = 356.dp, modifier = modifier) {
-        Text("搜索其它版本", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
+        Text("搜索其它片源", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsCrossServerListContent(
             candidates = candidates,
             isSearching = isSearching,
@@ -401,19 +369,20 @@ internal fun CrossServerCandidateRow(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(14.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .zIndex(if (focused) 1f else 0f)
-            .clip(DetailsCardShape10)
+            .clip(rowShape)
             .then(
-                if (focused) Modifier.background(DetailsSidePanelFocusBrush, DetailsCardShape10)
-                else Modifier.background(CineArkGlassHighlight, DetailsCardShape10),
+                if (focused) Modifier.background(DetailsSidePanelFocusBrush, rowShape)
+                else Modifier.background(CinemaSelectionRowIdleBg, rowShape),
             )
             .border(
-                width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) DetailsSidePanelFocusBorder else CineArkGlassBorder,
-                shape = DetailsCardShape10,
+                width = if (focused) 1.5.dp else 0.8.dp,
+                color = if (focused) DetailsSidePanelFocusBorder else Color.White.copy(alpha = 0.08f),
+                shape = rowShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -422,7 +391,7 @@ internal fun CrossServerCandidateRow(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(

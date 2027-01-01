@@ -25,6 +25,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -54,9 +55,14 @@ internal fun DashboardHero(
     heroTrailerUrl: String? = null,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
+    heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     heroTrailerAuthUrl: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
+    autoPlayHeroTrailer: Boolean = true,
     trailerAudioEnabled: Boolean = false,
+    trailerImmersiveAllowed: Boolean = true,
+    trailerUserActivityTick: Long = 0L,
+    onTrailerImmersiveChanged: (Boolean) -> Unit = {},
     onHeroActiveItemVisible: (LibraryItem) -> Unit = {},
     onHeroTrailerError: (String) -> Unit = {},
     heroVisible: Boolean = true,
@@ -79,6 +85,10 @@ internal fun DashboardHero(
 ) {
     val collectedMeta = heroMetadataFlow?.collectAsStateWithLifecycle()?.value ?: heroMetadata
     val collectedTrailer = heroTrailerUrlFlow?.collectAsStateWithLifecycle()?.value ?: heroTrailerUrl
+    val collectedTrailerList = heroTrailerUrlsFlow?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val effectiveTrailers = remember(collectedTrailerList, collectedTrailer) {
+        if (collectedTrailerList.isNotEmpty()) collectedTrailerList else listOfNotNull(collectedTrailer)
+    }
     val hero = items.getOrNull(heroIndex) ?: items.firstOrNull()
     val heroBgUrl = hero?.backdropUrl ?: hero?.imageTag
     var displayedBgUrl by remember { mutableStateOf(heroBgUrl) }
@@ -92,7 +102,7 @@ internal fun DashboardHero(
     }
     val profile = LocalArkUiProfile.current
     val isCompactMobile = false
-    val allowAutoTrailer = resolveShouldAutoPlayHeroTrailer(profile)
+    val allowAutoTrailer = autoPlayHeroTrailer && resolveShouldAutoPlayHeroTrailer(profile)
     val showHeroThumbStrip = resolveShouldShowHeroThumbStrip(profile)
     val safeHeroIndex = if (items.isNotEmpty()) heroIndex.coerceIn(0, items.lastIndex) else 0
     val pagerState = if (!profile.isTv && items.isNotEmpty()) {
@@ -134,9 +144,9 @@ internal fun DashboardHero(
         val activeHero = hero
         if (allowAutoTrailer && effectiveHeroVisible && activeHero != null) latestOnHeroActiveVisible(activeHero)
     }
-    val (activeTrailerPlayer, trailerReady) = rememberHeroTrailerPlayer(
+    val trailerState = rememberHeroTrailerPlayer(
         heroId = hero?.id,
-        collectedTrailer = collectedTrailer,
+        collectedTrailers = effectiveTrailers,
         allowAutoTrailer = allowAutoTrailer,
         effectiveHeroVisible = effectiveHeroVisible,
         lifecycleStarted = lifecycleStarted,
@@ -145,10 +155,43 @@ internal fun DashboardHero(
         onTrailerError = latestOnHeroTrailerError,
         trailerAudioEnabled = trailerAudioEnabled,
     )
+    val activeTrailerPlayer = trailerState.player
+    val trailerReady = trailerState.ready
     val backdropAlpha by animateFloatAsState(
         targetValue = if (trailerReady) 0f else 1f,
         animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
         label = "hero_backdrop_alpha",
+    )
+    val canEnterImmersive = profile.isTv && trailerReady && effectiveHeroVisible && trailerImmersiveAllowed
+    var trailerImmersive by remember(hero?.id) { mutableStateOf(false) }
+    val latestOnTrailerImmersiveChanged by rememberUpdatedState(onTrailerImmersiveChanged)
+    LaunchedEffect(canEnterImmersive, hero?.id, trailerUserActivityTick) {
+        trailerImmersive = false
+        if (canEnterImmersive) {
+            delay(TRAILER_IMMERSIVE_IDLE_DELAY_MS)
+            trailerImmersive = true
+        }
+    }
+    LaunchedEffect(trailerImmersive) {
+        latestOnTrailerImmersiveChanged(trailerImmersive)
+    }
+    DisposableEffect(Unit) {
+        onDispose { latestOnTrailerImmersiveChanged(false) }
+    }
+    val foregroundAlpha by animateFloatAsState(
+        targetValue = if (trailerImmersive) 0f else 1f,
+        animationSpec = tween(durationMillis = if (trailerImmersive) 480 else 150, easing = FastOutSlowInEasing),
+        label = "hero_foreground_alpha",
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = if (trailerImmersive) 0.16f else 1f,
+        animationSpec = tween(durationMillis = if (trailerImmersive) 480 else 150, easing = FastOutSlowInEasing),
+        label = "hero_scrim_alpha",
+    )
+    val badgeAlpha by animateFloatAsState(
+        targetValue = if (trailerImmersive) 1f else 0f,
+        animationSpec = tween(durationMillis = if (trailerImmersive) 420 else 130, easing = FastOutSlowInEasing),
+        label = "hero_immersive_badge_alpha",
     )
 
     Box(modifier.fillMaxSize()) {
@@ -160,6 +203,7 @@ internal fun DashboardHero(
             safeHeroIndex = safeHeroIndex,
             displayedBgUrl = displayedBgUrl,
             backdropAlpha = backdropAlpha,
+            scrimAlpha = scrimAlpha,
             activeTrailerPlayer = activeTrailerPlayer,
             onHeroItemClick = onHeroItemClick,
         )
@@ -167,8 +211,9 @@ internal fun DashboardHero(
             Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
+                .graphicsLayer { alpha = foregroundAlpha }
                 .padding(bottom = when {
-                    !isCompactMobile -> 38.dp
+                    !isCompactMobile -> 50.dp
                     items.size > 1 -> 6.dp
                     else -> 14.dp
                 }),
@@ -212,7 +257,20 @@ internal fun DashboardHero(
         }
         HeroScrollDownCue(
             visible = !isCompactMobile && hasBodyRows && heroVisible,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .graphicsLayer { alpha = foregroundAlpha }
+                .padding(bottom = 27.dp),
         )
+        if (hero != null) {
+            TrailerImmersiveBadge(
+                title = hero.seriesName?.takeIf { it.isNotBlank() } ?: hero.name,
+                trailerAudioEnabled = trailerAudioEnabled,
+                currentIndex = trailerState.currentIndex,
+                totalCount = trailerState.totalCount,
+                alpha = badgeAlpha,
+                modifier = Modifier.align(Alignment.BottomStart),
+            )
+        }
     }
 }

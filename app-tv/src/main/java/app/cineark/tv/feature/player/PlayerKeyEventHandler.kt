@@ -52,6 +52,7 @@ internal fun handlePlayerGlobalKey(
     episodes: List<LibraryItem>,
     currentItemId: String?,
     panelOpen: Boolean,
+    canOpenPlaybackPanel: Boolean = controller != null,
     onHandleBack: () -> Unit,
     onTriggerSeekStep: (Int) -> Unit,
     onSelectEpisode: (LibraryItem) -> Unit,
@@ -83,7 +84,13 @@ internal fun handlePlayerGlobalKey(
             val curIdx = episodes.indexOfFirst { it.id == currentItemId }
             if (curIdx > 0) { onSelectEpisode(episodes[curIdx - 1]); true } else false
         }
-        Key.Menu -> { if (panelOpen) onClosePanel() else onOpenPlaybackPanel(); true }
+        Key.Menu -> {
+            when {
+                panelOpen -> { onClosePanel(); true }
+                canOpenPlaybackPanel -> { onOpenPlaybackPanel(); true }
+                else -> false
+            }
+        }
         Key.Info -> { onToggleInfoHud(); true }
         else -> false
     }

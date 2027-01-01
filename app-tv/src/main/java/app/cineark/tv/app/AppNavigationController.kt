@@ -1,5 +1,6 @@
 package app.cineark.tv.app
 
+import android.os.SystemClock
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
@@ -24,16 +25,34 @@ import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
 import app.cineark.tv.feature.server.MediaServer
 
+internal const val POST_PLAYER_EXIT_BACK_COOLDOWN_MS = 500L
+
+/**
+ * 退出播放页后短暂吞掉积压/连按的返回键，防止在释放解码器与 HDMI 刷新率切回瞬间
+ * 把详情页一并连弹回首页触发双重页面重组与 ANR。
+ */
+internal fun shouldSwallowPostPlayerExitBack(
+    lastPlayerExitElapsedMs: Long,
+    nowElapsedMs: Long,
+    cooldownMs: Long = POST_PLAYER_EXIT_BACK_COOLDOWN_MS,
+): Boolean {
+    if (lastPlayerExitElapsedMs == Long.MIN_VALUE || cooldownMs <= 0L) return false
+    val elapsed = nowElapsedMs - lastPlayerExitElapsedMs
+    return elapsed in 0L until cooldownMs
+}
+
 /**
  * 导航与浏览滚动状态控制器：集中管理路由栈、抽屉/浮层开关及各列表页返回焦点与滚动状态。
  */
 internal class AppNavigationController(
     private val vm: MainViewModel,
 ) {
+    private var lastPlayerExitElapsedMs: Long = Long.MIN_VALUE
     var navState by mutableStateOf(NavState())
     var pendingLogin by mutableStateOf<MediaServer?>(null)
     var dashboardTab by mutableStateOf(DashboardTab.HOME)
-    var serverDrawerVisible by mutableStateOf(false)
+    var lastHubTab by mutableStateOf(DashboardTab.HISTORY)
+    var hubServerFilterId by mutableStateOf<String?>(null)
     var menuAccount by mutableStateOf<WatchAccount?>(null)
     var editingProfileAccount by mutableStateOf<WatchAccount?>(null)
     var editingRouteAccount by mutableStateOf<WatchAccount?>(null)
@@ -45,6 +64,8 @@ internal class AppNavigationController(
     var dashboardListState = LazyListState()
     var historyListState = LazyListState()
     var historyGridState = LazyGridState()
+    var hubLibraryGridState = LazyGridState()
+    var hubFavoritesGridState = LazyGridState()
     var favoritesListState = LazyListState()
     var personalExpandedGridState = LazyGridState()
     var personalExpandedReturnCardKey by mutableStateOf<String?>(null)
@@ -91,6 +112,8 @@ internal class AppNavigationController(
         dashboardListState = LazyListState()
         historyListState = LazyListState()
         historyGridState = LazyGridState()
+        hubLibraryGridState = LazyGridState()
+        hubFavoritesGridState = LazyGridState()
         favoritesListState = LazyListState()
         personalExpandedGridState = LazyGridState()
         personalExpandedReturnCardKey = null
@@ -100,7 +123,6 @@ internal class AppNavigationController(
         dashboardReturnFocus = null
         whoIsWatchingReturnKey = null
         serverPickerReturnKey = null
-        serverDrawerVisible = false
         vm.closePersonalExpandedGrid()
         vm.closeAllLibrariesGrid()
         resetLibraryBrowseState()
@@ -136,8 +158,13 @@ internal class AppNavigationController(
             val activeSrv = vm.accountState.value.activeServer
             val switchingServer = targetServer != null &&
                 (activeSrv == null || targetServer.id != activeSrv.id || targetServer.cacheScope() != activeSrv.cacheScope())
+            val isPlaylist = item.serverItemType.equals("Playlist", ignoreCase = true)
             val isBoxSet = item.serverItemType.equals("BoxSet", ignoreCase = true)
-            val containerDefaultSort = if (isBoxSet) LibrarySortBy.PREMIERE else LibrarySortBy.NAME
+            val containerDefaultSort = when {
+                isPlaylist -> LibrarySortBy.PLAYLIST_ORDER
+                isBoxSet -> LibrarySortBy.PREMIERE
+                else -> LibrarySortBy.NAME
+            }
             if (activeRoute == Route.Library && !switchingServer) {
                 libraryContainerScrollStack.addLast(
                     LibraryContainerBackSnapshot(
@@ -212,6 +239,7 @@ internal class AppNavigationController(
         hasServers: Boolean,
         activeServer: MediaServer?,
         activeRoute: Route,
+        preserveReturnFocus: Boolean = false,
     ) {
         val switchingServer = activeServer == null ||
             srv.id != activeServer.id ||
@@ -220,16 +248,20 @@ internal class AppNavigationController(
             dashboardListState = LazyListState()
             historyListState = LazyListState()
             historyGridState = LazyGridState()
+            hubLibraryGridState = LazyGridState()
+            hubFavoritesGridState = LazyGridState()
             favoritesListState = LazyListState()
             personalExpandedGridState = LazyGridState()
             personalExpandedReturnCardKey = null
             dashboardRowListStates = mutableMapOf()
             dashboardHeroIndex = 0
             dashboardInitialHeroLanded = false
-            dashboardReturnFocus = if (dashboardTab != DashboardTab.HOME || vm.settingsStore.state.value.hideHomeRecommendations) {
-                DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT)
-            } else {
-                null
+            if (!preserveReturnFocus) {
+                dashboardReturnFocus = if (dashboardTab != DashboardTab.HOME || vm.settingsStore.state.value.hideHomeRecommendations) {
+                    DashboardReturnFocus(DASHBOARD_RETURN_TOPBAR_SECTION, TOPBAR_IDX_ACCOUNT.toString(), TOPBAR_IDX_ACCOUNT)
+                } else {
+                    null
+                }
             }
             vm.closePersonalExpandedGrid()
             searchQuery = ""
@@ -247,7 +279,7 @@ internal class AppNavigationController(
             )
             navState = NavState(current = Route.Library, backStack = listOf(Route.Dashboard))
         } else {
-            if (!switchingServer) {
+            if (!switchingServer && !preserveReturnFocus) {
                 dashboardReturnFocus = DashboardReturnFocus(
                     DASHBOARD_RETURN_TOPBAR_SECTION,
                     TOPBAR_IDX_ACCOUNT.toString(),
@@ -259,6 +291,7 @@ internal class AppNavigationController(
     }
 
     fun navigateTo(target: Route, hasServers: Boolean, allowSameRoute: Boolean = false) {
+        lastPlayerExitElapsedMs = Long.MIN_VALUE
         val next = navState.push(target, hasServers, allowSameRoute = allowSameRoute)
         android.util.Log.i("CineArkNav", "push -> $target (allowSame=$allowSameRoute) depth=${next.backStack.size}")
         navState = next
@@ -293,6 +326,7 @@ internal class AppNavigationController(
     }
 
     fun resetTo(target: Route, resetScroll: Boolean = false) {
+        lastPlayerExitElapsedMs = Long.MIN_VALUE
         vm.clearNavigationSnapshots()
         detailsReturnStack.clear()
         detailsReturnFocus = null
@@ -305,6 +339,11 @@ internal class AppNavigationController(
 
     fun navigateBack(hasServers: Boolean, hasCurrentItem: Boolean) {
         val cur = navState.active(hasServers)
+        val nowMs = SystemClock.elapsedRealtime()
+        if (cur != Route.Player && shouldSwallowPostPlayerExitBack(lastPlayerExitElapsedMs, nowMs)) {
+            android.util.Log.i("CineArkNav", "swallow rapid back on $cur after player exit")
+            return
+        }
         if (cur == Route.Library && vm.popLibraryContainer()) {
             val snap = libraryContainerScrollStack.removeLastOrNull()
             libraryGridState = snap?.gridState ?: LazyGridState()
@@ -321,7 +360,10 @@ internal class AppNavigationController(
             return
         }
         when (cur) {
-            Route.Player -> vm.stopPlayback()
+            Route.Player -> {
+                lastPlayerExitElapsedMs = SystemClock.elapsedRealtime()
+                vm.stopPlayback()
+            }
             Route.Login -> pendingLogin = null
             Route.Details -> {
                 vm.cancelPendingDetailLoad()
@@ -346,6 +388,7 @@ internal class AppNavigationController(
         if (navState.active(hasServers) != Route.Player) return
         val cameFromDetails = navState.backStack.lastOrNull() == Route.Details
         val playingServer = vm.currentSession.value?.server ?: vm.detailsState.value.detailServer
+        lastPlayerExitElapsedMs = SystemClock.elapsedRealtime()
         vm.stopPlayback()
         val next = navState.exitPlayerToDetails(hasServers, currentItem != null)
         android.util.Log.i("CineArkNav", "playbackComplete -> ${next.active(hasServers)} depth=${next.backStack.size}")

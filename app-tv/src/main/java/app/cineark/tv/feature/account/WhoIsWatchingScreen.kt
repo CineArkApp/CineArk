@@ -1,12 +1,12 @@
 package app.cineark.tv.feature.account
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -24,15 +24,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -49,14 +48,18 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.focusProperties
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,51 +67,43 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import app.cineark.tv.R
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.ServerRoute
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
-import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowTvHints
 import app.cineark.tv.core.ui.adaptive.resolveWhoIsWatchingColumns
-import app.cineark.tv.core.ui.theme.ArkBgDeep
-import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
-import app.cineark.tv.core.ui.theme.ArkCardMetrics
-import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusSubText
 import app.cineark.tv.core.ui.theme.ArkFocusText
-import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkBorderSubtle
-import app.cineark.tv.core.ui.theme.CineArkCanvasElevated
-import app.cineark.tv.core.ui.theme.CineArkGlassBorder
-import app.cineark.tv.core.ui.theme.CineArkGlassFill
-import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
-import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkErrorSoft
+import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPalette
-import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CineArkTextSubtle
+import app.cineark.tv.core.ui.theme.CinemaAmbientBackdrop
+import app.cineark.tv.core.ui.theme.CinemaBrandBadge
 import app.cineark.tv.core.ui.theme.GlobalHintText
+import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
+import app.cineark.tv.core.ui.theme.TvCinemaFocusScaleSpec
+import app.cineark.tv.core.ui.theme.TvHintSafeBottomPadding
+import app.cineark.tv.core.ui.theme.TvHintSafeEndPadding
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
+import app.cineark.tv.core.ui.theme.rememberOverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import app.cineark.tv.feature.server.formatKeepAliveWatchStatus
+import kotlinx.coroutines.delay
 
 internal const val WHO_IS_WATCHING_ADD_ACCOUNT_KEY = "__add_account__"
 
-/** 账号选择页色板（映射至 CineArkTheme 语义色板）。 */
-private val WhoBg = ArkBgDeep
-private val WhoTextPrimary = ArkTextPrimary
-private val WhoTextSecondary = ArkTextSecondary
-private val WhoIdleBg = ArkBtnUnfocused
-private val WhoFocusBg = ArkFocusBg
-private val WhoFocusText = ArkFocusText
 private val WhoDefaultGlow = CineArkPalette.Ambient.DefaultGlow
-private val WhoBgBrush = Brush.verticalGradient(colors = listOf(CineArkCanvasElevated, WhoBg))
-private val WhoLogoShape = RoundedCornerShape(7.dp)
+private val WhoAddDashedEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
 
 /** 观看账号（含头像、用户名、服务器名与多线路）。 */
 data class WatchAccount(
@@ -127,8 +122,7 @@ data class WatchAccount(
     val lastWatchedAtMs: Long? = null,
 )
 
-
-/** 账号选择页：居中大标题 + 账号卡行 + 添加账号 + 全局提示。 */
+/** TV 端账号选择页（方案 B1）：品牌徽章 + 大标题 + 无外盒大圆角方头像（琥珀金聚焦光环）+ 同形虚线添加块。 */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun WhoIsWatchingScreen(
@@ -145,8 +139,8 @@ fun WhoIsWatchingScreen(
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     val gridCols = resolveWhoIsWatchingColumns(profile)
-    val firstFocus = remember { FocusRequester() }
-    val returnFocus = remember { FocusRequester() }
+    val firstFocus = rememberTrackedFocusRequester()
+    val returnFocus = rememberTrackedFocusRequester()
     var screenHasFocus by remember { mutableStateOf(false) }
     var focusedCardKey by remember { mutableStateOf<String?>(null) }
     val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
@@ -164,44 +158,83 @@ fun WhoIsWatchingScreen(
             else -> null
         }
     }
+    val gridState = rememberLazyGridState()
+    val overlayReturnGate = rememberOverlayReturnFocusGate(isOverlayOpen = hasOverlay) {
+        if (resolvedReturnKey != null) returnFocus else firstFocus
+    }
     LaunchedEffect(accounts.size, profile.isTv, hasOverlay, returnFocusKey) {
-        if (!profile.isTv) return@LaunchedEffect
         if (hasOverlay) {
             hadOverlay = true
             return@LaunchedEffect
         }
-        val returningFromOverlay = hadOverlay
-        hadOverlay = false
-        val desiredKey = when {
-            returnFocusKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY -> WHO_IS_WATCHING_ADD_ACCOUNT_KEY
-            returnFocusKey != null && accounts.any { it.id == returnFocusKey } -> returnFocusKey
-            returningFromOverlay && resolvedReturnKey != null -> resolvedReturnKey
-            else -> null
-        }
-        val useReturnReq = desiredKey != null
-        val targetReq = if (useReturnReq) returnFocus else firstFocus
-        if (!useReturnReq && !returningFromOverlay && latestScreenHasFocus) return@LaunchedEffect
-        var landed = false
-        for (attempt in 0 until 16) {
-            withFrameNanos { }
-            val ok = runCatching { targetReq.requestFocus() }.isSuccess
-            withFrameNanos { }
-            val hit = if (desiredKey != null) {
-                latestScreenHasFocus && latestFocusedCardKey == desiredKey
-            } else {
-                latestScreenHasFocus
+        val returnEpoch = overlayReturnGate.currentEpoch()
+        try {
+            if (!profile.isTv) return@LaunchedEffect
+            val returningFromOverlay = hadOverlay
+            val desiredKey = when {
+                returnFocusKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY -> WHO_IS_WATCHING_ADD_ACCOUNT_KEY
+                returnFocusKey != null && accounts.any { it.id == returnFocusKey } -> returnFocusKey
+                returningFromOverlay && resolvedReturnKey != null -> resolvedReturnKey
+                else -> null
             }
-            if (ok && hit) {
-                landed = true
-                break
+            val useReturnReq = desiredKey != null
+            val targetReq = if (useReturnReq) returnFocus.requester else firstFocus.requester
+            if (!useReturnReq && !returningFromOverlay && latestScreenHasFocus) return@LaunchedEffect
+            if (returningFromOverlay) {
+                val alreadyHit = if (desiredKey != null) {
+                    latestScreenHasFocus && latestFocusedCardKey == desiredKey
+                } else {
+                    latestScreenHasFocus
+                }
+                if (alreadyHit) {
+                    hadOverlay = false
+                    if (returnFocusKey != null) onReturnFocusConsumed?.invoke()
+                    return@LaunchedEffect
+                }
             }
-            if (attempt >= 6) delay(20)
+            val targetGridIdx = when {
+                desiredKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY -> accounts.size
+                desiredKey != null -> accounts.indexOfFirst { it.id == desiredKey }.takeIf { it >= 0 }
+                else -> 0
+            }
+            var landed = false
+            for (attempt in 0 until 16) {
+                if (targetGridIdx != null &&
+                    gridState.layoutInfo.totalItemsCount > 0 &&
+                    gridState.layoutInfo.visibleItemsInfo.none { it.index == targetGridIdx }
+                ) {
+                    gridState.scrollToItem(targetGridIdx.coerceIn(0, gridState.layoutInfo.totalItemsCount - 1))
+                    withFrameNanos { }
+                }
+                withFrameNanos { }
+                val ok = runCatching { targetReq.requestFocus() }.isSuccess
+                withFrameNanos { }
+                val hit = if (desiredKey != null) {
+                    latestScreenHasFocus && latestFocusedCardKey == desiredKey
+                } else {
+                    latestScreenHasFocus
+                }
+                if (ok && hit) {
+                    landed = true
+                    break
+                }
+                if (attempt >= 6) delay(20)
+            }
+            if (!landed && useReturnReq) {
+                overlayReturnGate.disarmReturn(returnEpoch)
+                if (gridState.layoutInfo.totalItemsCount > 0) {
+                    gridState.scrollToItem(0)
+                    withFrameNanos { }
+                }
+                runCatching { firstFocus.requester.requestFocus() }
+            }
+            hadOverlay = false
+            if (returnFocusKey != null) onReturnFocusConsumed?.invoke()
+        } finally {
+            overlayReturnGate.disarmReturn(returnEpoch)
         }
-        if (!landed && useReturnReq) {
-            runCatching { firstFocus.requestFocus() }
-        }
-        if (returnFocusKey != null) onReturnFocusConsumed?.invoke()
     }
+
     var focusedAccount by remember(accounts) { mutableStateOf(accounts.firstOrNull()) }
     val context = LocalContext.current
     var ambientColor by remember { mutableStateOf(WhoDefaultGlow) }
@@ -213,36 +246,50 @@ fun WhoIsWatchingScreen(
             WhoDefaultGlow
         }
     }
-    val animatedAmbientState = animateColorAsState(
-        targetValue = ambientColor,
-        animationSpec = tween(durationMillis = 500),
-        label = "whoAmbient",
-    )
+    var prevAmbientColor by remember { mutableStateOf(WhoDefaultGlow) }
+    var currentAmbientColor by remember { mutableStateOf(WhoDefaultGlow) }
+    val ambientFade = remember { Animatable(1f) }
+    LaunchedEffect(ambientColor) {
+        if (ambientColor != currentAmbientColor) {
+            prevAmbientColor = currentAmbientColor
+            currentAmbientColor = ambientColor
+            ambientFade.snapTo(0f)
+            ambientFade.animateTo(1f, animationSpec = tween(durationMillis = 500))
+        }
+    }
 
     Box(
         modifier
             .fillMaxSize()
-            .background(WhoBgBrush)
             .onFocusChanged {
                 screenHasFocus = it.hasFocus
                 if (!it.hasFocus) focusedCardKey = null
             }
             .focusProperties {
-                enter = { if (hasOverlay) FocusRequester.Cancel else FocusRequester.Default }
+                enter = { overlayReturnGate.resolveEnter(hasOverlay) }
             }
             .focusGroup(),
     ) {
-        // 跟随聚焦账号头像主色的顶部柔和环境光晕。
+        CinemaAmbientBackdrop()
+        // 跟随聚焦账号头像主色的柔和环境光晕（缓存相对半径画刷 + 透明度交叉淡入，避免动画期逐帧建 shader）
         Box(
             Modifier
                 .fillMaxSize()
-                .drawBehind {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(animatedAmbientState.value.copy(alpha = 0.16f), Color.Transparent),
-                            radius = 960f,
-                        ),
+                .drawWithCache {
+                    val radius = size.maxDimension * 0.62f
+                    val prevBrush = Brush.radialGradient(
+                        colors = listOf(prevAmbientColor.copy(alpha = 0.19f), Color.Transparent),
+                        radius = radius,
                     )
+                    val nextBrush = Brush.radialGradient(
+                        colors = listOf(currentAmbientColor.copy(alpha = 0.19f), Color.Transparent),
+                        radius = radius,
+                    )
+                    onDrawBehind {
+                        val t = ambientFade.value
+                        if (t < 1f) drawRect(brush = prevBrush, alpha = 1f - t)
+                        if (t > 0f) drawRect(brush = nextBrush, alpha = t)
+                    }
                 },
         )
         Column(
@@ -251,43 +298,24 @@ fun WhoIsWatchingScreen(
                 .padding(
                     start = if (gridCols != null) dimens.pageMarginHorizontal else 48.dp,
                     end = if (gridCols != null) dimens.pageMarginHorizontal else 48.dp,
-                    top = 32.dp,
+                    top = 34.dp,
                     bottom = 32.dp,
                 ),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Spacer(Modifier.height(if (gridCols != null) 16.dp else 44.dp))
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Image(
-                    painter = painterResource(R.drawable.ic_cineark_mark),
-                    contentDescription = "CineArk",
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(WhoLogoShape),
-                )
-                Text(
-                    text = "CINEARK",
-                    style = MaterialTheme.typography.labelLarge.copy(
-                        fontSize = 12.5.sp,
-                        letterSpacing = 1.8.sp,
-                    ),
-                    fontWeight = FontWeight.ExtraBold,
-                    color = CineArkGoldLight,
-                    maxLines = 1,
-                )
-            }
-            Spacer(Modifier.height(if (gridCols != null) 12.dp else 16.dp))
+            Spacer(Modifier.height(if (gridCols != null) 14.dp else 36.dp))
+            CinemaBrandBadge()
+            Spacer(Modifier.height(14.dp))
             Text(
                 text = "谁在看？",
-                style = if (gridCols != null) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineLarge,
-                color = WhoTextPrimary,
+                style = MaterialTheme.typography.headlineLarge.copy(fontSize = 34.sp),
+                fontWeight = FontWeight.Bold,
+                color = ArkTextPrimary,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Spacer(Modifier.height(if (gridCols != null) 24.dp else 52.dp))
+            Spacer(Modifier.height(if (gridCols != null) 28.dp else 52.dp))
+
             var anyCardFocused by remember { mutableStateOf(false) }
             val handleAccountLongPress: (WatchAccount) -> Unit = { account ->
                 activeReturnKey = account.id
@@ -299,12 +327,14 @@ fun WhoIsWatchingScreen(
                 onSaveReturnFocusKey?.invoke(WHO_IS_WATCHING_ADD_ACCOUNT_KEY)
                 onAddAccount()
             }
+
             if (gridCols != null) {
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(gridCols),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(24.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 24.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -315,8 +345,9 @@ fun WhoIsWatchingScreen(
                             AccountCard(
                                 account = account,
                                 rowFocused = anyCardFocused,
-                                outerSize = 112.dp,
-                                avatarSize = 84.dp,
+                                focusGlowColor = currentAmbientColor,
+                                cardWidth = 148.dp,
+                                avatarSize = 112.dp,
                                 onClick = { onAccountChosen(account) },
                                 onLongClick = { handleAccountLongPress(account) },
                                 onFocused = { focusedAccount = account },
@@ -324,10 +355,13 @@ fun WhoIsWatchingScreen(
                                     if (nowFocused) focusedCardKey = account.id
                                     else if (focusedCardKey == account.id) focusedCardKey = null
                                 },
-                                focusModifier = Modifier.optionalFocusRequesters(
-                                    if (idx == 0) firstFocus else null,
-                                    if (resolvedReturnKey == account.id) returnFocus else null,
-                                ),
+                                focusModifier = Modifier
+                                    .then(if (idx == 0) Modifier.trackFocusAttachment(firstFocus.attachment) else Modifier)
+                                    .then(if (resolvedReturnKey == account.id) Modifier.trackFocusAttachment(returnFocus.attachment) else Modifier)
+                                    .optionalFocusRequesters(
+                                        if (idx == 0) firstFocus.requester else null,
+                                        if (resolvedReturnKey == account.id) returnFocus.requester else null,
+                                    ),
                             )
                         }
                     }
@@ -335,18 +369,21 @@ fun WhoIsWatchingScreen(
                         Box(contentAlignment = Alignment.Center) {
                             AddAccountCard(
                                 rowFocused = anyCardFocused,
-                                outerSize = 112.dp,
-                                avatarSize = 84.dp,
+                                cardWidth = 148.dp,
+                                avatarSize = 112.dp,
                                 onClick = handleAddAccount,
                                 onFocused = { focusedAccount = null },
                                 onFocusStateChanged = { nowFocused ->
                                     if (nowFocused) focusedCardKey = WHO_IS_WATCHING_ADD_ACCOUNT_KEY
                                     else if (focusedCardKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) focusedCardKey = null
                                 },
-                                focusModifier = Modifier.optionalFocusRequesters(
-                                    if (accounts.isEmpty()) firstFocus else null,
-                                    if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) returnFocus else null,
-                                ),
+                                focusModifier = Modifier
+                                    .then(if (accounts.isEmpty()) Modifier.trackFocusAttachment(firstFocus.attachment) else Modifier)
+                                    .then(if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) Modifier.trackFocusAttachment(returnFocus.attachment) else Modifier)
+                                    .optionalFocusRequesters(
+                                        if (accounts.isEmpty()) firstFocus.requester else null,
+                                        if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) returnFocus.requester else null,
+                                    ),
                             )
                         }
                     }
@@ -355,15 +392,17 @@ fun WhoIsWatchingScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (!profile.isTv) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 32.dp, vertical = 20.dp)
                         .onFocusChanged { anyCardFocused = it.hasFocus },
-                    horizontalArrangement = Arrangement.Center,
+                    horizontalArrangement = Arrangement.spacedBy(30.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.Top,
                 ) {
                     accounts.forEachIndexed { idx, account ->
                         AccountCard(
                             account = account,
                             rowFocused = anyCardFocused,
+                            focusGlowColor = currentAmbientColor,
                             onClick = { onAccountChosen(account) },
                             onLongClick = { handleAccountLongPress(account) },
                             onFocused = { focusedAccount = account },
@@ -371,12 +410,14 @@ fun WhoIsWatchingScreen(
                                 if (nowFocused) focusedCardKey = account.id
                                 else if (focusedCardKey == account.id) focusedCardKey = null
                             },
-                            focusModifier = Modifier.optionalFocusRequesters(
-                                if (idx == 0) firstFocus else null,
-                                if (resolvedReturnKey == account.id) returnFocus else null,
-                            ),
+                            focusModifier = Modifier
+                                .then(if (idx == 0) Modifier.trackFocusAttachment(firstFocus.attachment) else Modifier)
+                                .then(if (resolvedReturnKey == account.id) Modifier.trackFocusAttachment(returnFocus.attachment) else Modifier)
+                                .optionalFocusRequesters(
+                                    if (idx == 0) firstFocus.requester else null,
+                                    if (resolvedReturnKey == account.id) returnFocus.requester else null,
+                                ),
                         )
-                        Spacer(Modifier.width(36.dp))
                     }
                     AddAccountCard(
                         rowFocused = anyCardFocused,
@@ -386,30 +427,74 @@ fun WhoIsWatchingScreen(
                             if (nowFocused) focusedCardKey = WHO_IS_WATCHING_ADD_ACCOUNT_KEY
                             else if (focusedCardKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) focusedCardKey = null
                         },
-                        focusModifier = Modifier.optionalFocusRequesters(
-                            if (accounts.isEmpty()) firstFocus else null,
-                            if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) returnFocus else null,
-                        ),
+                        focusModifier = Modifier
+                            .then(if (accounts.isEmpty()) Modifier.trackFocusAttachment(firstFocus.attachment) else Modifier)
+                            .then(if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) Modifier.trackFocusAttachment(returnFocus.attachment) else Modifier)
+                            .optionalFocusRequesters(
+                                if (accounts.isEmpty()) firstFocus.requester else null,
+                                if (resolvedReturnKey == WHO_IS_WATCHING_ADD_ACCOUNT_KEY) returnFocus.requester else null,
+                            ),
                     )
                 }
             }
         }
         GlobalHintText(
-            modifier = Modifier.align(Alignment.BottomEnd),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = TvHintSafeEndPadding, bottom = TvHintSafeBottomPadding),
             text = "确定进入 · 长按管理",
         )
     }
 }
 
-/** 账号卡：固定 176dp 外盒承载 128dp 圆形头像与动态取色环境光晕（聚焦仅视觉放大不改变布局高度，防止头像下塌）。 */
+/** 极简保活状态：彩色小圆点 + 单行轻文字（替代厚重边框药丸）。 */
+@Composable
+private fun KeepAliveInlineStatus(
+    label: String,
+    severity: Int,
+    active: Boolean,
+) {
+    val dotColor = when (severity) {
+        2 -> CineArkError
+        1 -> CineArkPrimary
+        else -> CineArkTextSubtle
+    }
+    val textColor = when (severity) {
+        2 -> CineArkErrorSoft
+        1 -> CineArkGoldLight
+        else -> if (active) ArkFocusSubText else ArkTextSecondary
+    }
+    Row(
+        modifier = Modifier.height(18.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+            fontWeight = if (severity > 0) FontWeight.SemiBold else FontWeight.Normal,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** B1 无外盒大圆角方头像项：焦点与点击挂在整列保证语义与回归测试稳定，视觉上仅头像块亮起琥珀金边与柔和背光。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AccountCard(
     account: WatchAccount,
     rowFocused: Boolean = false,
-    outerSize: Dp = 176.dp,
-    avatarSize: Dp = 128.dp,
-    showManageButton: Boolean = !LocalArkUiProfile.current.isTv,
+    focusGlowColor: Color = WhoDefaultGlow,
+    cardWidth: Dp = 152.dp,
+    avatarSize: Dp = 124.dp,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
     onFocused: () -> Unit = {},
@@ -421,127 +506,154 @@ private fun AccountCard(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
-    val emojiSp = if (avatarSize < 100.dp) 36 else 54
+    val active = focused || hovered
+    val scaleState = animateFloatAsState(
+        targetValue = when {
+            active -> 1.06f
+            pressed -> 0.97f
+            else -> 1f
+        },
+        animationSpec = TvCinemaFocusScaleSpec,
+        label = "whoCardScale",
+    )
+    val liftDp by animateDpAsState(
+        targetValue = if (active) (-6).dp else 0.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "whoCardLift",
+    )
+    val cardAlpha = if (rowFocused && !active) 0.80f else 1f
+    val emojiSp = if (avatarSize < 116.dp) 44 else 52
+    val avatarShape = remember(avatarSize) { accountAvatarShape(avatarSize) }
+    val safePadding = remember(avatarSize) { (avatarSize.value * 0.06f).dp }
+    val keepAlive = remember(account.lastWatchedAtMs) {
+        formatKeepAliveWatchStatus(account.lastWatchedAtMs)
+    }
+
     Column(
         modifier = modifier
-            .width(outerSize)
-            .zIndex(if (focused || hovered) 1f else 0f),
+            .width(cardWidth)
+            .zIndex(if (active) 2f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+                translationY = liftDp.toPx()
+                alpha = cardAlpha
+            }
+            .then(focusModifier)
+            .onFocusChanged {
+                val nowFocused = it.isFocused || it.hasFocus
+                focused = nowFocused
+                onFocusStateChanged(nowFocused)
+                if (nowFocused) onFocused()
+            }
+            .arkInteractive(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onLongClickLabel = "账号操作",
+                interactionSource = interactionSource,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier.size(outerSize),
+            modifier = Modifier
+                .size(avatarSize)
+                .drawBehind {
+                    if (active) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    focusGlowColor.copy(alpha = 0.34f),
+                                    CineArkPrimary.copy(alpha = 0.14f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.5f, size.height * 0.55f),
+                                radius = size.maxDimension * 0.85f,
+                            ),
+                            radius = size.maxDimension * 0.85f,
+                            center = Offset(size.width * 0.5f, size.height * 0.55f),
+                        )
+                    }
+                }
+                .clip(avatarShape)
+                .background(AccountLibraryBackdrop)
+                .border(
+                    width = if (active) 3.dp else 1.5.dp,
+                    color = if (active) CineArkGoldLight else CineArkGlassBorderStrong,
+                    shape = avatarShape,
+                ),
             contentAlignment = Alignment.Center,
         ) {
+            AccountAvatarCircleContent(
+                avatarUrl = account.avatarUrl,
+                avatarOverride = account.avatarOverride,
+                fallbackInitial = account.userName.take(1).uppercase(),
+                serverType = account.serverType,
+                initialColor = ArkTextPrimary,
+                emojiSizeSp = emojiSp,
+                showBrandFallback = false,
+                fallbackSeed = "${account.userName}:${account.serverName}",
+                librarySafePadding = safePadding,
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             Box(
-                modifier = Modifier
-                    .size(avatarSize)
-                    .then(focusModifier)
-                    .onFocusChanged {
-                        val nowFocused = it.isFocused || it.hasFocus
-                        focused = nowFocused
-                        onFocusStateChanged(nowFocused)
-                        if (nowFocused) onFocused()
-                    }
-                    .arkInteractive(
-                        onClick = onClick,
-                        onLongClick = onLongClick,
-                        onLongClickLabel = "账号操作",
-                        interactionSource = interactionSource,
-                    )
-                    .arkCardHighlight(
-                        focused = focused,
-                        hovered = hovered,
-                        pressed = pressed,
-                        scale = ArkCardMetrics.CircleCardScale,
-                        ringWidth = 3.dp,
-                        shape = CircleShape,
-                        imageUrl = account.avatarUrl,
-                        glowColor = if (account.avatarUrl.isNullOrBlank()) WhoDefaultGlow else null,
-                        dimmed = rowFocused && !focused,
-                    )
-                    .background(if (focused) WhoFocusBg else WhoIdleBg, CircleShape)
-                    .clip(CircleShape),
+                modifier = Modifier.height(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                AccountAvatarCircleContent(
-                    avatarUrl = account.avatarUrl,
-                    avatarOverride = account.avatarOverride,
-                    fallbackInitial = account.userName.take(1).uppercase(),
-                    serverType = account.serverType,
-                    initialColor = if (focused) WhoFocusText else WhoTextPrimary,
-                    emojiSizeSp = emojiSp,
-                    showBrandFallback = false,
+                Text(
+                    text = account.userName,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        lineHeight = 20.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) ArkFocusText else CineArkTextBody,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (showManageButton) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(2.dp)
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(CineArkGlassFillStrong, CircleShape)
-                        .border(1.dp, CineArkGlassBorder, CircleShape)
-                        .arkInteractive(onClick = onLongClick),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MoreVert,
-                        contentDescription = "管理账号",
-                        tint = WhoTextPrimary,
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
+            Box(
+                modifier = Modifier.height(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = account.serverName,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        lineHeight = 16.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    color = if (active) ArkFocusSubText else ArkTextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = account.userName,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = WhoTextPrimary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = account.serverName,
-            style = MaterialTheme.typography.bodySmall,
-            color = WhoTextSecondary,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        val keepAlive = remember(account.lastWatchedAtMs) {
-            formatKeepAliveWatchStatus(account.lastWatchedAtMs)
-        }
-        if (keepAlive != null) {
-            val (badgeLabel, severity) = keepAlive
-            val badgeColor = when (severity) {
-                2 -> CineArkError
-                1 -> CineArkGoldLight
-                else -> WhoTextSecondary
+            if (keepAlive != null) {
+                Spacer(Modifier.height(2.dp))
+                KeepAliveInlineStatus(
+                    label = keepAlive.first,
+                    severity = keepAlive.second,
+                    active = active,
+                )
+            } else {
+                Spacer(Modifier.height(20.dp))
             }
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = badgeLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = if (severity > 0) FontWeight.SemiBold else FontWeight.Normal,
-                color = badgeColor,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
         }
     }
 }
 
-/** 最右侧"添加账号"卡片：与 AccountCard 共用 176dp 固定外盒，保证同行垂直对齐不下塌。 */
+/** 最右侧「添加账号」同形虚线大圆角方块：与 AccountCard 等宽对齐，无外层矩形套娃。 */
 @Composable
 private fun AddAccountCard(
     rowFocused: Boolean = false,
-    outerSize: Dp = 176.dp,
-    avatarSize: Dp = 128.dp,
+    cardWidth: Dp = 152.dp,
+    avatarSize: Dp = 124.dp,
     onClick: () -> Unit,
     onFocused: () -> Unit = {},
     onFocusStateChanged: (Boolean) -> Unit = {},
@@ -552,59 +664,136 @@ private fun AddAccountCard(
     val hovered by interactionSource.collectIsHoveredAsState()
     val pressed by interactionSource.collectIsPressedAsState()
     var focused by remember { mutableStateOf(false) }
-    val iconSize = if (avatarSize < 100.dp) 38.dp else 56.dp
+    val active = focused || hovered
+    val scaleState = animateFloatAsState(
+        targetValue = when {
+            active -> 1.06f
+            pressed -> 0.97f
+            else -> 1f
+        },
+        animationSpec = TvCinemaFocusScaleSpec,
+        label = "whoAddCardScale",
+    )
+    val liftDp by animateDpAsState(
+        targetValue = if (active) (-6).dp else 0.dp,
+        animationSpec = tween(durationMillis = 180),
+        label = "whoAddCardLift",
+    )
+    val cardAlpha = if (rowFocused && !active) 0.80f else 1f
+    val iconSize = if (avatarSize < 116.dp) 38.dp else 44.dp
+    val cornerDp = remember(avatarSize) { (avatarSize.value * 0.22f).coerceIn(10f, 28f).dp }
+    val avatarShape = remember(avatarSize) { accountAvatarShape(avatarSize) }
+
     Column(
         modifier = modifier
-            .width(outerSize)
-            .zIndex(if (focused || hovered) 1f else 0f),
+            .width(cardWidth)
+            .zIndex(if (active) 2f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+                translationY = liftDp.toPx()
+                alpha = cardAlpha
+            }
+            .then(focusModifier)
+            .onFocusChanged {
+                val nowFocused = it.isFocused || it.hasFocus
+                focused = nowFocused
+                onFocusStateChanged(nowFocused)
+                if (nowFocused) onFocused()
+            }
+            .arkInteractive(
+                onClick = onClick,
+                interactionSource = interactionSource,
+            ),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            modifier = Modifier.size(outerSize),
+            modifier = Modifier
+                .size(avatarSize)
+                .drawBehind {
+                    if (active) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    CineArkPrimary.copy(alpha = 0.28f),
+                                    Color.Transparent,
+                                ),
+                                center = Offset(size.width * 0.5f, size.height * 0.55f),
+                                radius = size.maxDimension * 0.85f,
+                            ),
+                            radius = size.maxDimension * 0.85f,
+                            center = Offset(size.width * 0.5f, size.height * 0.55f),
+                        )
+                    } else {
+                        val strokePx = 1.6.dp.toPx()
+                        val cornerPx = cornerDp.toPx()
+                        drawRoundRect(
+                            color = CineArkGoldLight.copy(alpha = 0.42f),
+                            cornerRadius = CornerRadius(cornerPx, cornerPx),
+                            style = Stroke(width = strokePx, pathEffect = WhoAddDashedEffect),
+                        )
+                    }
+                }
+                .clip(avatarShape)
+                .background(
+                    CineArkPrimary.copy(alpha = if (active) 0.18f else 0.06f),
+                    avatarShape,
+                )
+                .then(
+                    if (active) {
+                        Modifier.border(3.dp, CineArkGoldLight, avatarShape)
+                    } else {
+                        Modifier
+                    },
+                ),
             contentAlignment = Alignment.Center,
         ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = "添加账号",
+                tint = CineArkGoldLight,
+                modifier = Modifier.size(iconSize),
+            )
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             Box(
-                modifier = Modifier
-                    .size(avatarSize)
-                    .then(focusModifier)
-                    .onFocusChanged {
-                        val nowFocused = it.isFocused || it.hasFocus
-                        focused = nowFocused
-                        onFocusStateChanged(nowFocused)
-                        if (nowFocused) onFocused()
-                    }
-                    .arkInteractive(
-                        onClick = onClick,
-                        interactionSource = interactionSource,
-                    )
-                    .arkCardHighlight(
-                        focused = focused,
-                        hovered = hovered,
-                        pressed = pressed,
-                        scale = ArkCardMetrics.CircleCardScale,
-                        ringWidth = 3.dp,
-                        shape = CircleShape,
-                        glowColor = WhoDefaultGlow,
-                        dimmed = rowFocused && !focused,
-                    )
-                    .background(if (focused) WhoFocusBg else WhoIdleBg, CircleShape)
-                    .clip(CircleShape),
+                modifier = Modifier.height(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Add,
-                    contentDescription = "添加账号",
-                    tint = if (focused) WhoFocusText else WhoTextSecondary,
-                    modifier = Modifier.size(iconSize),
+                Text(
+                    text = "添加账号",
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        lineHeight = 20.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    color = if (active) ArkFocusText else CineArkGoldLight,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
                 )
             }
+            Box(
+                modifier = Modifier.height(18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Emby / Jellyfin",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        lineHeight = 16.sp,
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    ),
+                    color = if (active) ArkFocusSubText else ArkTextSecondary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(20.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "添加账号",
-            style = MaterialTheme.typography.titleMedium,
-            color = WhoTextPrimary,
-            textAlign = TextAlign.Center,
-        )
     }
 }

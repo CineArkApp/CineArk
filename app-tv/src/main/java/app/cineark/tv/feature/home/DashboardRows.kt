@@ -49,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -76,9 +77,14 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkCardBottomVignette
 import app.cineark.tv.core.ui.theme.CineArkError
+import app.cineark.tv.core.ui.theme.CineArkErrorSoft
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
+import app.cineark.tv.core.ui.theme.CinemaDangerFocusBg
+import app.cineark.tv.core.ui.theme.CinemaDangerFocusBorder
+import app.cineark.tv.core.ui.theme.CinemaGlassDangerBorder
+import app.cineark.tv.core.ui.theme.CinemaGlassDangerBrush
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
@@ -108,7 +114,17 @@ internal fun ResumeDeleteActionRow(
             .fillMaxWidth()
             .height(56.dp)
             .clip(ResumeActionShape)
-            .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
+            .then(
+                if (focused) {
+                    Modifier
+                        .background(CinemaDangerFocusBg, ResumeActionShape)
+                        .border(2.dp, CinemaDangerFocusBorder, ResumeActionShape)
+                } else {
+                    Modifier
+                        .background(CinemaGlassDangerBrush, ResumeActionShape)
+                        .border(1.dp, CinemaGlassDangerBorder, ResumeActionShape)
+                },
+            )
             .then(if (autoFocus) Modifier.focusRequester(firstFocus) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .arkInteractive(onClick = onRemove)
@@ -119,13 +135,14 @@ internal fun ResumeDeleteActionRow(
         Icon(
             imageVector = Icons.Filled.DeleteOutline,
             contentDescription = "移出继续观看",
-            tint = if (focused) ArkFocusText else CineArkError,
+            tint = if (focused) Color.White else CineArkError,
             modifier = Modifier.size(22.dp),
         )
         Text(
             text = "移出继续观看",
             style = MaterialTheme.typography.bodyLarge,
-            color = if (focused) ArkFocusText else ArkTextPrimary,
+            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (focused) Color.White else CineArkErrorSoft,
         )
     }
 }
@@ -176,7 +193,7 @@ internal fun DashboardLibraryViewCard(
     badgeLabel: String? = null,
     showFocusedBottomAccent: Boolean = false,
     captionTwoLines: Boolean = false,
-    captionAlwaysShow: Boolean = false,
+    captionAlwaysShow: Boolean = true,
     entryFocusRequester: FocusRequester? = null,
     returnFocusRequester: FocusRequester? = null,
     onNavigateUpToTopBar: (() -> Unit)? = null,
@@ -307,147 +324,6 @@ internal fun DashboardLibraryViewCard(
             twoLines = captionTwoLines,
             alwaysShow = keepCaption,
         )
-    }
-}
-
-/**
- * 「媒体库」顶栏标签页：展示服务器 /Users/{uid}/Views 返回的全部媒体库目录（4 列 2:1 卡片网格）。
- */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun DashboardLibraryDirectoriesGrid(
-    views: List<MediaLibraryView>,
-    loading: Boolean,
-    error: String?,
-    cardGlowEnabled: Boolean,
-    cardBorderBreathingEnabled: Boolean,
-    entryFocusRequester: FocusRequester,
-    returnFocus: DashboardReturnFocus?,
-    onViewClick: (Int, MediaLibraryView) -> Unit,
-    onNavigateUpToTopBar: () -> Unit,
-    onCardFocused: (String?) -> Unit,
-    onReturnFocusConsumed: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    if (views.isEmpty()) {
-        LaunchedEffect(returnFocus, loading) {
-            if (!loading && returnFocus != null) {
-                onNavigateUpToTopBar()
-                onReturnFocusConsumed?.invoke()
-            }
-        }
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text(
-                text = when {
-                    loading -> "加载媒体库…"
-                    error != null -> "加载失败：$error"
-                    else -> "暂无媒体库"
-                },
-                style = MaterialTheme.typography.bodyLarge,
-                color = ArkTextSecondary,
-            )
-        }
-        return
-    }
-    val gridState = rememberLazyGridState()
-    val returnCardFocus = remember { FocusRequester() }
-    var gridFocused by remember { mutableStateOf(false) }
-    var focusedViewId by remember { mutableStateOf<String?>(null) }
-    val latestGridFocused by rememberUpdatedState(gridFocused)
-    val latestFocusedViewId by rememberUpdatedState(focusedViewId)
-    var activeReturn by remember { mutableStateOf(returnFocus) }
-    LaunchedEffect(returnFocus) {
-        if (returnFocus != null) activeReturn = returnFocus
-    }
-    val targetIdx = remember(views, activeReturn) {
-        val pending = activeReturn ?: return@remember -1
-        val exact = views.indexOfFirst { it.id == pending.itemKey }
-        if (exact >= 0) exact else pending.fallbackIndex.coerceIn(0, views.lastIndex)
-    }
-    LaunchedEffect(returnFocus, views.size) {
-        val pending = returnFocus ?: return@LaunchedEffect
-        val idx = views.indexOfFirst { it.id == pending.itemKey }
-            .takeIf { it >= 0 }
-            ?: pending.fallbackIndex.coerceIn(0, views.lastIndex)
-        val desiredViewId = views[idx].id
-        awaitComposeFrameOrYield()
-        for (attempt in 0 until 32) {
-            if (gridState.layoutInfo.visibleItemsInfo.none { it.index == idx }) {
-                gridState.scrollToItem(idx)
-                awaitComposeFrameOrYield()
-                continue
-            }
-            if (attempt == 3 || attempt == 10) {
-                gridState.scrollToItem(idx)
-                awaitComposeFrameOrYield()
-            }
-            val requested = runCatching { returnCardFocus.requestFocus() }.isSuccess
-            awaitComposeFrameOrYield()
-            if (requested && latestGridFocused && latestFocusedViewId == desiredViewId) {
-                awaitComposeFrameOrYield()
-                if (latestGridFocused && latestFocusedViewId == desiredViewId) break
-            }
-            if (attempt >= 12) delay(16)
-        }
-        if (pending.sectionKey == "library_views") onReturnFocusConsumed?.invoke()
-    }
-    val profile = LocalArkUiProfile.current
-    val dimens = LocalArkDimens.current
-    val isCompactMobile = false
-    val compactTopSafe = 0.dp
-    val navBarBottom = 0.dp
-    val dirCols = resolveLibraryDirectoryColumns(profile)
-    val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
-    val gridContent: @Composable () -> Unit = {
-        LazyVerticalGrid(
-            state = gridState,
-            columns = GridCells.Fixed(dirCols),
-            contentPadding = PaddingValues(
-                start = dimens.pageMarginHorizontal,
-                end = dimens.pageMarginHorizontal,
-                top = if (isCompactMobile) compactTopSafe + 56.dp else 104.dp,
-                bottom = if (isCompactMobile) 104.dp + navBarBottom else 64.dp,
-            ),
-            horizontalArrangement = Arrangement.spacedBy(if (isCompactMobile) 12.dp else 24.dp),
-            verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 12.dp else 28.dp),
-            modifier = modifier
-                .fillMaxSize()
-                .onFocusChanged { gridFocused = it.hasFocus },
-        ) {
-            gridItemsIndexed(views, key = { _, v -> v.id }) { idx, view ->
-                val isFirstInRow = idx % dirCols == 0
-                val isLastInRow = idx % dirCols == dirCols - 1 || idx == views.lastIndex
-                DashboardLibraryViewCard(
-                    view = view,
-                    rowFocused = gridFocused,
-                    cardGlowEnabled = cardGlowEnabled,
-                    cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    focusScale = dimens.wideCardScale,
-                    badgeLabel = collectionTypeDisplayLabel(view.collectionType),
-                    captionTwoLines = true,
-                    captionAlwaysShow = true,
-                    entryFocusRequester = if (idx == 0) entryFocusRequester else null,
-                    returnFocusRequester = if (idx == targetIdx) returnCardFocus else null,
-                    onNavigateUpToTopBar = if (idx < dirCols) onNavigateUpToTopBar else null,
-                    onFocusStateChanged = { nowFocused ->
-                        if (nowFocused) focusedViewId = view.id
-                        else if (focusedViewId == view.id) focusedViewId = null
-                    },
-                    onCardFocused = onCardFocused,
-                    onClick = { onViewClick(idx, view) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .arkHorizontalRowBoundaryTrap(isFirst = isFirstInRow, isLast = isLastInRow),
-                )
-            }
-        }
-    }
-    if (profile.usePivotScroll) {
-        CompositionLocalProvider(LocalBringIntoViewSpec provides gridPivotSpec) {
-            gridContent()
-        }
-    } else {
-        gridContent()
     }
 }
 

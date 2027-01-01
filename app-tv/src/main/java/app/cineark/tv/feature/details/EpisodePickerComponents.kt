@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,12 +23,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +41,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +68,9 @@ import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackedFocusRequester
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
@@ -72,23 +81,23 @@ import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.feature.server.LibraryItem
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 /** 选集展示视图模式：剧照卡片 / 数字网格。 */
 enum class EpisodeViewMode { CARDS, GRID }
 
-/** 选集卡片行按 ↑ 时优先落焦的顶栏目标。 */
-internal enum class EpisodeHeaderFocusTarget { BUCKET, SEASON, VIEW_MODE, SORT_ORDER, MOVE_UP_OUT }
+/** 选集卡片行按 ↑ 时优先落焦的顶栏目标（右侧排序与剧照/网格不参与垂直默认主通道）。 */
+internal enum class EpisodeHeaderFocusTarget { BUCKET, SEASON, MOVE_UP_OUT }
 
-/** 纯函数：按分段胶囊 > 多季胶囊 > 视图切换按钮 > 正倒序按钮 > 向上跳出 的优先级决定选集顶栏落焦目标。 */
+/** 纯函数：按分段胶囊 > 多季胶囊 > 向上跳出的优先级决定选集顶栏按 ↑ 的落焦目标。 */
 internal fun resolveEpisodeHeaderUpTarget(
     bucketCount: Int,
     seasonCount: Int,
-    episodeCount: Int,
-    hasSortToggle: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") episodeCount: Int = 0,
+    @Suppress("UNUSED_PARAMETER") hasSortToggle: Boolean = false,
 ): EpisodeHeaderFocusTarget = when {
     bucketCount > 1 -> EpisodeHeaderFocusTarget.BUCKET
     seasonCount > 1 -> EpisodeHeaderFocusTarget.SEASON
-    episodeCount > 12 -> EpisodeHeaderFocusTarget.VIEW_MODE
-    hasSortToggle && episodeCount > 1 -> EpisodeHeaderFocusTarget.SORT_ORDER
     else -> EpisodeHeaderFocusTarget.MOVE_UP_OUT
 }
 
@@ -114,6 +123,8 @@ fun SegmentedEpisodePicker(
     seasons: List<LibraryItem> = emptyList(),
     selectedSeasonId: String? = null,
     onSelectSeason: (String) -> Unit = {},
+    onOpenSeasonPanel: (() -> Unit)? = null,
+    seasonTriggerFocus: TrackedFocusRequester? = null,
     viewMode: EpisodeViewMode,
     onViewModeChange: (EpisodeViewMode) -> Unit,
     onSelectEpisode: (LibraryItem) -> Unit,
@@ -128,8 +139,12 @@ fun SegmentedEpisodePicker(
     initialFocusOnCurrent: Boolean = false,
     initialFocusTrigger: Any? = Unit,
     externalEntryFocusRequester: FocusRequester? = null,
+    externalEntryFocusAttachment: FocusAttachmentCounter? = null,
     returnFocusItemId: String? = null,
     returnFocusRequester: FocusRequester? = null,
+    returnFocusAttachment: FocusAttachmentCounter? = null,
+    passThroughUp: Boolean = false,
+    onUserInteractInEpisodes: () -> Unit = {},
     onMoveUpOut: (() -> Unit)? = null,
     onUserFocusChanged: ((Boolean) -> Unit)? = null,
     onEpisodeFocusChanged: ((String, Boolean) -> Unit)? = null,
@@ -156,6 +171,13 @@ fun SegmentedEpisodePicker(
         }
     }
     var selectedBucketIdx by remember(episodes) { mutableIntStateOf(initialBucketIdx) }
+    var lastObservedDescending by remember(episodes.firstOrNull()?.id) { mutableStateOf(descending) }
+    LaunchedEffect(descending) {
+        if (descending != lastObservedDescending) {
+            lastObservedDescending = descending
+            selectedBucketIdx = 0
+        }
+    }
     LaunchedEffect(currentBucketIdx, orderedEpisodes.size) {
         if (selectedBucketIdx !in buckets.indices) {
             selectedBucketIdx = currentBucketIdx.coerceIn(0, (buckets.size - 1).coerceAtLeast(0))
@@ -174,51 +196,155 @@ fun SegmentedEpisodePicker(
         }
     }
 
-    val activeBucket = buckets.getOrNull(selectedBucketIdx) ?: return
+    val activeBucket = buckets.getOrNull(selectedBucketIdx)
+    if (activeBucket == null && seasons.isEmpty()) return
     val slice = remember(orderedEpisodes, activeBucket) {
-        orderedEpisodes.subList(activeBucket.startIndex, activeBucket.endIndexExclusive)
+        if (activeBucket != null) {
+            orderedEpisodes.subList(activeBucket.startIndex, activeBucket.endIndexExclusive)
+        } else {
+            emptyList()
+        }
     }
 
+    val scope = rememberCoroutineScope()
+    val seasonsListState = rememberLazyListState()
+    val bucketsListState = rememberLazyListState()
+    val selectedSeasonIdx = remember(seasons, selectedSeasonId) {
+        seasons.indexOfFirst { it.id == selectedSeasonId }.coerceAtLeast(0)
+    }
+    val seasonPanelOpener = if (seasons.size > 1) onOpenSeasonPanel else null
+    val useSeasonDropdown = seasonPanelOpener != null
     val activeBucketFocus = remember { FocusRequester() }
     val activeSeasonFocus = remember { FocusRequester() }
     val modeToggleFocus = remember { FocusRequester() }
     val sortToggleFocus = remember { FocusRequester() }
     val currentEpFocus = remember { FocusRequester() }
     val focusTargetForContent = externalEntryFocusRequester ?: currentEpFocus
+    var pickerHasFocus by remember { mutableStateOf(false) }
+    val latestPickerHasFocus by rememberUpdatedState(pickerHasFocus)
     var headerRowFocused by remember { mutableStateOf(false) }
+    var utilityToolsFocused by remember { mutableStateOf(false) }
     var bucketStripFocused by remember { mutableStateOf(false) }
     var pendingBucketRefocus by remember { mutableStateOf(false) }
+    var pendingContentRefocus by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedSeasonIdx, seasons.size, useSeasonDropdown) {
+        if (!useSeasonDropdown && seasons.isNotEmpty() && selectedSeasonIdx in seasons.indices) {
+            if (seasonsListState.layoutInfo.visibleItemsInfo.none { it.index == selectedSeasonIdx }) {
+                runCatching { seasonsListState.scrollToItem(selectedSeasonIdx) }
+            }
+        }
+    }
+    LaunchedEffect(selectedBucketIdx, buckets.size) {
+        if (buckets.size > 1 && selectedBucketIdx in buckets.indices) {
+            if (bucketsListState.layoutInfo.visibleItemsInfo.none { it.index == selectedBucketIdx }) {
+                runCatching { bucketsListState.scrollToItem(selectedBucketIdx) }
+            }
+        }
+    }
+
+    val focusSeasonHeader: () -> Unit = {
+        if (useSeasonDropdown && seasonTriggerFocus != null) {
+            runCatching { seasonTriggerFocus.requester.requestFocus() }
+        } else if (seasons.size > 1) {
+            scope.launch {
+                if (selectedSeasonIdx in seasons.indices &&
+                    seasonsListState.layoutInfo.visibleItemsInfo.none { it.index == selectedSeasonIdx }
+                ) {
+                    seasonsListState.scrollToItem(selectedSeasonIdx)
+                    withFrameNanos { }
+                }
+                for (attempt in 0 until 6) {
+                    if (runCatching { activeSeasonFocus.requestFocus() }.isSuccess) break
+                    withFrameNanos { }
+                }
+            }
+        }
+    }
+    val focusBucketHeader: () -> Unit = {
+        if (buckets.size > 1) {
+            scope.launch {
+                val targetIdx = selectedBucketIdx.coerceIn(0, buckets.lastIndex)
+                if (bucketsListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    bucketsListState.scrollToItem(targetIdx)
+                    withFrameNanos { }
+                }
+                for (attempt in 0 until 6) {
+                    if (runCatching { activeBucketFocus.requestFocus() }.isSuccess) break
+                    withFrameNanos { }
+                }
+            }
+        }
+    }
+    val focusRightUtilityTool: () -> Boolean = {
+        when {
+            episodes.size > 1 -> runCatching { sortToggleFocus.requestFocus() }.isSuccess
+            episodes.size > 12 -> runCatching { modeToggleFocus.requestFocus() }.isSuccess
+            else -> false
+        }
+    }
 
     val shiftBucket: (Int) -> Unit = { delta ->
         if (buckets.size > 1) {
             val next = (selectedBucketIdx + delta).coerceIn(0, buckets.lastIndex)
             if (next != selectedBucketIdx) {
                 selectedBucketIdx = next
-                if (bucketStripFocused) pendingBucketRefocus = true
+                if (bucketStripFocused) {
+                    pendingBucketRefocus = true
+                } else if (latestPickerHasFocus) {
+                    pendingContentRefocus = true
+                }
             }
         }
     }
     LaunchedEffect(selectedBucketIdx, pendingBucketRefocus) {
         if (pendingBucketRefocus) {
             pendingBucketRefocus = false
-            kotlinx.coroutines.yield()
-            runCatching { activeBucketFocus.requestFocus() }
+            val targetIdx = selectedBucketIdx.coerceIn(0, (buckets.size - 1).coerceAtLeast(0))
+            if (bucketsListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                runCatching { bucketsListState.scrollToItem(targetIdx) }
+            }
+            for (attempt in 0 until 6) {
+                withFrameNanos { }
+                if (runCatching { activeBucketFocus.requestFocus() }.isSuccess) break
+            }
+        }
+    }
+    LaunchedEffect(selectedBucketIdx, pendingContentRefocus, slice.firstOrNull()?.id) {
+        if (pendingContentRefocus) {
+            pendingContentRefocus = false
+            for (attempt in 0 until 10) {
+                withFrameNanos { }
+                val ok = runCatching { focusTargetForContent.requestFocus() }.isSuccess
+                withFrameNanos { }
+                if (ok && latestPickerHasFocus) break
+                if (attempt >= 4) delay(16)
+            }
         }
     }
 
     val profile = LocalArkUiProfile.current
     val isCompactMobile = false
-    LaunchedEffect(initialFocusOnCurrent, initialFocusTrigger, episodes.size, profile.isTv) {
-        if (profile.isTv && initialFocusOnCurrent && episodes.isNotEmpty()) {
-            kotlinx.coroutines.delay(56)
-            runCatching { focusTargetForContent.requestFocus() }
+    LaunchedEffect(initialFocusOnCurrent, initialFocusTrigger, episodes.size, seasons.size, profile.isTv) {
+        if (profile.isTv && initialFocusOnCurrent && (episodes.isNotEmpty() || seasons.isNotEmpty())) {
+            val targetReq = if (episodes.isNotEmpty()) focusTargetForContent else activeSeasonFocus
+            for (attempt in 0 until 12) {
+                withFrameNanos { }
+                val ok = runCatching { targetReq.requestFocus() }.isSuccess
+                withFrameNanos { }
+                if (ok && latestPickerHasFocus) break
+                if (attempt >= 4) delay(16)
+            }
         }
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .onFocusChanged { onUserFocusChanged?.invoke(it.hasFocus) }
+            .onFocusChanged {
+                pickerHasFocus = it.hasFocus
+                onUserFocusChanged?.invoke(it.hasFocus)
+            }
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -326,160 +452,403 @@ fun SegmentedEpisodePicker(
                 }
             }
         } else if (showHeaderRow) {
-            val isBucketsLeading = seasons.size <= 1 && compactDrawerStyle && buckets.size > 1
+            val splitBucketsToSecondRow = !compactDrawerStyle && buckets.size > 1 && (seasons.size > 1 || buckets.size > 2)
+            val isBucketsLeading = !splitBucketsToSecondRow && seasons.size <= 1 && compactDrawerStyle && buckets.size > 1
             val headerStartPadding = if (isBucketsLeading) {
                 (horizontalPadding - 6.dp).coerceAtLeast(0.dp)
             } else {
                 horizontalPadding
             }
-            Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = headerStartPadding, end = horizontalPadding)
-                .onFocusChanged { headerRowFocused = it.hasFocus }
-                .onPreviewKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    when (event.key) {
-                        Key.DirectionUp -> if (onMoveUpOut != null) {
-                            onMoveUpOut()
-                            true
-                        } else false
-                        Key.DirectionDown -> {
-                            runCatching { focusTargetForContent.requestFocus() }.isSuccess
-                        }
-                        else -> false
-                    }
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            if (seasons.size > 1) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    seasons.forEachIndexed { sIdx, season ->
-                        val label = season.parentIndexNumber?.let { "第 $it 季" } ?: season.name
-                        val isSeasonSelected = season.id == selectedSeasonId
-                        val isSeasonAnchor = isSeasonSelected || (selectedSeasonId == null && sIdx == 0)
-                        PickerMiniPill(
-                            text = label,
-                            selected = isSeasonSelected,
-                            focusRequester = if (isSeasonAnchor) activeSeasonFocus else null,
-                            onClick = { onSelectSeason(season.id) },
-                        )
-                    }
-                }
-                Box(
-                    Modifier
-                        .width(1.dp)
-                        .height(18.dp)
-                        .background(CineArkGlassBorderStrong),
-                )
-            } else if (!compactDrawerStyle) {
-                val seasonLabel = seasons.firstOrNull()?.let { s ->
-                    s.parentIndexNumber?.let { "第 $it 季" } ?: s.name
-                } ?: "选集"
-                Text(
-                    text = "$seasonLabel · 共 ${episodes.size} 集",
-                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    color = ArkTextPrimary,
-                )
-            }
-
-            if (buckets.size > 1) {
-                LazyRow(
                     modifier = Modifier
-                        .weight(1f)
-                        .onFocusChanged { bucketStripFocused = it.hasFocus }
-                        .arkHorizontalKeyThrottle(),
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        .fillMaxWidth()
+                        .padding(start = headerStartPadding, end = horizontalPadding)
+                        .onFocusChanged { headerRowFocused = it.hasFocus }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                            when (event.key) {
+                                Key.DirectionUp -> if (onMoveUpOut != null) {
+                                    onMoveUpOut()
+                                    true
+                                } else false
+                                Key.DirectionDown -> {
+                                    onUserInteractInEpisodes()
+                                    if (splitBucketsToSecondRow && !utilityToolsFocused) {
+                                        focusBucketHeader()
+                                        true
+                                    } else {
+                                        runCatching { focusTargetForContent.requestFocus() }.isSuccess
+                                    }
+                                }
+                                else -> false
+                            }
+                        },
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    itemsIndexed(buckets, key = { idx, b -> "${b.label}_$idx" }) { idx, bucket ->
-                        val isSelected = idx == selectedBucketIdx
-                        val hasCurrent = idx == currentBucketIdx && currentItemId != null
-                        PickerMiniPill(
-                            text = bucket.label,
-                            selected = isSelected,
-                            showDot = hasCurrent,
-                            focusRequester = if (isSelected) activeBucketFocus else null,
-                            onFocused = {
-                                if (selectedBucketIdx != idx) selectedBucketIdx = idx
+                    // 左侧内容统一放入单一 weight(1f) 容器，杜绝多季+单分段时双 weight 50/50 平分导致排序按钮悬空偏左。
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .onFocusChanged { if (it.hasFocus) utilityToolsFocused = false },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (seasonPanelOpener != null) {
+                            val activeSeason = seasons.getOrNull(selectedSeasonIdx) ?: seasons.first()
+                            val activeLabel = activeSeason.parentIndexNumber?.let { "第 $it 季" } ?: activeSeason.name
+                            SeasonDropdownPill(
+                                text = "$activeLabel · 共 ${seasons.size} 季",
+                                trackedRequester = seasonTriggerFocus,
+                                fallbackRequester = activeSeasonFocus,
+                                onMoveLeft = { true },
+                                onMoveRight = {
+                                    if (!splitBucketsToSecondRow && buckets.size > 1) {
+                                        focusBucketHeader()
+                                        true
+                                    } else {
+                                        focusRightUtilityTool() || true
+                                    }
+                                },
+                                onClick = seasonPanelOpener,
+                            )
+                        } else if (seasons.size > 1) {
+                            LazyRow(
+                                state = seasonsListState,
+                                modifier = Modifier
+                                    .then(
+                                        if (!splitBucketsToSecondRow && buckets.size > 1) {
+                                            Modifier.weight(1f, fill = false)
+                                        } else {
+                                            Modifier.fillMaxWidth()
+                                        },
+                                    )
+                                    .arkHorizontalKeyThrottle(),
+                                contentPadding = PaddingValues(vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                itemsIndexed(seasons, key = { _, s -> s.id }) { sIdx, season ->
+                                    val label = season.parentIndexNumber?.let { "第 $it 季" } ?: season.name
+                                    val isSeasonSelected = season.id == selectedSeasonId
+                                    val isSeasonAnchor = isSeasonSelected || (selectedSeasonId == null && sIdx == 0)
+                                    PickerMiniPill(
+                                        text = label,
+                                        selected = isSeasonSelected,
+                                        focusRequester = if (isSeasonAnchor) activeSeasonFocus else null,
+                                        modifier = Modifier.onPreviewKeyEvent { ev ->
+                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            val isFreshPress = ev.nativeKeyEvent.repeatCount == 0
+                                            when (ev.key) {
+                                                Key.DirectionLeft -> if (sIdx == 0) {
+                                                    if (isFreshPress) focusRightUtilityTool()
+                                                    true
+                                                } else false
+                                                Key.DirectionRight -> when {
+                                                    sIdx < seasons.lastIndex -> {
+                                                        val nextIdx = sIdx + 1
+                                                        if (seasonsListState.layoutInfo.visibleItemsInfo.none { it.index == nextIdx }) {
+                                                            scope.launch { seasonsListState.scrollToItem(nextIdx) }
+                                                        }
+                                                        false
+                                                    }
+                                                    !splitBucketsToSecondRow && buckets.size > 1 -> {
+                                                        focusBucketHeader()
+                                                        true
+                                                    }
+                                                    else -> {
+                                                        if (isFreshPress) focusRightUtilityTool()
+                                                        true
+                                                    }
+                                                }
+                                                else -> false
+                                            }
+                                        },
+                                        onClick = { onSelectSeason(season.id) },
+                                    )
+                                }
+                            }
+                            if (!splitBucketsToSecondRow && buckets.size > 1) {
+                                Box(
+                                    Modifier
+                                        .width(1.dp)
+                                        .height(18.dp)
+                                        .background(CineArkGlassBorderStrong),
+                                )
+                            }
+                        } else if (!compactDrawerStyle) {
+                            val seasonLabel = seasons.firstOrNull()?.let { s ->
+                                s.parentIndexNumber?.let { "第 $it 季" } ?: s.name
+                            } ?: "选集"
+                            Text(
+                                text = "$seasonLabel · 共 ${episodes.size} 集",
+                                style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArkTextPrimary,
+                                maxLines = 1,
+                            )
+                        }
+
+                        if (!splitBucketsToSecondRow && buckets.size > 1) {
+                            LazyRow(
+                                state = bucketsListState,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .onFocusChanged { bucketStripFocused = it.hasFocus }
+                                    .arkHorizontalKeyThrottle(),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                itemsIndexed(buckets, key = { idx, b -> "${b.label}_$idx" }) { idx, bucket ->
+                                    val isSelected = idx == selectedBucketIdx
+                                    val hasCurrent = idx == currentBucketIdx && currentItemId != null
+                                    PickerMiniPill(
+                                        text = bucket.label,
+                                        selected = isSelected,
+                                        showDot = hasCurrent,
+                                        focusRequester = if (isSelected) activeBucketFocus else null,
+                                        modifier = Modifier.onPreviewKeyEvent { ev ->
+                                            if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                            val isFreshPress = ev.nativeKeyEvent.repeatCount == 0
+                                            when (ev.key) {
+                                                Key.DirectionLeft -> if (idx == 0) {
+                                                    if (seasons.size > 1) {
+                                                        focusSeasonHeader()
+                                                    } else if (isFreshPress) {
+                                                        focusRightUtilityTool()
+                                                    }
+                                                    true
+                                                } else false
+                                                Key.DirectionRight -> if (idx < buckets.lastIndex) {
+                                                    val nextIdx = idx + 1
+                                                    if (bucketsListState.layoutInfo.visibleItemsInfo.none { it.index == nextIdx }) {
+                                                        scope.launch { bucketsListState.scrollToItem(nextIdx) }
+                                                    }
+                                                    false
+                                                } else {
+                                                    if (isFreshPress) focusRightUtilityTool()
+                                                    true
+                                                }
+                                                else -> false
+                                            }
+                                        },
+                                        onFocused = {
+                                            if (selectedBucketIdx != idx) selectedBucketIdx = idx
+                                        },
+                                        onClick = {
+                                            selectedBucketIdx = idx
+                                            onUserInteractInEpisodes()
+                                            if (profile.isTv) runCatching { focusTargetForContent.requestFocus() }
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (profile.isTv && !hintText.isNullOrBlank()) {
+                        Text(
+                            text = hintText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CineArkTextBody,
+                            maxLines = 1,
+                        )
+                    }
+
+                    if (episodes.size > 1) {
+                        EpisodeSortOrderToggle(
+                            descending = descending,
+                            focusRequester = sortToggleFocus,
+                            modifier = Modifier
+                                .onFocusChanged { if (it.hasFocus) utilityToolsFocused = true else if (!headerRowFocused) utilityToolsFocused = false }
+                                .onPreviewKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (ev.key) {
+                                    Key.DirectionLeft -> {
+                                        when {
+                                            seasons.size > 1 -> focusSeasonHeader()
+                                            buckets.size > 1 -> focusBucketHeader()
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionRight -> {
+                                        if (episodes.size > 12) runCatching { modeToggleFocus.requestFocus() }
+                                        true
+                                    }
+                                    Key.DirectionDown -> {
+                                        onUserInteractInEpisodes()
+                                        runCatching { focusTargetForContent.requestFocus() }
+                                        true
+                                    }
+                                    else -> false
+                                }
                             },
-                            onClick = {
-                                selectedBucketIdx = idx
-                                if (profile.isTv) runCatching { focusTargetForContent.requestFocus() }
+                            onToggle = {
+                                setDescending(!descending)
+                                selectedBucketIdx = 0
                             },
                         )
                     }
+
+                    if (episodes.size > 12) {
+                        EpisodeViewModeToggle(
+                            mode = viewMode,
+                            focusRequester = modeToggleFocus,
+                            modifier = Modifier
+                                .onFocusChanged { if (it.hasFocus) utilityToolsFocused = true else if (!headerRowFocused) utilityToolsFocused = false }
+                                .onPreviewKeyEvent { ev ->
+                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (ev.key) {
+                                    Key.DirectionLeft -> {
+                                        when {
+                                            episodes.size > 1 -> runCatching { sortToggleFocus.requestFocus() }
+                                            seasons.size > 1 -> focusSeasonHeader()
+                                            buckets.size > 1 -> focusBucketHeader()
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionRight -> true
+                                    Key.DirectionDown -> {
+                                        onUserInteractInEpisodes()
+                                        runCatching { focusTargetForContent.requestFocus() }
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            },
+                            onModeChange = onViewModeChange,
+                        )
+                    }
                 }
-            } else {
-                Spacer(Modifier.weight(1f))
-            }
 
-            if (profile.isTv && !hintText.isNullOrBlank()) {
-                Text(
-                    text = hintText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = CineArkTextBody,
-                    maxLines = 1,
-                )
-            }
-
-            if (episodes.size > 1) {
-                EpisodeSortOrderToggle(
-                    descending = descending,
-                    focusRequester = sortToggleFocus,
-                    onToggle = {
-                        setDescending(!descending)
-                        selectedBucketIdx = 0
-                    },
-                )
-            }
-
-            if (episodes.size > 12) {
-                EpisodeViewModeToggle(
-                    mode = viewMode,
-                    focusRequester = modeToggleFocus,
-                    onModeChange = onViewModeChange,
-                )
-            }
+                if (splitBucketsToSecondRow) {
+                    LazyRow(
+                        state = bucketsListState,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = (horizontalPadding - 6.dp).coerceAtLeast(0.dp))
+                            .onFocusChanged { bucketStripFocused = it.hasFocus }
+                            .arkHorizontalKeyThrottle()
+                            .onPreviewKeyEvent { event ->
+                                if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                when (event.key) {
+                                    Key.DirectionUp -> {
+                                        if (seasons.size > 1) {
+                                            focusSeasonHeader()
+                                        } else {
+                                            onMoveUpOut?.invoke()
+                                        }
+                                        true
+                                    }
+                                    Key.DirectionDown -> {
+                                        onUserInteractInEpisodes()
+                                        runCatching { focusTargetForContent.requestFocus() }.isSuccess
+                                    }
+                                    else -> false
+                                }
+                            },
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        itemsIndexed(buckets, key = { idx, b -> "${b.label}_$idx" }) { idx, bucket ->
+                            val isSelected = idx == selectedBucketIdx
+                            val hasCurrent = idx == currentBucketIdx && currentItemId != null
+                            PickerMiniPill(
+                                text = bucket.label,
+                                selected = isSelected,
+                                showDot = hasCurrent,
+                                focusRequester = if (isSelected) activeBucketFocus else null,
+                                modifier = Modifier.onPreviewKeyEvent { ev ->
+                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                                    val isFreshPress = ev.nativeKeyEvent.repeatCount == 0
+                                    when (ev.key) {
+                                        Key.DirectionLeft -> if (idx == 0) {
+                                            if (isFreshPress) focusRightUtilityTool()
+                                            true
+                                        } else false
+                                        Key.DirectionRight -> if (idx < buckets.lastIndex) {
+                                            val nextIdx = idx + 1
+                                            if (bucketsListState.layoutInfo.visibleItemsInfo.none { it.index == nextIdx }) {
+                                                scope.launch { bucketsListState.scrollToItem(nextIdx) }
+                                            }
+                                            false
+                                        } else {
+                                            if (isFreshPress) focusRightUtilityTool()
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                },
+                                onFocused = {
+                                    if (selectedBucketIdx != idx) selectedBucketIdx = idx
+                                },
+                                onClick = {
+                                    selectedBucketIdx = idx
+                                    onUserInteractInEpisodes()
+                                    if (profile.isTv) runCatching { focusTargetForContent.requestFocus() }
+                                },
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        // 内容区：默认分段剧照模式 / 一键切换 10 列数字网格模式
+        // 内容区：默认分段剧照模式 / 单击切换 10 列数字网格模式（空季时保留顶栏与可聚焦空态避免丢焦）
         val headerTarget = resolveEpisodeHeaderUpTarget(
             bucketCount = buckets.size,
             seasonCount = seasons.size,
-            episodeCount = episodes.size,
-            hasSortToggle = episodes.size > 1,
         )
         val hasFocusableHeader = headerTarget != EpisodeHeaderFocusTarget.MOVE_UP_OUT
         val moveUpToHeader: () -> Unit = {
-            val focusedHeader = when (headerTarget) {
-                EpisodeHeaderFocusTarget.BUCKET -> runCatching { activeBucketFocus.requestFocus() }.isSuccess
-                EpisodeHeaderFocusTarget.SEASON -> runCatching { activeSeasonFocus.requestFocus() }.isSuccess
-                EpisodeHeaderFocusTarget.VIEW_MODE -> runCatching { modeToggleFocus.requestFocus() }.isSuccess
-                EpisodeHeaderFocusTarget.SORT_ORDER -> runCatching { sortToggleFocus.requestFocus() }.isSuccess
-                EpisodeHeaderFocusTarget.MOVE_UP_OUT -> false
-            }
-            if (!focusedHeader) {
-                onMoveUpOut?.invoke()
+            when (headerTarget) {
+                EpisodeHeaderFocusTarget.BUCKET -> focusBucketHeader()
+                EpisodeHeaderFocusTarget.SEASON -> focusSeasonHeader()
+                EpisodeHeaderFocusTarget.MOVE_UP_OUT -> onMoveUpOut?.invoke()
             }
         }
 
-        if (viewMode == EpisodeViewMode.GRID) {
+        if (slice.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = horizontalPadding, vertical = 12.dp)
+                    .focusRequester(focusTargetForContent)
+                    .focusable()
+                    .onPreviewKeyEvent { ev ->
+                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                            moveUpToHeader()
+                            true
+                        } else false
+                    },
+            ) {
+                Text(
+                    text = "本季暂无分集",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CineArkTextBody,
+                )
+            }
+        } else if (viewMode == EpisodeViewMode.GRID) {
             EpisodeNumberGrid(
                 slice = slice,
                 currentItemId = currentItemId,
                 horizontalPadding = horizontalPadding,
+                badgeTextForCurrent = badgeTextForCurrent,
                 compactDrawerStyle = compactDrawerStyle,
                 currentEpFocus = focusTargetForContent,
+                currentEpFocusAttachment = externalEntryFocusAttachment,
                 returnFocusItemId = returnFocusItemId,
                 returnFocusRequester = returnFocusRequester,
+                returnFocusAttachment = returnFocusAttachment,
+                passThroughUp = passThroughUp,
+                onUserInteractInEpisodes = onUserInteractInEpisodes,
+                onMoveUpOut = onMoveUpOut,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
                 onEpisodeFocusChanged = onEpisodeFocusChanged,
@@ -496,8 +865,13 @@ fun SegmentedEpisodePicker(
                 cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                 unpinLeftFocus = unpinLeftFocus,
                 currentEpFocus = focusTargetForContent,
+                currentEpFocusAttachment = externalEntryFocusAttachment,
                 returnFocusItemId = returnFocusItemId,
                 returnFocusRequester = returnFocusRequester,
+                returnFocusAttachment = returnFocusAttachment,
+                passThroughUp = passThroughUp,
+                onUserInteractInEpisodes = onUserInteractInEpisodes,
+                onMoveUpOut = onMoveUpOut,
                 onSelect = onSelectEpisode,
                 onLongClick = onLongClickEpisode,
                 onEpisodeFocusChanged = onEpisodeFocusChanged,
@@ -508,11 +882,83 @@ fun SegmentedEpisodePicker(
 }
 
 @Composable
+internal fun SeasonDropdownPill(
+    text: String,
+    trackedRequester: TrackedFocusRequester? = null,
+    fallbackRequester: FocusRequester? = null,
+    onMoveLeft: () -> Boolean = { true },
+    onMoveRight: () -> Boolean = { false },
+    onClick: () -> Unit,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused && LocalArkUiProfile.current.useFocusZoom) 1.05f else 1f,
+        animationSpec = EpFocusScaleSpec,
+        label = "epSeasonDropdownScale",
+    )
+    Row(
+        modifier = Modifier
+            .zIndex(if (focused) 1f else 0f)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(EpPillShape)
+            .background(if (focused) ArkFocusBg else CineArkGlassHighlightStrong)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) CineArkGoldLight else CineArkGoldLight.copy(alpha = 0.55f),
+                shape = EpPillShape,
+            )
+            .then(
+                when {
+                    trackedRequester != null -> Modifier.trackedFocusRequester(trackedRequester)
+                    fallbackRequester != null -> Modifier.focusRequester(fallbackRequester)
+                    else -> Modifier
+                },
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .onPreviewKeyEvent { ev ->
+                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (ev.key) {
+                    Key.DirectionLeft -> onMoveLeft()
+                    Key.DirectionRight -> onMoveRight()
+                    else -> false
+                }
+            }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = if (focused) ArkFocusText else ArkTextPrimary,
+            maxLines = 1,
+        )
+        Icon(
+            imageVector = Icons.Rounded.KeyboardArrowDown,
+            contentDescription = "切换分季",
+            tint = if (focused) CineArkGoldLight else CineArkGoldLight.copy(alpha = 0.85f),
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
 internal fun PickerMiniPill(
     text: String,
     selected: Boolean,
     showDot: Boolean = false,
     focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
     onClick: () -> Unit,
 ) {
@@ -523,7 +969,7 @@ internal fun PickerMiniPill(
         label = "epMiniPillScale",
     )
     Row(
-        modifier = Modifier
+        modifier = modifier
             .zIndex(if (focused) 1f else 0f)
             .graphicsLayer {
                 val s = scaleState.value
@@ -539,10 +985,10 @@ internal fun PickerMiniPill(
                 },
             )
             .border(
-                width = 1.dp,
+                width = if (focused) 2.dp else 1.dp,
                 color = when {
-                    focused -> Color.White
-                    selected -> CineArkGoldLight.copy(alpha = 0.65f)
+                    focused -> CineArkGoldLight
+                    selected -> CineArkGoldLight.copy(alpha = 0.55f)
                     else -> EpGlassBorder
                 },
                 shape = EpPillShape,
@@ -574,7 +1020,7 @@ internal fun PickerMiniPill(
                 Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (focused) ArkFocusText else EpAccentGold),
+                    .background(EpAccentGold),
             )
         }
     }
@@ -584,10 +1030,11 @@ internal fun PickerMiniPill(
 internal fun EpisodeSortOrderToggle(
     descending: Boolean,
     focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
     onToggle: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(EpPillShape)
             .background(CineArkGlassHighlight)
             .border(1.dp, EpGlassBorder, EpPillShape)
@@ -604,34 +1051,31 @@ internal fun EpisodeSortOrderToggle(
     }
 }
 
+/** 剧照 / 数字网格单击直切胶囊（与正倒序胶囊统一单步按 OK 即切，免去二次右移）。 */
 @Composable
 internal fun EpisodeViewModeToggle(
     mode: EpisodeViewMode,
     focusRequester: FocusRequester? = null,
+    modifier: Modifier = Modifier,
     onModeChange: (EpisodeViewMode) -> Unit,
 ) {
+    val isGrid = mode == EpisodeViewMode.GRID
     Row(
-        modifier = Modifier
+        modifier = modifier
             .clip(EpPillShape)
             .background(CineArkGlassHighlight)
             .border(1.dp, EpGlassBorder, EpPillShape)
             .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ModeSegmentButton(
-            label = "剧照",
-            icon = Icons.Rounded.ViewCarousel,
-            selected = mode == EpisodeViewMode.CARDS,
-            focusRequester = if (mode == EpisodeViewMode.CARDS) focusRequester else null,
-            onClick = { onModeChange(EpisodeViewMode.CARDS) },
-        )
-        ModeSegmentButton(
-            label = "网格",
-            icon = Icons.Rounded.GridView,
-            selected = mode == EpisodeViewMode.GRID,
-            focusRequester = if (mode == EpisodeViewMode.GRID) focusRequester else null,
-            onClick = { onModeChange(EpisodeViewMode.GRID) },
+            label = if (isGrid) "网格" else "剧照",
+            icon = if (isGrid) Icons.Rounded.GridView else Icons.Rounded.ViewCarousel,
+            selected = isGrid,
+            focusRequester = focusRequester,
+            onClick = {
+                onModeChange(if (isGrid) EpisodeViewMode.CARDS else EpisodeViewMode.GRID)
+            },
         )
     }
 }
@@ -655,6 +1099,10 @@ internal fun ModeSegmentButton(
                     else -> Color.Transparent
                 },
             )
+            .then(
+                if (focused) Modifier.border(2.dp, CineArkGoldLight, EpPillShape)
+                else Modifier,
+            )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .clickable(
@@ -669,7 +1117,7 @@ internal fun ModeSegmentButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (focused) ArkFocusText else ArkTextPrimary,
+            tint = if (focused) CineArkGoldLight else ArkTextPrimary,
             modifier = Modifier.size(14.dp),
         )
         Text(

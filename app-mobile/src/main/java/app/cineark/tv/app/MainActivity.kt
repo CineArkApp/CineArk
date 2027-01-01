@@ -22,9 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
+import app.cineark.tv.core.ui.platform.android.applyPlaybackSystemBars
 import androidx.lifecycle.Lifecycle
 import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.crash.RecoveryActivity
@@ -36,12 +34,14 @@ import app.cineark.tv.core.ui.adaptive.resolveInputModeTransition
 import app.cineark.tv.core.ui.platform.android.classifyAndroidKeyEvent
 import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.feature.main.MainViewModel
+import app.cineark.tv.feature.player.ACTION_PIP_NEXT_EPISODE
+import app.cineark.tv.feature.player.ACTION_PIP_SEEK_BACK
+import app.cineark.tv.feature.player.ACTION_PIP_SEEK_FORWARD
 import app.cineark.tv.feature.player.ACTION_PIP_TOGGLE_PLAY_PAUSE
 import app.cineark.tv.feature.player.LocalMobilePlayerBridge
 import app.cineark.tv.feature.player.MobilePlayerBridge
 import app.cineark.tv.feature.player.buildMobilePipParams
 import app.cineark.tv.feature.player.isDevicePipSupported
-import app.cineark.tv.feature.player.launchExternalVideoPlayer
 import app.cineark.tv.feature.player.shouldAutoEnterPipOnLeave
 import app.cineark.tv.feature.player.shouldKeepPlaybackAliveInBackground
 import app.cineark.tv.feature.player.shouldKeepPlaybackOnWindowFocusLoss
@@ -76,17 +76,44 @@ class MainActivity : ComponentActivity() {
 
     @androidx.annotation.VisibleForTesting
     internal val isInPipBridgeModeForTest: Boolean get() = inPipModeState
+    private fun resolveNextEpisodeForPip(): app.cineark.tv.feature.server.LibraryItem? {
+        val curId = vm.currentSession.value?.item?.id ?: return null
+        val eps = vm.detailsState.value.episodes
+        val idx = eps.indexOfFirst { it.id == curId }
+        return if (idx >= 0 && idx + 1 < eps.size) eps[idx + 1] else null
+    }
+
     private val pipActionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action != ACTION_PIP_TOGGLE_PLAY_PAUSE) return
-            val player = vm.controller.value?.player ?: return
-            if (player.playWhenReady) {
-                player.pause()
-                vm.flushPlaybackProgress()
-            } else {
-                player.play()
+            when (intent?.action) {
+                ACTION_PIP_TOGGLE_PLAY_PAUSE -> {
+                    val player = vm.controller.value?.player ?: return
+                    if (player.playWhenReady) {
+                        player.pause()
+                        vm.flushPlaybackProgress()
+                    } else {
+                        player.play()
+                    }
+                    refreshPipParamsFromCurrentState()
+                }
+                ACTION_PIP_SEEK_BACK -> {
+                    val player = vm.controller.value?.player ?: return
+                    if (player.duration > 0L) {
+                        player.seekTo((player.currentPosition.coerceAtLeast(0L) - 10_000L).coerceIn(0L, player.duration))
+                    }
+                }
+                ACTION_PIP_SEEK_FORWARD -> {
+                    val player = vm.controller.value?.player ?: return
+                    if (player.duration > 0L) {
+                        player.seekTo((player.currentPosition.coerceAtLeast(0L) + 10_000L).coerceIn(0L, player.duration))
+                    }
+                }
+                ACTION_PIP_NEXT_EPISODE -> {
+                    val nextEp = resolveNextEpisodeForPip() ?: return
+                    vm.play(nextEp)
+                    refreshPipParamsFromCurrentState()
+                }
             }
-            refreshPipParamsFromCurrentState()
         }
     }
 
@@ -106,6 +133,7 @@ class MainActivity : ComponentActivity() {
             autoEnterPipEnabled = mobileSettings.autoEnterPip,
         )
         val stats = ctrl?.mediaStats
+        val hasNextEp = resolveNextEpisodeForPip() != null
         runCatching {
             setPictureInPictureParams(
                 buildMobilePipParams(
@@ -114,6 +142,7 @@ class MainActivity : ComponentActivity() {
                     videoHeight = stats?.videoHeight ?: 0,
                     isPlaying = isPlaying,
                     autoEnterEnabled = autoEnter,
+                    hasNextEpisode = hasNextEp,
                 ),
             )
         }
@@ -137,7 +166,7 @@ class MainActivity : ComponentActivity() {
 
     private fun dismissPipWindowIfActive() {
         disablePipAutoEnterImmediately()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (isInPictureInPictureMode || inPipModeState)) {
+        if (isInPictureInPictureMode || inPipModeState) {
             wasInPipBeforeStop = false
             inPipModeState = false
             runCatching { moveTaskToBack(true) }
@@ -166,6 +195,7 @@ class MainActivity : ComponentActivity() {
             videoHeight = ctrl.mediaStats.videoHeight,
             isPlaying = isPlaying,
             autoEnterEnabled = autoEnter,
+            hasNextEpisode = resolveNextEpisodeForPip() != null,
         )
         val entered = runCatching { enterPictureInPictureMode(params) }.getOrDefault(false)
         if (entered) {
@@ -181,7 +211,7 @@ class MainActivity : ComponentActivity() {
         if (next != lastInputMode) lastInputMode = next
     }
 
-    private fun applyMobileSystemBars(hideNavigationBar: Boolean) {
+    private fun applyMobileSystemBars(playing: Boolean) {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 val attrs = window.attributes
@@ -192,17 +222,7 @@ class MainActivity : ComponentActivity() {
                 }
                 window.attributes = attrs
             }
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                isAppearanceLightStatusBars = false
-                isAppearanceLightNavigationBars = false
-                if (hideNavigationBar) {
-                    hide(WindowInsetsCompat.Type.systemBars())
-                } else {
-                    hide(WindowInsetsCompat.Type.statusBars())
-                    show(WindowInsetsCompat.Type.navigationBars())
-                }
-            }
+            window.applyPlaybackSystemBars(playing)
         }
     }
 
@@ -224,13 +244,18 @@ class MainActivity : ComponentActivity() {
             window.statusBarColor = 0xFF0B0D12.toInt()
             window.navigationBarColor = 0xFF0B0D12.toInt()
         }
-        applyMobileSystemBars(hideNavigationBar = false)
-        inPipModeState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
-        if (isDevicePipSupported(this) && !pipReceiverRegistered) {
+        applyMobileSystemBars(playing = false)
+        inPipModeState = isInPictureInPictureMode
+        if (!pipReceiverRegistered) {
             ContextCompat.registerReceiver(
                 this,
                 pipActionReceiver,
-                IntentFilter(ACTION_PIP_TOGGLE_PLAY_PAUSE),
+                IntentFilter().apply {
+                    addAction(ACTION_PIP_SEEK_BACK)
+                    addAction(ACTION_PIP_TOGGLE_PLAY_PAUSE)
+                    addAction(ACTION_PIP_SEEK_FORWARD)
+                    addAction(ACTION_PIP_NEXT_EPISODE)
+                },
                 ContextCompat.RECEIVER_NOT_EXPORTED,
             )
             pipReceiverRegistered = true
@@ -239,13 +264,17 @@ class MainActivity : ComponentActivity() {
         setContent {
             val session by vm.currentSession.collectAsState()
             val controller by vm.controller.collectAsState()
+            val detailsState by vm.detailsState.collectAsState()
             val mobileSettings = rememberMobileSettings(vm.settingsStore)
             val isOnPlayer = nav.isCurrentlyOnPlayerRoute()
             val playWhenReady = controller?.playWhenReady == true
             val hasError = controller?.playerError != null || session?.setupError != null
             val videoW = controller?.mediaStats?.videoWidth ?: 0
             val videoH = controller?.mediaStats?.videoHeight ?: 0
-            LaunchedEffect(isOnPlayer, session != null, controller != null, playWhenReady, hasError, videoW, videoH, mobileSettings.autoEnterPip) {
+            val nextPipEpisodeId = remember(session?.item?.id, detailsState.episodes) {
+                resolveNextEpisodeForPip()?.id
+            }
+            LaunchedEffect(isOnPlayer, session?.item?.id, nextPipEpisodeId, controller != null, playWhenReady, hasError, videoW, videoH, mobileSettings.autoEnterPip) {
                 refreshPipParamsFromCurrentState()
             }
             val bridge = remember(pipSupported, inPipModeState) {
@@ -254,10 +283,6 @@ class MainActivity : ComponentActivity() {
                     isInPipMode = inPipModeState,
                     enterPip = ::tryEnterPipModeNow,
                     dismissPipIfActive = ::dismissPipWindowIfActive,
-                    launchExternalSpec = { spec ->
-                        disablePipAutoEnterImmediately()
-                        launchExternalVideoPlayer(this@MainActivity, spec, ::startActivity)
-                    },
                 )
             }
             CineArkTheme(lastInputMode = lastInputMode) {
@@ -316,9 +341,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         // Activity 回到可交互前台态（绝非 PiP 暂停态）：无论 OEM 先后触发 onResume 还是 onPictureInPictureModeChanged(false)，均清除 PiP 标记。
         wasInPipBeforeStop = false
-        inPipModeState = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        inPipModeState = isInPictureInPictureMode
         if (!inPipModeState) {
-            applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+            applyMobileSystemBars(playing = nav.isCurrentlyOnPlayerRoute())
         }
     }
 
@@ -362,17 +387,17 @@ class MainActivity : ComponentActivity() {
                 if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     wasInPipBeforeStop = false
                 }
-                applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+                applyMobileSystemBars(playing = nav.isCurrentlyOnPlayerRoute())
             }
         }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        val currentlyInPip = isInPictureInPictureMode
         if (hasFocus) {
             if (!currentlyInPip) {
-                applyMobileSystemBars(hideNavigationBar = nav.isCurrentlyOnPlayerRoute())
+                applyMobileSystemBars(playing = nav.isCurrentlyOnPlayerRoute())
             }
             vm.onWindowFocus(true)
             return
@@ -383,7 +408,6 @@ class MainActivity : ComponentActivity() {
             isFinishing = isFinishing,
             isOnPlayerRoute = nav.isCurrentlyOnPlayerRoute(),
             hasActiveSession = vm.currentSession.value != null && vm.controller.value != null,
-            backgroundAudioEnabled = mobileSettings.backgroundAudioPlayback,
             isPipSupported = isDevicePipSupported(this),
             autoEnterPipEnabled = mobileSettings.autoEnterPip,
         )
@@ -396,18 +420,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        val currentlyInPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode
+        val currentlyInPip = isInPictureInPictureMode
         val dismissedFromPip = !currentlyInPip && wasInPipBeforeStop
         if (!currentlyInPip) {
             wasInPipBeforeStop = false
         }
-        val mobileSettings = MobileSettingsStore.read(vm.settingsStore)
         val keepAlive = shouldKeepPlaybackAliveInBackground(
             isInPipMode = currentlyInPip,
             isFinishing = isFinishing,
-            isOnPlayerRoute = nav.isCurrentlyOnPlayerRoute(),
-            hasActiveSession = vm.currentSession.value != null && vm.controller.value != null,
-            backgroundAudioEnabled = mobileSettings.backgroundAudioPlayback,
             dismissedFromPip = dismissedFromPip,
         )
         if (keepAlive) {

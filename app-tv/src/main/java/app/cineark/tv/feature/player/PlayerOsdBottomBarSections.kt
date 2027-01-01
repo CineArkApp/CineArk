@@ -58,13 +58,17 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.DolbyVisionSplitBadge
 import app.cineark.tv.core.ui.theme.DvBadgeSize
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.core.model.formatDynamicRangeLabel
+import app.cineark.tv.core.model.isDolbyVisionRange
+import app.cineark.tv.core.ui.theme.DolbyVisionRangeBadge
 
 @Composable
 internal fun OsdBottomBarHeaderRow(
@@ -117,6 +121,10 @@ internal fun OsdBottomBarHeaderRow(
                     dvFallbackActive = showDvFallback || dvPath == ActiveDvOutputPath.FALLBACK_HDR10,
                     fallbackBaseCodec = videoBaseCodec ?: "HEVC",
                 )
+                isDolbyVisionRange(effectiveVideoRange) -> DolbyVisionRangeBadge(
+                    videoRange = effectiveVideoRange!!,
+                    size = DvBadgeSize.TV_OSD,
+                )
                 else -> effectiveVideoRange?.takeIf { it.isNotBlank() }?.let { OsdMetaBadge(it) }
             }
             trailingBadges.forEach { OsdMetaBadge(it) }
@@ -148,10 +156,12 @@ internal fun OsdBottomBarProgressRow(
     bufferedPos: Long,
     seekStepMs: Long,
     markIntroOnBar: Boolean,
+    chapters: List<MediaChapter> = emptyList(),
     barFocused: Boolean,
     progressFocus: FocusRequester,
     hasActiveIntroPrompt: Boolean,
     onBarFocusChanged: (Boolean) -> Unit,
+    onBarStepSeek: (Long) -> Unit = {},
     onMoveUpToSkip: () -> Unit,
     onDismissOsd: () -> Unit,
     onMoveDownToPills: () -> Unit,
@@ -189,6 +199,7 @@ internal fun OsdBottomBarProgressRow(
                                 val dir = if (event.key == Key.DirectionRight) 1 else -1
                                 val target = (p.currentPosition.coerceAtLeast(0L) + dir * step).coerceIn(0L, p.duration)
                                 p.seekTo(target)
+                                onBarStepSeek(target)
                             }
                             onUserInteraction()
                             true
@@ -255,6 +266,13 @@ internal fun OsdBottomBarProgressRow(
                     modifier = Modifier.fillMaxWidth().height(trackHeight),
                 )
             }
+            if (duration > 0L && chapters.isNotEmpty()) {
+                ProgressBarChapterMarkers(
+                    chapters = chapters,
+                    durationMs = duration,
+                    modifier = Modifier.fillMaxWidth().height(trackHeight),
+                )
+            }
             Box(
                 Modifier
                     .fillMaxWidth(frac.coerceAtLeast(0.005f))
@@ -266,7 +284,7 @@ internal fun OsdBottomBarProgressRow(
                         .clip(CircleShape)
                         .background(Color.White)
                         .then(
-                            if (barFocused) Modifier.border(2.dp, ArkFocusText, CircleShape)
+                            if (barFocused) Modifier.border(2.dp, ArkAccentGold, CircleShape)
                             else Modifier,
                         ),
                 )
@@ -285,11 +303,12 @@ internal fun OsdBottomBarActionPillsRow(
     activeVersion: MediaVersion?,
     speed: Float,
     isNonDefaultSpeed: Boolean,
-    pillFocusMap: Map<OsdPillTarget, FocusRequester>,
+    pillFocusMap: Map<OsdPillTarget, TrackedFocusRequester>,
     progressFocus: FocusRequester,
     pillsListState: LazyListState = rememberLazyListState(),
     onPillFocused: (OsdPillTarget) -> Unit,
     onOpenEpisodes: () -> Unit,
+    onOpenChapters: () -> Unit = {},
     onOpenPanelTab: (OsdPanel, PlaybackSubPanel?, OsdPillTarget) -> Unit,
     onUserInteraction: () -> Unit,
 ) {
@@ -306,10 +325,17 @@ internal fun OsdBottomBarActionPillsRow(
                         true
                     }
                     Key.DirectionDown -> {
-                        if (capabilities.showEpisodes) {
-                            onOpenEpisodes()
-                            true
-                        } else false
+                        when {
+                            capabilities.showEpisodes -> {
+                                onOpenEpisodes()
+                                true
+                            }
+                            capabilities.showChapters -> {
+                                onOpenChapters()
+                                true
+                            }
+                            else -> false
+                        }
                     }
                     else -> false
                 }
@@ -325,10 +351,12 @@ internal fun OsdBottomBarActionPillsRow(
         ) {
             if (capabilities.showEpisodes) {
                 item(key = "pill_episodes") {
+                    val tracked = pillFocusMap.getValue(OsdPillTarget.EPISODES)
                     OsdActionPill(
                         icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
                         label = "选集",
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.EPISODES),
+                        focusRequester = tracked.requester,
+                        focusAttachment = tracked.attachment,
                         onFocused = { onPillFocused(OsdPillTarget.EPISODES) },
                         onClick = onOpenEpisodes,
                     )
@@ -336,22 +364,26 @@ internal fun OsdBottomBarActionPillsRow(
             }
             if (capabilities.showChapters) {
                 item(key = "pill_chapters") {
+                    val tracked = pillFocusMap.getValue(OsdPillTarget.CHAPTERS)
                     OsdActionPill(
                         icon = Icons.Rounded.Bookmarks,
                         label = "章节",
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.CHAPTERS),
+                        focusRequester = tracked.requester,
+                        focusAttachment = tracked.attachment,
                         onFocused = { onPillFocused(OsdPillTarget.CHAPTERS) },
-                        onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.CHAPTERS, OsdPillTarget.CHAPTERS) },
+                        onClick = onOpenChapters,
                     )
                 }
             }
             if (capabilities.showSubtitle) {
                 item(key = "pill_subtitle") {
+                    val tracked = pillFocusMap.getValue(OsdPillTarget.SUBTITLE)
                     OsdActionPill(
                         icon = if (hasActiveSub) Icons.Rounded.Subtitles else Icons.Rounded.SubtitlesOff,
                         label = "字幕",
                         offState = !hasActiveSub,
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.SUBTITLE),
+                        focusRequester = tracked.requester,
+                        focusAttachment = tracked.attachment,
                         onFocused = { onPillFocused(OsdPillTarget.SUBTITLE) },
                         onClick = { onOpenPanelTab(OsdPanel.SUBTITLE, null, OsdPillTarget.SUBTITLE) },
                     )
@@ -359,10 +391,12 @@ internal fun OsdBottomBarActionPillsRow(
             }
             if (capabilities.showAudio) {
                 item(key = "pill_audio") {
+                    val tracked = pillFocusMap.getValue(OsdPillTarget.AUDIO)
                     OsdActionPill(
                         icon = Icons.Rounded.Audiotrack,
                         label = "音轨",
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.AUDIO),
+                        focusRequester = tracked.requester,
+                        focusAttachment = tracked.attachment,
                         onFocused = { onPillFocused(OsdPillTarget.AUDIO) },
                         onClick = { onOpenPanelTab(OsdPanel.AUDIO, null, OsdPillTarget.AUDIO) },
                     )
@@ -370,11 +404,13 @@ internal fun OsdBottomBarActionPillsRow(
             }
             if (capabilities.showDanmaku) {
                 item(key = "pill_danmaku") {
+                    val tracked = pillFocusMap.getValue(OsdPillTarget.DANMAKU)
                     OsdActionPill(
                         icon = if (danmakuActive) Icons.Rounded.ChatBubbleOutline else Icons.Rounded.SpeakerNotesOff,
                         label = "弹幕",
                         offState = !danmakuActive,
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.DANMAKU),
+                        focusRequester = tracked.requester,
+                        focusAttachment = tracked.attachment,
                         onFocused = { onPillFocused(OsdPillTarget.DANMAKU) },
                         onClick = { onOpenPanelTab(OsdPanel.DANMAKU, null, OsdPillTarget.DANMAKU) },
                     )
@@ -382,34 +418,40 @@ internal fun OsdBottomBarActionPillsRow(
             }
             if (capabilities.showVersion) {
                 item(key = "pill_version") {
+                    val tracked = pillFocusMap.getValue(OsdPillTarget.VERSION)
                     val verLabel = formatDynamicRangeLabel(activeVersion?.videoRange, activeVersion?.dvProfile)
-                        ?.let { "版本 · $it" }
-                        ?: activeVersion?.resolution?.takeIf { it.isNotBlank() }
-                        ?: "版本"
+                        ?.let { "片源 · $it" }
+                        ?: activeVersion?.resolution?.takeIf { it.isNotBlank() }?.let { "片源 · $it" }
+                        ?: "片源"
                     OsdActionPill(
                         icon = Icons.Filled.Layers,
                         label = verLabel,
-                        focusRequester = pillFocusMap.getValue(OsdPillTarget.VERSION),
+                        focusRequester = tracked.requester,
+                        focusAttachment = tracked.attachment,
                         onFocused = { onPillFocused(OsdPillTarget.VERSION) },
                         onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.VERSION, OsdPillTarget.VERSION) },
                     )
                 }
             }
             item(key = "pill_speed") {
+                val tracked = pillFocusMap.getValue(OsdPillTarget.SPEED)
                 OsdActionPill(
                     icon = Icons.Rounded.Speed,
                     label = formatSpeedLabel(speed),
                     speedHint = isNonDefaultSpeed,
-                    focusRequester = pillFocusMap.getValue(OsdPillTarget.SPEED),
+                    focusRequester = tracked.requester,
+                    focusAttachment = tracked.attachment,
                     onFocused = { onPillFocused(OsdPillTarget.SPEED) },
                     onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, PlaybackSubPanel.SPEED, OsdPillTarget.SPEED) },
                 )
             }
             item(key = "pill_settings") {
+                val tracked = pillFocusMap.getValue(OsdPillTarget.SETTINGS)
                 OsdActionPill(
                     icon = Icons.Rounded.Tune,
                     label = "设置",
-                    focusRequester = pillFocusMap.getValue(OsdPillTarget.SETTINGS),
+                    focusRequester = tracked.requester,
+                    focusAttachment = tracked.attachment,
                     onFocused = { onPillFocused(OsdPillTarget.SETTINGS) },
                     onClick = { onOpenPanelTab(OsdPanel.PLAYBACK, null, OsdPillTarget.SETTINGS) },
                 )
@@ -417,7 +459,11 @@ internal fun OsdBottomBarActionPillsRow(
         }
         Spacer(Modifier.width(4.dp))
         Text(
-            text = if (capabilities.showEpisodes) "↓ 选集 · ↑ 进度" else "↑ 进度",
+            text = when {
+                capabilities.showEpisodes -> "↓ 选集 · ↑ 进度"
+                capabilities.showChapters -> "↓ 章节 · ↑ 进度"
+                else -> "↑ 进度"
+            },
             style = MaterialTheme.typography.bodySmall,
             color = ArkTextSecondary,
             maxLines = 1,

@@ -29,6 +29,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
+import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Trailer
@@ -55,6 +57,7 @@ internal data class DetailsScrollData(
     val mediaOwner: LibraryItem?,
     val activeVersion: MediaVersion?,
     val activeAudio: MediaAudioTrack?,
+    val hasExplicitAudioSelection: Boolean = false,
     val hasMultiVersion: Boolean,
     val hasMultiAudio: Boolean,
     val currentWatchingEpisode: LibraryItem?,
@@ -72,16 +75,20 @@ internal data class DetailsScrollData(
 @Stable
 internal data class DetailsScrollFocusState(
     val hasSideOverlay: Boolean,
-    val pendingOverlayReturnFocus: FocusRequester?,
-    val playFocus: FocusRequester,
-    val versionCapsuleFocus: FocusRequester,
-    val audioCapsuleFocus: FocusRequester,
-    val crossServerButtonFocus: FocusRequester,
-    val overviewBoxFocus: FocusRequester,
-    val episodeEntryFocus: FocusRequester,
-    val menuReturnEpisodeFocus: FocusRequester,
+    val overlayReturnGate: OverlayReturnFocusGate,
+    val awaitingInitialPlayFocus: Boolean,
+    val playFocus: TrackedFocusRequester,
+    val specRowFocus: TrackedFocusRequester,
+    val versionCapsuleFocus: TrackedFocusRequester,
+    val audioCapsuleFocus: TrackedFocusRequester,
+    val crossServerButtonFocus: TrackedFocusRequester,
+    val overviewBoxFocus: TrackedFocusRequester,
+    val seasonTriggerFocus: TrackedFocusRequester,
+    val episodeEntryFocus: TrackedFocusRequester,
+    val menuReturnEpisodeFocus: TrackedFocusRequester,
     val lastMenuEpisodeId: String?,
     val episodeRowFocused: Boolean,
+    val episodePassingUp: Boolean,
     val castListState: LazyListState,
     val trailerListState: LazyListState,
     val similarListState: LazyListState,
@@ -95,15 +102,23 @@ internal data class DetailsScrollFocusState(
 @Immutable
 internal data class DetailsScrollActions(
     val onHeroFocusChanged: (Boolean) -> Unit,
+    val onPlayButtonFocusChanged: (Boolean) -> Unit = {},
+    val shouldBlockHeroUpToSpec: () -> Boolean = { false },
+    val onOpenMediaInfo: () -> Unit,
     val onOpenOverviewReader: () -> Unit,
     val onOpenVersionPanel: () -> Unit,
     val onOpenAudioPanel: () -> Unit,
+    val onOpenSeasonPanel: () -> Unit = {},
     val onPlay: (MediaVersion?, MediaAudioTrack?) -> Unit,
+    val onPlayFromStart: (MediaVersion?) -> Unit = { ver -> onPlay(ver, null) },
     val onToggleFavorite: () -> Unit,
     val onTogglePlayed: () -> Unit,
     val onOpenCrossServer: () -> Unit,
     val onJumpDownToEpisodes: () -> Unit,
+    val onPrepareLeaveHeroDown: () -> Unit = {},
     val onJumpUpToHeroPlay: () -> Unit,
+    val onEnterEpisodesFromBelow: () -> Boolean = { false },
+    val onUserInteractInEpisodes: () -> Unit = {},
     val onSelectSeason: (String) -> Unit,
     val onEpisodeViewModeChange: (EpisodeViewMode) -> Unit,
     val onEpisodeDescendingChange: (Boolean) -> Unit = {},
@@ -147,10 +162,13 @@ internal fun MediaDetailsScrollContent(
                 .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
                 .focusProperties {
                     enter = {
-                        when {
-                            focus.hasSideOverlay -> FocusRequester.Cancel
-                            focus.pendingOverlayReturnFocus != null -> focus.pendingOverlayReturnFocus
-                            else -> FocusRequester.Default
+                        val gateTarget = focus.overlayReturnGate.resolveEnter(focus.hasSideOverlay)
+                        if (gateTarget != FocusRequester.Default) {
+                            gateTarget
+                        } else if (focus.awaitingInitialPlayFocus && focus.playFocus.isAttached && item != null) {
+                            focus.playFocus.requester
+                        } else {
+                            FocusRequester.Default
                         }
                     }
                 }
@@ -160,36 +178,61 @@ internal fun MediaDetailsScrollContent(
             val isFavorite = item?.let { detailsState.isDetailFavorite(it, data.activeServer, data.favorites) } ?: false
             val isPlayed = item?.userDataPlayed == true
 
+            val orderedEpisodesForHero = remember(detailsState.episodes, data.episodeDescending) {
+                orderEpisodesForDisplay(detailsState.episodes, data.episodeDescending)
+            }
+            val heroBucketsCount = remember(orderedEpisodesForHero) {
+                buildEpisodeRangeBuckets(orderedEpisodesForHero).size
+            }
+            val splitBucketsToSecondRow = heroBucketsCount > 1 &&
+                (detailsState.seasons.size > 1 || heroBucketsCount > 2)
+
             DetailsHeroSection(
                 item = item, md = md, displayTitle = data.displayTitle, eyebrowText = data.eyebrowText,
                 ratingBadges = data.ratingBadges, metaTextLine = data.metaTextLine, overview = data.overview,
                 mediaOwner = data.mediaOwner, activeVersion = data.activeVersion, activeAudio = data.activeAudio,
+                hasExplicitAudioSelection = data.hasExplicitAudioSelection,
                 hasMultiVersion = data.hasMultiVersion, hasMultiAudio = data.hasMultiAudio,
                 currentWatchingEpisode = data.currentWatchingEpisode,
                 detailsPreviewEpisode = detailsState.detailsPreviewEpisode,
-                hasEpisodes = detailsState.episodes.isNotEmpty(),
+                hasEpisodes = detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty(),
+                splitBucketsToSecondRow = splitBucketsToSecondRow,
                 isFavorite = isFavorite, isPlayed = isPlayed,
                 showCrossServerPanel = data.showCrossServerPanel,
                 isCompactMobile = data.isCompactMobile, sideMargin = sideMargin,
-                playFocus = focus.playFocus, versionCapsuleFocus = focus.versionCapsuleFocus,
+                playFocus = focus.playFocus, specRowFocus = focus.specRowFocus,
+                versionCapsuleFocus = focus.versionCapsuleFocus,
                 audioCapsuleFocus = focus.audioCapsuleFocus, crossServerButtonFocus = focus.crossServerButtonFocus,
                 overviewBoxFocus = focus.overviewBoxFocus,
                 onHeroFocusChanged = actions.onHeroFocusChanged,
+                onPlayButtonFocusChanged = actions.onPlayButtonFocusChanged,
+                shouldBlockHeroUpToSpec = actions.shouldBlockHeroUpToSpec,
+                onOpenMediaInfo = actions.onOpenMediaInfo,
                 onOpenOverviewReader = actions.onOpenOverviewReader,
                 onOpenVersionPanel = actions.onOpenVersionPanel,
                 onOpenAudioPanel = actions.onOpenAudioPanel,
-                onPlay = actions.onPlay, onToggleFavorite = actions.onToggleFavorite, onTogglePlayed = actions.onTogglePlayed,
+                onPlay = actions.onPlay, onPlayFromStart = actions.onPlayFromStart,
+                onToggleFavorite = actions.onToggleFavorite, onTogglePlayed = actions.onTogglePlayed,
                 onOpenCrossServer = actions.onOpenCrossServer, onJumpDownToEpisodes = actions.onJumpDownToEpisodes,
+                onPrepareLeaveHeroDown = actions.onPrepareLeaveHeroDown,
                 crossServerOriginLabel = formatDetailsCrossServerOriginLabel(detailsState.detailServer, data.activeServer),
             )
 
-            if (detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty()) {
+            val hasEpisodesSection = detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty()
+            if (hasEpisodesSection) {
+                val activeEpisodeTarget = resolveDetailsResumeTarget(
+                    item = item,
+                    currentWatchingEpisode = data.currentWatchingEpisode,
+                    detailsPreviewEpisode = detailsState.detailsPreviewEpisode,
+                )
                 SegmentedEpisodePicker(
                     episodes = detailsState.episodes,
-                    currentItemId = data.currentWatchingEpisode?.id ?: item?.id,
+                    currentItemId = activeEpisodeTarget?.id ?: data.currentWatchingEpisode?.id ?: item?.id,
                     seasons = detailsState.seasons,
                     selectedSeasonId = detailsState.selectedSeasonId,
                     onSelectSeason = actions.onSelectSeason,
+                    onOpenSeasonPanel = if (detailsState.seasons.size > 1) actions.onOpenSeasonPanel else null,
+                    seasonTriggerFocus = focus.seasonTriggerFocus,
                     viewMode = data.episodeViewMode,
                     onViewModeChange = actions.onEpisodeViewModeChange,
                     onSelectEpisode = actions.onPlayEpisode,
@@ -201,9 +244,13 @@ internal fun MediaDetailsScrollContent(
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     unpinLeftFocus = unpinLeftFocus,
                     compactDrawerStyle = false,
-                    externalEntryFocusRequester = focus.episodeEntryFocus,
+                    externalEntryFocusRequester = focus.episodeEntryFocus.requester,
+                    externalEntryFocusAttachment = focus.episodeEntryFocus.attachment,
                     returnFocusItemId = focus.lastMenuEpisodeId,
-                    returnFocusRequester = focus.menuReturnEpisodeFocus,
+                    returnFocusRequester = focus.menuReturnEpisodeFocus.requester,
+                    returnFocusAttachment = focus.menuReturnEpisodeFocus.attachment,
+                    passThroughUp = focus.episodePassingUp,
+                    onUserInteractInEpisodes = actions.onUserInteractInEpisodes,
                     onMoveUpOut = actions.onJumpUpToHeroPlay,
                     onUserFocusChanged = actions.onEpisodeRowFocusChanged,
                     onEpisodeFocusChanged = actions.onEpisodeFocusChanged,
@@ -218,6 +265,25 @@ internal fun MediaDetailsScrollContent(
             val cast = remember(md?.cast, item?.castMembers) {
                 md?.cast?.takeIf { it.isNotEmpty() } ?: item?.castMembers.orEmpty()
             }
+            val trailerItems = remember(detailsState.externalVideos, md?.trailers, data.backdrop) {
+                buildDetailsTrailerItems(
+                    externalVideos = detailsState.externalVideos,
+                    trailers = md?.trailers.orEmpty(),
+                    fallbackBackdropUrl = data.backdrop,
+                )
+            }
+            val firstBelowRowMoveUp: () -> Boolean = {
+                if (hasEpisodesSection && detailsState.episodes.isNotEmpty()) {
+                    actions.onEnterEpisodesFromBelow()
+                } else {
+                    actions.onJumpUpToHeroPlay()
+                    true
+                }
+            }
+            val castIsFirstBelow = cast.isNotEmpty()
+            val trailerIsFirstBelow = !castIsFirstBelow && trailerItems.isNotEmpty()
+            val similarIsFirstBelow = !castIsFirstBelow && !trailerIsFirstBelow && detailsState.similarItems.isNotEmpty()
+
             if (cast.isNotEmpty()) {
                 DetailsCastRow(
                     cast = cast,
@@ -230,17 +296,12 @@ internal fun MediaDetailsScrollContent(
                     },
                     sideMargin = sideMargin,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
+                    unpinLeftFocus = unpinLeftFocus,
+                    onMoveUp = if (castIsFirstBelow) firstBelowRowMoveUp else null,
+                    modifier = Modifier.padding(top = 14.dp),
                 )
             }
 
-            val trailerItems = remember(detailsState.externalVideos, md?.trailers, data.backdrop) {
-                buildDetailsTrailerItems(
-                    externalVideos = detailsState.externalVideos,
-                    trailers = md?.trailers.orEmpty(),
-                    fallbackBackdropUrl = data.backdrop,
-                )
-            }
             if (trailerItems.isNotEmpty()) {
                 DetailsTrailerRow(
                     items = trailerItems,
@@ -254,7 +315,9 @@ internal fun MediaDetailsScrollContent(
                     },
                     sideMargin = sideMargin, cardGlowEnabled = cardGlowEnabled,
                     cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 14.dp),
+                    unpinLeftFocus = unpinLeftFocus,
+                    onMoveUp = if (trailerIsFirstBelow) firstBelowRowMoveUp else null,
+                    modifier = Modifier.padding(top = 14.dp),
                 )
             }
 
@@ -271,7 +334,9 @@ internal fun MediaDetailsScrollContent(
                     sideMargin = sideMargin,
                     showCardWatchIndicators = data.showCardWatchIndicators, showCardRatings = data.showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                    unpinLeftFocus = unpinLeftFocus, modifier = Modifier.padding(top = 10.dp),
+                    unpinLeftFocus = unpinLeftFocus,
+                    onMoveUp = if (similarIsFirstBelow) firstBelowRowMoveUp else null,
+                    modifier = Modifier.padding(top = 10.dp),
                 )
             }
 

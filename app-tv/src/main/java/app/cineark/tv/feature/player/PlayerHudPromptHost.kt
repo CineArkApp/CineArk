@@ -89,23 +89,26 @@ internal fun BoxScope.PlayerHudPromptHost(
         )
     } else if (controller == null || controller.isBuffering) {
         val isInitialLoad = controller == null || controller.mediaStats.videoWidth == 0
-        PlayerLoadingOverlay(
-            title = displayTitle,
-            subtitle = if (isInitialLoad) "加载视频流…" else "缓冲中…",
-            backdropUrl = session.item.backdropUrl,
-            fullCover = isInitialLoad,
-        )
+        if (isInitialLoad || (!hasModalOverlay && seekPreviewMs == null)) {
+            PlayerLoadingOverlay(
+                title = displayTitle,
+                subtitle = if (isInitialLoad) "加载视频流…" else "缓冲中…",
+                backdropUrl = session.item.backdropUrl,
+                fullCover = isInitialLoad,
+            )
+        }
     }
 
-    // 顶部居中状态短提示（刷新率同步等待 / 画幅切换等）
+    // 顶部状态短提示（刷新率同步等待 / 画幅切换等）：当左上角播放信息 HUD 展开时自动右移避让，防止与 HUD 边缘叠压。
     val topBannerText = displayRateController?.syncNoticeText ?: statusToast
+    val hudActive = showInfoHud && !hasModalOverlay && controller != null && !hasError
     AnimatedVisibility(
         visible = topBannerText != null,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier
-            .align(Alignment.TopCenter)
-            .padding(top = 34.dp),
+            .align(if (hudActive) Alignment.TopEnd else Alignment.TopCenter)
+            .padding(top = 34.dp, end = if (hudActive) 36.dp else 0.dp),
     ) {
         Box(
             Modifier
@@ -118,14 +121,14 @@ internal fun BoxScope.PlayerHudPromptHost(
         }
     }
 
-    // 双击返回防误触轻提示胶囊
+    // 双击返回防误触轻提示胶囊（暂停态自动抬升至极简暂停条上方，避免撞到长片名）
     AnimatedVisibility(
         visible = exitHintVisible && !hasModalOverlay,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier
             .align(Alignment.BottomCenter)
-            .padding(bottom = 52.dp),
+            .padding(bottom = if (isPaused) 112.dp else 52.dp),
     ) {
         Box(
             Modifier
@@ -142,14 +145,14 @@ internal fun BoxScope.PlayerHudPromptHost(
         }
     }
 
-    // 左上角播放信息 HUD（↑ 键呼出）
+    // 左上角播放信息 HUD（↑ 键呼出；打开底部选集/章节抽屉或右侧 Bento 面板时自动暂隐避让，显示底栏 OSD 时底部留出避让区）
     AnimatedVisibility(
-        visible = showInfoHud && controller != null && !hasError,
+        visible = hudActive,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier
             .align(Alignment.TopStart)
-            .padding(start = 36.dp, top = 28.dp),
+            .padding(start = 36.dp, top = 22.dp, bottom = if (osdVisible) 142.dp else 22.dp),
     ) {
         if (controller != null) {
             PlayerInfoHud(
@@ -176,6 +179,7 @@ internal fun BoxScope.PlayerHudPromptHost(
             delayLabel = if (tvSettings.seekDelaySec <= 0) "已跳转" else "确定跳转 · ${tvSettings.seekDelaySec}s 自动跳 · 返回取消",
             introSegments = if (settings.markIntroOnBar) controller?.introSegments.orEmpty() else emptyList(),
             previewBitmap = previewBitmap,
+            chapters = session.item.chapters,
         )
     }
 

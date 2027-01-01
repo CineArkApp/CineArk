@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkTextField
@@ -208,6 +210,9 @@ internal fun SettingsDeferredTextField(
     leftFocusTarget: FocusRequester? = null,
     onFocusInspect: (() -> Unit)? = null,
     onDoneCommit: () -> Unit = {},
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    trailingContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     ArkTextField(
@@ -224,18 +229,20 @@ internal fun SettingsDeferredTextField(
         hintColor = accent,
         cursorColor = accent,
         containerBgDefault = CineArkBg,
-        containerBgFocused = CineArkBg,
+        containerBgFocused = SettingsDeckPalette.RowFocusBg,
         borderDefault = CineArkGlassBorderStrong,
-        borderFocused = accent,
+        borderFocused = SettingsDeckPalette.RowFocusBorder,
         borderWidthDefault = 1.dp,
         borderWidthFocused = 2.dp,
         cornerRadius = 10.dp,
         height = 48.dp,
         contentPadding = PaddingValues(horizontal = 14.dp),
         horizontalSpacing = 10.dp,
+        trailingContent = trailingContent,
         leftFocusTarget = leftFocusTarget,
         onFocusChanged = { focused -> if (focused) onFocusInspect?.invoke() },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        visualTransformation = visualTransformation,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = keyboardType),
         keyboardActions = KeyboardActions(onDone = { onDoneCommit() }),
     )
 }

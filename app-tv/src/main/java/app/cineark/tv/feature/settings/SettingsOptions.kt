@@ -28,14 +28,14 @@ enum class SettingsCategory(
     PlaybackDecode("播放与解码", "画质、音频与字幕", CineArkPalette.SettingsCategories.PlaybackDecode, Icons.Rounded.PlayCircle),
     ControlsSkip("播控与跳过", "快进与片头尾跳过", CineArkPalette.SettingsCategories.ControlsSkip, Icons.Rounded.FastForward),
     Danmaku("弹幕体验", "弹幕源与画面样式", CineArkPalette.SettingsCategories.Danmaku, Icons.Rounded.Subtitles),
-    LibraryServices("媒体库与服务", "排序、搜索与 TMDb", CineArkPalette.SettingsCategories.LibraryServices, Icons.Rounded.VideoLibrary),
+    LibraryServices("媒体库与服务", "排序、搜索与 TMDB", CineArkPalette.SettingsCategories.LibraryServices, Icons.Rounded.VideoLibrary),
     DataAbout("数据与关于", "备份、缓存与更新", CineArkPalette.SettingsCategories.DataAbout, Icons.Rounded.Storage),
 }
 
 internal enum class SettingsSubPage(val title: String, val subtitle: String) {
     HOME_REC_FILTER("首页推荐过滤", "筛选推荐类型与屏蔽项"),
     RATING_SOURCES("评分来源", "详情页与首页 Hero 评分源"),
-    VIDEO_VERSION_POLICY("默认视频版本", "多版本片源自动选流规则"),
+    VIDEO_VERSION_POLICY("默认片源", "多片源自动选流规则"),
     SEARCH_SOURCE("搜索来源", "可多选搜索范围"),
     HOME_CHART_LAYOUTS("榜单卡片版式", "设置各榜单横版 16:9 / 竖版 2:3"),
     PREFERRED_SUBTITLES("首选字幕版本", "多选字幕优先级或自动匹配"),
@@ -68,14 +68,14 @@ internal fun defaultInspectorFor(
         SettingInspectorInfo(
             section = "界面与视觉",
             title = "首页与焦点",
-            description = "启动页、推荐过滤、海报样式与焦点效果。",
+            description = "启动页、推荐过滤、海报与焦点效果。",
             hint = "→ 进入配置",
         )
     }
     SettingsCategory.PlaybackDecode -> SettingInspectorInfo(
         section = "播放与解码",
         title = "画质、音频与字幕",
-        description = "视频版本、音频输出、缓冲与字幕样式。",
+        description = "默认片源、音频输出、缓冲与字幕样式。",
         hint = "→ 进入配置",
     )
     SettingsCategory.ControlsSkip -> if (profile != null && !resolveShouldShowDpadSeekSettings(profile)) {
@@ -96,7 +96,7 @@ internal fun defaultInspectorFor(
     SettingsCategory.Danmaku -> SettingInspectorInfo(
         section = "弹幕体验",
         title = "弹幕源与样式",
-        description = "弹幕源、透明度、字号、速度与显示区域。",
+        description = "弹幕源、透明度、字号与显示区域。",
         hint = "→ 进入配置",
     )
     SettingsCategory.LibraryServices -> SettingInspectorInfo(

@@ -35,14 +35,15 @@ internal const val DASHBOARD_RETURN_VIEW_ALL_KEY = "__view_all__"
 
 internal const val TOPBAR_IDX_ACCOUNT = 0
 internal const val TOPBAR_IDX_HOME = 1
-internal const val TOPBAR_IDX_HISTORY = 2
-internal const val TOPBAR_IDX_FAVORITES = 3
-internal const val TOPBAR_IDX_SEARCH = 4
-internal const val TOPBAR_IDX_SETTINGS = 5
-internal const val TOPBAR_SLOT_COUNT = 6
+internal const val TOPBAR_IDX_HUB = 2
+internal const val TOPBAR_IDX_SEARCH = 3
+internal const val TOPBAR_IDX_SETTINGS = 4
+internal const val TOPBAR_SLOT_COUNT = 5
 internal const val TOPBAR_ITEM_COUNT = TOPBAR_SLOT_COUNT
-/** 兼容旧路由单测别名；主导航第 2 槽位现为「历史」[TOPBAR_IDX_HISTORY]。 */
-internal const val TOPBAR_IDX_LIBRARY = TOPBAR_IDX_HISTORY
+/** 兼容旧路由单测别名；第 2 槽位统一为「影库」[TOPBAR_IDX_HUB]。 */
+internal const val TOPBAR_IDX_HISTORY = TOPBAR_IDX_HUB
+internal const val TOPBAR_IDX_FAVORITES = TOPBAR_IDX_HUB
+internal const val TOPBAR_IDX_LIBRARY = TOPBAR_IDX_HUB
 internal const val DASHBOARD_TOPBAR_SCROLL_OFFSET_LIMIT_PX = 120
 
 /** 判断悬浮顶栏是否处于可见状态（非首页始终显示；首页仅在首项顶部阈内或顶栏已聚焦时显示）。 */

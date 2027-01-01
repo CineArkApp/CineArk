@@ -63,6 +63,8 @@ internal fun DeviceSettingsLayout(
     inspector: SettingInspectorInfo,
     activeAccountLabel: String?,
     activeServerLabel: String?,
+    onSwitchServerClick: (() -> Unit)? = null,
+    showRootBottomDock: Boolean = false,
     tmdbStatus: String?,
     cacheStatus: String?,
     backupStatus: String?,
@@ -77,15 +79,29 @@ internal fun DeviceSettingsLayout(
     if (layoutMode == ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN) {
         SettingsSinglePaneLayout(
             profile, selected, subPage, compactDetailOpen, backAction, activeAccountLabel,
-            activeServerLabel, middleScrollState, onSelectCategory, onCloseSubPage,
-            onBackToCategoryList, onBack, middlePaneBody,
+            activeServerLabel, onSwitchServerClick, showRootBottomDock, middleScrollState,
+            onSelectCategory, onCloseSubPage, onBackToCategoryList, onBack, middlePaneBody,
         )
         return
     }
     SettingsMultiPaneLayout(
-        profile, layoutMode, selected, subPage, railFocusEnabled, railFocusRequesters,
-        middleScrollState, activeAccountLabel, activeServerLabel, onBack,
-        onRailFocus, onRailClick, onMiddlePaneFocusChanged, middlePaneBody,
+        profile = profile,
+        layoutMode = layoutMode,
+        selected = selected,
+        subPage = subPage,
+        railFocusEnabled = railFocusEnabled,
+        railFocusRequesters = railFocusRequesters,
+        middleScrollState = middleScrollState,
+        activeAccountLabel = activeAccountLabel,
+        activeServerLabel = activeServerLabel,
+        onSwitchServerClick = onSwitchServerClick,
+        onBack = {
+            if (backAction == SettingsBackAction.CLOSE_SUB_PAGE) onCloseSubPage() else onBack()
+        },
+        onRailFocus = onRailFocus,
+        onRailClick = onRailClick,
+        onMiddlePaneFocusChanged = onMiddlePaneFocusChanged,
+        middlePaneBody = middlePaneBody,
     )
 }
 
@@ -98,6 +114,8 @@ internal fun SettingsSinglePaneLayout(
     backAction: SettingsBackAction,
     activeAccountLabel: String?,
     activeServerLabel: String?,
+    onSwitchServerClick: (() -> Unit)? = null,
+    showRootBottomDock: Boolean = false,
     middleScrollState: ScrollState,
     onSelectCategory: (SettingsCategory) -> Unit,
     onCloseSubPage: () -> Unit,
@@ -105,7 +123,8 @@ internal fun SettingsSinglePaneLayout(
     onBack: () -> Unit,
     middlePaneBody: @Composable () -> Unit,
 ) {
-    val showBackBtn = resolveShouldShowPageBackButton(profile)
+    // 根目录挂载底栏时直接通过底栏切回其他页；子页或无底栏入口（如服务器选择页）始终显示左上返回键。
+    val showBackBtn = !showRootBottomDock || compactDetailOpen || subPage != null
     val compactTopSafe = rememberCompactTopSafePadding(extra = 6.dp)
     Column(
         modifier = Modifier
@@ -155,18 +174,22 @@ internal fun SettingsSinglePaneLayout(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
                     .navigationBarsPadding()
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = if (showRootBottomDock) 104.dp else 24.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 val srvLabel = activeServerLabel?.takeIf { it.isNotBlank() }
                 val accLabel = activeAccountLabel?.takeIf { it.isNotBlank() }
-                if (srvLabel != null || accLabel != null) {
+                if (srvLabel != null || accLabel != null || onSwitchServerClick != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(18.dp))
                             .background(SettingsDeckPalette.CardBg)
                             .border(1.dp, SettingsDeckPalette.CardBorder, RoundedCornerShape(18.dp))
+                            .then(
+                                if (onSwitchServerClick != null) Modifier.arkInteractive(onClick = onSwitchServerClick)
+                                else Modifier,
+                            )
                             .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -180,16 +203,32 @@ internal fun SettingsSinglePaneLayout(
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = srvLabel ?: accLabel.orEmpty(), style = MaterialTheme.typography.titleSmall,
+                                text = srvLabel ?: accLabel ?: "服务器与账号",
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold, color = SettingsDeckPalette.TextPrimary,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
-                            if (srvLabel != null && accLabel != null) {
+                            val subText = when {
+                                srvLabel != null && accLabel != null && onSwitchServerClick != null ->
+                                    "当前账号：$accLabel · 点击切换服务器"
+                                srvLabel != null && accLabel != null -> "当前账号：$accLabel"
+                                onSwitchServerClick != null -> "点击切换服务器或管理账号"
+                                else -> null
+                            }
+                            if (subText != null) {
                                 Text(
-                                    text = "当前账号：$accLabel", style = MaterialTheme.typography.labelSmall,
+                                    text = subText, style = MaterialTheme.typography.labelSmall,
                                     color = SettingsDeckPalette.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                        }
+                        if (onSwitchServerClick != null) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                                contentDescription = "切换服务器",
+                                tint = SettingsDeckPalette.TextMuted,
+                                modifier = Modifier.size(20.dp),
+                            )
                         }
                     }
                 }

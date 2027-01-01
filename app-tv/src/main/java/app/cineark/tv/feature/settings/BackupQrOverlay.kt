@@ -10,6 +10,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +54,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -64,13 +66,20 @@ import app.cineark.tv.core.ui.theme.ArkBtnUnfocused
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkWarning
+import app.cineark.tv.core.ui.theme.CinemaGlassWarmBorder
+import app.cineark.tv.core.ui.theme.CinemaGlassWarmBrush
+import app.cineark.tv.core.ui.theme.CinemaGoldButtonBrush
+import app.cineark.tv.core.ui.theme.CinemaPrimaryFocusBorder
 import app.cineark.tv.core.ui.theme.PanelBg
 import app.cineark.tv.core.ui.theme.encodeQrBitmap
 import kotlinx.coroutines.Dispatchers
@@ -198,11 +207,16 @@ fun BackupQrOverlay(
 
     val profile = LocalArkUiProfile.current
     val primaryFocus = remember { FocusRequester() }
+    var primaryFocused by remember { mutableStateOf(false) }
     LaunchedEffect(uiState::class, profile.isTv) {
         if (!profile.isTv) return@LaunchedEffect
-        for (attempt in 0 until 8) {
+        primaryFocused = false
+        for (attempt in 0 until 10) {
             withFrameNanos { }
-            if (runCatching { primaryFocus.requestFocus() }.isSuccess) break
+            val ok = runCatching { primaryFocus.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && primaryFocused) break
+            if (attempt >= 4) kotlinx.coroutines.delay(16)
         }
     }
 
@@ -210,6 +224,7 @@ fun BackupQrOverlay(
         modifier
             .fillMaxSize()
             .background(CineArkScrimHeavy)
+            .pointerInput(Unit) { detectTapGestures {} }
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()
             .displayCutoutPadding()
@@ -257,6 +272,7 @@ fun BackupQrOverlay(
                         text = "取消",
                         primary = false,
                         focusRequester = primaryFocus,
+                        onFocusChangedState = { primaryFocused = it },
                         onClick = onDismiss,
                     )
                 }
@@ -287,7 +303,7 @@ fun BackupQrOverlay(
                                 modifier = Modifier.fillMaxSize(),
                             )
                         } else {
-                            CircularProgressIndicator(color = ArkFocusText, modifier = Modifier.size(28.dp))
+                            CircularProgressIndicator(color = CineArkBg, modifier = Modifier.size(28.dp))
                         }
                     }
                     Text(
@@ -308,6 +324,7 @@ fun BackupQrOverlay(
                                 text = "从本机恢复",
                                 primary = true,
                                 focusRequester = primaryFocus,
+                                onFocusChangedState = { primaryFocused = it },
                                 onClick = onLocalRestoreFallback,
                             )
                             BackupQrPill(
@@ -320,6 +337,7 @@ fun BackupQrOverlay(
                                 text = "取消",
                                 primary = false,
                                 focusRequester = primaryFocus,
+                                onFocusChangedState = { primaryFocused = it },
                                 onClick = onDismiss,
                             )
                         }
@@ -353,6 +371,7 @@ fun BackupQrOverlay(
                             text = "确认恢复",
                             primary = true,
                             focusRequester = primaryFocus,
+                            onFocusChangedState = { primaryFocused = it },
                             onClick = {
                                 uiState = BackupQrUiState.Restoring
                                 scope.launch {
@@ -374,6 +393,10 @@ fun BackupQrOverlay(
                 }
                 is BackupQrUiState.Restoring -> {
                     Row(
+                        modifier = Modifier
+                            .focusRequester(primaryFocus)
+                            .onFocusChanged { primaryFocused = it.isFocused || it.hasFocus }
+                            .focusable(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -397,6 +420,7 @@ fun BackupQrOverlay(
                             text = "重试",
                             primary = true,
                             focusRequester = primaryFocus,
+                            onFocusChangedState = { primaryFocused = it },
                             onClick = { sessionTick++ },
                         )
                         BackupQrPill(
@@ -416,6 +440,7 @@ private fun BackupQrPill(
     text: String,
     primary: Boolean,
     focusRequester: FocusRequester? = null,
+    onFocusChangedState: ((Boolean) -> Unit)? = null,
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -433,21 +458,33 @@ private fun BackupQrPill(
                 scaleY = s
             }
             .clip(BackupPillShape)
-            .background(
+            .then(
                 when {
-                    focused -> ArkFocusBg
-                    primary -> ArkAccentGold
-                    else -> ArkBtnUnfocused
+                    focused && primary -> Modifier
+                        .background(CinemaGoldButtonBrush, BackupPillShape)
+                        .border(2.dp, CinemaPrimaryFocusBorder, BackupPillShape)
+                    focused -> Modifier
+                        .background(ArkFocusBg, BackupPillShape)
+                        .border(2.dp, CineArkGoldLight, BackupPillShape)
+                    primary -> Modifier
+                        .background(CinemaGlassWarmBrush, BackupPillShape)
+                        .border(1.dp, CinemaGlassWarmBorder, BackupPillShape)
+                    else -> Modifier
+                        .background(ArkBtnUnfocused, BackupPillShape)
+                        .border(1.dp, CineArkGlassBorder, BackupPillShape)
                 },
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .onFocusChanged {
+                val now = it.isFocused || it.hasFocus
+                focused = now
+                onFocusChangedState?.invoke(now)
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
-            .focusable()
             .padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -455,7 +492,12 @@ private fun BackupQrPill(
             text = text,
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.Bold,
-            color = if (primary || focused) ArkFocusText else ArkTextPrimary,
+            color = when {
+                focused && primary -> ArkTextOnGold
+                focused -> ArkFocusText
+                primary -> CineArkGoldLight
+                else -> ArkTextPrimary
+            },
         )
     }
 }

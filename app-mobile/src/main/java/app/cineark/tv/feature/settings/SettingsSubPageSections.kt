@@ -141,6 +141,7 @@ internal fun DanmakuSourcesSubPageContent(
     SettingsSectionCard("弹弹play 密钥（官方源必填）", accent, onInspect, inspectorSection = subPage.title) {
         var appIdInput by remember(s.dandanAppId) { mutableStateOf(s.dandanAppId) }
         var appSecretInput by remember(s.dandanAppSecret) { mutableStateOf(s.dandanAppSecret) }
+        var showAppSecret by remember { mutableStateOf(false) }
         var credSavedMsg by remember { mutableStateOf<String?>(null) }
         val hasCreds = s.dandanAppId.isNotBlank() && s.dandanAppSecret.isNotBlank()
         val saveCreds: () -> Unit = {
@@ -168,6 +169,14 @@ internal fun DanmakuSourcesSubPageContent(
             value = appSecretInput, onValueChange = { appSecretInput = it; credSavedMsg = null },
             label = "AppSecret", placeholder = "填写弹弹play AppSecret",
             accent = accent, onDoneCommit = saveCreds,
+            visualTransformation = if (showAppSecret) androidx.compose.ui.text.input.VisualTransformation.None else androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password,
+            trailingContent = {
+                MobileSecretVisibilityToggle(
+                    visible = showAppSecret,
+                    onToggle = { showAppSecret = !showAppSecret },
+                )
+            },
             onFocusInspect = {
                 onInspect(
                     SettingInspectorInfo(

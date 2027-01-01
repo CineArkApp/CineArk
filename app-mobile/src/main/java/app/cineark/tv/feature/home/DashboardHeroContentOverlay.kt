@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +43,9 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -51,6 +54,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -60,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.media3.exoplayer.ExoPlayer
+import app.cineark.tv.core.media.ClearLogoTone
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.HeroThumbClickAction
@@ -80,11 +85,15 @@ import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.ResumePillShape
 import app.cineark.tv.core.ui.theme.optionalFocusRequesters
+import app.cineark.tv.feature.details.ClearLogoToneCache
 import app.cineark.tv.feature.details.buildRatingBadges
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.typeGroupLabel
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import kotlinx.coroutines.launch
 
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -170,38 +179,68 @@ internal fun DashboardHeroMetadataBlock(
     onHeroItemClick: (Int, LibraryItem) -> Unit,
 ) {
     val dimens = LocalArkDimens.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Column(
         Modifier.fillMaxWidth().padding(horizontal = dimens.pageMarginHorizontal),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        var logoFailed by remember(hero.id, hero.logoUrl) { mutableStateOf(false) }
+        val logoUrl = hero.logoUrl?.trim()?.takeIf { it.isNotEmpty() }
+        var logoFailed by remember(hero.id, logoUrl) { mutableStateOf(false) }
+        var logoTone by remember(hero.id, logoUrl) {
+            mutableStateOf(ClearLogoToneCache.peek(logoUrl) ?: ClearLogoTone.NORMAL)
+        }
+        val heroLogoWidth = if (isCompactMobile) {
+            (profile.windowWidthDp * 0.44f).dp.coerceIn(136.dp, 196.dp)
+        } else {
+            220.dp
+        }
+        val heroLogoHeight = if (isCompactMobile) 40.dp else 64.dp
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
-                modifier = Modifier.weight(1f).height(if (isCompactMobile) 48.dp else 64.dp),
+                modifier = Modifier.weight(1f).height(heroLogoHeight),
                 contentAlignment = Alignment.BottomStart,
             ) {
-                if (!hero.logoUrl.isNullOrBlank() && !logoFailed) {
+                if (logoUrl != null && !logoFailed && logoTone != ClearLogoTone.FALLBACK_TEXT) {
+                    val logoRequest = remember(context, logoUrl) {
+                        ImageRequest.Builder(context)
+                            .data(logoUrl)
+                            .allowHardware(false)
+                            .build()
+                    }
                     AsyncImage(
-                        model = hero.logoUrl,
+                        model = logoRequest,
                         contentDescription = hero.name,
                         contentScale = ContentScale.Fit,
                         alignment = Alignment.CenterStart,
+                        colorFilter = if (logoTone == ClearLogoTone.TINT_WHITE) {
+                            ColorFilter.tint(Color.White, BlendMode.SrcIn)
+                        } else {
+                            null
+                        },
+                        onSuccess = { success ->
+                            if (ClearLogoToneCache.peek(logoUrl) == null) {
+                                scope.launch {
+                                    logoTone = ClearLogoToneCache.analyzeFromCoilImage(logoUrl, success.result.image)
+                                }
+                            }
+                        },
                         onError = { logoFailed = true },
                         modifier = Modifier
-                            .width(if (isCompactMobile) 180.dp else 220.dp)
-                            .height(if (isCompactMobile) 48.dp else 64.dp),
+                            .width(heroLogoWidth)
+                            .height(heroLogoHeight),
                     )
                 } else {
                     Text(
                         text = hero.seriesName?.takeIf { it.isNotBlank() } ?: hero.name,
                         style = MaterialTheme.typography.headlineMedium.copy(
-                            fontSize = if (isCompactMobile) 24.sp else 28.sp,
+                            fontSize = if (isCompactMobile) 20.sp else 26.sp,
                         ),
-                        fontWeight = if (isCompactMobile) FontWeight.ExtraBold else FontWeight.Bold,
+                        fontWeight = if (isCompactMobile) FontWeight.Bold else FontWeight.Bold,
                         color = ArkTextPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,

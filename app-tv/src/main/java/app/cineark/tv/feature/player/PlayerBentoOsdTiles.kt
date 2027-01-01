@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,26 +37,32 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 
 @Composable
 internal fun BentoTileContainer(
     active: Boolean,
     modifier: Modifier = Modifier,
     focusRequester: FocusRequester? = null,
+    focusAttachment: FocusAttachmentCounter? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveLeft: (() -> Unit)? = null,
     onKeyEvent: ((androidx.compose.ui.input.key.KeyEvent) -> Boolean)? = null,
@@ -75,11 +82,11 @@ internal fun BentoTileContainer(
         else -> BentoTileIdleBrush
     }
     val borderColor = when {
-        focused -> CineArkOnDark.copy(alpha = 0.92f)
-        active -> CineArkGoldLight.copy(alpha = 0.60f)
-        else -> CineArkGlassBorder
+        focused -> CineArkGoldLight
+        active -> CineArkPrimary.copy(alpha = 0.55f)
+        else -> Color.Transparent
     }
-    val borderWidth = if (focused) 1.5.dp else 1.dp
+    val borderWidth = if (focused) 2.dp else 1.dp
 
     Box(
         modifier = modifier
@@ -91,7 +98,14 @@ internal fun BentoTileContainer(
             }
             .clip(BentoTileShape)
             .background(bgBrush)
-            .border(borderWidth, borderColor, BentoTileShape)
+            .then(
+                if (borderColor != Color.Transparent) {
+                    Modifier.border(borderWidth, borderColor, BentoTileShape)
+                } else {
+                    Modifier
+                },
+            )
+            .then(if (focusAttachment != null) Modifier.trackFocusAttachment(focusAttachment) else Modifier)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
             .onPreviewKeyEvent { event ->
@@ -110,6 +124,68 @@ internal fun BentoTileContainer(
             ),
     ) {
         content(focused)
+    }
+}
+
+@Composable
+internal fun BentoHorizontalMetricTile(
+    icon: ImageVector,
+    title: String,
+    value: String,
+    active: Boolean = false,
+    iconTint: Color = CineArkGoldLight,
+    valueColor: Color = Color.White,
+    titlePrimary: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveLeft: (() -> Unit)? = null,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    BentoTileContainer(
+        active = active,
+        focusRequester = focusRequester,
+        onMoveUp = onMoveUp,
+        onMoveLeft = onMoveLeft,
+        onClick = onClick,
+        modifier = modifier.height(50.dp),
+    ) { focused ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (focused && !active) CineArkGoldLight else iconTint,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Text(
+                    text = title,
+                    style = if (titlePrimary) MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp) else MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = if (titlePrimary) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (titlePrimary) Color.White else ArkTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = value,
+                    style = if (titlePrimary) MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp) else MaterialTheme.typography.titleSmall.copy(fontSize = 13.sp),
+                    fontWeight = if (titlePrimary) FontWeight.Medium else FontWeight.SemiBold,
+                    color = valueColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
@@ -144,8 +220,8 @@ internal fun BentoOpacitySliderTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -168,7 +244,7 @@ internal fun BentoOpacitySliderTile(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(14.dp)
+                    .height(6.dp)
                     .clip(BentoTrackShape)
                     .background(CineArkGlassHighlightStrong),
             ) {
@@ -191,18 +267,24 @@ internal fun BentoCompactValueTile(
     stepTotal: Int,
     stepIndex: Int,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onMoveUp: (() -> Unit)? = null,
+    onMoveLeft: (() -> Unit)? = null,
     leadingIcon: (@Composable () -> Unit)? = null,
     onStep: (Int) -> Unit,
 ) {
     BentoTileContainer(
         active = false,
+        focusRequester = focusRequester,
+        onMoveUp = onMoveUp,
+        onMoveLeft = onMoveLeft,
         onClick = { onStep(+1) },
-        modifier = modifier.height(84.dp),
+        modifier = modifier.height(56.dp),
     ) { _ ->
         Column(
             modifier = Modifier
                 .fillMaxHeight()
-                .padding(horizontal = 11.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(

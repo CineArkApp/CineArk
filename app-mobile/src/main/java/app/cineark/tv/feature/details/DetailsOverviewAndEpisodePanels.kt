@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -64,12 +66,15 @@ import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.CinemaSelectionRowIdleBg
+import app.cineark.tv.core.ui.theme.CinemaSelectionRowSelectedBg
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.yield
 
-/** 全屏完整简介阅读浮层。 */
+/** 全屏完整剧情简介阅读浮层。 */
 @Composable
 internal fun OverviewReaderOverlay(
     title: String,
@@ -85,20 +90,18 @@ internal fun OverviewReaderOverlay(
             Modifier
                 .fillMaxSize()
                 .zIndex(60f)
-                .background(CineArkScrimHeavy)
+                .background(CineArkScrimSolid.copy(alpha = 0.98f))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .horizontalDisplayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                if (resolveShouldShowPageBackButton(profile)) {
-                    ArkCompactBackButton(onClick = onDismiss)
-                }
+                ArkCompactBackButton(onClick = onDismiss)
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
@@ -109,14 +112,22 @@ internal fun OverviewReaderOverlay(
                     modifier = Modifier.weight(1f),
                 )
             }
-            Text(
-                text = overview,
-                style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
-                color = CineArkTextBody,
+            Column(
                 modifier = Modifier
                     .weight(1f)
-                    .verticalScroll(rememberScrollState()),
-            )
+                    .verticalScroll(rememberScrollState())
+                    .padding(top = 6.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+                if (overview.isNotBlank()) {
+                    Text(
+                        text = overview,
+                        style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 26.sp),
+                        color = CineArkTextBody,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
         }
         return
     }
@@ -124,7 +135,7 @@ internal fun OverviewReaderOverlay(
         Modifier
             .fillMaxSize()
             .zIndex(60f)
-            .background(CineArkScrimHeavy)
+            .background(CineArkScrimSolid.copy(alpha = 0.98f))
             .pointerInput(Unit) { detectTapGestures {} }
             .horizontalDisplayCutoutPadding()
             .navigationBarsPadding()
@@ -155,11 +166,14 @@ internal fun OverviewReaderOverlay(
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Text(
-                    text = overview,
-                    style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
-                    color = CineArkTextBody,
-                )
+                if (overview.isNotBlank()) {
+                    Text(
+                        text = overview,
+                        style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
+                        color = CineArkTextBody,
+                    )
+                }
+                Spacer(Modifier.height(16.dp))
             }
             if (!posterUrl.isNullOrBlank()) {
                 val optimizedPoster = remember(posterUrl) { optimizeCardImageUrl(posterUrl, 400) }
@@ -178,123 +192,6 @@ internal fun OverviewReaderOverlay(
 }
 
 @Composable
-internal fun DetailsEpisodeMenuSidePanel(
-    epTitle: String,
-    isFavorite: Boolean,
-    isPlayed: Boolean,
-    onSelectVersion: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onTogglePlayed: () -> Unit,
-    onShowOverview: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(epTitle) {
-        for (attempt in 0 until 5) {
-            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
-            yield()
-        }
-    }
-    DetailsSidePanelShell(width = 320.dp, horizontalPadding = 18.dp, modifier = modifier) {
-        Text(
-            text = epTitle,
-            style = MaterialTheme.typography.titleLarge,
-            color = ArkTextPrimary,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        EpisodeMenuRow(
-            icon = Icons.Filled.Layers,
-            label = "选择版本",
-            trailingChevron = true,
-            focusRequester = firstFocus,
-            onClick = onSelectVersion,
-        )
-        EpisodeMenuRow(
-            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-            label = if (isFavorite) "取消收藏" else "收藏",
-            activeTint = isFavorite,
-            onClick = onToggleFavorite,
-        )
-        EpisodeMenuRow(
-            icon = Icons.Filled.CheckCircle,
-            label = if (isPlayed) "标为未看" else "标为已看",
-            activeTint = isPlayed,
-            onClick = onTogglePlayed,
-        )
-        EpisodeMenuRow(
-            icon = Icons.Filled.Info,
-            label = "查看简介",
-            onClick = onShowOverview,
-        )
-    }
-}
-
-@Composable
-internal fun EpisodeMenuRow(
-    icon: ImageVector,
-    label: String,
-    trailingChevron: Boolean = false,
-    activeTint: Boolean = false,
-    focusRequester: FocusRequester? = null,
-    onClick: () -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .zIndex(if (focused) 1f else 0f)
-            .clip(DetailsCardShape10)
-            .then(
-                if (focused) Modifier.background(DetailsSidePanelFocusBrush, DetailsCardShape10)
-                else Modifier.background(Color.Transparent, DetailsCardShape10),
-            )
-            .border(
-                width = if (focused) 1.5.dp else 0.dp,
-                color = if (focused) DetailsSidePanelFocusBorder else Color.Transparent,
-                shape = DetailsCardShape10,
-            )
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = when {
-                activeTint -> CineArkGoldLight
-                focused -> Color.White
-                else -> ArkTextPrimary
-            },
-            modifier = Modifier.size(20.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (focused) Color.White else ArkTextPrimary,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        if (trailingChevron) {
-            Text(
-                text = "›",
-                style = MaterialTheme.typography.titleMedium,
-                color = if (focused) CineArkGoldLight else ArkTextSecondary,
-            )
-        }
-    }
-}
-
-@Composable
 internal fun VersionPanelRow(
     primary: String,
     secondary: String,
@@ -304,26 +201,27 @@ internal fun VersionPanelRow(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
+    val rowShape = RoundedCornerShape(14.dp)
     Row(
         Modifier
             .fillMaxWidth()
             .zIndex(if (focused) 1f else 0f)
-            .clip(DetailsCardShape10)
+            .clip(rowShape)
             .then(
                 when {
-                    focused -> Modifier.background(DetailsSidePanelFocusBrush, DetailsCardShape10)
-                    selected -> Modifier.background(CineArkGlassFillWarm.copy(alpha = 0.72f), DetailsCardShape10)
-                    else -> Modifier.background(CineArkGlassHighlight, DetailsCardShape10)
+                    focused -> Modifier.background(DetailsSidePanelFocusBrush, rowShape)
+                    selected -> Modifier.background(CinemaSelectionRowSelectedBg, rowShape)
+                    else -> Modifier.background(CinemaSelectionRowIdleBg, rowShape)
                 },
             )
             .border(
-                width = if (focused) 1.5.dp else 1.dp,
+                width = if (focused) 1.5.dp else 0.8.dp,
                 color = when {
                     focused -> DetailsSidePanelFocusBorder
-                    selected -> DetailsAccentGold.copy(alpha = 0.45f)
-                    else -> CineArkGlassBorder
+                    selected -> DetailsAccentGold.copy(alpha = 0.48f)
+                    else -> Color.White.copy(alpha = 0.08f)
                 },
-                shape = DetailsCardShape10,
+                shape = rowShape,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -332,9 +230,9 @@ internal fun VersionPanelRow(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(
             modifier = Modifier.weight(1f),
@@ -352,13 +250,15 @@ internal fun VersionPanelRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Text(
-                text = secondary,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (focused) DetailsSidePanelFocusSubText.copy(alpha = 0.85f) else ArkTextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (secondary.isNotBlank()) {
+                Text(
+                    text = secondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (focused) DetailsSidePanelFocusSubText.copy(alpha = 0.85f) else ArkTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (selected) {
             Icon(

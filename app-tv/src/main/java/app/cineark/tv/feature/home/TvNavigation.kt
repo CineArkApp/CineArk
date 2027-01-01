@@ -31,6 +31,8 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
     effectiveListState: LazyListState,
     personalExpandedGrid: PersonalExpandedGridTarget?,
     hasModal: Boolean,
+    trailerImmersive: Boolean = false,
+    hubTargetTab: DashboardTab = DashboardTab.HISTORY,
     blockTopBarForBodyReturn: Boolean = false,
     topBarFocused: Boolean,
     requestingTopBarFocus: Boolean,
@@ -70,9 +72,13 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
             )
         }
     }
+    val showChrome = showTopBar && personalExpandedGrid == null && !trailerImmersive
     val topBarAlphaState = animateFloatAsState(
-        targetValue = if (showTopBar && personalExpandedGrid == null) 1f else 0f,
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        targetValue = if (showChrome) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (trailerImmersive) 420 else 150,
+            easing = FastOutSlowInEasing,
+        ),
         label = "dashboardTopBarAlpha",
     )
     val topBarTranslationYState = animateFloatAsState(
@@ -98,7 +104,8 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
             onTabSelected(tab)
         },
         onSearchClick = {
-            onSaveTopBarFocus(TOPBAR_IDX_SEARCH)
+            val fallbackIdx = if (isDashboardHubTab(selectedTab)) TOPBAR_IDX_HUB else TOPBAR_IDX_HOME
+            onSaveTopBarFocus(fallbackIdx)
             onSearchClick()
         },
         onSettingsClick = {
@@ -109,6 +116,7 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
             onSaveTopBarFocus(TOPBAR_IDX_ACCOUNT)
             onAccountClick()
         },
+        hubTargetTab = hubTargetTab,
         accountLabel = accountLabel,
         accountAvatarUrl = accountAvatarUrl,
         canFocus = topBarCanFocus,

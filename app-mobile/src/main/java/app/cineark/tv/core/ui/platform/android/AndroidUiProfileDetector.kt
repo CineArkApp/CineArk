@@ -3,9 +3,9 @@ package app.cineark.tv.core.ui.platform.android
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
-import android.os.Build
 import android.view.KeyEvent
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,8 +49,7 @@ fun rememberAndroidArkUiProfile(lastInputMode: ArkInputMode? = null): ArkUiProfi
     val config = LocalConfiguration.current
     val context = LocalContext.current
     val inPip = remember(context, config.screenWidthDp, config.screenHeightDp) {
-        val act = context.findHostActivity()
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && act?.isInPictureInPictureMode == true
+        context.findHostActivity()?.isInPictureInPictureMode == true
     }
     var lastStableFormFactor by remember { mutableStateOf<ArkFormFactor?>(null) }
     val profile = remember(config.screenWidthDp, config.screenHeightDp, lastInputMode, inPip, lastStableFormFactor) {
@@ -62,8 +61,10 @@ fun rememberAndroidArkUiProfile(lastInputMode: ArkInputMode? = null): ArkUiProfi
             forcedFormFactor = if (inPip) lastStableFormFactor else null,
         )
     }
-    if (!inPip && lastStableFormFactor != profile.formFactor) {
-        lastStableFormFactor = profile.formFactor
+    SideEffect {
+        if (!inPip && lastStableFormFactor != profile.formFactor) {
+            lastStableFormFactor = profile.formFactor
+        }
     }
     return profile
 }

@@ -3,9 +3,12 @@ package app.cineark.tv.feature.settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackedFocusRequester
 
 @Composable
 internal fun SettingsSectionScope.DeviceFocusRows(tv: TvSettings, store: AppSettingsStore?) {
@@ -13,7 +16,7 @@ internal fun SettingsSectionScope.DeviceFocusRows(tv: TvSettings, store: AppSett
         label = "卡片光晕",
         subtitle = "聚焦时显示封面主色光晕",
         checked = tv.cardGlowEnabled,
-        description = "在聚焦卡片周围投射柔和的封面主色光晕。",
+        description = "聚焦卡片周围投射柔和封面主色光晕。",
         onChange = { store?.setCardGlowEnabled(it) },
     )
     Toggle(
@@ -36,13 +39,18 @@ internal fun SettingsSectionScope.DeviceFocusRows(tv: TvSettings, store: AppSett
 }
 
 @Composable
-internal fun SettingsSectionScope.DeviceSeekRows(tv: TvSettings, store: AppSettingsStore?) {
+internal fun SettingsSectionScope.DeviceSeekRows(
+    tv: TvSettings,
+    store: AppSettingsStore?,
+    firstRowFocus: TrackedFocusRequester? = null,
+) {
     Stepper(
         label = "快进 / 快退步长",
         options = SEEK_STEP_OPTIONS,
         current = tv.seekStepMs,
         valueLabel = { "${it / 1000L} 秒" },
         description = "方向键单次快进或快退时长。",
+        modifier = Modifier.trackedFocusRequester(firstRowFocus),
         onSelect = { store?.setSeekStepMs(it) },
     )
     Stepper(

@@ -135,7 +135,7 @@ internal fun SettingsDeckHeader(
             }
             if (LocalArkUiProfile.current.isTv) {
                 Text(
-                    text = "←→ 调档 · 确定 · 返回",
+                    text = "←→ 调档 · 确定 · 返回左栏",
                     style = MaterialTheme.typography.labelSmall,
                     color = SettingsDeckPalette.TextMuted,
                 )

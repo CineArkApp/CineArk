@@ -7,12 +7,13 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import app.cineark.tv.core.auth.model.AccountAvatar
 import app.cineark.tv.core.auth.model.AccountAvatarPresets
 import app.cineark.tv.core.auth.model.AccountLibraryIcon
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 
 /**
  * 编辑显示资料双栏浮层：
@@ -43,9 +44,13 @@ fun AccountEditProfileOverlay(
         )
     }
     var iconQuery by remember(account.id) { mutableStateOf("") }
-    val nameFieldFocus = remember { FocusRequester() }
+    val nameFieldFocus = rememberTrackedFocusRequester()
     LaunchedEffect(profile.isTv) {
-        if (profile.isTv) runCatching { nameFieldFocus.requestFocus() }
+        if (!profile.isTv) return@LaunchedEffect
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            if (runCatching { nameFieldFocus.requester.requestFocus() }.isSuccess) break
+        }
     }
     LaunchedEffect(activeTab, hasOnlineCatalog) {
         if (hasOnlineCatalog && activeTab == AVATAR_TAB_ICON_PACK && iconCatalog.isEmpty() && !iconCatalogLoading) {
@@ -94,7 +99,6 @@ fun AccountEditProfileOverlay(
         onLoadIconCatalog = onLoadIconCatalog,
         onResetDefault = resetDefault,
         onSave = { onSave(serverInput, userInput, selectedAvatar) },
-        onDismiss = onDismiss,
         modifier = modifier,
     )
 }

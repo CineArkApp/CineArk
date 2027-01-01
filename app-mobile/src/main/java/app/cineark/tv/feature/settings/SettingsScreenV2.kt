@@ -17,6 +17,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -58,6 +59,11 @@ fun SettingsScreenV2(
     activeServerId: String? = null,
     activeAccountLabel: String? = null,
     activeServerLabel: String? = null,
+    onSwitchServerClick: (() -> Unit)? = null,
+    showBottomDock: Boolean = false,
+    hubTargetTab: app.cineark.tv.feature.state.DashboardTab = app.cineark.tv.feature.state.DashboardTab.HISTORY,
+    onTabSelected: ((app.cineark.tv.feature.state.DashboardTab) -> Unit)? = null,
+    onSearchClick: (() -> Unit)? = null,
 ) {
     val profile = LocalArkUiProfile.current
     val layoutMode = resolveSettingsLayoutMode(profile)
@@ -179,6 +185,8 @@ fun SettingsScreenV2(
                 railFocusEnabled = railFocusEnabled, railFocusRequesters = railFocusRequesters,
                 middleScrollState = middleScrollState, settings = settings, inspector = inspector,
                 activeAccountLabel = activeAccountLabel, activeServerLabel = activeServerLabel,
+                onSwitchServerClick = onSwitchServerClick,
+                showRootBottomDock = showBottomDock && layoutMode == app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN && !compactDetailOpen && subPage == null,
                 tmdbStatus = tmdbStatus, cacheStatus = cacheStatus, backupStatus = backupStatus,
                 updateStatus = updateStatus, localBackupExists = localBackupExists, onBack = onBack,
                 onRailFocus = { category ->
@@ -194,6 +202,25 @@ fun SettingsScreenV2(
                 },
                 onMiddlePaneFocusChanged = { middlePaneFocused = it },
                 middlePaneBody = middlePaneBody,
+            )
+        }
+        val showSettingsBottomBar = showBottomDock &&
+            layoutMode == app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode.SINGLE_PANE_DRILLDOWN &&
+            !compactDetailOpen &&
+            subPage == null &&
+            !backup.modalOpen &&
+            !showLibraryLayoutSheet &&
+            onTabSelected != null &&
+            onSearchClick != null
+        if (showSettingsBottomBar) {
+            app.cineark.tv.feature.home.DashboardMobileBottomBar(
+                selectedTab = null,
+                settingsSelected = true,
+                onTabSelected = onTabSelected!!,
+                onSearchClick = onSearchClick!!,
+                onSettingsClick = {},
+                hubTargetTab = hubTargetTab,
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
         backup.overlay()

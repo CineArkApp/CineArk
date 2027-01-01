@@ -3,6 +3,7 @@ package app.cineark.tv.core.ui.theme
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -323,14 +324,27 @@ fun ArkMediaCard(
             }
             overlayContent?.invoke(this, focused)
         }
-        ArkCardCaption(
-            title = title,
-            subtitle = subtitle,
-            rowFocused = true,
-            cardFocused = hovered,
-            twoLines = twoLineCaption,
-            alwaysShow = true,
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                    onLongClickLabel = onLongClickLabel,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            ArkCardCaption(
+                title = title,
+                subtitle = subtitle,
+                rowFocused = true,
+                cardFocused = hovered,
+                twoLines = twoLineCaption,
+                alwaysShow = true,
+            )
+        }
     }
 }
 

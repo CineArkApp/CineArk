@@ -3,6 +3,7 @@ package app.cineark.tv.feature.player
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,7 @@ import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
 
 @Composable
 internal fun BentoListCard(
@@ -68,6 +70,7 @@ internal fun BentoListCard(
     selected: Boolean,
     useSapphireActive: Boolean = false,
     focusRequester: FocusRequester? = null,
+    focusAttachment: FocusAttachmentCounter? = null,
     onMoveUp: (() -> Unit)? = null,
     onMoveLeft: (() -> Unit)? = null,
     subtitleContent: (@Composable (focused: Boolean) -> Unit)? = null,
@@ -76,6 +79,7 @@ internal fun BentoListCard(
     BentoTileContainer(
         active = useSapphireActive && selected,
         focusRequester = focusRequester,
+        focusAttachment = focusAttachment,
         onMoveUp = onMoveUp,
         onMoveLeft = onMoveLeft,
         onClick = onClick,
@@ -84,7 +88,7 @@ internal fun BentoListCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 13.dp, vertical = 10.dp),
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -128,13 +132,17 @@ internal fun BentoListCard(
                     modifier = Modifier
                         .clip(BentoPillShape)
                         .background(if (selected) ArkFocusBg else CineArkGlassBorder)
+                        .then(
+                            if (selected) Modifier.border(1.dp, CineArkGoldLight.copy(alpha = 0.55f), BentoPillShape)
+                            else Modifier,
+                        )
                         .padding(horizontal = 8.dp, vertical = 2.dp),
                 ) {
                     Text(
                         badgeRight,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (selected) ArkFocusText else Color.White,
+                        color = if (selected) CineArkGoldLight else Color.White,
                     )
                 }
                 selected -> Icon(
@@ -209,17 +217,22 @@ internal fun BentoOffsetStepperTile(
     offsetMs: Long,
     onAdjust: (Long) -> Unit,
     onReset: () -> Unit,
+    stepMs: Long = DANMAKU_OFFSET_FINE_STEP_MS,
+    formatValue: (Long) -> String = ::formatDanmakuOffsetLabel,
+    hintText: String = "← -0.5s · 确定归零 · +0.5s →",
+    onMoveLeft: (() -> Unit)? = null,
 ) {
     BentoTileContainer(
         active = offsetMs != 0L,
+        onMoveLeft = onMoveLeft,
         onKeyEvent = { event ->
             when (event.key) {
                 Key.DirectionLeft -> {
-                    onAdjust(-DANMAKU_OFFSET_FINE_STEP_MS)
+                    onAdjust(-stepMs)
                     true
                 }
                 Key.DirectionRight -> {
-                    onAdjust(+DANMAKU_OFFSET_FINE_STEP_MS)
+                    onAdjust(+stepMs)
                     true
                 }
                 else -> false
@@ -231,8 +244,8 @@ internal fun BentoOffsetStepperTile(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -246,14 +259,14 @@ internal fun BentoOffsetStepperTile(
                     color = CineArkOnDark.copy(alpha = 0.88f),
                 )
                 Text(
-                    text = formatDanmakuOffsetLabel(offsetMs),
+                    text = formatValue(offsetMs),
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = if (offsetMs == 0L) Color.White else CineArkGoldLight,
                 )
             }
             Text(
-                text = "← 提前 0.5s  ·  确定归零  ·  延后 0.5s →",
+                text = hintText,
                 style = MaterialTheme.typography.labelSmall,
                 fontSize = 11.sp,
                 color = ArkTextSecondary,
@@ -310,6 +323,7 @@ internal fun BentoDanmakuSearchField(
 ) {
     val isTv = LocalArkUiProfile.current.isTv
     var editing by remember { mutableStateOf(!isTv) }
+    var awaitingInnerFocus by remember { mutableStateOf(false) }
     var focused by remember { mutableStateOf(false) }
     var restoreFocusTick by remember { mutableIntStateOf(0) }
     val innerFocus = remember { FocusRequester() }
@@ -317,8 +331,14 @@ internal fun BentoDanmakuSearchField(
 
     LaunchedEffect(editing) {
         if (editing && isTv) {
-            requestFocusAfterAttach(innerFocus)
-            keyboard?.show()
+            try {
+                requestFocusAfterAttach(innerFocus)
+                keyboard?.show()
+            } finally {
+                awaitingInnerFocus = false
+            }
+        } else {
+            awaitingInnerFocus = false
         }
     }
     LaunchedEffect(restoreFocusTick) {
@@ -332,15 +352,17 @@ internal fun BentoDanmakuSearchField(
             .height(42.dp)
             .clip(BentoTileShape)
             .background(if (focused || editing) BentoTileFocusBrush else BentoTileIdleBrush)
-            .border(
-                width = if (focused || editing) 1.5.dp else 1.dp,
-                color = if (focused || editing) CineArkOnDark.copy(alpha = 0.92f) else CineArkGlassBorder,
-                shape = BentoTileShape,
+            .then(
+                if (focused || editing) {
+                    Modifier.border(width = 2.dp, color = CineArkGoldLight, shape = BentoTileShape)
+                } else {
+                    Modifier
+                },
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { st ->
                 focused = st.isFocused || st.hasFocus
-                if (!st.hasFocus && isTv && editing) {
+                if (!st.hasFocus && isTv && editing && !awaitingInnerFocus) {
                     editing = false
                     keyboard?.hide()
                 }
@@ -350,6 +372,7 @@ internal fun BentoDanmakuSearchField(
                 if (editing && isTv) {
                     when (event.key) {
                         Key.Back, Key.Escape -> {
+                            awaitingInnerFocus = false
                             editing = false
                             keyboard?.hide()
                             restoreFocusTick += 1
@@ -361,6 +384,7 @@ internal fun BentoDanmakuSearchField(
                     when (event.key) {
                         Key.DirectionUp -> if (onMoveUp != null) { onMoveUp(); true } else false
                         Key.Enter, Key.DirectionCenter, Key.NumPadEnter -> {
+                            awaitingInnerFocus = true
                             editing = true
                             true
                         }
@@ -373,8 +397,13 @@ internal fun BentoDanmakuSearchField(
                     Modifier.clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { editing = true },
+                        onClick = {
+                            awaitingInnerFocus = true
+                            editing = true
+                        },
                     )
+                } else if (awaitingInnerFocus) {
+                    Modifier.focusable()
                 } else Modifier,
             )
             .padding(horizontal = 11.dp),

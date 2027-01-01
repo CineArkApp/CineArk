@@ -30,6 +30,8 @@ import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -73,7 +75,7 @@ import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
-import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
@@ -81,7 +83,7 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
-/** 全屏完整简介阅读浮层（支持 TV 遥控器上下键滚动并隔离底层焦点）。 */
+/** 全屏完整剧情简介阅读浮层（TV 端无屏幕返回键，支持遥控器上下键滚动并按返回键退出）。 */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun OverviewReaderOverlay(
@@ -103,7 +105,7 @@ internal fun OverviewReaderOverlay(
         Modifier
             .fillMaxSize()
             .zIndex(60f)
-            .background(CineArkScrimHeavy)
+            .background(CineArkScrimSolid.copy(alpha = 0.98f))
             .pointerInput(Unit) { detectTapGestures {} }
             .focusRequester(overlayFocus)
             .focusProperties { exit = { FocusRequester.Cancel } }
@@ -113,17 +115,17 @@ internal fun OverviewReaderOverlay(
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.DirectionDown -> {
-                        scope.launch { scrollState.animateScrollTo((scrollState.value + 240).coerceAtMost(scrollState.maxValue)) }
+                        scope.launch { scrollState.animateScrollTo((scrollState.value + 260).coerceAtMost(scrollState.maxValue)) }
                         true
                     }
                     Key.DirectionUp -> {
-                        scope.launch { scrollState.animateScrollTo((scrollState.value - 240).coerceAtLeast(0)) }
+                        scope.launch { scrollState.animateScrollTo((scrollState.value - 260).coerceAtLeast(0)) }
                         true
                     }
                     else -> false
                 }
             }
-            .padding(horizontal = 112.dp, vertical = 76.dp),
+            .padding(horizontal = 112.dp, vertical = 68.dp),
     ) {
         Row(
             Modifier.fillMaxSize(),
@@ -135,25 +137,22 @@ internal fun OverviewReaderOverlay(
                     .weight(1f)
                     .fillMaxHeight()
                     .verticalScroll(scrollState),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp),
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = ArkTextPrimary,
+                )
+                if (overview.isNotBlank()) {
                     Text(
-                        text = title,
-                        style = MaterialTheme.typography.headlineLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = ArkTextPrimary,
-                        modifier = Modifier.weight(1f),
+                        text = overview,
+                        style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
+                        color = CineArkTextBody,
                     )
                 }
-                Text(
-                    text = overview,
-                    style = MaterialTheme.typography.titleMedium.copy(lineHeight = 30.sp),
-                    color = CineArkTextBody,
-                )
+                Spacer(Modifier.height(16.dp))
             }
             if (!posterUrl.isNullOrBlank()) {
                 val optimizedPoster = remember(posterUrl) { optimizeCardImageUrl(posterUrl, 400) }
@@ -168,60 +167,6 @@ internal fun OverviewReaderOverlay(
                 )
             }
         }
-    }
-}
-
-
-@Composable
-internal fun DetailsEpisodeMenuSidePanel(
-    epTitle: String,
-    isFavorite: Boolean,
-    isPlayed: Boolean,
-    onSelectVersion: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onTogglePlayed: () -> Unit,
-    onShowOverview: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val firstFocus = remember { FocusRequester() }
-    LaunchedEffect(epTitle) {
-        for (attempt in 0 until 5) {
-            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
-            yield()
-        }
-    }
-    DetailsSidePanelShell(width = 320.dp, horizontalPadding = 18.dp, modifier = modifier) {
-        Text(
-            text = epTitle,
-            style = MaterialTheme.typography.titleLarge,
-            color = ArkTextPrimary,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-        EpisodeMenuRow(
-            icon = Icons.Filled.Layers,
-            label = "选择版本",
-            trailingChevron = true,
-            focusRequester = firstFocus,
-            onClick = onSelectVersion,
-        )
-        EpisodeMenuRow(
-            icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-            label = if (isFavorite) "取消收藏" else "收藏",
-            activeTint = isFavorite,
-            onClick = onToggleFavorite,
-        )
-        EpisodeMenuRow(
-            icon = Icons.Filled.CheckCircle,
-            label = if (isPlayed) "标为未看" else "标为已看",
-            activeTint = isPlayed,
-            onClick = onTogglePlayed,
-        )
-        EpisodeMenuRow(
-            icon = Icons.Filled.Info,
-            label = "查看简介",
-            onClick = onShowOverview,
-        )
     }
 }
 
@@ -325,14 +270,12 @@ internal fun VersionPanelRow(
                     else -> Modifier.background(CineArkGlassHighlight, DetailsCardShape10)
                 },
             )
-            .border(
-                width = if (focused) 1.5.dp else 1.dp,
-                color = when {
-                    focused -> DetailsSidePanelFocusBorder
-                    selected -> DetailsAccentGold.copy(alpha = 0.45f)
-                    else -> CineArkGlassBorder
+            .then(
+                when {
+                    focused -> Modifier.border(2.dp, DetailsSidePanelFocusBorder, DetailsCardShape10)
+                    selected -> Modifier.border(1.dp, DetailsAccentGold.copy(alpha = 0.45f), DetailsCardShape10)
+                    else -> Modifier
                 },
-                shape = DetailsCardShape10,
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }

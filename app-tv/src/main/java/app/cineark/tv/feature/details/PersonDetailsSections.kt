@@ -73,12 +73,17 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CardIdleBg
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
-import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import kotlinx.coroutines.launch
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
+import app.cineark.tv.core.ui.theme.arkHorizontalRowEntryContainer
+import app.cineark.tv.core.ui.theme.arkHorizontalRowEntryItem
+import app.cineark.tv.core.ui.theme.rememberArkHorizontalRowEntryFocus
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
+import app.cineark.tv.core.ui.theme.trackedFocusRequester
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.PersonDetailsState
@@ -94,7 +99,8 @@ internal fun PersonHeaderSection(
     biography: String?,
     isCompactMobile: Boolean,
     sideMargin: Dp,
-    bioFocusRequester: FocusRequester? = null,
+    bioFocusRequester: TrackedFocusRequester? = null,
+    onMoveDownToWorks: (() -> Boolean)? = null,
     onOpenBio: () -> Unit,
 ) {
     if (isCompactMobile) {
@@ -136,7 +142,7 @@ internal fun PersonHeaderSection(
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = sideMargin, end = sideMargin, top = 46.dp, bottom = 26.dp),
+            .padding(start = sideMargin, end = sideMargin, top = 22.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(40.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -161,15 +167,20 @@ internal fun PersonHeaderSection(
                     maxLines = 3, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(0.86f).clip(PersonBioShape)
                         .background(if (bioFocused) CineArkGlassHighlightStrong else Color.Transparent)
-                        .then(if (bioFocusRequester != null) Modifier.focusRequester(bioFocusRequester) else Modifier)
+                        .trackedFocusRequester(bioFocusRequester)
                         .onFocusChanged { bioFocused = it.isFocused || it.hasFocus }
+                        .onPreviewKeyEvent { ev ->
+                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionDown && onMoveDownToWorks != null) {
+                                onMoveDownToWorks()
+                            } else false
+                        }
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onOpenBio)
                         .focusable()
                         .padding(horizontal = if (bioFocused) 8.dp else 0.dp, vertical = 4.dp),
                 )
             }
         }
-        PersonAvatarCircle(member.name, avatarModel, sizeDp = 136)
+        PersonAvatarCircle(member.name, avatarModel, sizeDp = 128)
     }
 }
 
@@ -244,12 +255,28 @@ internal fun PersonFilmographySection(
     )
     if (hasServerWorks) {
         var worksRowFocused by remember { mutableStateOf(false) }
+        val worksEntryFocus = rememberArkHorizontalRowEntryFocus(
+            listState = worksListState,
+            itemCount = personState.works.size,
+        )
+        Text(
+            text = "相关作品", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+            fontWeight = FontWeight.Medium,
+            color = if (worksRowFocused || !profile.useFocusZoom) ArkTextPrimary else ArkTextSecondary,
+            modifier = Modifier.padding(start = sideMargin, top = 4.dp, bottom = 0.dp),
+        )
         val row: @Composable () -> Unit = {
             LazyRow(
                 state = worksListState,
                 horizontalArrangement = Arrangement.spacedBy(dimens.landscapeSpacing),
                 contentPadding = PaddingValues(start = sideMargin, end = sideMargin, top = dimens.rowTopPadding, bottom = dimens.rowBottomPadding),
-                modifier = Modifier.arkHorizontalKeyThrottle().onFocusChanged { worksRowFocused = it.hasFocus },
+                modifier = Modifier
+                    .arkHorizontalRowEntryContainer(
+                        entryFocus = worksEntryFocus,
+                        enabled = profile.isTv,
+                        onRowFocusChanged = { worksRowFocused = it },
+                    )
+                    .arkHorizontalKeyThrottle(),
             ) {
                 itemsIndexed(personState.works, key = { _, it -> it.id }) { idx, work ->
                     PersonWorkCard(
@@ -260,6 +287,7 @@ internal fun PersonFilmographySection(
                         showCardRatings = showCardRatings, cardGlowEnabled = cardGlowEnabled,
                         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                         modifier = Modifier
+                            .arkHorizontalRowEntryItem(worksEntryFocus, idx, attachRequester = true)
                             .then(if (idx == 0) Modifier.focusRequester(firstWorkFocus) else Modifier)
                             .then(if (returnWorkFocus != null && idx == workReturnIdx) Modifier.focusRequester(returnWorkFocus) else Modifier)
                             .onFocusChanged {
@@ -276,12 +304,28 @@ internal fun PersonFilmographySection(
         if (profile.usePivotScroll) CompositionLocalProvider(LocalBringIntoViewSpec provides personPivotSpec) { row() } else row()
     } else if (hasTmdbCredits) {
         var tmdbRowFocused by remember { mutableStateOf(false) }
+        val tmdbEntryFocus = rememberArkHorizontalRowEntryFocus(
+            listState = tmdbListState,
+            itemCount = personState.tmdbCredits.size,
+        )
+        Text(
+            text = "相关作品", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+            fontWeight = FontWeight.Medium,
+            color = if (tmdbRowFocused || !profile.useFocusZoom) ArkTextPrimary else ArkTextSecondary,
+            modifier = Modifier.padding(start = sideMargin, top = 4.dp, bottom = 0.dp),
+        )
         val row: @Composable () -> Unit = {
             LazyRow(
                 state = tmdbListState,
                 horizontalArrangement = Arrangement.spacedBy(dimens.landscapeSpacing),
                 contentPadding = PaddingValues(start = sideMargin, end = sideMargin, top = dimens.rowTopPadding, bottom = dimens.rowBottomPadding),
-                modifier = Modifier.arkHorizontalKeyThrottle().onFocusChanged { tmdbRowFocused = it.hasFocus },
+                modifier = Modifier
+                    .arkHorizontalRowEntryContainer(
+                        entryFocus = tmdbEntryFocus,
+                        enabled = profile.isTv,
+                        onRowFocusChanged = { tmdbRowFocused = it },
+                    )
+                    .arkHorizontalKeyThrottle(),
             ) {
                 itemsIndexed(personState.tmdbCredits, key = { _, it -> it.id }) { idx, credit ->
                     PersonWorkCard(
@@ -291,6 +335,7 @@ internal fun PersonFilmographySection(
                         showCardRatings = showCardRatings, cardGlowEnabled = cardGlowEnabled,
                         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                         modifier = Modifier
+                            .arkHorizontalRowEntryItem(tmdbEntryFocus, idx, attachRequester = true)
                             .then(if (idx == 0) Modifier.focusRequester(firstWorkFocus) else Modifier)
                             .then(if (returnWorkFocus != null && idx == tmdbReturnIdx) Modifier.focusRequester(returnWorkFocus) else Modifier)
                             .onFocusChanged {
@@ -308,19 +353,29 @@ internal fun PersonFilmographySection(
     }
     if (hasEpisodes) {
         var epRowFocused by remember { mutableStateOf(false) }
-        Spacer(Modifier.height(if (isCompactMobile) 18.dp else 28.dp))
+        val epEntryFocus = rememberArkHorizontalRowEntryFocus(
+            listState = episodesListState,
+            itemCount = personState.episodes.size,
+        )
+        Spacer(Modifier.height(if (isCompactMobile) 14.dp else 4.dp))
         Text(
             text = "单集", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
             fontWeight = FontWeight.Medium,
             color = if (epRowFocused || !profile.useFocusZoom) ArkTextPrimary else ArkTextSecondary,
-            modifier = Modifier.padding(start = sideMargin, bottom = 4.dp),
+            modifier = Modifier.padding(start = sideMargin, bottom = 0.dp),
         )
         val row: @Composable () -> Unit = {
             LazyRow(
                 state = episodesListState,
                 horizontalArrangement = Arrangement.spacedBy(dimens.landscapeSpacing),
                 contentPadding = PaddingValues(start = sideMargin, end = sideMargin, top = dimens.rowTopPadding, bottom = dimens.rowBottomPadding),
-                modifier = Modifier.arkHorizontalKeyThrottle().onFocusChanged { epRowFocused = it.hasFocus },
+                modifier = Modifier
+                    .arkHorizontalRowEntryContainer(
+                        entryFocus = epEntryFocus,
+                        enabled = profile.isTv,
+                        onRowFocusChanged = { epRowFocused = it },
+                    )
+                    .arkHorizontalKeyThrottle(),
             ) {
                 itemsIndexed(personState.episodes, key = { _, it -> it.id }) { idx, ep ->
                     val epLabel = buildString {
@@ -338,6 +393,7 @@ internal fun PersonFilmographySection(
                         showCardRatings = showCardRatings, cardGlowEnabled = cardGlowEnabled,
                         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                         modifier = Modifier
+                            .arkHorizontalRowEntryItem(epEntryFocus, idx, attachRequester = true)
                             .then(if (!hasServerWorks && !hasTmdbCredits && idx == 0) Modifier.focusRequester(firstWorkFocus) else Modifier)
                             .then(if (returnWorkFocus != null && idx == episodeReturnIdx) Modifier.focusRequester(returnWorkFocus) else Modifier)
                             .onFocusChanged {
@@ -370,7 +426,7 @@ internal fun PersonBioOverlay(
         Column(
             Modifier
                 .fillMaxSize()
-                .background(CineArkScrimHeavy)
+                .background(CineArkScrimSolid.copy(alpha = 0.98f))
                 .horizontalDisplayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(start = 20.dp, end = 20.dp, top = compactTopSafe, bottom = 16.dp),
@@ -402,7 +458,7 @@ internal fun PersonBioOverlay(
     Box(
         Modifier
             .fillMaxSize()
-            .background(CineArkScrimHeavy)
+            .background(CineArkScrimSolid.copy(alpha = 0.98f))
             .focusRequester(overlayFocus)
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()

@@ -50,6 +50,10 @@ import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.GlobalHintText
 import app.cineark.tv.core.ui.theme.TopBarPillBg
+import app.cineark.tv.core.ui.theme.TvHintSafeBottomPadding
+import app.cineark.tv.core.ui.theme.TvHintSafeEndPadding
+import app.cineark.tv.core.ui.theme.rememberOverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
@@ -100,9 +104,23 @@ fun LibraryScreen(
     onSelectLibraryView: ((MediaLibraryView) -> Unit)? = null,
     unpinLeftFocus: Boolean = false,
 ) {
-    val (initialSort, initialDesc) = remember(defaultSortSetting) { LibrarySortBy.fromSetting(defaultSortSetting) }
-    var localSortBy by remember(defaultSortSetting) { mutableStateOf(initialSort) }
-    var localDescending by remember(defaultSortSetting) { mutableStateOf(initialDesc) }
+    val isPlaylistContainer = libraryState.activeContainerIsPlaylist
+    val isBoxSetContainer = libraryState.activeContainerIsBoxSet
+    val (initialSort, initialDesc) = remember(
+        defaultSortSetting,
+        isPlaylistContainer,
+        isBoxSetContainer,
+        libraryState.activeContainerTitle,
+    ) {
+        when {
+            isPlaylistContainer -> LibrarySortBy.PLAYLIST_ORDER to false
+            isBoxSetContainer -> LibrarySortBy.PREMIERE to false
+            !libraryState.activeContainerTitle.isNullOrBlank() -> LibrarySortBy.NAME to false
+            else -> LibrarySortBy.fromSetting(defaultSortSetting)
+        }
+    }
+    var localSortBy by remember(defaultSortSetting, initialSort, initialDesc) { mutableStateOf(initialSort) }
+    var localDescending by remember(defaultSortSetting, initialSort, initialDesc) { mutableStateOf(initialDesc) }
     var localStatusFilter by remember { mutableStateOf(LibraryStatusFilter.ALL) }
     var localTypeFilter by remember(initialTypeFilter) { mutableStateOf(initialTypeFilter) }
     var localCollapseCollections by remember { mutableStateOf(false) }
@@ -121,13 +139,11 @@ fun LibraryScreen(
         onOptionsChanged?.invoke(nextSort, nextDesc, nextStatus, nextType, nextCollapse)
     }
     var openPanel by remember { mutableStateOf<LibrarySidePanel?>(null) }
-    var panelCameFromOptions by remember { mutableStateOf(false) }
     var panelTrigger by remember { mutableStateOf<LibraryPanelTrigger?>(null) }
     var panelReturnCardId by remember { mutableStateOf<String?>(null) }
 
     ArkBackHandler(enabled = openPanel != null) {
-        if (panelCameFromOptions && openPanel != LibrarySidePanel.OPTIONS) openPanel = LibrarySidePanel.OPTIONS
-        else { openPanel = null; panelCameFromOptions = false }
+        openPanel = null
     }
 
     fun dispatchServerReload(
@@ -169,25 +185,45 @@ fun LibraryScreen(
         if (parts.isEmpty()) "筛选" else "筛选：${parts.joinToString("·")}"
     }
 
+    val filterActive = statusFilter != LibraryStatusFilter.ALL || typeFilter != null
+    val optionsHighlighted = collapseCollections
+    val canReset = filterActive || collapseCollections || sortBy != initialSort || descending != initialDesc
+
     val scopeKey = remember(titleOverride, activeLibraryViewId, activeServer?.id) {
         Triple(titleOverride, activeLibraryViewId, activeServer?.id)
     }
     var screenHasFocus by remember { mutableStateOf(false) }
+    var gridHasFocus by remember { mutableStateOf(false) }
     val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
     var gridFocusSettled by remember(scopeKey) { mutableStateOf(false) }
-    val effectiveReturnItemId = returnFocusItemId ?: if (openPanel == null) panelReturnCardId else null
+    val effectiveReturnItemId = returnFocusItemId ?: panelReturnCardId
     LaunchedEffect(effectiveReturnItemId) {
         if (effectiveReturnItemId != null) gridFocusSettled = false
     }
     val awaitingGridFocus = profile.isTv && openPanel == null && displayed.isNotEmpty() && (!gridFocusSettled || effectiveReturnItemId != null)
-    val headerFirstFocus = remember { FocusRequester() }
-    val headerSortFocus = remember { FocusRequester() }
-    val headerOptionsFocus = remember { FocusRequester() }
+    val headerFirstFocus = rememberTrackedFocusRequester()
+    val headerSortFocus = rememberTrackedFocusRequester()
+    val headerOptionsFocus = rememberTrackedFocusRequester()
+    val gridFirstCardFocus = rememberTrackedFocusRequester()
+    val gridReturnCardFocus = rememberTrackedFocusRequester()
+    val panelReturnGate = rememberOverlayReturnFocusGate(isOverlayOpen = openPanel != null) {
+        when (panelTrigger) {
+            LibraryPanelTrigger.GRID_CARD -> when {
+                displayed.isEmpty() -> headerFirstFocus
+                gridReturnCardFocus.isAttached -> gridReturnCardFocus
+                gridFirstCardFocus.isAttached -> gridFirstCardFocus
+                else -> headerFirstFocus
+            }
+            LibraryPanelTrigger.SORT -> headerSortFocus
+            LibraryPanelTrigger.OPTIONS -> headerOptionsFocus
+            LibraryPanelTrigger.FILTER, null -> headerFirstFocus
+        }
+    }
     LaunchedEffect(displayed.isEmpty(), loading, openPanel, profile.isTv) {
         if (profile.isTv && !loading && displayed.isEmpty() && openPanel == null && !latestScreenHasFocus) {
             for (attempt in 0 until 8) {
                 withFrameNanos { }
-                runCatching { headerFirstFocus.requestFocus() }
+                runCatching { headerFirstFocus.requester.requestFocus() }
                 withFrameNanos { }
                 if (latestScreenHasFocus) break
                 delay(25)
@@ -199,22 +235,37 @@ fun LibraryScreen(
         if (openPanel != null) {
             hadOpenPanel = true
         } else if (hadOpenPanel && profile.isTv) {
+            val returnEpoch = panelReturnGate.currentEpoch()
             hadOpenPanel = false
             val trigger = panelTrigger
-            panelTrigger = null
-            if (trigger != LibraryPanelTrigger.GRID_CARD) {
-                panelReturnCardId = null
-                val targetHeader = when (trigger) {
-                    LibraryPanelTrigger.SORT -> headerSortFocus
-                    LibraryPanelTrigger.OPTIONS -> headerOptionsFocus
-                    else -> headerFirstFocus
+            if (trigger == LibraryPanelTrigger.GRID_CARD) {
+                if (displayed.isEmpty()) {
+                    panelReturnCardId = null
+                    panelTrigger = null
+                    panelReturnGate.disarmReturn(returnEpoch)
                 }
-                for (attempt in 0 until 8) {
-                    withFrameNanos { }
-                    if (runCatching { targetHeader.requestFocus() }.isSuccess && latestScreenHasFocus) break
-                    delay(20)
+            } else {
+                try {
+                    gridFocusSettled = true
+                    panelReturnCardId = null
+                    val targetHeader = when (trigger) {
+                        LibraryPanelTrigger.SORT -> headerSortFocus.requester
+                        LibraryPanelTrigger.OPTIONS -> headerOptionsFocus.requester
+                        else -> headerFirstFocus.requester
+                    }
+                    for (attempt in 0 until 8) {
+                        withFrameNanos { }
+                        if (runCatching { targetHeader.requestFocus() }.isSuccess && latestScreenHasFocus) break
+                        delay(20)
+                    }
+                    if (!latestScreenHasFocus) {
+                        panelReturnGate.disarmReturn(returnEpoch)
+                        runCatching { headerFirstFocus.requester.requestFocus() }
+                    }
+                } finally {
+                    panelTrigger = null
+                    panelReturnGate.disarmReturn(returnEpoch)
                 }
-                if (!latestScreenHasFocus) runCatching { headerFirstFocus.requestFocus() }
             }
         }
     }
@@ -224,41 +275,50 @@ fun LibraryScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties {
-                    enter = { if (openPanel != null) FocusRequester.Cancel else FocusRequester.Default }
+                    enter = { panelReturnGate.resolveEnter(openPanel != null) }
                 }
                 .focusGroup(),
         ) {
             LibraryHeaderRow(
-                libraryName = headerTitle, filterLabel = filterSummary, sortLabel = "排序：${sortBy.label}",
-                descending = descending, showBackButton = resolveShouldShowPageBackButton(profile),
-                compact = isCompactMobile, canFocus = !awaitingGridFocus,
+                libraryName = headerTitle,
+                filterLabel = filterSummary,
+                sortLabel = "排序：${sortBy.label}",
+                descending = descending,
+                itemCount = displayed.size,
+                filterActive = filterActive,
+                optionsHighlighted = optionsHighlighted,
+                hintText = if (gridHasFocus && openPanel == null) "长按确定更多选项" else null,
+                showBackButton = false,
+                compact = isCompactMobile,
+                canFocus = !awaitingGridFocus,
                 firstFocusRequester = headerFirstFocus,
                 sortFocusRequester = headerSortFocus,
                 optionsFocusRequester = headerOptionsFocus,
                 onBack = onBack,
                 onFilterClick = {
+                    gridFocusSettled = true
                     panelTrigger = LibraryPanelTrigger.FILTER
                     panelReturnCardId = null
-                    panelCameFromOptions = false
                     openPanel = LibrarySidePanel.FILTER
                 },
                 onSortClick = {
+                    gridFocusSettled = true
                     panelTrigger = LibraryPanelTrigger.SORT
                     panelReturnCardId = null
-                    panelCameFromOptions = false
                     openPanel = LibrarySidePanel.SORT
                 },
                 onOptionsClick = {
+                    gridFocusSettled = true
                     panelTrigger = LibraryPanelTrigger.OPTIONS
                     panelReturnCardId = null
-                    panelCameFromOptions = false
                     openPanel = LibrarySidePanel.OPTIONS
                 },
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding() else Modifier)
                     .padding(
-                        start = dimens.pageMarginHorizontal, end = dimens.pageMarginHorizontal,
+                        start = dimens.pageMarginHorizontal,
+                        end = dimens.pageMarginHorizontal,
                         top = if (profile.isTv) 34.dp else if (isCompactMobile) rememberCompactTopSafePadding(extra = 6.dp) else 18.dp,
                         bottom = if (isCompactMobile) 10.dp else 16.dp,
                     ),
@@ -271,12 +331,16 @@ fun LibraryScreen(
                     Text(error, color = CineArkError, style = MaterialTheme.typography.bodyLarge)
                 }
                 displayed.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(if (sourceItems.isEmpty()) "暂无内容或加载失败" else "无匹配内容", color = LibrarySubFg, style = MaterialTheme.typography.bodyLarge)
+                    Text(if (sourceItems.isEmpty() && !filterActive) "暂无内容或加载失败" else "无匹配内容", color = LibrarySubFg, style = MaterialTheme.typography.bodyLarge)
                 }
                 else -> LibraryPosterGridSection(
                     displayed = displayed, gridState = gridState, fixedCols = resolveLibraryGridColumns(profile),
                     profile = profile, isCompactMobile = isCompactMobile, navBarBottom = navBarBottom,
-                    openPanel = openPanel, screenHasFocus = screenHasFocus, headerFirstFocus = headerFirstFocus,
+                    openPanel = openPanel, screenHasFocus = screenHasFocus, headerFirstFocus = headerFirstFocus.requester,
+                    firstGridCardFocus = gridFirstCardFocus,
+                    returnCardFocus = gridReturnCardFocus,
+                    panelReturnGate = panelReturnGate,
+                    gridFocusSettled = gridFocusSettled,
                     returnFocusItemId = effectiveReturnItemId,
                     loading = loading,
                     scopeKey = scopeKey,
@@ -284,28 +348,37 @@ fun LibraryScreen(
                     showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
                     cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                     onGridFocusSettled = { gridFocusSettled = true },
+                    onGridFocusChanged = { gridHasFocus = it },
                     onReturnFocusConsumed = {
                         panelReturnCardId = null
+                        panelTrigger = null
                         onReturnFocusConsumed?.invoke()
                     },
                     onItemClicked = onItemClicked,
                     onOpenOptionsPanel = { itemId ->
                         panelTrigger = LibraryPanelTrigger.GRID_CARD
                         panelReturnCardId = itemId
-                        panelCameFromOptions = false
                         openPanel = LibrarySidePanel.OPTIONS
                     },
                 )
             }
         }
-        GlobalHintText(modifier = Modifier.align(Alignment.BottomEnd).padding(end = 28.dp, bottom = 24.dp), text = "长按确定更多选项")
         val panel = openPanel
         if (panel != null) {
             LibrarySidePanelOverlay(
-                panel = panel, profile = profile, filterSummary = filterSummary,
-                sortBy = sortBy, descending = descending, statusFilter = statusFilter,
-                typeFilter = typeFilter, collapseCollections = collapseCollections,
-                onDismiss = { openPanel = null; panelCameFromOptions = false },
+                panel = panel,
+                profile = profile,
+                filterSummary = filterSummary,
+                sortBy = sortBy,
+                descending = descending,
+                statusFilter = statusFilter,
+                typeFilter = typeFilter,
+                collapseCollections = collapseCollections,
+                itemCount = displayed.size,
+                canReset = canReset,
+                isPlaylistContainer = isPlaylistContainer,
+                playlistLocalSortTruncated = libraryState.playlistLocalSortTruncated,
+                onDismiss = { openPanel = null },
                 onSelectSort = { updateOptions(nextSort = it); dispatchServerReload(nextSort = it) },
                 onToggleDirection = { val next = !descending; updateOptions(nextDesc = next); dispatchServerReload(nextDesc = next) },
                 onSelectStatus = {
@@ -314,7 +387,27 @@ fun LibraryScreen(
                 },
                 onSelectType = { updateOptions(nextType = it); dispatchServerReload(nextType = it) },
                 onToggleCollapseCollections = { next -> updateOptions(nextCollapse = next); dispatchServerReload(nextCollapse = next) },
-                onSwitchPanel = { next -> panelCameFromOptions = (panel == LibrarySidePanel.OPTIONS); openPanel = next },
+                onSwitchPanel = { next -> openPanel = next },
+                onClearFilters = {
+                    updateOptions(nextStatus = LibraryStatusFilter.ALL, nextType = null)
+                    dispatchServerReload(nextStatus = LibraryStatusFilter.ALL, nextType = null)
+                },
+                onResetAll = {
+                    updateOptions(
+                        nextSort = initialSort,
+                        nextDesc = initialDesc,
+                        nextStatus = LibraryStatusFilter.ALL,
+                        nextType = null,
+                        nextCollapse = false,
+                    )
+                    dispatchServerReload(
+                        nextSort = initialSort,
+                        nextDesc = initialDesc,
+                        nextCollapse = false,
+                        nextStatus = LibraryStatusFilter.ALL,
+                        nextType = null,
+                    )
+                },
             )
         }
     }
@@ -327,8 +420,8 @@ internal val LibraryPillBg = TopBarPillBg
 internal val LibraryFocusBg = ArkFocusBg
 internal val LibraryFocusFg = ArkFocusText
 internal val LibraryPillShape = RoundedCornerShape(50)
-internal val LibraryPanelShape = RoundedCornerShape(17.dp)
-internal val LibraryRowShape = RoundedCornerShape(10.dp)
+internal val LibraryPanelShape = RoundedCornerShape(22.dp)
+internal val LibraryRowShape = RoundedCornerShape(13.dp)
 internal val LIBRARY_STATUS_FILTERS = listOf(
     LibraryStatusFilter.PLAYED, LibraryStatusFilter.UNPLAYED,
     LibraryStatusFilter.RESUMABLE, LibraryStatusFilter.FAVORITE,

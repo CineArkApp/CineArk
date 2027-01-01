@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartLayoutPolicy
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.resolveAdaptiveHeroHeight
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
@@ -62,11 +64,13 @@ internal fun LazyListScope.dashboardHomeBodyItems(
 ) {
     if (data.showHero) {
         item(key = DASHBOARD_RETURN_HERO_SECTION) {
+            val heroProfile = LocalArkUiProfile.current
+            val compactHeroHeight = resolveAdaptiveHeroHeight(heroProfile)
             Box(
                 Modifier
                     .fillMaxWidth()
                     .then(
-                        if (display.isCompactChrome && !display.isLandscape) Modifier.height(448.dp) else Modifier.fillParentMaxHeight(),
+                        if (display.isCompactChrome && !display.isLandscape) Modifier.height(compactHeroHeight) else Modifier.fillParentMaxHeight(),
                     )
                     .onFocusChanged { onHeroFocusStateUpdate(it.hasFocus) },
             ) {
@@ -153,6 +157,7 @@ internal fun LazyListScope.dashboardHomeBodyItems(
                         onSaveReturnFocus?.invoke(DashboardReturnFocus(DASHBOARD_NEXT_UP_SECTION_KEY, item.id, idx))
                         onItemClick(item)
                     },
+                    onItemLongPress = onResumeLongPress,
                     onCardFocused = onBodyCardFocused,
                 )
             }

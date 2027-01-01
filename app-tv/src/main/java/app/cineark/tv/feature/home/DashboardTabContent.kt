@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -32,7 +33,9 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveDashboardNavChrome
 import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
@@ -66,11 +69,16 @@ internal fun DashboardContent(
     modifier: Modifier = Modifier,
     heroMetadataFlow: StateFlow<AggregatedMetadata?>? = null,
     heroTrailerUrlFlow: StateFlow<String?>? = null,
+    heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     heroTrailerAuthUrl: String? = null,
     heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
+    autoPlayHeroTrailer: Boolean = true,
     trailerAudioEnabled: Boolean = false,
+    trailerImmersiveAllowed: Boolean = true,
+    trailerUserActivityTick: Long = 0L,
     onHeroFocusChanged: (LibraryItem) -> Unit,
     onHeroTrailerError: (String) -> Unit = {},
+    onHeroTrailerImmersiveChanged: (Boolean) -> Unit = {},
     onHeroFocusStateChanged: (Boolean) -> Unit = {},
     returnToHeroSignal: Int = 0,
     onBodyCardFocused: (String?) -> Unit = {},
@@ -86,16 +94,27 @@ internal fun DashboardContent(
     homeChartLayouts: String = "",
     cardAppearance: DashboardCardAppearance,
     ratingSources: String = app.cineark.tv.core.settings.AppSettingsStore.DEFAULT_RATING_SOURCES,
+    mediaPrefetch: Boolean = true,
     unpinLeftFocus: Boolean = false,
     onLibraryViewClick: (MediaLibraryView) -> Unit = {},
-    onHomeResumeLongPress: (Int, LibraryItem) -> Unit = { _, _ -> },
+    onHomeResumeLongPress: (String, Int, LibraryItem) -> Unit = { _, _, _ -> },
     historyShelf: PersonalHistoryShelf,
     favoritesShelf: PersonalFavoritesShelf,
     onPersonalClick: (PersonalCard) -> Unit,
     onPersonalMoreClick: (PersonalCard, PersonalFeed) -> Unit,
     onRetryHistoryServer: (String) -> Unit,
     onRetryFavoritesServer: (String) -> Unit,
+    hubServers: List<MediaServer> = emptyList(),
+    activeServerId: String? = null,
+    hubServerFilterId: String? = null,
+    onSelectHubServerFilterId: (String?) -> Unit = {},
+    hubServerLibraries: List<HubServerLibrariesSection> = emptyList(),
+    onSelectHubSubTab: (DashboardTab) -> Unit = {},
+    onOpenServerLibraryView: (MediaServer, MediaLibraryView) -> Unit = { _, view -> onLibraryViewClick(view) },
+    onRetryLibraryServer: (String) -> Unit = {},
+    onOpenLibraryLayout: ((String?) -> Unit)? = null,
     onOpenPersonalExpandedGrid: (server: MediaServer, feed: PersonalFeed, itemType: ItemType?, title: String) -> Unit,
+    onServerPopoverTopBarBlockedChanged: (Boolean) -> Unit = {},
     onNavigateUpToTopBar: () -> Unit = {},
     loading: Boolean = false,
     error: String? = null,
@@ -105,6 +124,8 @@ internal fun DashboardContent(
     listState: LazyListState = rememberLazyListState(),
     historyListState: LazyListState = rememberLazyListState(),
     historyGridState: LazyGridState = rememberLazyGridState(),
+    hubLibraryGridState: LazyGridState = rememberLazyGridState(),
+    hubFavoritesGridState: LazyGridState = rememberLazyGridState(),
     favoritesListState: LazyListState = rememberLazyListState(),
     rowListStates: MutableMap<String, LazyListState> = remember { mutableMapOf() },
     externalHeroIndex: Int? = null,
@@ -112,17 +133,25 @@ internal fun DashboardContent(
     initialHeroLandedExternal: Boolean? = null,
     onInitialHeroLanded: (() -> Unit)? = null,
     hasModal: Boolean = false,
+    modalReturnGate: OverlayReturnFocusGate? = null,
     suppressInitialHeroFocus: Boolean = false,
     returnFocus: DashboardReturnFocus? = null,
+    pendingReturnFocusHint: DashboardReturnFocus? = returnFocus,
     onSaveReturnFocus: ((DashboardReturnFocus) -> Unit)? = null,
     onReturnFocusConsumed: (() -> Unit)? = null,
 ) {
     fun rowListState(key: String): LazyListState =
         rowListStates.getOrPut(key) { LazyListState() }
-    val returnCardFocusRequester = remember { FocusRequester() }
-    var activeReturnFocus by remember(tab) { mutableStateOf(returnFocus) }
-    if (returnFocus != null && returnFocus != activeReturnFocus) {
-        activeReturnFocus = returnFocus
+    val returnCardFocus = rememberTrackedFocusRequester()
+    val effectiveReturnSeed = returnFocus ?: pendingReturnFocusHint
+    var activeReturnFocus by remember(tab) { mutableStateOf(effectiveReturnSeed) }
+    if (effectiveReturnSeed != null && effectiveReturnSeed != activeReturnFocus) {
+        activeReturnFocus = effectiveReturnSeed
+    }
+    if (!isDashboardHubTab(tab)) {
+        modalReturnGate?.setReturnTargetProvider {
+            if (activeReturnFocus != null) returnCardFocus else null
+        }
     }
     var localHeroIndex by remember(heroItems) { mutableIntStateOf(0) }
     val heroIndex = (externalHeroIndex ?: localHeroIndex).coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
@@ -134,9 +163,9 @@ internal fun DashboardContent(
     val heroStripListState = rowListState(DASHBOARD_RETURN_HERO_SECTION)
     val heroFocusedSync = remember { object { var value = false } }
     val showHero = !hideHomeRecommendations && heroItems.isNotEmpty()
-    val heroVisible by remember(showHero) {
+    val heroVisible by remember(showHero, hasModal) {
         derivedStateOf {
-            showHero && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 260
+            showHero && !hasModal && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 260
         }
     }
     val restoringNonHeroReturn = returnFocus != null && returnFocus.sectionKey != DASHBOARD_RETURN_HERO_SECTION
@@ -161,28 +190,60 @@ internal fun DashboardContent(
     val isCompactChrome = false
     var localInitialHeroLanded by remember(tab, hideHomeRecommendations) { mutableStateOf(false) }
     val initialHeroLanded = initialHeroLandedExternal ?: localInitialHeroLanded
-    LaunchedEffect(tab, showHero, hideHomeRecommendations, isCompactChrome, hasModal, suppressInitialHeroFocus) {
+    val hasAnyHomeBody = resumeItems.isNotEmpty() || nextUpItems.isNotEmpty() ||
+        libraryViews.isNotEmpty() || homeCharts.isNotEmpty() ||
+        librarySections.isNotEmpty() || items.isNotEmpty()
+    LaunchedEffect(tab, showHero, hideHomeRecommendations, hasAnyHomeBody, isCompactChrome, hasModal, suppressInitialHeroFocus) {
+        if (suppressInitialHeroFocus && tab == DashboardTab.HOME && !initialHeroLanded) {
+            localInitialHeroLanded = true
+            onInitialHeroLanded?.invoke()
+            return@LaunchedEffect
+        }
         if (isCompactChrome || hasModal || suppressInitialHeroFocus) return@LaunchedEffect
-        if (tab == DashboardTab.HOME && showHero && !initialHeroLanded && returnFocus == null) {
-            listState.scrollToItem(0, 0)
-            val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
-            if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                heroStripListState.scrollToItem(targetIdx)
-            }
-            for (attempt in 0 until 8) {
-                yield()
-                if (heroFocusedSync.value) {
+        if (tab == DashboardTab.HOME && !initialHeroLanded && returnFocus == null) {
+            if (showHero) {
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
                     localInitialHeroLanded = true
                     onInitialHeroLanded?.invoke()
-                    break
+                    return@LaunchedEffect
                 }
-                val ok = runCatching { contentFocusRequester.requestFocus() }.isSuccess
-                if (ok) {
-                    localInitialHeroLanded = true
-                    onInitialHeroLanded?.invoke()
-                    break
+                listState.scrollToItem(0, 0)
+                val targetIdx = heroIndex.coerceIn(0, (heroItems.size - 1).coerceAtLeast(0))
+                if (heroStripListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                    heroStripListState.scrollToItem(targetIdx)
                 }
-                delay(80)
+                for (attempt in 0 until 12) {
+                    withFrameNanos { }
+                    if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                        localInitialHeroLanded = true
+                        onInitialHeroLanded?.invoke()
+                        break
+                    }
+                    if (heroFocusedSync.value) {
+                        localInitialHeroLanded = true
+                        onInitialHeroLanded?.invoke()
+                        break
+                    }
+                    val ok = runCatching { contentFocusRequester.requestFocus() }.isSuccess
+                    withFrameNanos { }
+                    if (ok && heroFocusedSync.value) {
+                        localInitialHeroLanded = true
+                        onInitialHeroLanded?.invoke()
+                        break
+                    }
+                    if (attempt >= 4) delay(40)
+                }
+            } else if (hasAnyHomeBody) {
+                // 隐藏首页推荐或无 Hero 项时，自动将初始焦点落到首个可见正文行首卡。
+                for (attempt in 0 until 12) {
+                    withFrameNanos { }
+                    if (runCatching { contentFocusRequester.requestFocus() }.isSuccess) {
+                        localInitialHeroLanded = true
+                        onInitialHeroLanded?.invoke()
+                        break
+                    }
+                    if (attempt >= 4) delay(30)
+                }
             }
         }
     }
@@ -216,76 +277,36 @@ internal fun DashboardContent(
         enabled = { !heroFocusedSync.value },
     )
 
-    if (tab == DashboardTab.LIBRARY) {
-        DashboardLibraryDirectoriesGrid(
-            views = libraryViews,
-            loading = loading,
-            error = error,
-            cardGlowEnabled = cardAppearance.cardGlowEnabled,
-            cardBorderBreathingEnabled = cardAppearance.cardBorderBreathingEnabled,
-            entryFocusRequester = contentFocusRequester,
-            returnFocus = returnFocus?.takeIf { it.sectionKey == "library_views" },
-            onViewClick = { idx, view ->
-                onSaveReturnFocus?.invoke(DashboardReturnFocus("library_views", view.id, idx))
-                onLibraryViewClick(view)
-            },
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
-            onCardFocused = onBodyCardFocused,
-            onReturnFocusConsumed = onReturnFocusConsumed,
-            modifier = modifier,
-        )
-        return
-    }
-
-    if (tab == DashboardTab.HISTORY) {
-        DashboardHistoryList(
-            shelf = historyShelf,
-            isCompactChrome = isCompactChrome,
-            horizontalPivotSpec = horizontalPivotSpec,
-            historyListState = historyListState,
+    if (isDashboardHubTab(tab)) {
+        TvDashboardHubContent(
+            selectedSubTab = tab,
+            onSelectSubTab = onSelectHubSubTab,
+            servers = hubServers,
+            activeServerId = activeServerId,
+            selectedServerFilterId = hubServerFilterId,
+            onSelectServerFilterId = onSelectHubServerFilterId,
+            historyShelf = historyShelf,
+            favoritesShelf = favoritesShelf,
+            librarySections = hubServerLibraries,
+            cardAppearance = cardAppearance,
+            contentFocusRequester = contentFocusRequester,
             historyGridState = historyGridState,
-            rowListState = ::rowListState,
-            contentFocusRequester = contentFocusRequester,
-            sectionEntryRequester = ::sectionEntryRequester,
-            returnCardFocusRequester = returnCardFocusRequester,
+            libraryGridState = hubLibraryGridState,
+            favoritesGridState = hubFavoritesGridState,
+            hasModal = hasModal,
+            modalReturnGate = modalReturnGate,
             returnFocus = returnFocus,
-            activeReturnFocus = activeReturnFocus,
-            cardAppearance = cardAppearance,
-            onClearActiveReturnFocus = { activeReturnFocus = null },
-            onReturnFocusConsumed = onReturnFocusConsumed,
             onSaveReturnFocus = onSaveReturnFocus,
-            onItemClick = onPersonalClick,
-            onItemMoreClick = { card -> onPersonalMoreClick(card, PersonalFeed.RESUME) },
-            onRetryServer = onRetryHistoryServer,
-            onOpenExpandedGrid = onOpenPersonalExpandedGrid,
-            onBodyCardFocused = onBodyCardFocused,
-            onNavigateUpToTopBar = onNavigateUpToTopBar,
-            modifier = modifier,
-        )
-        return
-    }
-
-    if (tab == DashboardTab.FAVORITES) {
-        DashboardFavoritesList(
-            shelf = favoritesShelf,
-            isCompactChrome = isCompactChrome,
-            horizontalPivotSpec = horizontalPivotSpec,
-            favoritesListState = favoritesListState,
-            rowListState = ::rowListState,
-            contentFocusRequester = contentFocusRequester,
-            sectionEntryRequester = ::sectionEntryRequester,
-            returnCardFocusRequester = returnCardFocusRequester,
-            returnFocus = returnFocus,
-            activeReturnFocus = activeReturnFocus,
-            cardAppearance = cardAppearance,
-            onClearActiveReturnFocus = { activeReturnFocus = null },
             onReturnFocusConsumed = onReturnFocusConsumed,
-            onSaveReturnFocus = onSaveReturnFocus,
-            onItemClick = onPersonalClick,
-            onItemMoreClick = { card -> onPersonalMoreClick(card, PersonalFeed.FAVORITES) },
-            onRetryServer = onRetryFavoritesServer,
-            onOpenExpandedGrid = onOpenPersonalExpandedGrid,
+            onPersonalClick = onPersonalClick,
+            onPersonalMoreClick = onPersonalMoreClick,
+            onOpenServerLibraryView = onOpenServerLibraryView,
+            onOpenLibraryLayout = onOpenLibraryLayout,
+            onRetryHistoryServer = onRetryHistoryServer,
+            onRetryFavoritesServer = onRetryFavoritesServer,
+            onRetryLibraryServer = onRetryLibraryServer,
             onBodyCardFocused = onBodyCardFocused,
+            onServerPopoverTopBarBlockedChanged = onServerPopoverTopBarBlockedChanged,
             onNavigateUpToTopBar = onNavigateUpToTopBar,
             modifier = modifier,
         )
@@ -325,9 +346,13 @@ internal fun DashboardContent(
             heroTrailerUrl = heroTrailerUrl,
             heroMetadataFlow = heroMetadataFlow,
             heroTrailerUrlFlow = heroTrailerUrlFlow,
+            heroTrailerUrlsFlow = heroTrailerUrlsFlow,
             heroTrailerAuthUrl = heroTrailerAuthUrl,
             heroTrailerAuthHeaders = heroTrailerAuthHeaders,
+            autoPlayHeroTrailer = autoPlayHeroTrailer,
             trailerAudioEnabled = trailerAudioEnabled,
+            trailerImmersiveAllowed = trailerImmersiveAllowed,
+            trailerUserActivityTick = trailerUserActivityTick,
             showHero = showHero,
             heroIndex = heroIndex,
             heroVisible = heroVisible,
@@ -346,6 +371,7 @@ internal fun DashboardContent(
             unpinLeftFocus = unpinLeftFocus,
             isCompactChrome = isCompactChrome,
             isLandscape = uiProfile.isLandscape,
+            mediaPrefetch = mediaPrefetch,
         ),
         verticalPivotSpec = verticalPivotSpec,
         horizontalPivotSpec = horizontalPivotSpec,
@@ -355,12 +381,15 @@ internal fun DashboardContent(
         contentFocusRequester = contentFocusRequester,
         sectionEntryRequester = ::sectionEntryRequester,
         bindSectionEntryRequester = { key, req -> sectionEntryRequesters[key] = req },
-        returnCardFocusRequester = returnCardFocusRequester,
+        returnCardFocusRequester = returnCardFocus.requester,
+        returnCardFocusAttachment = returnCardFocus.attachment,
+        modalReturnGate = modalReturnGate,
         returnFocus = returnFocus,
         activeReturnFocus = activeReturnFocus,
         onHeroIndexChange = setHeroIndex,
         onHeroFocusChanged = onHeroFocusChanged,
         onHeroTrailerError = onHeroTrailerError,
+        onHeroTrailerImmersiveChanged = onHeroTrailerImmersiveChanged,
         onHeroFocusStateUpdate = { focused ->
             heroFocusedSync.value = focused
             heroFocused = focused

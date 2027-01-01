@@ -13,14 +13,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,7 +36,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -54,14 +59,67 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkError
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassDivider
 import app.cineark.tv.core.ui.theme.CineArkGlassFill
+import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CineArkSurfaceWarm
 import app.cineark.tv.feature.server.ItemType
+import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.PersonalCard
 import app.cineark.tv.feature.state.PersonalFeed
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.yield
+
+internal val PersonalWarmGlassIdleBrush = Brush.linearGradient(
+    listOf(
+        CineArkSurfaceWarm.copy(alpha = 0.84f),
+        CineArkSurfaceElevated.copy(alpha = 0.80f),
+    ),
+)
+internal val PersonalWarmGlassFocusBrush = Brush.linearGradient(
+    listOf(
+        CineArkGlassFillWarm,
+        CineArkSurfaceWarm,
+    ),
+)
+internal val PersonalRetryPillShape = RoundedCornerShape(percent = 50)
+
+internal fun personalServerDisplayName(server: MediaServer, cards: List<PersonalCard> = emptyList()): String =
+    cards.firstOrNull()?.serverLabel?.trim()?.takeIf { it.isNotEmpty() }
+        ?: server.name.trim().ifBlank { server.baseUrl.trim().ifBlank { server.type.name } }
+
+internal fun personalSectionErrorText(errorMessage: String?): String {
+    val clean = errorMessage?.trim().orEmpty()
+    if (clean.isEmpty() || clean.length > 16) return "连接超时"
+    return if (clean.any { it in '\u4e00'..'\u9fff' }) clean else "连接超时"
+}
+
+internal fun formatHistoryResumeSubtitle(item: LibraryItem): String? {
+    val ep = item.cardSubtitleText()
+    val run = item.runTicks ?: 0L
+    val pos = item.playbackPositionTicks ?: 0L
+    val remaining = if (run > 0L && pos in 1L until run) {
+        val remainSec = ((run - pos) / 10_000_000L).coerceAtLeast(1L)
+        val remainMin = ((remainSec + 30L) / 60L).coerceAtLeast(1L)
+        if (remainMin >= 60L) {
+            val h = remainMin / 60L
+            val m = remainMin % 60L
+            if (m > 0L) "剩余 ${h}小时${m}分" else "剩余 ${h}小时"
+        } else {
+            "剩余 ${remainMin}分钟"
+        }
+    } else if (run > 0L && pos > 0L) {
+        val pct = ((pos.toDouble() / run.toDouble()) * 100.0).toInt().coerceIn(1, 99)
+        "已看 $pct%"
+    } else if (!item.userDataPlayed && pos <= 0L && item.type == ItemType.EPISODE) {
+        "接下来观看"
+    } else {
+        null
+    }
+    return listOfNotNull(ep, remaining).joinToString(" · ").ifBlank { null }
+}
 
 /**
  * 纯文本服务器标题行（供历史与收藏多服分组共用）：
@@ -92,7 +150,7 @@ internal fun PersonalServerHeaderRow(
                     .padding(horizontal = margin)
                     .padding(top = if (isCompactChrome) 6.dp else 10.dp, bottom = if (isCompactChrome) 10.dp else 14.dp)
                     .height(0.8.dp)
-                    .background(CineArkGlassBorder.copy(alpha = 0.42f)),
+                    .background(CineArkGlassDivider),
             )
         }
         Row(
@@ -200,7 +258,7 @@ internal fun PersonalFrostedRetryButton(
 }
 
 /**
- * 2:3 收藏海报卡（零左上角服务器角标；手机端左下提供轻磨砂 ⋮ 按钮，避开右上观看角标与右下评分）。
+ * 收藏卡片（2:3 竖版海报，零画面悬浮 ⋮ 按钮，长按呼出收藏操作面板）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -212,20 +270,23 @@ internal fun PersonalFavoritePosterCard(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     onCardFocused: (String?) -> Unit = {},
+    isLandscape: Boolean = false,
     cardFocusRequester: FocusRequester? = null,
     secondaryFocusRequester: FocusRequester? = null,
     focusModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val item = card.item
+    val anchorRegistry = LocalCardMenuAnchorRegistry.current
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     ArkMediaCard(
         title = item.cardTitleText(),
         subtitle = item.cardSubtitleText(),
-        imageUrl = item.imageTag ?: item.backdropUrl,
-        aspectRatio = 2f / 3f,
+        imageUrl = if (isLandscape) (item.backdropUrl ?: item.imageTag) else (item.imageTag ?: item.backdropUrl),
+        aspectRatio = if (isLandscape) 16f / 9f else 2f / 3f,
         cardWidth = cardWidth,
         placeholderText = item.name.take(1),
-        optimizeMaxWidth = ArkCardMetrics.PortraitImageMaxWidth,
+        optimizeMaxWidth = if (isLandscape) ArkCardMetrics.LandscapeImageMaxWidth else ArkCardMetrics.PortraitImageMaxWidth,
         played = item.userDataPlayed,
         unplayedCount = item.unplayedItemCount,
         rating = item.communityRating,
@@ -239,166 +300,103 @@ internal fun PersonalFavoritePosterCard(
         secondaryFocusRequester = secondaryFocusRequester,
         focusModifier = focusModifier,
         onClick = onClick,
-        onLongClick = onMoreClick,
+        onLongClick = {
+            anchorRegistry?.lastAnchorCoordinates = cardCoords
+            anchorRegistry?.lastAnchorBoundsInWindow =
+                cardCoords?.takeIf { it.isAttached }?.boundsInWindow()
+            onMoreClick()
+        },
         onLongClickLabel = "收藏选项",
         onFocused = onCardFocused,
-        modifier = modifier,
-    ) {
-        PersonalCardMoreButton(
-            onClick = onMoreClick,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(6.dp),
-        )
-    }
-}
-
-@Composable
-internal fun PersonalCardMoreButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(CineArkBg.copy(alpha = 0.72f), CircleShape)
-            .border(0.8.dp, CineArkGlassBorder, CircleShape)
-            .arkInteractive(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.MoreVert,
-            contentDescription = "更多操作",
-            tint = ArkTextPrimary,
-            modifier = Modifier.size(16.dp),
-        )
-    }
+        modifier = modifier.onGloballyPositioned { coords ->
+            cardCoords = coords
+        },
+    )
 }
 
 /**
- * 历史/收藏卡片长按（TV）或点 ⋮（手机）弹出的自适应操作面板（ArkAdaptiveSheet）。
+ * 历史/收藏卡片长按弹出的移动端精致底部操作抽屉：
+ * - 观看记录：收藏（单集自动收藏整部剧集） / 标为已看 / 移除（有进度时，独立危险分组）
+ * - 收藏：标为已看 / 取消收藏（独立危险分组）
  */
 @Composable
 internal fun PersonalCardActionSheet(
     card: PersonalCard?,
     feed: PersonalFeed,
+    isFavorite: Boolean,
     onDismiss: () -> Unit,
-    onPlay: (PersonalCard) -> Unit,
-    onOpenDetails: (PersonalCard) -> Unit,
+    onToggleFavorite: (PersonalCard) -> Unit,
+    onTogglePlayed: (PersonalCard) -> Unit,
     onRemove: (PersonalCard) -> Unit,
+    anchorRect: Rect? = null,
+    touchPoint: Offset? = null,
 ) {
     if (card == null) return
-    val serverName = card.serverLabel.trim().ifBlank { card.server.name.ifBlank { card.server.baseUrl } }
-    val canDirectPlay = card.item.type != ItemType.SERIES && card.item.type != ItemType.SEASON
     val hasResumeProgress = (card.item.playbackPositionTicks ?: 0L) > 0L
-    val canRemove = feed != PersonalFeed.RESUME || hasResumeProgress
-    val primaryLabel = when {
-        feed != PersonalFeed.RESUME -> "立即观看"
-        hasResumeProgress -> "继续播放"
-        else -> "播放下一集"
-    }
-    val removeLabel = if (feed == PersonalFeed.RESUME) {
-        "移出「$serverName」继续观看"
-    } else {
-        "取消「$serverName」收藏"
-    }
-    val removeIcon = if (feed == PersonalFeed.RESUME) Icons.Filled.DeleteOutline else Icons.Filled.FavoriteBorder
+    val isPlayed = card.item.userDataPlayed
+    val seriesTarget = app.cineark.tv.feature.server.resolveSeriesPlayedTarget(card.item)
 
-    ArkAdaptiveSheet(
-        visible = true,
-        onDismiss = onDismiss,
-        title = card.item.cardTitleText(),
-    ) {
-        if (canDirectPlay) {
-            PersonalSheetActionRow(
-                label = primaryLabel,
-                icon = Icons.Rounded.PlayArrow,
-                autoFocus = false,
-                focusKey = card.key,
-                onClick = {
-                    onDismiss()
-                    onPlay(card)
-                },
+    val actions = buildList {
+        if (feed == PersonalFeed.RESUME) {
+            add(
+                AnchoredCardMenuAction(
+                    label = if (isFavorite) "取消收藏" else "收藏",
+                    icon = if (isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    activeTint = isFavorite,
+                    onClick = { onToggleFavorite(card) },
+                ),
             )
-        }
-        PersonalSheetActionRow(
-            label = "进入详情页",
-            icon = Icons.AutoMirrored.Filled.OpenInNew,
-            autoFocus = false,
-            focusKey = card.key,
-            onClick = {
-                onDismiss()
-                onOpenDetails(card)
-            },
-        )
-        if (canRemove) {
-            PersonalSheetActionRow(
-                label = removeLabel,
-                icon = removeIcon,
-                destructive = true,
-                onClick = {
-                    onDismiss()
-                    onRemove(card)
-                },
+            add(
+                AnchoredCardMenuAction(
+                    label = if (isPlayed) "标为未看" else "标为已看",
+                    icon = Icons.Filled.CheckCircle,
+                    activeTint = isPlayed,
+                    onClick = { onTogglePlayed(card) },
+                ),
             )
-        }
-    }
-}
-
-@Composable
-internal fun PersonalSheetActionRow(
-    label: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    destructive: Boolean = false,
-    autoFocus: Boolean = false,
-    focusKey: Any = Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val firstFocus = remember { FocusRequester() }
-    if (autoFocus) {
-        LaunchedEffect(focusKey) {
-            for (attempt in 0 until 8) {
-                yield()
-                runCatching { firstFocus.requestFocus() }
-                yield()
-                if (focused) break
-                delay(16)
+            if (seriesTarget != null) {
+                add(
+                    AnchoredCardMenuAction(
+                        label = "整部剧标为已看",
+                        icon = Icons.Filled.DoneAll,
+                        onClick = { onTogglePlayed(PersonalCard(card.server, seriesTarget)) },
+                    ),
+                )
             }
+            if (hasResumeProgress) {
+                add(
+                    AnchoredCardMenuAction(
+                        label = "移出继续观看",
+                        icon = Icons.Filled.DeleteOutline,
+                        destructive = true,
+                        onClick = { onRemove(card) },
+                    ),
+                )
+            }
+        } else {
+            add(
+                AnchoredCardMenuAction(
+                    label = if (isPlayed) "标为未看" else "标为已看",
+                    icon = Icons.Filled.CheckCircle,
+                    activeTint = isPlayed,
+                    onClick = { onTogglePlayed(card) },
+                ),
+            )
+            add(
+                AnchoredCardMenuAction(
+                    label = "取消收藏",
+                    icon = Icons.Filled.FavoriteBorder,
+                    destructive = true,
+                    onClick = { onRemove(card) },
+                ),
+            )
         }
     }
-    val tint = when {
-        focused -> ArkFocusText
-        destructive -> CineArkError
-        else -> CineArkGoldLight
-    }
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(54.dp)
-            .clip(ResumeActionShape)
-            .background(if (focused) ArkFocusBg else CineArkGlassHighlight)
-            .then(if (autoFocus) Modifier.focusRequester(firstFocus) else Modifier)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .arkInteractive(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = tint,
-            modifier = Modifier.size(21.dp),
-        )
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (focused) ArkFocusText else if (destructive) CineArkError else ArkTextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+
+    AnchoredCardContextMenu(
+        anchorRect = anchorRect,
+        touchPoint = touchPoint,
+        actions = actions,
+        onDismiss = onDismiss,
+    )
 }

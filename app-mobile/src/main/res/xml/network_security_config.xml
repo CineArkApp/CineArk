@@ -12,5 +12,6 @@
         <domain includeSubdomains="true">douban.com</domain>
         <domain includeSubdomains="true">doubanio.com</domain>
         <domain includeSubdomains="true">imdb.com</domain>
+        <domain includeSubdomains="true">dandanplay.net</domain>
     </domain-config>
 </network-security-config>

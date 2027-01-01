@@ -42,12 +42,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 
 /** 停靠在进度条右上方的瞬态「跳过片头/片尾」胶囊（32dp 紧凑暖琥珀描边）。 */
 @Composable
 internal fun OsdDockedSkipPill(
     label: String,
     focusRequester: FocusRequester,
+    focusAttachment: FocusAttachmentCounter? = null,
     onFocused: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
@@ -72,9 +75,10 @@ internal fun OsdDockedSkipPill(
             .background(if (focused) OsdCircleFocus else CineArkGlassFillWarm)
             .border(
                 width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Color.White else OsdAccentGold.copy(alpha = 0.78f),
+                color = if (focused) CineArkGoldLight else OsdAccentGold.copy(alpha = 0.65f),
                 shape = PlayerPillShape,
             )
+            .then(if (focusAttachment != null) Modifier.trackFocusAttachment(focusAttachment) else Modifier)
             .focusRequester(focusRequester)
             .onFocusChanged {
                 val f = it.isFocused || it.hasFocus
@@ -101,7 +105,7 @@ internal fun OsdDockedSkipPill(
         Icon(
             imageVector = Icons.Rounded.SkipNext,
             contentDescription = label,
-            tint = if (focused) OsdCircleIconOnFocus else CineArkGoldLight,
+            tint = CineArkGoldLight,
             modifier = Modifier.size(15.dp),
         )
         Text(
@@ -122,6 +126,7 @@ internal fun OsdActionPill(
     offState: Boolean = false,
     speedHint: Boolean = false,
     focusRequester: FocusRequester? = null,
+    focusAttachment: FocusAttachmentCounter? = null,
     onFocused: () -> Unit = {},
     onClick: () -> Unit,
 ) {
@@ -158,12 +163,13 @@ internal fun OsdActionPill(
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = when {
-                    focused -> Color.White
-                    offState -> Color.White.copy(alpha = 0.13f)
-                    else -> Color.White.copy(alpha = 0.22f)
+                    focused -> CineArkGoldLight
+                    offState -> Color.White.copy(alpha = 0.10f)
+                    else -> Color.White.copy(alpha = 0.16f)
                 },
                 shape = PlayerPillShape,
             )
+            .then(if (focusAttachment != null) Modifier.trackFocusAttachment(focusAttachment) else Modifier)
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged {
                 val f = it.isFocused || it.hasFocus

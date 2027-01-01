@@ -11,11 +11,15 @@ import app.cineark.tv.core.ui.theme.CineArkAccent
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
-import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.TvCinemaFocusGlassBrush
 import kotlin.math.abs
+
+internal const val BENTO_TV_PANEL_WIDTH_DP = 356
+internal const val BENTO_TV_PANEL_END_PADDING_DP = 26
+internal const val BENTO_TV_SUBTITLE_END_INSET_DP = BENTO_TV_PANEL_WIDTH_DP + BENTO_TV_PANEL_END_PADDING_DP
 
 internal val SPEED_OPTION_ROWS = SPEED_OPTIONS.chunked(2)
 internal val BentoPanelShape = RoundedCornerShape(24.dp)
@@ -32,15 +36,11 @@ internal val BentoGlassBrush = Brush.verticalGradient(
 internal val BentoRimBrush = Brush.verticalGradient(
     listOf(CineArkGoldLight.copy(alpha = 0.30f), CineArkGlassBorder),
 )
-internal val BentoTileActiveFocusBrush = Brush.linearGradient(
-    listOf(CineArkPrimary.copy(alpha = 0.62f), CineArkAccent.copy(alpha = 0.44f)),
-)
+internal val BentoTileActiveFocusBrush = TvCinemaFocusGlassBrush
 internal val BentoTileActiveBrush = Brush.linearGradient(
-    listOf(CineArkPrimary.copy(alpha = 0.42f), CineArkAccent.copy(alpha = 0.26f)),
+    listOf(CineArkPrimary.copy(alpha = 0.24f), CineArkAccent.copy(alpha = 0.14f)),
 )
-internal val BentoTileFocusBrush = Brush.linearGradient(
-    listOf(CineArkGlassHighlightStrong, CineArkGlassHighlight),
-)
+internal val BentoTileFocusBrush = TvCinemaFocusGlassBrush
 internal val BentoTileIdleBrush = Brush.linearGradient(
     listOf(CineArkGlassHighlight, CineArkGlassHighlight),
 )
@@ -54,7 +54,6 @@ internal enum class BentoRouteFocusTarget {
     NONE,
     FIRST_CONTENT,
     VERSION_ROW,
-    CHAPTERS_ROW,
     INTRO_MARKS_ROW,
     DANMAKU_PICKER_TILE,
 }
@@ -70,15 +69,12 @@ internal fun resolveBentoRouteFocusTarget(
     activeTab: OsdPanel,
     subRoute: PlaybackSubPanel?,
     hasMultipleVersions: Boolean,
-    hasChapters: Boolean = false,
 ): BentoRouteFocusTarget {
     if (activeTab != prevTab || subRoute == prevSubRoute) return BentoRouteFocusTarget.NONE
     if (subRoute != null) return BentoRouteFocusTarget.FIRST_CONTENT
     return when (prevSubRoute) {
         PlaybackSubPanel.VERSION ->
             if (hasMultipleVersions) BentoRouteFocusTarget.VERSION_ROW else BentoRouteFocusTarget.FIRST_CONTENT
-        PlaybackSubPanel.CHAPTERS ->
-            if (hasChapters) BentoRouteFocusTarget.CHAPTERS_ROW else BentoRouteFocusTarget.FIRST_CONTENT
         PlaybackSubPanel.INTRO_MARKS -> BentoRouteFocusTarget.INTRO_MARKS_ROW
         PlaybackSubPanel.DANMAKU_PICKER -> BentoRouteFocusTarget.DANMAKU_PICKER_TILE
         PlaybackSubPanel.SPEED, null -> BentoRouteFocusTarget.FIRST_CONTENT

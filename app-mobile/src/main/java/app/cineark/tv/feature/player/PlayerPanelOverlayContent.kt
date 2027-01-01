@@ -1,29 +1,56 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.ArkAdaptiveSheet
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.adaptive.arkInteractive
+import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.feature.details.DetailsSeasonListContent
 import app.cineark.tv.feature.details.EpisodeViewMode
 import app.cineark.tv.feature.details.SegmentedEpisodePicker
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaVersion
 import app.cineark.tv.feature.state.PlayerSession
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
 
 @Composable
@@ -42,35 +69,80 @@ internal fun BoxScope.PlayerEpisodeDrawerOverlay(
     onSelectEpisode: (LibraryItem) -> Unit,
     onCloseEpisodeDrawer: () -> Unit,
 ) {
+    var showSeasonSheet by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.56f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onCloseEpisodeDrawer,
             ),
     ) {
-        Box(
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .background(PlayerDrawerScrimBrush)
+                .clip(MobileSheetBottomShape)
+                .background(MobileSheetGlassBrush)
+                .border(0.75.dp, Color.White.copy(alpha = 0.10f), MobileSheetBottomShape)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {},
                 )
-                .displayCutoutPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
                 .navigationBarsPadding()
-                .padding(top = 18.dp, bottom = 14.dp),
+                .padding(top = 10.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(MobileTrackShape)
+                    .background(Color.White.copy(alpha = 0.24f)),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "选集",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.5.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    color = ArkTextPrimary,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .arkInteractive(onClick = onCloseEpisodeDrawer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "关闭选集",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
             SegmentedEpisodePicker(
                 episodes = episodes,
                 currentItemId = session.item.id,
                 seasons = seasons,
                 selectedSeasonId = selectedSeasonId,
                 onSelectSeason = onSelectSeason,
+                onOpenSeasonPicker = if (seasons.size > 1) {
+                    { showSeasonSheet = true }
+                } else null,
                 viewMode = episodeViewMode,
                 onViewModeChange = onSetEpisodeViewMode,
                 onSelectEpisode = { ep ->
@@ -88,6 +160,24 @@ internal fun BoxScope.PlayerEpisodeDrawerOverlay(
                 initialFocusTrigger = episodeDrawerVisible to episodeViewMode,
                 onMoveUpOut = onCloseEpisodeDrawer,
             )
+        }
+        if (showSeasonSheet && seasons.size > 1) {
+            ArkAdaptiveSheet(
+                visible = true,
+                onDismiss = { showSeasonSheet = false },
+                title = "选择季",
+            ) {
+                DetailsSeasonListContent(
+                    seasons = seasons,
+                    selectedSeasonId = selectedSeasonId,
+                    currentSeasonEpisodeCount = episodes.size,
+                    subtitle = session.item.seriesName?.takeIf { it.isNotBlank() },
+                    onPick = { season ->
+                        showSeasonSheet = false
+                        onSelectSeason(season.id)
+                    },
+                )
+            }
         }
     }
 }
@@ -171,14 +261,6 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
         onClearIntroMark(session.item, dur)
         onShowToast("已清除手动标记")
     }
-    val onDoSeekChapter: (DisplayChapter) -> Unit = { ch ->
-        onSetPanel(null)
-        onSetPanelSubRoute(null)
-        onSetPanelOpenedDirectlyToSub(false)
-        onSetReturnToOsd(false)
-        onSetOsdRestoreFocusTarget(null)
-        onShowToast("已跳至：${ch.title} (${formatChapterTimestamp(ch.startMs)})")
-    }
     PlaybackPanel(
         panelKind, session, controller, profile,
         settings, settingsStore, aspectMode, showInfoHud,
@@ -186,6 +268,6 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
         onSetPanelOpenedDirectlyToSub, onSetShowInfoHud, onCloseSidePanelOneStep, onOpenItemDetails,
         onTabChange, onAspectModeChange, onSpeedChanged, onDoSwitchVersion,
         panelProgress, onDoMarkIntroStart, onDoMarkIntroEnd, onDoMarkOutroStart,
-        onDoClearIntroMark, onDoSeekChapter, onShowToast,
+        onDoClearIntroMark,
     )
 }

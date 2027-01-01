@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -53,11 +54,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.theme.ArkFocusBg
+import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
+import app.cineark.tv.core.ui.theme.CinemaPanelBottomFadeBrush
+import app.cineark.tv.core.ui.theme.CinemaPanelTopFadeBrush
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackFocusAttachment
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.server.MediaVersion
@@ -100,18 +109,43 @@ internal fun PlayerBentoOsdPanel(
     val danmakuOn = controller.isDanmakuEnabled()
 
     val tabFocusMap = remember { OsdPanel.entries.associateWith { FocusRequester() } }
-    val firstContentFocus = remember { FocusRequester() }
-    val versionRowFocus = remember { FocusRequester() }
-    val chaptersRowFocus = remember { FocusRequester() }
-    val introMarksRowFocus = remember { FocusRequester() }
-    val danmakuPickerFocus = remember { FocusRequester() }
+    val firstContentFocus = rememberTrackedFocusRequester()
+    val versionRowFocus = rememberTrackedFocusRequester()
+    val introMarksRowFocus = rememberTrackedFocusRequester()
+    val danmakuPickerFocus = rememberTrackedFocusRequester()
     val listScrollState = rememberScrollState()
+    val tabBodyScrollState = rememberScrollState()
+    var panelHasFocus by remember { mutableStateOf(false) }
+    var initialFocusSettled by remember { mutableStateOf(false) }
     var prevActiveTab by remember { mutableStateOf(activeTab) }
     var prevSubRoute by remember { mutableStateOf(subRoute) }
+    val subReturnRef = remember {
+        object {
+            var lastCommittedSubRoute: PlaybackSubPanel? = subRoute
+            var pendingTarget: TrackedFocusRequester? = null
+        }
+    }
+    if (subRoute != subReturnRef.lastCommittedSubRoute) {
+        subReturnRef.pendingTarget = if (subReturnRef.lastCommittedSubRoute != null && subRoute == null) {
+            when (subReturnRef.lastCommittedSubRoute) {
+                PlaybackSubPanel.VERSION -> if (session.item.mediaVersions.size > 1) versionRowFocus else firstContentFocus
+                PlaybackSubPanel.INTRO_MARKS -> introMarksRowFocus
+                PlaybackSubPanel.DANMAKU_PICKER -> danmakuPickerFocus
+                else -> firstContentFocus
+            }
+        } else {
+            firstContentFocus
+        }
+        subReturnRef.lastCommittedSubRoute = subRoute
+    }
 
     LaunchedEffect(Unit) {
-        if (profile.isTv) {
-            requestFocusAfterAttach(firstContentFocus)
+        try {
+            if (profile.isTv && !panelHasFocus) {
+                requestFocusAfterAttach(firstContentFocus.requester)
+            }
+        } finally {
+            initialFocusSettled = true
         }
     }
     LaunchedEffect(activeTab, subRoute) {
@@ -121,21 +155,24 @@ internal fun PlayerBentoOsdPanel(
             activeTab = activeTab,
             subRoute = subRoute,
             hasMultipleVersions = session.item.mediaVersions.size > 1,
-            hasChapters = hasNavigableChapters(session.item.chapters),
         )
         prevActiveTab = activeTab
         prevSubRoute = subRoute
         listScrollState.scrollTo(0)
-        if (profile.isTv && focusTarget != BentoRouteFocusTarget.NONE) {
-            val requester = when (focusTarget) {
-                BentoRouteFocusTarget.FIRST_CONTENT -> firstContentFocus
-                BentoRouteFocusTarget.VERSION_ROW -> versionRowFocus
-                BentoRouteFocusTarget.CHAPTERS_ROW -> chaptersRowFocus
-                BentoRouteFocusTarget.INTRO_MARKS_ROW -> introMarksRowFocus
-                BentoRouteFocusTarget.DANMAKU_PICKER_TILE -> danmakuPickerFocus
-                BentoRouteFocusTarget.NONE -> null
+        tabBodyScrollState.scrollTo(0)
+        try {
+            if (profile.isTv && focusTarget != BentoRouteFocusTarget.NONE) {
+                val requester = when (focusTarget) {
+                    BentoRouteFocusTarget.FIRST_CONTENT -> firstContentFocus.requester
+                    BentoRouteFocusTarget.VERSION_ROW -> versionRowFocus.requester
+                    BentoRouteFocusTarget.INTRO_MARKS_ROW -> introMarksRowFocus.requester
+                    BentoRouteFocusTarget.DANMAKU_PICKER_TILE -> danmakuPickerFocus.requester
+                    BentoRouteFocusTarget.NONE -> null
+                }
+                requester?.let { requestFocusAfterAttach(it) }
             }
-            requester?.let { requestFocusAfterAttach(it) }
+        } finally {
+            subReturnRef.pendingTarget = null
         }
     }
 
@@ -150,10 +187,10 @@ internal fun PlayerBentoOsdPanel(
 
     val panelSizing = when {
         profile.isTv -> Modifier
-            .padding(end = 26.dp, bottom = 22.dp)
-            .width(412.dp)
+            .padding(end = BENTO_TV_PANEL_END_PADDING_DP.dp, bottom = 22.dp)
+            .width(BENTO_TV_PANEL_WIDTH_DP.dp)
             .wrapContentHeight()
-            .heightIn(max = 560.dp)
+            .heightIn(max = 496.dp)
         profile.isLandscape -> Modifier
             .displayCutoutPadding()
             .padding(end = 12.dp, top = 12.dp, bottom = 12.dp)
@@ -179,7 +216,24 @@ internal fun PlayerBentoOsdPanel(
                 .clip(BentoPanelShape)
                 .background(BentoGlassBrush)
                 .border(1.dp, BentoRimBrush, BentoPanelShape)
-                .focusProperties { exit = { FocusRequester.Cancel } }
+                .onFocusChanged { panelHasFocus = it.hasFocus }
+                .focusProperties {
+                    enter = {
+                        if (profile.isTv && !panelHasFocus) {
+                            val pending = subReturnRef.pendingTarget
+                            val candidate = pending ?: firstContentFocus
+                            when {
+                                candidate.isAttached -> candidate.requester
+                                pending == null && firstContentFocus.isAttached -> firstContentFocus.requester
+                                !initialFocusSettled || pending != null -> FocusRequester.Cancel
+                                else -> FocusRequester.Default
+                            }
+                        } else {
+                            FocusRequester.Default
+                        }
+                    }
+                    exit = { FocusRequester.Cancel }
+                }
                 .focusGroup()
                 .then(
                     if (!profile.isTv) {
@@ -192,22 +246,28 @@ internal fun PlayerBentoOsdPanel(
                         Modifier
                     },
                 )
-                .padding(16.dp),
+                .padding(14.dp),
         ) {
+            val tabAttachmentMap = remember { OsdPanel.entries.associateWith { FocusAttachmentCounter() } }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(BentoTabBarShape)
-                    .background(CineArkBg.copy(alpha = 0.33f))
-                    .border(1.dp, CineArkGlassBorder, BentoTabBarShape)
+                    .background(CineArkBg.copy(alpha = 0.42f))
                     .padding(4.dp)
                     .focusProperties {
-                        enter = { tabFocusMap.getValue(activeTab) }
+                        enter = {
+                            if (tabAttachmentMap.getValue(activeTab).isAttached) {
+                                tabFocusMap.getValue(activeTab)
+                            } else {
+                                FocusRequester.Default
+                            }
+                        }
                     }
                     .focusGroup()
                     .onPreviewKeyEvent { event ->
                         if (event.type == KeyEventType.KeyDown && event.key == Key.DirectionDown) {
-                            runCatching { firstContentFocus.requestFocus() }
+                            runCatching { firstContentFocus.requester.requestFocus() }
                             true
                         } else false
                     },
@@ -220,14 +280,21 @@ internal fun PlayerBentoOsdPanel(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(32.dp)
+                            .height(30.dp)
                             .clip(BentoTabItemShape)
-                            .background(if (focused || isSelected) CineArkGlassHighlightStrong else Color.Transparent)
+                            .background(
+                                when {
+                                    focused -> ArkFocusBg
+                                    isSelected -> CineArkGlassHighlightStrong
+                                    else -> Color.Transparent
+                                },
+                            )
                             .border(
-                                width = if (focused) 1.dp else 0.dp,
+                                width = if (focused) 2.dp else 0.dp,
                                 color = if (focused) CineArkGoldLight else Color.Transparent,
                                 shape = BentoTabItemShape,
                             )
+                            .trackFocusAttachment(tabAttachmentMap.getValue(tab))
                             .focusRequester(tabFocusMap.getValue(tab))
                             .onFocusChanged {
                                 focused = it.isFocused || it.hasFocus
@@ -261,7 +328,7 @@ internal fun PlayerBentoOsdPanel(
                                 val staysOnRoot = activeTab == tab && subRoute == null
                                 onTabChange(tab)
                                 if (staysOnRoot) {
-                                    runCatching { firstContentFocus.requestFocus() }
+                                    runCatching { firstContentFocus.requester.requestFocus() }
                                 }
                             },
                         contentAlignment = Alignment.Center,
@@ -270,111 +337,144 @@ internal fun PlayerBentoOsdPanel(
                             text = tab.tabLabel,
                             style = MaterialTheme.typography.labelLarge,
                             fontSize = 13.sp,
-                            fontWeight = if (isSelected || focused) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (isSelected || focused) Color.White else ArkTextSecondary,
+                            fontWeight = if (focused) FontWeight.Bold else if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = when {
+                                focused -> ArkFocusText
+                                isSelected -> Color.White
+                                else -> ArkTextSecondary
+                            },
                             maxLines = 1,
                         )
                     }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
 
-            when {
-                activeTab == OsdPanel.DANMAKU && subRoute == PlaybackSubPanel.DANMAKU_PICKER -> {
-                    BentoDanmakuPickerSubPanel(
-                        subRoute = subRoute,
-                        dmState = dmState,
-                        session = session,
-                        controller = controller,
-                        settings = settings,
-                        profile = profile,
-                        firstContentFocus = firstContentFocus,
-                        focusTab = focusTab,
-                        openedDirectlyToSub = openedDirectlyToSub,
-                        onSubRouteChange = onSubRouteChange,
-                        onClosePanel = onClosePanel,
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(tabBodyScrollState),
+                ) {
+                    when {
+                        activeTab == OsdPanel.DANMAKU && subRoute == PlaybackSubPanel.DANMAKU_PICKER -> {
+                            BentoDanmakuPickerSubPanel(
+                                subRoute = subRoute,
+                                dmState = dmState,
+                                session = session,
+                                controller = controller,
+                                settings = settings,
+                                profile = profile,
+                                firstContentFocus = firstContentFocus,
+                                focusTab = focusTab,
+                                openedDirectlyToSub = openedDirectlyToSub,
+                                onSubRouteChange = onSubRouteChange,
+                                onClosePanel = onClosePanel,
+                            )
+                        }
+                        activeTab == OsdPanel.DANMAKU -> BentoDanmakuRootTab(
+                            dmState = dmState,
+                            danmakuOn = danmakuOn,
+                            controller = controller,
+                            settings = settings,
+                            settingsStore = settingsStore,
+                            firstContentFocus = firstContentFocus,
+                            pickerFocus = danmakuPickerFocus,
+                            focusTab = focusTab,
+                            onOpenPicker = { onSubRouteChange(PlaybackSubPanel.DANMAKU_PICKER) },
+                        )
+                        activeTab == OsdPanel.SUBTITLE -> BentoSubtitleTab(
+                            subTracks = subTracks,
+                            selectedSub = selectedSub,
+                            controller = controller,
+                            settings = settings,
+                            settingsStore = settingsStore,
+                            listScrollState = listScrollState,
+                            firstContentFocus = firstContentFocus,
+                            focusTab = focusTab,
+                            onClosePanel = onClosePanel,
+                        )
+                        activeTab == OsdPanel.AUDIO -> BentoAudioTab(
+                            audioTracks = audioTracks,
+                            selectedAud = selectedAud,
+                            controller = controller,
+                            settings = settings,
+                            settingsStore = settingsStore,
+                            listScrollState = listScrollState,
+                            firstContentFocus = firstContentFocus,
+                            focusTab = focusTab,
+                            onClosePanel = onClosePanel,
+                        )
+                        activeTab == OsdPanel.PLAYBACK && subRoute != null -> BentoPlaybackSubPanel(
+                            subRoute = subRoute,
+                            session = session,
+                            controller = controller,
+                            currentSpeed = currentSpeed,
+                            profile = profile,
+                            openedDirectlyToSub = openedDirectlyToSub,
+                            firstContentFocus = firstContentFocus,
+                            listScrollState = listScrollState,
+                            focusTab = focusTab,
+                            livePosMs = livePosMs,
+                            liveDurMs = liveDurMs,
+                            onSpeedChanged = onSpeedChanged,
+                            onSwitchVersion = onSwitchVersion,
+                            onMarkIntroStart = onMarkIntroStart,
+                            onMarkIntroEnd = onMarkIntroEnd,
+                            onMarkOutroStart = onMarkOutroStart,
+                            onClearIntroMark = onClearIntroMark,
+                            onSeekChapter = onSeekChapter,
+                            onSubRouteChange = onSubRouteChange,
+                            onClosePanel = onClosePanel,
+                        )
+                        else -> BentoPlaybackRootTab(
+                            session = session,
+                            controller = controller,
+                            settings = settings,
+                            settingsStore = settingsStore,
+                            currentSpeed = currentSpeed,
+                            aspectMode = aspectMode,
+                            showInfoHud = showInfoHud,
+                            livePosMs = livePosMs,
+                            liveDurMs = liveDurMs,
+                            firstContentFocus = firstContentFocus,
+                            versionRowFocus = versionRowFocus,
+                            introMarksRowFocus = introMarksRowFocus,
+                            focusTab = focusTab,
+                            onAspectModeChange = onAspectModeChange,
+                            onToggleInfoHud = onToggleInfoHud,
+                            onSubRouteChange = onSubRouteChange,
+                            onClosePanel = onClosePanel,
+                        )
+                    }
+                }
+                if (tabBodyScrollState.canScrollBackward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .background(CinemaPanelTopFadeBrush),
                     )
                 }
-                activeTab == OsdPanel.DANMAKU -> BentoDanmakuRootTab(
-                    dmState = dmState,
-                    danmakuOn = danmakuOn,
-                    controller = controller,
-                    settings = settings,
-                    settingsStore = settingsStore,
-                    firstContentFocus = firstContentFocus,
-                    pickerFocus = danmakuPickerFocus,
-                    focusTab = focusTab,
-                    onOpenPicker = { onSubRouteChange(PlaybackSubPanel.DANMAKU_PICKER) },
-                )
-                activeTab == OsdPanel.SUBTITLE -> BentoSubtitleTab(
-                    subTracks = subTracks,
-                    selectedSub = selectedSub,
-                    controller = controller,
-                    settings = settings,
-                    settingsStore = settingsStore,
-                    listScrollState = listScrollState,
-                    firstContentFocus = firstContentFocus,
-                    focusTab = focusTab,
-                    onClosePanel = onClosePanel,
-                )
-                activeTab == OsdPanel.AUDIO -> BentoAudioTab(
-                    audioTracks = audioTracks,
-                    selectedAud = selectedAud,
-                    controller = controller,
-                    settings = settings,
-                    settingsStore = settingsStore,
-                    listScrollState = listScrollState,
-                    firstContentFocus = firstContentFocus,
-                    focusTab = focusTab,
-                    onClosePanel = onClosePanel,
-                )
-                activeTab == OsdPanel.PLAYBACK && subRoute != null -> BentoPlaybackSubPanel(
-                    subRoute = subRoute,
-                    session = session,
-                    controller = controller,
-                    currentSpeed = currentSpeed,
-                    profile = profile,
-                    openedDirectlyToSub = openedDirectlyToSub,
-                    firstContentFocus = firstContentFocus,
-                    listScrollState = listScrollState,
-                    focusTab = focusTab,
-                    livePosMs = livePosMs,
-                    liveDurMs = liveDurMs,
-                    onSpeedChanged = onSpeedChanged,
-                    onSwitchVersion = onSwitchVersion,
-                    onMarkIntroStart = onMarkIntroStart,
-                    onMarkIntroEnd = onMarkIntroEnd,
-                    onMarkOutroStart = onMarkOutroStart,
-                    onClearIntroMark = onClearIntroMark,
-                    onSeekChapter = onSeekChapter,
-                    onSubRouteChange = onSubRouteChange,
-                    onClosePanel = onClosePanel,
-                )
-                else -> BentoPlaybackRootTab(
-                    session = session,
-                    controller = controller,
-                    settings = settings,
-                    settingsStore = settingsStore,
-                    currentSpeed = currentSpeed,
-                    aspectMode = aspectMode,
-                    showInfoHud = showInfoHud,
-                    livePosMs = livePosMs,
-                    liveDurMs = liveDurMs,
-                    firstContentFocus = firstContentFocus,
-                    versionRowFocus = versionRowFocus,
-                    chaptersRowFocus = chaptersRowFocus,
-                    introMarksRowFocus = introMarksRowFocus,
-                    focusTab = focusTab,
-                    onAspectModeChange = onAspectModeChange,
-                    onToggleInfoHud = onToggleInfoHud,
-                    onSubRouteChange = onSubRouteChange,
-                    onClosePanel = onClosePanel,
-                )
+                if (tabBodyScrollState.canScrollForward) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .background(CinemaPanelBottomFadeBrush),
+                    )
+                }
             }
 
             if (profile.isTv) {
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(8.dp))
                 val backHint = if (returnToOsd) "返回控制栏" else "返回收起"
                 val hintText = when {
                     subRoute == PlaybackSubPanel.DANMAKU_PICKER -> "确定输入/选集 · 返回上一步"
@@ -385,8 +485,8 @@ internal fun PlayerBentoOsdPanel(
                 Text(
                     text = hintText,
                     style = MaterialTheme.typography.labelSmall,
-                    fontSize = 11.sp,
-                    color = CineArkOnDark.copy(alpha = 0.47f),
+                    fontSize = 11.5.sp,
+                    color = CineArkOnDark.copy(alpha = 0.56f),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,

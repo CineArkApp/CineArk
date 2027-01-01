@@ -41,9 +41,6 @@ internal fun CineArkAppHost(
     val accountState by vm.accountState.collectAsStateWithLifecycle()
     val appSettings by vm.settingsStore.state.collectAsState()
     val tvSettings = rememberTvSettings(vm.settingsStore)
-    val hasAllLibrariesGrid by remember(vm) {
-        vm.personalState.map { it.allLibrariesGridServer != null }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
     val hasPersonalExpandedGrid by remember(vm) {
         vm.personalState.map { it.personalExpandedGrid != null }.distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
@@ -59,8 +56,10 @@ internal fun CineArkAppHost(
             vm.observePersonal(nav.dashboardTab)
         }
     }
-    LaunchedEffect(nav.serverDrawerVisible, hasAllLibrariesGrid, accountState.servers, accountState.isolatedAccountMode) {
-        if ((nav.serverDrawerVisible || hasAllLibrariesGrid) && accountState.servers.isNotEmpty()) {
+    val needsMultiServerLibraries = (activeRoute == Route.Dashboard && nav.dashboardTab != DashboardTab.HOME) ||
+        activeRoute == Route.Settings
+    LaunchedEffect(needsMultiServerLibraries, accountState.servers, accountState.isolatedAccountMode) {
+        if (needsMultiServerLibraries && accountState.servers.isNotEmpty()) {
             vm.loadAllServerLibraries()
         }
     }
@@ -81,10 +80,8 @@ internal fun CineArkAppHost(
 
     val accountOverlayActive = activeRoute == Route.WhoIsWatching &&
         (nav.menuAccount != null || nav.editingProfileAccount != null || nav.editingRouteAccount != null)
-    val rootDrawerOrGridActive = (activeRoute == Route.Dashboard || activeRoute == Route.Search) &&
-        (nav.serverDrawerVisible || hasAllLibrariesGrid)
     val dashboardOverlayActive = activeRoute == Route.Dashboard && hasPersonalExpandedGrid
-    val hasOverlay = accountOverlayActive || rootDrawerOrGridActive || dashboardOverlayActive
+    val hasOverlay = accountOverlayActive || dashboardOverlayActive
     ArkBackHandler(enabled = hasOverlay) {
         when {
             accountOverlayActive && nav.editingProfileAccount != null -> nav.editingProfileAccount = null
@@ -93,8 +90,6 @@ internal fun CineArkAppHost(
                 nav.editingRouteAccount = null
             }
             accountOverlayActive && nav.menuAccount != null -> nav.menuAccount = null
-            rootDrawerOrGridActive && nav.serverDrawerVisible -> nav.serverDrawerVisible = false
-            rootDrawerOrGridActive && hasAllLibrariesGrid -> vm.closeAllLibrariesGrid()
             dashboardOverlayActive && hasPersonalExpandedGrid -> {
                 nav.personalExpandedReturnCardKey = null
                 vm.closePersonalExpandedGrid()
@@ -120,7 +115,12 @@ internal fun CineArkAppHost(
     LaunchedEffect(completedTick) {
         if (completedTick > 0) {
             vm.consumePlaybackCompleted(completedTick)
-            nav.exitPlayerOnComplete(hasServers, vm.detailsState.value.currentItem)
+            val sessionItem = vm.currentSession.value?.item
+            if (sessionItem?.id == "ext") {
+                nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null)
+            } else {
+                nav.exitPlayerOnComplete(hasServers, sessionItem ?: vm.detailsState.value.currentItem)
+            }
         }
     }
 
@@ -129,18 +129,14 @@ internal fun CineArkAppHost(
         return
     }
     Box(Modifier.fillMaxSize()) {
-        val hasRootOverlay = rootDrawerOrGridActive
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .focusProperties {
-                    enter = { if (hasRootOverlay) FocusRequester.Cancel else FocusRequester.Default }
-                }
                 .focusGroup(),
         ) {
             when (activeRoute) {
-                Route.Dashboard -> DashboardRouteHost(accountState, appSettings, tvSettings, hasServers, hasRootOverlay, vm, nav)
-                Route.Search -> SearchRouteHost(accountState, appSettings, tvSettings, hasServers, hasRootOverlay, vm, nav)
+                Route.Dashboard -> DashboardRouteHost(accountState, appSettings, tvSettings, hasServers, false, vm, nav)
+                Route.Search -> SearchRouteHost(accountState, appSettings, tvSettings, hasServers, false, vm, nav)
                 Route.Library -> LibraryRouteHost(accountState, appSettings, tvSettings, hasServers, vm, nav)
                 Route.Details -> DetailsRouteHost(accountState, appSettings, tvSettings, hasServers, vm, nav, onStartExternalIntent)
                 Route.PersonDetails -> PersonDetailsRouteHost(appSettings, tvSettings, hasServers, vm, nav)
@@ -152,38 +148,5 @@ internal fun CineArkAppHost(
                 Route.AddAccount -> AddAccountRouteHost(context, activeRoute, accountState, hasServers, vm, nav)
             }
         }
-        CineArkDrawerOverlaySubscriptionHost(activeRoute, hasServers, accountState, appSettings, tvSettings, vm, nav)
     }
-}
-
-@Composable
-private fun CineArkDrawerOverlaySubscriptionHost(
-    activeRoute: Route,
-    hasServers: Boolean,
-    accountState: app.cineark.tv.feature.state.AccountUiState,
-    appSettings: app.cineark.tv.core.settings.AppSettingsStore.Settings,
-    tvSettings: TvSettings,
-    vm: MainViewModel,
-    nav: AppNavigationController,
-) {
-    if (activeRoute != Route.Dashboard && activeRoute != Route.Search) return
-    val personalState by vm.personalState.collectAsStateWithLifecycle()
-    val homeLibraryViews by remember(vm) {
-        vm.homeState.map { it.libraryViews }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = emptyList())
-    val hasHomeItems by remember(vm) {
-        vm.homeState.map { it.items.isNotEmpty() }.distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
-    CineArkDrawerAndLibraryGridHost(
-        activeRoute = activeRoute,
-        hasServers = hasServers,
-        accountState = accountState,
-        personalState = personalState,
-        homeLibraryViews = homeLibraryViews,
-        hasHomeItems = hasHomeItems,
-        appSettings = appSettings,
-        tvSettings = tvSettings,
-        vm = vm,
-        nav = nav,
-    )
 }

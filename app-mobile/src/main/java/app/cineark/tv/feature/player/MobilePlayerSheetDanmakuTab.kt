@@ -38,12 +38,15 @@ import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.arkInteractive
-import app.cineark.tv.core.ui.theme.ArkFocusBg
-import app.cineark.tv.core.ui.theme.ArkFocusText
+import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkFocusSurfaceStrong
+import app.cineark.tv.core.ui.theme.CineArkFocusText
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
+import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkSuccessSoft
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.feature.danmaku.DanmakuCandidateAnime
@@ -109,7 +112,7 @@ internal fun MobileSheetDanmakuPickerSubTab(
                     .height(44.dp)
                     .clip(MobileSheetRowShape)
                     .background(Color.Black.copy(alpha = 0.28f))
-                    .border(1.dp, CineArkGlassBorder.copy(alpha = 0.6f), MobileSheetRowShape)
+                    .border(1.dp, CineArkGlassBorder, MobileSheetRowShape)
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -133,7 +136,8 @@ internal fun MobileSheetDanmakuPickerSubTab(
                 modifier = Modifier
                     .height(44.dp)
                     .clip(MobileSheetRowShape)
-                    .background(ArkFocusBg)
+                    .background(CineArkFocusSurfaceStrong)
+                    .border(1.dp, CineArkGoldLight.copy(alpha = 0.65f), MobileSheetRowShape)
                     .arkInteractive(onClick = triggerSearch)
                     .padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
@@ -142,7 +146,7 @@ internal fun MobileSheetDanmakuPickerSubTab(
                     text = if (controller.danmakuSearchLoading) "…" else "搜索",
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ArkFocusText,
+                    color = CineArkFocusText,
                 )
             }
         }
@@ -247,13 +251,33 @@ internal fun MobileSheetDanmakuRootTab(
     onSubRouteChange: (PlaybackSubPanel?) -> Unit,
 ) {
     val (dmSub, dmWarn) = formatDanmakuTileStatus(dmState.loading, dmState.count, dmState.message)
+    fun syncDanmakuStyle(
+        opacity: Float = settings.danmakuOpacity,
+        fontSize: String = settings.danmakuFontSize,
+        speed: String = settings.danmakuSpeed,
+        area: String = settings.danmakuArea,
+        blockTop: Boolean = settings.danmakuBlockTop,
+        blockBottom: Boolean = settings.danmakuBlockBottom,
+        blockColor: Boolean = settings.danmakuBlockColor,
+        density: String = settings.danmakuDensity,
+    ) {
+        controller.applyDanmakuStyle(
+            opacity = opacity,
+            fontSizeLabel = fontSize,
+            speedLabel = speed,
+            areaLabel = area,
+            blockTop = blockTop,
+            blockBottom = blockBottom,
+            blockColor = blockColor,
+            densityLabel = density,
+        )
+    }
     MobileSheetSectionLabel("弹幕控制")
-    MobileSheetActionRow(
+    MobileSheetToggleRow(
         icon = Icons.Rounded.ChatBubbleOutline,
-        title = "弹幕",
-        trailingText = if (danmakuOn) "已开启" else "已关闭",
-        accent = if (danmakuOn) CineArkGoldLight else ArkTextSecondary,
-        onClick = {
+        title = "弹幕显示",
+        checked = danmakuOn,
+        onToggle = {
             controller.setDanmakuEnabled(!danmakuOn)
             settingsStore?.setDanmakuEnabled(!danmakuOn)
         },
@@ -291,7 +315,7 @@ internal fun MobileSheetDanmakuRootTab(
         onSelect = { label ->
             val next = label.removeSuffix("%").toIntOrNull()?.div(100f) ?: return@MobileSheetSegmentedRow
             settingsStore?.setDanmakuOpacity(next)
-            controller.applyDanmakuStyle(next, settings.danmakuFontSize, settings.danmakuSpeed, settings.danmakuArea)
+            syncDanmakuStyle(opacity = next)
         },
     )
     MobileSheetSectionLabel("字号")
@@ -300,7 +324,7 @@ internal fun MobileSheetDanmakuRootTab(
         selected = settings.danmakuFontSize,
         onSelect = { next ->
             settingsStore?.setDanmakuFontSize(next)
-            controller.applyDanmakuStyle(settings.danmakuOpacity, next, settings.danmakuSpeed, settings.danmakuArea)
+            syncDanmakuStyle(fontSize = next)
         },
     )
     MobileSheetSectionLabel("滚动速度")
@@ -309,7 +333,7 @@ internal fun MobileSheetDanmakuRootTab(
         selected = settings.danmakuSpeed,
         onSelect = { next ->
             settingsStore?.setDanmakuSpeed(next)
-            controller.applyDanmakuStyle(settings.danmakuOpacity, settings.danmakuFontSize, next, settings.danmakuArea)
+            syncDanmakuStyle(speed = next)
         },
     )
     MobileSheetSectionLabel("显示区域")
@@ -319,7 +343,66 @@ internal fun MobileSheetDanmakuRootTab(
         onSelect = { short ->
             val next = MobileDmAreaSteps.firstOrNull { danmakuAreaShortLabel(it) == short } ?: "全屏"
             settingsStore?.setDanmakuArea(next)
-            controller.applyDanmakuStyle(settings.danmakuOpacity, settings.danmakuFontSize, settings.danmakuSpeed, next)
+            syncDanmakuStyle(area = next)
         },
     )
+    MobileSheetSectionLabel("同屏密度")
+    MobileSheetSegmentedRow(
+        options = MobileDmDensitySteps,
+        selected = settings.danmakuDensity,
+        onSelect = { next ->
+            settingsStore?.setDanmakuDensity(next)
+            syncDanmakuStyle(density = next)
+        },
+    )
+    MobileSheetSectionLabel("弹幕屏蔽")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MobileSheetRowShape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        val filters = listOf(
+            Triple("禁顶部", settings.danmakuBlockTop) {
+                val next = !settings.danmakuBlockTop
+                settingsStore?.setDanmakuBlockTop(next)
+                syncDanmakuStyle(blockTop = next)
+            },
+            Triple("禁底部", settings.danmakuBlockBottom) {
+                val next = !settings.danmakuBlockBottom
+                settingsStore?.setDanmakuBlockBottom(next)
+                syncDanmakuStyle(blockBottom = next)
+            },
+            Triple("禁彩色", settings.danmakuBlockColor) {
+                val next = !settings.danmakuBlockColor
+                settingsStore?.setDanmakuBlockColor(next)
+                syncDanmakuStyle(blockColor = next)
+            },
+        )
+        filters.forEach { (label, active, toggle) ->
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .clip(MobileSheetTabShape)
+                    .background(if (active) CineArkPrimary.copy(alpha = 0.24f) else Color.Transparent)
+                    .then(
+                        if (active) Modifier.border(1.dp, ArkAccentGold.copy(alpha = 0.62f), MobileSheetTabShape)
+                        else Modifier,
+                    )
+                    .arkInteractive(onClick = toggle),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 13.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (active) CineArkGoldLight else CineArkOnDark.copy(alpha = 0.78f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }

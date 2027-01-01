@@ -1,6 +1,6 @@
 package app.cineark.tv.feature.settings
 
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
@@ -19,7 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
@@ -31,6 +31,11 @@ import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.SettingsBackAction
 import app.cineark.tv.core.ui.adaptive.resolveSettingsBackAction
 import app.cineark.tv.core.ui.adaptive.resolveSettingsLayoutMode
+import app.cineark.tv.core.ui.theme.rememberOverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
+import app.cineark.tv.feature.home.TvLibraryLayoutServerOption
+import app.cineark.tv.feature.home.TvServerLibraryLayoutOverlay
 import app.cineark.tv.feature.server.MediaLibraryView
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -56,6 +61,8 @@ fun SettingsScreenV2(
     libraryViews: List<MediaLibraryView> = emptyList(),
     activeAccountLabel: String? = null,
     activeServerLabel: String? = null,
+    activeServerId: String? = null,
+    libraryLayoutServerOptions: List<TvLibraryLayoutServerOption> = emptyList(),
 ) {
     val profile = LocalArkUiProfile.current
     val layoutMode = resolveSettingsLayoutMode(profile)
@@ -71,7 +78,32 @@ fun SettingsScreenV2(
     var inspector by remember { mutableStateOf(defaultInspectorFor(SettingsCategory.DisplayVisual, profile)) }
 
     val railFocusRequesters = remember { SettingsCategory.entries.associateWith { FocusRequester() } }
-    val subParentFocusRequesters = remember { SettingsSubPage.entries.associateWith { FocusRequester() } }
+    val subParentFocusRequesters = remember { SettingsSubPage.entries.associateWith { TrackedFocusRequester() } }
+    val subPageReturnGate = rememberOverlayReturnFocusGate(isOverlayOpen = activeSubPage != null) {
+        lastSubPage?.let { subParentFocusRequesters[it] }
+    }
+    val libraryLayoutFocus = rememberTrackedFocusRequester()
+    var showLibraryLayoutOverlay by remember { mutableStateOf(false) }
+    var hadLibraryLayoutModal by remember { mutableStateOf(false) }
+    var restoringLibraryLayoutFocus by remember { mutableStateOf(false) }
+    if (showLibraryLayoutOverlay && !restoringLibraryLayoutFocus) {
+        restoringLibraryLayoutFocus = true
+    }
+    val effectiveLayoutOptions = remember(libraryLayoutServerOptions, activeServerId, activeServerLabel, libraryViews) {
+        if (libraryLayoutServerOptions.isNotEmpty()) {
+            libraryLayoutServerOptions
+        } else if (!activeServerId.isNullOrBlank()) {
+            listOf(
+                TvLibraryLayoutServerOption(
+                    serverId = activeServerId,
+                    serverName = activeServerLabel.orEmpty().ifBlank { "当前服务器" },
+                    views = libraryViews,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+    }
     val middleScrollState = rememberScrollState()
     val fallbackFlow = remember { MutableStateFlow(AppSettingsStore.Settings()) }
     val settings by (store?.state ?: fallbackFlow).collectAsState()
@@ -89,34 +121,40 @@ fun SettingsScreenV2(
     LaunchedEffect(selected) {
         if (activeSubPage == null) inspector = defaultInspectorFor(selected, profile)
     }
-    // 从子页返回时恢复进入前的滚动位置并跨帧确认还原父行焦点（期间锁定左栏避免首帧抢焦）
+    // 从子页返回时恢复进入前的滚动位置并跨帧确认还原父行焦点（期间锁定左栏并经 subPageReturnGate 当帧直达，杜绝闪中栏首项）
     LaunchedEffect(activeSubPage) {
         if (activeSubPage == null && lastSubPage != null) {
             val prev = lastSubPage
-            withFrameNanos { }
-            if (savedScrollBeforeSubPage > 0) {
-                middleScrollState.scrollTo(savedScrollBeforeSubPage.coerceIn(0, middleScrollState.maxValue))
+            val returnEpoch = subPageReturnGate.currentEpoch()
+            try {
                 withFrameNanos { }
-            }
-            if (prev != null) {
-                var landed = false
-                for (attempt in 0 until 24) {
-                    val ok = runCatching { subParentFocusRequesters[prev]?.requestFocus() }.isSuccess
+                if (savedScrollBeforeSubPage > 0) {
+                    middleScrollState.scrollTo(savedScrollBeforeSubPage.coerceIn(0, middleScrollState.maxValue))
                     withFrameNanos { }
-                    if (ok && latestMiddlePaneFocused) {
+                }
+                if (prev != null) {
+                    var landed = false
+                    for (attempt in 0 until 24) {
+                        val ok = runCatching { subParentFocusRequesters[prev]?.requester?.requestFocus() }.isSuccess
                         withFrameNanos { }
-                        if (latestMiddlePaneFocused) {
-                            landed = true
-                            break
+                        if (ok && latestMiddlePaneFocused) {
+                            withFrameNanos { }
+                            if (latestMiddlePaneFocused) {
+                                landed = true
+                                break
+                            }
                         }
+                        if (attempt >= 10) kotlinx.coroutines.delay(16)
                     }
-                    if (attempt >= 10) kotlinx.coroutines.delay(16)
+                    if (!landed && !latestMiddlePaneFocused) {
+                        subPageReturnGate.disarmReturn(returnEpoch)
+                        runCatching { railFocusRequesters[selected]?.requestFocus() }
+                    }
                 }
-                if (!landed && !latestMiddlePaneFocused) {
-                    runCatching { railFocusRequesters[selected]?.requestFocus() }
-                }
+            } finally {
+                lastSubPage = null
+                subPageReturnGate.disarmReturn(returnEpoch)
             }
-            lastSubPage = null
         }
     }
     // 关闭扫码备份弹窗后，将焦点精确恢复到触发弹窗的备份项（期间锁定左栏防止首帧自动落焦到第 0 分类切走页面）。
@@ -125,20 +163,62 @@ fun SettingsScreenV2(
     if (backup.modalOpen && !restoringBackupModalFocus) {
         restoringBackupModalFocus = true
     }
+    val anyModalOpen = backup.modalOpen || showLibraryLayoutOverlay
+    val modalReturnGate = rememberOverlayReturnFocusGate(isOverlayOpen = anyModalOpen) {
+        when {
+            hadLibraryLayoutModal || showLibraryLayoutOverlay || restoringLibraryLayoutFocus -> libraryLayoutFocus
+            hadBackupModal || backup.modalOpen || restoringBackupModalFocus -> backup.pendingReturnFocus()
+            else -> null
+        }
+    }
     LaunchedEffect(backup.modalOpen) {
         if (backup.modalOpen) {
             hadBackupModal = true
         } else if (hadBackupModal) {
+            val returnEpoch = modalReturnGate.currentEpoch()
             hadBackupModal = false
             try {
                 val restored = backup.restoreFocusAfterModal?.invoke() == true
                 if (!restored && !latestMiddlePaneFocused) {
                     restoringBackupModalFocus = false
+                    modalReturnGate.disarmReturn(returnEpoch)
                     withFrameNanos { }
                     runCatching { railFocusRequesters[selected]?.requestFocus() }
                 }
             } finally {
                 restoringBackupModalFocus = false
+                modalReturnGate.disarmReturn(returnEpoch)
+            }
+        }
+    }
+
+    LaunchedEffect(showLibraryLayoutOverlay) {
+        if (showLibraryLayoutOverlay) {
+            hadLibraryLayoutModal = true
+        } else if (hadLibraryLayoutModal) {
+            val returnEpoch = modalReturnGate.currentEpoch()
+            hadLibraryLayoutModal = false
+            try {
+                if (!latestMiddlePaneFocused) {
+                    withFrameNanos { }
+                    var landed = false
+                    for (attempt in 0 until 16) {
+                        val ok = runCatching { libraryLayoutFocus.requester.requestFocus() }.isSuccess
+                        withFrameNanos { }
+                        if (ok && latestMiddlePaneFocused) {
+                            landed = true
+                            break
+                        }
+                        if (attempt >= 8) kotlinx.coroutines.delay(16)
+                    }
+                    if (!landed && !latestMiddlePaneFocused) {
+                        modalReturnGate.disarmReturn(returnEpoch)
+                        runCatching { railFocusRequesters[selected]?.requestFocus() }
+                    }
+                }
+            } finally {
+                restoringLibraryLayoutFocus = false
+                modalReturnGate.disarmReturn(returnEpoch)
             }
         }
     }
@@ -149,7 +229,7 @@ fun SettingsScreenV2(
         compactDetailOpen = false,
         middlePaneFocused = middlePaneFocused,
     )
-    ArkBackHandler(enabled = !backup.modalOpen && backAction != SettingsBackAction.EXIT_SCREEN) {
+    ArkBackHandler(enabled = !backup.modalOpen && !showLibraryLayoutOverlay && backAction != SettingsBackAction.EXIT_SCREEN) {
         when (backAction) {
             SettingsBackAction.CLOSE_SUB_PAGE -> activeSubPage = null
             SettingsBackAction.FOCUS_RAIL -> runCatching { railFocusRequesters[selected]?.requestFocus() }
@@ -175,20 +255,41 @@ fun SettingsScreenV2(
         )
     }
 
-    val ambientTintState = animateColorAsState(
-        targetValue = selected.accent.copy(alpha = 0.14f),
-        animationSpec = tween(280),
-        label = "settingsAmbientTint",
-    )
+    val targetAmbientTint = selected.accent.copy(alpha = 0.14f)
+    var prevAmbientTint by remember { mutableStateOf(targetAmbientTint) }
+    var currentAmbientTint by remember { mutableStateOf(targetAmbientTint) }
+    val ambientFade = remember { Animatable(1f) }
+    LaunchedEffect(targetAmbientTint) {
+        if (targetAmbientTint != currentAmbientTint) {
+            prevAmbientTint = currentAmbientTint
+            currentAmbientTint = targetAmbientTint
+            ambientFade.snapTo(0f)
+            ambientFade.animateTo(1f, animationSpec = tween(280))
+        }
+    }
     val subPage = activeSubPage
-    val railFocusEnabled = activeSubPage == null && lastSubPage == null && !backup.modalOpen && !restoringBackupModalFocus
+    val railFocusEnabled = activeSubPage == null && lastSubPage == null &&
+        !anyModalOpen && !restoringBackupModalFocus && !restoringLibraryLayoutFocus
 
     Box(modifier = modifier.fillMaxSize().background(SettingsDeckPalette.CanvasBg)) {
         Box(
-            modifier = Modifier.fillMaxSize().drawBehind {
-                drawRect(brush = Brush.radialGradient(colors = listOf(ambientTintState.value, Color.Transparent), radius = 900f))
+            modifier = Modifier.fillMaxSize().drawWithCache {
+                val radius = size.maxDimension * 0.62f
+                val prevBrush = Brush.radialGradient(colors = listOf(prevAmbientTint, Color.Transparent), radius = radius)
+                val nextBrush = Brush.radialGradient(colors = listOf(currentAmbientTint, Color.Transparent), radius = radius)
+                onDrawBehind {
+                    val t = ambientFade.value
+                    if (t < 1f) drawRect(brush = prevBrush, alpha = 1f - t)
+                    if (t > 0f) drawRect(brush = nextBrush, alpha = t)
+                }
             },
         )
+        val categoryFirstFocus = remember(selected) { TrackedFocusRequester() }
+        val activeMiddleFirstFocus = when {
+            subPage != null -> null
+            selected == SettingsCategory.DataAbout -> backup.firstRowFocus ?: categoryFirstFocus
+            else -> categoryFirstFocus
+        }
         val middlePaneBody: @Composable () -> Unit = {
             SettingsCategoryMiddleContent(
                 selected = selected, subPage = subPage, settings = settings, tvSettings = tvSettings, store = store,
@@ -200,13 +301,28 @@ fun SettingsScreenV2(
                 onInspect = { inspector = it }, onOpenSubPage = openSubPage,
                 onCloseSubPage = { activeSubPage = null }, onTestTmdb = onTestTmdb,
                 onClearCache = onClearCache, onCheckUpdate = onCheckUpdate,
+                activeServerId = activeServerId,
+                libraryLayoutFocus = libraryLayoutFocus,
+                middleFirstFocus = categoryFirstFocus,
+                onOpenLibraryLayout = if (effectiveLayoutOptions.isNotEmpty() && store != null) {
+                    { showLibraryLayoutOverlay = true }
+                } else null,
             )
         }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties {
-                    enter = { if (backup.modalOpen) FocusRequester.Cancel else FocusRequester.Default }
+                    enter = {
+                        val modalTarget = modalReturnGate.resolveEnter(anyModalOpen)
+                        if (modalTarget != FocusRequester.Default) {
+                            modalTarget
+                        } else if (activeSubPage == null) {
+                            subPageReturnGate.resolveEnter(false)
+                        } else {
+                            FocusRequester.Default
+                        }
+                    }
                 }
                 .focusGroup(),
         ) {
@@ -230,8 +346,16 @@ fun SettingsScreenV2(
                 },
                 onMiddlePaneFocusChanged = { middlePaneFocused = it },
                 middlePaneBody = middlePaneBody,
+                middleFirstFocus = activeMiddleFirstFocus,
             )
         }
         backup.overlay()
+        TvServerLibraryLayoutOverlay(
+            visible = showLibraryLayoutOverlay,
+            initialServerId = activeServerId,
+            serverOptions = effectiveLayoutOptions,
+            settingsStore = store,
+            onDismiss = { showLibraryLayoutOverlay = false },
+        )
     }
 }

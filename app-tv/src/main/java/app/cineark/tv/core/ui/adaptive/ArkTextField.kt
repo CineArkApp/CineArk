@@ -79,6 +79,7 @@ fun ArkTextField(
     trailingContent: (@Composable () -> Unit)? = null,
     leftFocusTarget: FocusRequester? = null,
     containerFocusRequester: FocusRequester? = null,
+    nextFocusRequester: FocusRequester? = null,
     fieldTestTag: String? = null,
     onFocusChanged: ((Boolean) -> Unit)? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -113,8 +114,10 @@ fun ArkTextField(
             leadingContent = leadingContent,
             leftFocusTarget = leftFocusTarget,
             containerFocusRequester = containerFocusRequester,
+            nextFocusRequester = nextFocusRequester,
             fieldTestTag = fieldTestTag,
             onFocusChanged = onFocusChanged,
+            visualTransformation = visualTransformation,
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
         )

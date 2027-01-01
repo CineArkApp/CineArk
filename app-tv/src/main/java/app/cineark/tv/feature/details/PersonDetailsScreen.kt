@@ -2,8 +2,10 @@ package app.cineark.tv.feature.details
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -28,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -44,6 +48,9 @@ import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
+import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
+import app.cineark.tv.core.ui.theme.rememberOverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.state.PersonDetailsState
 import kotlinx.coroutines.delay
@@ -54,7 +61,7 @@ import java.time.temporal.ChronoUnit
  * 演职员详情页：
  * 顶部左大名/出生与简介 + 右 136dp 圆形头像；中部 16:9 影视作品横栏；下方「单集」横栏。
  */
-@OptIn(ExperimentalComposeUiApi::class)
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun PersonDetailsScreen(
     personState: PersonDetailsState?,
@@ -85,15 +92,38 @@ fun PersonDetailsScreen(
     val worksListState = rememberLazyListState()
     val tmdbListState = rememberLazyListState()
     val episodesListState = rememberLazyListState()
-    val bioButtonFocus = remember { FocusRequester() }
+    val bioButtonFocus = rememberTrackedFocusRequester()
     val firstWorkFocus = remember { FocusRequester() }
     val returnWorkFocus = remember { FocusRequester() }
+    val bioReturnGate = rememberOverlayReturnFocusGate(isOverlayOpen = showBioOverlay) { bioButtonFocus }
     var activeReturnFocus by remember(member?.name) { mutableStateOf(returnFocus) }
     LaunchedEffect(returnFocus) {
         if (returnFocus != null) activeReturnFocus = returnFocus
     }
     var focusedWorkTarget by remember(member?.name) { mutableStateOf<Pair<PersonReturnSection, String>?>(null) }
     val latestFocusedWorkTarget by rememberUpdatedState(focusedWorkTarget)
+    var screenHasFocus by remember { mutableStateOf(false) }
+    val latestScreenHasFocus by rememberUpdatedState(screenHasFocus)
+    var restoringReturnFocus by remember(member?.name, returnFocus) { mutableStateOf(returnFocus != null) }
+    val hasPrimaryWorksRow = !personState?.works.isNullOrEmpty() || !personState?.tmdbCredits.isNullOrEmpty()
+    val isTopRowOrHeaderFocused = focusedWorkTarget?.first.let { sec ->
+        sec == null || sec != PersonReturnSection.EPISODE || !hasPrimaryWorksRow
+    }
+    val verticalKeepInBoundsSpec = rememberArkPivotBringIntoViewSpec(
+        pivotOffsetDp = 48.dp,
+        keepWithinBounds = true,
+        boundsPaddingDp = 24.dp,
+        endBoundsPaddingDp = 120.dp,
+        enabled = { !showBioOverlay && !restoringReturnFocus },
+    )
+    LaunchedEffect(isTopRowOrHeaderFocused, showBioOverlay, restoringReturnFocus) {
+        if (isTopRowOrHeaderFocused && !showBioOverlay && !restoringReturnFocus && scrollState.value > 0) {
+            delay(40)
+            if (isTopRowOrHeaderFocused && !showBioOverlay && !restoringReturnFocus && scrollState.value > 0) {
+                scrollState.animateScrollTo(0)
+            }
+        }
+    }
     val hasAnyWork = !personState?.works.isNullOrEmpty() ||
         !personState?.tmdbCredits.isNullOrEmpty() ||
         !personState?.episodes.isNullOrEmpty()
@@ -134,103 +164,153 @@ fun PersonDetailsScreen(
         if (showBioOverlay) {
             hadBioOverlay = true
         } else if (hadBioOverlay && profile.isTv) {
+            val returnEpoch = bioReturnGate.currentEpoch()
             hadBioOverlay = false
-            withFrameNanos { }
-            if (runCatching { bioButtonFocus.requestFocus() }.isFailure) {
-                runCatching { firstWorkFocus.requestFocus() }
+            try {
+                withFrameNanos { }
+                if (runCatching { bioButtonFocus.requester.requestFocus() }.isFailure) {
+                    bioReturnGate.disarmReturn(returnEpoch)
+                    runCatching { firstWorkFocus.requestFocus() }
+                }
+            } finally {
+                bioReturnGate.disarmReturn(returnEpoch)
             }
         }
     }
 
     var initialWorkFocusHandled by remember(member?.name) { mutableStateOf(false) }
-    LaunchedEffect(personState?.loading, hasAnyWork, profile.isTv, returnFocus) {
-        if (personState == null || personState.loading) return@LaunchedEffect
-        val pending = returnFocus
-        if (pending == null) {
-            if (initialWorkFocusHandled) return@LaunchedEffect
-            if (hasAnyWork) {
-                initialWorkFocusHandled = true
-                if (profile.isTv) {
-                    withFrameNanos { }
-                    for (attempt in 0 until 8) {
-                        if (runCatching { firstWorkFocus.requestFocus() }.isSuccess) break
-                        withFrameNanos { }
-                    }
-                }
-            }
+    val hasBiography = !personState?.biography.isNullOrBlank()
+    LaunchedEffect(member?.name, personState?.loading, hasAnyWork, hasBiography, profile.isTv, returnFocus == null) {
+        if (personState == null || personState.loading || returnFocus != null || initialWorkFocusHandled) return@LaunchedEffect
+        restoringReturnFocus = false
+        scrollState.scrollTo(0)
+        if (!profile.isTv) {
+            initialWorkFocusHandled = true
             return@LaunchedEffect
         }
-        initialWorkFocusHandled = true
-        if (!profile.isTv) {
+        val targetReq = when {
+            hasAnyWork -> firstWorkFocus
+            hasBiography -> bioButtonFocus.requester
+            else -> null
+        }
+        if (targetReq == null) {
+            initialWorkFocusHandled = true
+            return@LaunchedEffect
+        }
+        var landed = false
+        for (attempt in 0 until 12) {
+            withFrameNanos { }
+            if (latestScreenHasFocus) {
+                landed = true
+                break
+            }
+            val ok = runCatching { targetReq.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && latestScreenHasFocus) {
+                landed = true
+                break
+            }
+            if (attempt >= 4) delay(16)
+        }
+        if (landed) {
+            initialWorkFocusHandled = true
+            withFrameNanos { }
+            if (scrollState.value > 0) scrollState.scrollTo(0)
+        }
+    }
+
+    LaunchedEffect(
+        member?.name,
+        personState?.loading,
+        hasAnyWork,
+        profile.isTv,
+        returnFocus,
+        personState?.works?.size,
+        personState?.tmdbCredits?.size,
+        personState?.episodes?.size,
+    ) {
+        if (personState == null || personState.loading) return@LaunchedEffect
+        val pending = returnFocus ?: return@LaunchedEffect
+        restoringReturnFocus = true
+        try {
+            if (!profile.isTv) {
+                if (pending.scrollY > 0) {
+                    withFrameNanos { }
+                    scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
+                }
+                initialWorkFocusHandled = true
+                onReturnFocusConsumed?.invoke()
+                return@LaunchedEffect
+            }
+            withFrameNanos { }
             if (pending.scrollY > 0) {
+                for (waitFrame in 0 until 12) {
+                    if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
+                    withFrameNanos { }
+                }
+                scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
+                withFrameNanos { }
+            }
+            val (targetListState, targetIdx, desiredKey) = when (pending.section) {
+                PersonReturnSection.WORK -> {
+                    val idx = workReturnIdx
+                    Triple(worksListState, idx, idx?.let { personState.works.getOrNull(it)?.id })
+                }
+                PersonReturnSection.TMDB_CREDIT -> {
+                    val idx = tmdbReturnIdx
+                    Triple(tmdbListState, idx, idx?.let { personState.tmdbCredits.getOrNull(it)?.id })
+                }
+                PersonReturnSection.EPISODE -> {
+                    val idx = episodeReturnIdx
+                    Triple(episodesListState, idx, idx?.let { personState.episodes.getOrNull(it)?.id })
+                }
+            }
+            var landed = false
+            if (targetIdx != null && desiredKey != null) {
+                for (attempt in 0 until 32) {
+                    if (pending.scrollY > 0) {
+                        val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
+                        if (scrollState.value != targetY) {
+                            scrollState.scrollTo(targetY)
+                            withFrameNanos { }
+                        }
+                    }
+                    if (targetListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
+                        targetListState.scrollToItem(targetIdx)
+                        withFrameNanos { }
+                        continue
+                    }
+                    if (attempt == 3 || attempt == 10) {
+                        targetListState.scrollToItem(targetIdx)
+                        withFrameNanos { }
+                    }
+                    val ok = runCatching { returnWorkFocus.requestFocus() }.isSuccess
+                    withFrameNanos { }
+                    if (ok && latestFocusedWorkTarget == (pending.section to desiredKey)) {
+                        withFrameNanos { }
+                        if (latestFocusedWorkTarget == (pending.section to desiredKey)) {
+                            landed = true
+                            break
+                        }
+                    }
+                    if (attempt >= 12) delay(16)
+                }
+            }
+            if (landed && pending.scrollY > 0) {
                 withFrameNanos { }
                 scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
             }
+            if (!landed) {
+                when {
+                    hasAnyWork -> runCatching { firstWorkFocus.requestFocus() }
+                    hasBiography -> runCatching { bioButtonFocus.requester.requestFocus() }
+                }
+            }
+            initialWorkFocusHandled = true
             onReturnFocusConsumed?.invoke()
-            return@LaunchedEffect
+        } finally {
+            restoringReturnFocus = false
         }
-        withFrameNanos { }
-        if (pending.scrollY > 0) {
-            for (waitFrame in 0 until 12) {
-                if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
-                withFrameNanos { }
-            }
-            scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-            withFrameNanos { }
-        }
-        val (targetListState, targetIdx, desiredKey) = when (pending.section) {
-            PersonReturnSection.WORK -> {
-                val idx = workReturnIdx
-                Triple(worksListState, idx, idx?.let { personState.works.getOrNull(it)?.id })
-            }
-            PersonReturnSection.TMDB_CREDIT -> {
-                val idx = tmdbReturnIdx
-                Triple(tmdbListState, idx, idx?.let { personState.tmdbCredits.getOrNull(it)?.id })
-            }
-            PersonReturnSection.EPISODE -> {
-                val idx = episodeReturnIdx
-                Triple(episodesListState, idx, idx?.let { personState.episodes.getOrNull(it)?.id })
-            }
-        }
-        var landed = false
-        if (targetIdx != null && desiredKey != null) {
-            for (attempt in 0 until 32) {
-                if (pending.scrollY > 0) {
-                    val targetY = pending.scrollY.coerceIn(0, scrollState.maxValue)
-                    if (scrollState.value != targetY) {
-                        scrollState.scrollTo(targetY)
-                        withFrameNanos { }
-                    }
-                }
-                if (targetListState.layoutInfo.visibleItemsInfo.none { it.index == targetIdx }) {
-                    targetListState.scrollToItem(targetIdx)
-                    withFrameNanos { }
-                    continue
-                }
-                if (attempt == 3 || attempt == 10) {
-                    targetListState.scrollToItem(targetIdx)
-                    withFrameNanos { }
-                }
-                val ok = runCatching { returnWorkFocus.requestFocus() }.isSuccess
-                withFrameNanos { }
-                if (ok && latestFocusedWorkTarget == (pending.section to desiredKey)) {
-                    withFrameNanos { }
-                    if (latestFocusedWorkTarget == (pending.section to desiredKey)) {
-                        landed = true
-                        break
-                    }
-                }
-                if (attempt >= 12) delay(16)
-            }
-        }
-        if (landed && pending.scrollY > 0) {
-            withFrameNanos { }
-            scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
-        }
-        if (!landed && hasAnyWork) {
-            runCatching { firstWorkFocus.requestFocus() }
-        }
-        onReturnFocusConsumed?.invoke()
     }
 
     Box(modifier.fillMaxSize().background(ArkBgDeep)) {
@@ -268,50 +348,57 @@ fun PersonDetailsScreen(
             }.joinToString("  ·  ")
         }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .focusProperties {
-                    enter = { if (showBioOverlay) FocusRequester.Cancel else FocusRequester.Default }
-                }
-                .focusGroup()
-                .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
-                .verticalScroll(scrollState)
-                .padding(bottom = 48.dp),
-        ) {
-            PersonHeaderSection(
-                member = member, avatarModel = avatarModel, subtitleMeta = subtitleMeta,
-                biography = personState.biography, isCompactMobile = isCompactMobile,
-                sideMargin = sideMargin, bioFocusRequester = bioButtonFocus, onOpenBio = { showBioOverlay = true },
-            )
-            PersonFilmographySection(
-                profile = profile, personState = personState, isCompactMobile = isCompactMobile,
-                sideMargin = sideMargin, firstWorkFocus = firstWorkFocus,
-                worksListState = worksListState, tmdbListState = tmdbListState, episodesListState = episodesListState,
-                workReturnIdx = workReturnIdx, tmdbReturnIdx = tmdbReturnIdx, episodeReturnIdx = episodeReturnIdx,
-                returnWorkFocus = returnWorkFocus,
-                showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
-                cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-                unpinLeftFocus = unpinLeftFocus,
-                onFocusedImage = { focusedWorkImage = it },
-                onFocusedWorkChange = { sec, key, nowFocused ->
-                    val pair = sec to key
-                    if (nowFocused) focusedWorkTarget = pair
-                    else if (focusedWorkTarget == pair) focusedWorkTarget = null
-                },
-                onWorkClick = { idx, work ->
-                    onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.WORK, work.id, idx, scrollState.value))
-                    onItemClick(work)
-                },
-                onChartWorkClick = { idx, credit ->
-                    onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.TMDB_CREDIT, credit.id, idx, scrollState.value))
-                    onChartWorkClick(credit)
-                },
-                onEpisodeClick = { idx, ep ->
-                    onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.EPISODE, ep.id, idx, scrollState.value))
-                    onItemClick(ep)
-                },
-            )
+        CompositionLocalProvider(LocalBringIntoViewSpec provides verticalKeepInBoundsSpec) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .onFocusChanged { screenHasFocus = it.hasFocus }
+                    .focusProperties {
+                        enter = { bioReturnGate.resolveEnter(showBioOverlay) }
+                    }
+                    .focusGroup()
+                    .then(if (!profile.isTv) Modifier.horizontalDisplayCutoutPadding().navigationBarsPadding() else Modifier)
+                    .verticalScroll(scrollState)
+                    .padding(bottom = 120.dp),
+            ) {
+                PersonHeaderSection(
+                    member = member, avatarModel = avatarModel, subtitleMeta = subtitleMeta,
+                    biography = personState.biography, isCompactMobile = isCompactMobile,
+                    sideMargin = sideMargin, bioFocusRequester = bioButtonFocus,
+                    onMoveDownToWorks = if (hasAnyWork) {
+                        { runCatching { firstWorkFocus.requestFocus() }.isSuccess }
+                    } else null,
+                    onOpenBio = { showBioOverlay = true },
+                )
+                PersonFilmographySection(
+                    profile = profile, personState = personState, isCompactMobile = isCompactMobile,
+                    sideMargin = sideMargin, firstWorkFocus = firstWorkFocus,
+                    worksListState = worksListState, tmdbListState = tmdbListState, episodesListState = episodesListState,
+                    workReturnIdx = workReturnIdx, tmdbReturnIdx = tmdbReturnIdx, episodeReturnIdx = episodeReturnIdx,
+                    returnWorkFocus = returnWorkFocus,
+                    showCardWatchIndicators = showCardWatchIndicators, showCardRatings = showCardRatings,
+                    cardGlowEnabled = cardGlowEnabled, cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+                    unpinLeftFocus = unpinLeftFocus,
+                    onFocusedImage = { focusedWorkImage = it },
+                    onFocusedWorkChange = { sec, key, nowFocused ->
+                        val pair = sec to key
+                        if (nowFocused) focusedWorkTarget = pair
+                        else if (focusedWorkTarget == pair) focusedWorkTarget = null
+                    },
+                    onWorkClick = { idx, work ->
+                        onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.WORK, work.id, idx, scrollState.value))
+                        onItemClick(work)
+                    },
+                    onChartWorkClick = { idx, credit ->
+                        onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.TMDB_CREDIT, credit.id, idx, scrollState.value))
+                        onChartWorkClick(credit)
+                    },
+                    onEpisodeClick = { idx, ep ->
+                        onSaveReturnFocus?.invoke(PersonReturnFocus(PersonReturnSection.EPISODE, ep.id, idx, scrollState.value))
+                        onItemClick(ep)
+                    },
+                )
+            }
         }
 
         if (resolveShouldShowPageBackButton(profile) && !showBioOverlay) {

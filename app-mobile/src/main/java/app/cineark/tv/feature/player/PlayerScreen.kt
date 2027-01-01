@@ -63,6 +63,7 @@ fun PlayerScreen(
         if (mobileBridge.isInPipMode) {
             ui.osdVisible = false
             ui.episodeDrawerVisible = false
+            ui.chapterDrawerVisible = false
             ui.resetPanelState()
         }
     }
@@ -70,6 +71,7 @@ fun PlayerScreen(
     val latestController by rememberUpdatedState(controller)
     val currentPlaybackIdentity = resolvePlaybackSeekIdentity(session, controller)
     val activeSeekPreviewMs = ui.activeSeekPreviewMs(currentPlaybackIdentity)
+    val activeBarScrubPreviewMs = ui.activeBarScrubPreviewMs(currentPlaybackIdentity)
     val activeSeekOriginMs = ui.activeSeekOriginMs(currentPlaybackIdentity)
     val activeTouchScrubbing = ui.activeTouchScrubbing(currentPlaybackIdentity)
     var autoNextCancelledForId by remember(session?.item?.id) { mutableStateOf(false) }
@@ -77,11 +79,15 @@ fun PlayerScreen(
 
     LaunchedEffect(currentPlaybackIdentity) {
         ui.resetSeekStateForIdentityChange(currentPlaybackIdentity)
+        ui.chapterDrawerVisible = false
+        ui.episodeDrawerVisible = false
     }
-
-    LaunchedEffect(controller, ui.canvasSize) {
-        if (ui.canvasSize.width > 0 && ui.canvasSize.height > 0) {
-            controller?.setCanvasSize(ui.canvasSize.width, ui.canvasSize.height)
+    val hasChapters = remember(session?.item?.chapters) {
+        hasNavigableChapters(session?.item?.chapters.orEmpty())
+    }
+    LaunchedEffect(session?.item?.id, hasChapters) {
+        if (ui.chapterDrawerVisible && !hasChapters) {
+            ui.chapterDrawerVisible = false
         }
     }
 
@@ -103,7 +109,8 @@ fun PlayerScreen(
         if (idx >= 0 && idx + 1 < episodes.size) episodes[idx + 1] else null
     }
 
-    val previewBitmap = rememberSeekPreviewBitmap(session, httpClient, activeSeekPreviewMs)
+    val seekThumbnailSession = rememberSeekThumbnailSession(session, httpClient)
+    val previewBitmap = rememberSeekPreviewBitmap(seekThumbnailSession, activeSeekPreviewMs ?: activeBarScrubPreviewMs)
     val player = controller?.player
     val isBuffering = controller == null || controller.isBuffering
     val promptSeg = controller?.activeIntroSegment
@@ -184,13 +191,12 @@ fun PlayerScreen(
             .background(Color.Black)
             .onSizeChanged {
                 ui.canvasSize = it
-                controller?.setCanvasSize(it.width, it.height)
             }
             .onPreviewKeyEvent { event ->
                 handlePlayerGlobalKeyEvent(
                     event = event,
                     controller = controller,
-                    episodeDrawerVisible = ui.episodeDrawerVisible,
+                    episodeDrawerVisible = ui.episodeDrawerVisible || ui.chapterDrawerVisible,
                     nextEpisode = nextEpisode,
                     episodes = episodes,
                     currentItemId = session?.item?.id,
@@ -212,14 +218,15 @@ fun PlayerScreen(
         val displayTitle = remember(session.item) { formatPlayerDisplayTitle(session.item) }
         PlayerVideoSurfaceHost(
             controller = controller, player = player, settings = settings, aspectMode = ui.aspectMode,
-            episodeDrawerVisible = ui.episodeDrawerVisible && !mobileBridge.isInPipMode,
+            episodeDrawerVisible = (ui.episodeDrawerVisible || ui.chapterDrawerVisible) && !mobileBridge.isInPipMode,
             osdVisible = ui.osdVisible && !mobileBridge.isInPipMode,
             isPaused = isPaused && !mobileBridge.isInPipMode,
             seekPreviewMs = if (mobileBridge.isInPipMode) null else activeSeekPreviewMs,
             keepScreenOnEnabled = !isPaused,
+            isTouchScrubbing = activeTouchScrubbing && !mobileBridge.isInPipMode,
         )
 
-        if (!mobileBridge.isInPipMode) {
+        if (!mobileBridge.isInPipMode && !isPaused) {
             controller?.let { DanmakuOverlay(it) }
         }
 
@@ -260,6 +267,10 @@ fun PlayerScreen(
                 onCancelAutoNextForItem = { autoNextCancelledForId = true },
                 onTriggerSeekStep = triggerSeekStep, onSelectEpisode = handleSelectEpisode,
                 onRetryPlayback = handleRetryPlayback, onCancelAutoNext = onCancelAutoNext, onBack = onBack,
+                onPinchAspectMode = { next ->
+                    ui.aspectMode = next
+                    controller?.setAspectMode(next)
+                },
             )
             PlayerPanelHost(
                 session = session, controller = controller, player = player, displayTitle = displayTitle,
@@ -268,7 +279,11 @@ fun PlayerScreen(
                 osdVisible = ui.osdVisible, seekPreviewMs = activeSeekPreviewMs, hasModalOverlay = hasModalOverlay,
                 episodes = episodes, seasons = seasons, selectedSeasonId = selectedSeasonId,
                 nextEpisode = nextEpisode, promptSeg = promptSeg,
-                episodeDrawerVisible = ui.episodeDrawerVisible, episodeViewMode = ui.episodeViewMode,
+                episodeDrawerVisible = ui.episodeDrawerVisible,
+                chapterDrawerVisible = ui.chapterDrawerVisible,
+                seekThumbnailSession = seekThumbnailSession,
+                previewBitmap = previewBitmap,
+                episodeViewMode = ui.episodeViewMode,
                 panel = ui.panel, panelSubRoute = ui.panelSubRoute,
                 panelOpenedDirectlyToSub = ui.panelOpenedDirectlyToSub,
                 returnToOsdOnOverlayClose = ui.returnToOsdOnOverlayClose,
@@ -277,8 +292,12 @@ fun PlayerScreen(
                 onSetTouchScrubbing = { scrubbing ->
                     ui.setTouchScrubbing(scrubbing, resolvePlaybackSeekIdentity(latestSession, latestController))
                 },
+                onSetBarScrubPreview = { pos ->
+                    ui.setBarScrubPreview(pos, resolvePlaybackSeekIdentity(latestSession, latestController))
+                },
                 onSetOsdVisible = { ui.osdVisible = it },
                 onSetEpisodeDrawerVisible = { ui.episodeDrawerVisible = it },
+                onSetChapterDrawerVisible = { ui.chapterDrawerVisible = it },
                 onSetEpisodeViewMode = { ui.episodeViewMode = it },
                 onSetPanel = { ui.panel = it }, onSetPanelSubRoute = { ui.panelSubRoute = it },
                 onSetPanelOpenedDirectlyToSub = { ui.panelOpenedDirectlyToSub = it },
@@ -291,7 +310,9 @@ fun PlayerScreen(
                     controller?.setAspectMode(it)
                 },
                 onShowToast = ui::showToast,
-                onOpenPanel = ui::openPanel, onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
+                onOpenPanel = ui::openPanel,
+                onCloseEpisodeDrawer = ui::closeEpisodeDrawer,
+                onCloseChapterDrawer = ui::closeChapterDrawer,
                 onCloseSidePanelOneStep = ui::closeSidePanelOneStep,
                 onSelectEpisode = handleSelectEpisode, onSelectSeason = onSelectSeason,
                 onSwitchVersion = handleSwitchVersion, onOpenItemDetails = onOpenItemDetails,

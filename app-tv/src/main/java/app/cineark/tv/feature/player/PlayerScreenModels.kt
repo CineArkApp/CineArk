@@ -22,10 +22,14 @@ internal fun applySubtitleViewStyle(
     settings: AppSettingsStore.Settings,
     bottomMode: SubtitleBottomMode,
     assActive: Boolean = false,
+    endInsetPx: Int = 0,
 ) {
     val sv = view.subtitleView ?: return
     // libass 接管 ASS/SSA 特效字幕时隐藏系统 SubtitleView，避免双层叠字。
     sv.visibility = if (assActive) android.view.View.GONE else android.view.View.VISIBLE
+    if (sv.paddingRight != endInsetPx || sv.paddingLeft != 0 || sv.paddingTop != 0 || sv.paddingBottom != 0) {
+        sv.setPadding(0, 0, endInsetPx, 0)
+    }
     sv.setApplyEmbeddedStyles(true)
     sv.setApplyEmbeddedFontSizes(false)
     sv.setFractionalTextSize(subtitleFractionalTextSize(settings.subtitleSize))
@@ -65,7 +69,7 @@ internal enum class OsdPanel(val tabLabel: String) {
     PLAYBACK("设置"),
 }
 
-internal enum class PlaybackSubPanel { SPEED, VERSION, CHAPTERS, INTRO_MARKS, DANMAKU_PICKER }
+internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS, DANMAKU_PICKER }
 
 internal fun formatDanmakuOffsetShort(offsetMs: Long): String {
     if (offsetMs == 0L) return "0.0s"

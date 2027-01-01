@@ -22,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -30,16 +31,24 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
+import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
+import app.cineark.tv.core.ui.theme.FocusAttachmentCounter
+import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
 import app.cineark.tv.feature.metadata.AggregatedMetadata
 import app.cineark.tv.feature.server.HomeLibrarySection
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaLibraryView
+import coil3.imageLoader
+import coil3.request.ImageRequest
+import coil3.size.Precision
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -55,9 +64,13 @@ internal data class DashboardHomeData(
     val heroTrailerUrl: String?,
     val heroMetadataFlow: StateFlow<AggregatedMetadata?>?,
     val heroTrailerUrlFlow: StateFlow<String?>?,
+    val heroTrailerUrlsFlow: StateFlow<List<String>>? = null,
     val heroTrailerAuthUrl: String? = null,
     val heroTrailerAuthHeaders: Map<String, String> = emptyMap(),
+    val autoPlayHeroTrailer: Boolean = true,
     val trailerAudioEnabled: Boolean = false,
+    val trailerImmersiveAllowed: Boolean = true,
+    val trailerUserActivityTick: Long = 0L,
     val showHero: Boolean,
     val heroIndex: Int,
     val heroVisible: Boolean,
@@ -78,7 +91,76 @@ internal data class DashboardHomeDisplayConfig(
     val unpinLeftFocus: Boolean,
     val isCompactChrome: Boolean,
     val isLandscape: Boolean,
+    val mediaPrefetch: Boolean = true,
 )
+
+internal const val HOME_INITIAL_PREFETCH_LIBRARY_LIMIT = 5
+internal const val HOME_INITIAL_PREFETCH_ROW_LIMIT = 7
+internal const val HOME_INITIAL_PREFETCH_DELAY_MS = 350L
+
+/**
+ * 收集首页 Hero 下方首屏可见的前 2 行卡片降采样图片 URL（与 AsyncImage 缓存键完全一致，总计 <= 12 张）：
+ * - 行 1：优先「继续观看 / 接下来」（若非空），否则取「媒体库」入口前 5 张；
+ * - 行 2：若行 1 是继续观看则补取「媒体库」或首排影视海报；否则取首个媒体库/分类书架前 7 张。
+ */
+internal fun collectHomeInitialPrefetchUrls(
+    resumeItems: List<LibraryItem>,
+    nextUpItems: List<LibraryItem>,
+    libraryViews: List<MediaLibraryView>,
+    librarySections: List<HomeLibrarySection>,
+    orderedTypes: List<ItemType>,
+    groups: Map<ItemType, List<LibraryItem>>,
+    landscapePoster: Boolean,
+    maxLibraryViews: Int = HOME_INITIAL_PREFETCH_LIBRARY_LIMIT,
+    maxFirstRowItems: Int = HOME_INITIAL_PREFETCH_ROW_LIMIT,
+): List<String> {
+    val result = LinkedHashSet<String>(maxLibraryViews + maxFirstRowItems)
+    val posterMaxWidth = if (landscapePoster) ArkCardMetrics.LandscapeImageMaxWidth else ArkCardMetrics.PortraitImageMaxWidth
+
+    fun addItemPoster(item: LibraryItem) {
+        val raw = if (landscapePoster) (item.backdropUrl ?: item.imageTag) else (item.imageTag ?: item.backdropUrl)
+        optimizeCardImageUrl(raw, posterMaxWidth)?.takeIf { it.isNotBlank() }?.let(result::add)
+    }
+
+    fun addLandscapeItem(item: LibraryItem) {
+        val raw = item.backdropUrl ?: item.imageTag
+        optimizeCardImageUrl(raw, ArkCardMetrics.LandscapeImageMaxWidth)?.takeIf { it.isNotBlank() }?.let(result::add)
+    }
+
+    fun addLibraryViews(limit: Int) {
+        var added = 0
+        for (view in libraryViews) {
+            if (added >= limit) break
+            val url = optimizeCardImageUrl(view.imageUrl, ArkCardMetrics.LandscapeImageMaxWidth)
+            if (!url.isNullOrBlank()) {
+                result.add(url)
+                added++
+            }
+        }
+    }
+
+    val resumeFeed = if (resumeItems.isNotEmpty()) resumeItems else nextUpItems
+    if (resumeFeed.isNotEmpty()) {
+        resumeFeed.take(maxLibraryViews).forEach(::addLandscapeItem)
+        if (libraryViews.isNotEmpty()) {
+            addLibraryViews(maxFirstRowItems.coerceAtMost(maxLibraryViews))
+        } else {
+            val firstRowItems = librarySections.firstOrNull { it.items.isNotEmpty() }?.items
+                ?: orderedTypes.firstNotNullOfOrNull { groups[it]?.takeIf { list -> list.isNotEmpty() } }
+                ?: emptyList()
+            firstRowItems.take(maxFirstRowItems).forEach(::addItemPoster)
+        }
+    } else {
+        if (libraryViews.isNotEmpty()) {
+            addLibraryViews(maxLibraryViews)
+        }
+        val firstRowItems = librarySections.firstOrNull { it.items.isNotEmpty() }?.items
+            ?: orderedTypes.firstNotNullOfOrNull { groups[it]?.takeIf { list -> list.isNotEmpty() } }
+            ?: emptyList()
+        firstRowItems.take(maxFirstRowItems).forEach(::addItemPoster)
+    }
+    return result.toList()
+}
 
 /**
  * 首页主列表区：按顺序渲染推荐 Hero、继续观看、媒体库入口、公共榜单、分库或类型书架与底部留白。
@@ -100,11 +182,14 @@ internal fun DashboardHomeList(
     modifier: Modifier = Modifier,
     bindSectionEntryRequester: (String, FocusRequester) -> Unit = { _, _ -> },
     returnCardFocusRequester: FocusRequester,
+    returnCardFocusAttachment: FocusAttachmentCounter? = null,
+    modalReturnGate: OverlayReturnFocusGate? = null,
     returnFocus: DashboardReturnFocus?,
     activeReturnFocus: DashboardReturnFocus?,
     onHeroIndexChange: (Int) -> Unit,
     onHeroFocusChanged: (LibraryItem) -> Unit,
     onHeroTrailerError: (String) -> Unit = {},
+    onHeroTrailerImmersiveChanged: (Boolean) -> Unit = {},
     onHeroFocusStateUpdate: (Boolean) -> Unit,
     onMarkInitialHeroLanded: () -> Unit,
     onClearActiveReturnFocus: () -> Unit,
@@ -114,7 +199,7 @@ internal fun DashboardHomeList(
     onChartWorkClick: (ChartWork) -> Unit,
     onOpenLibrary: (ItemType?, String?) -> Unit,
     onLibraryViewClick: (MediaLibraryView) -> Unit,
-    onResumeLongPress: (Int, LibraryItem) -> Unit,
+    onResumeLongPress: (String, Int, LibraryItem) -> Unit,
     onBodyCardFocused: (String?) -> Unit,
     onNavigateUpToTopBar: () -> Unit,
 ) {
@@ -125,6 +210,48 @@ internal fun DashboardHomeList(
         groupHomeDashboardItems(data.items, useTypeGroups = distinctLibrarySections.isEmpty())
     }
     val orderedTypes = remember(groups) { orderHomeDashboardTypes(groups) }
+    val appContext = LocalContext.current.applicationContext
+    val initialPrefetchUrls = remember(
+        display.mediaPrefetch,
+        data.showHero,
+        data.resumeItems,
+        data.nextUpItems,
+        data.libraryViews,
+        distinctLibrarySections,
+        orderedTypes,
+        groups,
+        display.landscapePoster,
+    ) {
+        if (!display.mediaPrefetch || !data.showHero) {
+            emptyList()
+        } else {
+            collectHomeInitialPrefetchUrls(
+                resumeItems = data.resumeItems,
+                nextUpItems = data.nextUpItems,
+                libraryViews = data.libraryViews,
+                librarySections = distinctLibrarySections,
+                orderedTypes = orderedTypes,
+                groups = groups,
+                landscapePoster = display.landscapePoster,
+            )
+        }
+    }
+    LaunchedEffect(display.mediaPrefetch, data.showHero, data.loading, initialPrefetchUrls) {
+        if (!display.mediaPrefetch || !data.showHero || data.loading || initialPrefetchUrls.isEmpty()) return@LaunchedEffect
+        delay(HOME_INITIAL_PREFETCH_DELAY_MS)
+        val loader = appContext.imageLoader
+        val targetWidth = if (display.landscapePoster) ArkCardMetrics.LandscapeImageMaxWidth else ArkCardMetrics.PortraitImageMaxWidth
+        val targetHeight = if (display.landscapePoster) 360 else 510
+        initialPrefetchUrls.forEach { url ->
+            loader.enqueue(
+                ImageRequest.Builder(appContext)
+                    .data(url)
+                    .size(targetWidth, targetHeight)
+                    .precision(Precision.INEXACT)
+                    .build(),
+            )
+        }
+    }
     val firstSectionKey = resolveFirstHomeBodySectionKey(
         resumeItems = data.resumeItems,
         libraryViews = data.libraryViews,
@@ -267,53 +394,101 @@ internal fun DashboardHomeList(
     val firstRowRequester: FocusRequester = firstSectionKey?.let(::bodyRowFocusRequester) ?: contentFocusRequester
     var homeListFocused by remember { mutableStateOf(false) }
     var focusedHomeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var lastFocusedDynamicCard by remember { mutableStateOf<Pair<String, String>?>(null) }
     val latestHomeListFocused by rememberUpdatedState(homeListFocused)
     val latestFocusedHomeTarget by rememberUpdatedState(focusedHomeTarget)
+    LaunchedEffect(focusedHomeTarget) {
+        val cur = focusedHomeTarget
+        if (cur != null && (cur.first == DASHBOARD_RESUME_SECTION_KEY || cur.first == DASHBOARD_NEXT_UP_SECTION_KEY)) {
+            lastFocusedDynamicCard = cur
+        }
+    }
+    // 异步操作（如长按菜单点击「标为已看 / 移出继续观看」在菜单关闭后才回包删除卡片）导致当前获焦卡片卸载时自动补焦。
+    val dynamicSectionIds = remember(data.resumeItems, data.nextUpItems) {
+        data.resumeItems.map { it.id } to data.nextUpItems.map { it.id }
+    }
+    LaunchedEffect(dynamicSectionIds) {
+        if (returnFocus != null || modalReturnGate?.isAwaitingReturn == true) return@LaunchedEffect
+        val tracked = lastFocusedDynamicCard ?: return@LaunchedEffect
+        val (secKey, itemId) = tracked
+        val stillPresent = when (secKey) {
+            DASHBOARD_RESUME_SECTION_KEY -> itemId in dynamicSectionIds.first
+            DASHBOARD_NEXT_UP_SECTION_KEY -> itemId in dynamicSectionIds.second
+            else -> true
+        }
+        if (stillPresent) return@LaunchedEffect
+        lastFocusedDynamicCard = null
+        withFrameNanos { }
+        if (latestHomeListFocused) return@LaunchedEffect
+        val fallbackReq = when {
+            homeSectionEntries.any { it.sectionKey == secKey } -> bodyRowFocusRequester(secKey)
+            hasBodyRows -> firstRowRequester
+            else -> contentFocusRequester
+        }
+        for (attempt in 0 until 6) {
+            val ok = runCatching { fallbackReq.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && latestHomeListFocused) break
+            if (attempt >= 2) delay(16)
+        }
+    }
     val resolvedHomeReturn = remember(activeReturnFocus, homeSectionEntries) {
         activeReturnFocus?.let { resolveDashboardReturnTarget(it, homeSectionEntries) }
     }
     LaunchedEffect(returnFocus, data.loading, homeSectionEntries) {
         val pending = returnFocus ?: return@LaunchedEffect
-        if (homeSectionEntries.isEmpty()) {
-            if (!data.loading) {
+        val returnEpoch = modalReturnGate?.currentEpoch() ?: 0
+        try {
+            if (homeSectionEntries.isEmpty()) {
+                if (!data.loading) {
+                    onClearActiveReturnFocus()
+                    onReturnFocusConsumed?.invoke()
+                }
+                return@LaunchedEffect
+            }
+            if (data.loading && homeSectionEntries.none { it.sectionKey == pending.sectionKey || pending.itemKey in it.itemKeys }) {
+                return@LaunchedEffect
+            }
+            val target = resolveDashboardReturnTarget(pending, homeSectionEntries)
+            if (target == null) {
                 onClearActiveReturnFocus()
                 onReturnFocusConsumed?.invoke()
+                return@LaunchedEffect
             }
-            return@LaunchedEffect
-        }
-        if (data.loading && homeSectionEntries.none { it.sectionKey == pending.sectionKey || pending.itemKey in it.itemKeys }) {
-            return@LaunchedEffect
-        }
-        val target = resolveDashboardReturnTarget(pending, homeSectionEntries)
-        if (target == null) {
-            onClearActiveReturnFocus()
+            val desiredItemKey = resolveDashboardReturnItemKey(target, homeSectionEntries)
+            if (target.isHero) {
+                if (data.heroIndex != target.itemIndex) onHeroIndexChange(target.itemIndex)
+                if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0, 0)
+            }
+            val alreadyHit = latestHomeListFocused &&
+                (desiredItemKey == null || latestFocusedHomeTarget == (target.sectionKey to desiredItemKey))
+            val focusedOk = if (alreadyHit) {
+                true
+            } else {
+                restoreDashboardSectionReturnFocus(
+                    verticalListState = listState,
+                    horizontalListState = rowListState(target.sectionKey),
+                    target = target,
+                    returnCardFocusRequester = returnCardFocusRequester,
+                    isTargetFocused = {
+                        latestHomeListFocused &&
+                            (desiredItemKey == null || latestFocusedHomeTarget == (target.sectionKey to desiredItemKey))
+                    },
+                )
+            }
+            if (focusedOk) {
+                onMarkInitialHeroLanded()
+            } else {
+                onClearActiveReturnFocus()
+                modalReturnGate?.disarmReturn(returnEpoch)
+                val fallbackReq = if (!target.isHero && hasBodyRows) firstRowRequester else contentFocusRequester
+                runCatching { fallbackReq.requestFocus() }
+            }
+            // 成功落焦后仅消费导航级 returnFocus，保留局部 activeReturnFocus 避免刚获焦卡片立即移除 FocusRequester 抖动丢焦。
             onReturnFocusConsumed?.invoke()
-            return@LaunchedEffect
+        } finally {
+            modalReturnGate?.disarmReturn(returnEpoch)
         }
-        val desiredItemKey = resolveDashboardReturnItemKey(target, homeSectionEntries)
-        if (target.isHero) {
-            if (data.heroIndex != target.itemIndex) onHeroIndexChange(target.itemIndex)
-            if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) listState.scrollToItem(0, 0)
-        }
-        val focusedOk = restoreDashboardSectionReturnFocus(
-            verticalListState = listState,
-            horizontalListState = rowListState(target.sectionKey),
-            target = target,
-            returnCardFocusRequester = returnCardFocusRequester,
-            isTargetFocused = {
-                latestHomeListFocused &&
-                    (desiredItemKey == null || latestFocusedHomeTarget == (target.sectionKey to desiredItemKey))
-            },
-        )
-        if (focusedOk) {
-            onMarkInitialHeroLanded()
-        } else {
-            onClearActiveReturnFocus()
-            val fallbackReq = if (!target.isHero && hasBodyRows) firstRowRequester else contentFocusRequester
-            runCatching { fallbackReq.requestFocus() }
-        }
-        // 成功落焦后仅消费导航级 returnFocus，保留局部 activeReturnFocus 避免刚获焦卡片立即移除 FocusRequester 抖动丢焦。
-        onReturnFocusConsumed?.invoke()
     }
     val compactTopSafe = rememberCompactTopSafePadding(extra = 10.dp)
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -344,11 +519,13 @@ internal fun DashboardHomeList(
                 bodyRowFocusRequester = ::bodyRowFocusRequester,
                 bodyRowNavModifier = ::bodyRowNavModifier,
                 returnCardFocusRequester = returnCardFocusRequester,
+                returnCardFocusAttachment = returnCardFocusAttachment,
                 resolvedHomeReturn = resolvedHomeReturn,
                 navBarBottom = navBarBottom,
                 onHeroIndexChange = onHeroIndexChange,
                 onHeroFocusChanged = onHeroFocusChanged,
                 onHeroTrailerError = onHeroTrailerError,
+                onHeroTrailerImmersiveChanged = onHeroTrailerImmersiveChanged,
                 onHeroFocusStateUpdate = onHeroFocusStateUpdate,
                 onSaveReturnFocus = onSaveReturnFocus,
                 onItemClick = onItemClick,

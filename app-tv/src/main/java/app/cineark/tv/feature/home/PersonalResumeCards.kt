@@ -1,8 +1,5 @@
 package app.cineark.tv.feature.home
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,7 +9,6 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,7 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,18 +46,18 @@ import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardShape
-import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBeamBrush
-import app.cineark.tv.core.ui.theme.CineArkBg
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.ResumePillShape
+import app.cineark.tv.core.ui.theme.TvCinemaFocusGlassBrush
 import app.cineark.tv.feature.state.PersonalCard
 
 /**
@@ -79,18 +74,24 @@ internal fun PersonalResumeCard(
     onClick: () -> Unit,
     onMoreClick: () -> Unit,
     onCardFocused: (String?) -> Unit = {},
+    focusScale: Float? = null,
     cardFocusRequester: FocusRequester? = null,
     secondaryFocusRequester: FocusRequester? = null,
     focusModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
     val profile = LocalArkUiProfile.current
+    val dimens = LocalArkDimens.current
     val item = card.item
     val run = item.runTicks ?: 0L
     val pos = item.playbackPositionTicks ?: 0L
     val progress = if (run > 0L) (pos.toFloat() / run.toFloat()).coerceIn(0f, 1f) else 0f
     val mainTitle = item.cardTitleText()
     val subtitle = remember(item) { formatHistoryResumeSubtitle(item) }
+    val anchorRegistry = LocalCardMenuAnchorRegistry.current
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val effectiveFocusScale = if (profile.useFocusZoom) (focusScale ?: dimens.defaultCardScale) else 1f
+    val keepHighlighted = anchorRegistry?.activeMenuKey == card.key
 
     ArkMediaCard(
         title = mainTitle,
@@ -114,15 +115,25 @@ internal fun PersonalResumeCard(
         rowFocused = rowFocused,
         cardGlowEnabled = cardAppearance.cardGlowEnabled,
         cardBorderBreathingEnabled = cardAppearance.cardBorderBreathingEnabled,
+        focusScale = focusScale,
+        keepHighlighted = keepHighlighted,
         cardFocusRequester = cardFocusRequester,
         secondaryFocusRequester = secondaryFocusRequester,
         focusModifier = focusModifier,
         onClick = onClick,
-        onLongClick = onMoreClick,
+        onLongClick = {
+            anchorRegistry?.captureAnchor(
+                coords = cardCoords,
+                scale = effectiveFocusScale,
+                menuKey = card.key,
+            )
+            onMoreClick()
+        },
         onLongClickLabel = "继续观看选项",
         onFocused = onCardFocused,
+        onImageCoordinates = { coords -> cardCoords = coords },
         modifier = modifier,
-    ) { focused ->
+    ) { _ ->
         if (!profile.isTv) {
             PersonalCardMoreButton(
                 onClick = onMoreClick,
@@ -131,11 +142,6 @@ internal fun PersonalResumeCard(
                     .padding(6.dp),
             )
         }
-        val pillAlphaState = animateFloatAsState(
-            targetValue = if (focused && profile.useFocusZoom) 1f else 0f,
-            animationSpec = tween(durationMillis = 100, easing = FastOutSlowInEasing),
-            label = "historyResumePillAlpha",
-        )
         if (progress > 0f) {
             Box(
                 Modifier
@@ -154,30 +160,6 @@ internal fun PersonalResumeCard(
                         .background(CineArkBeamBrush),
                 )
             }
-        }
-        Row(
-            Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 8.dp, bottom = 14.dp)
-                .graphicsLayer { alpha = pillAlphaState.value }
-                .background(CineArkBg.copy(alpha = 0.86f), ResumePillShape)
-                .border(1.dp, CineArkPrimary.copy(alpha = 0.72f), ResumePillShape)
-                .padding(start = 6.dp, end = 9.dp, top = 3.dp, bottom = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = null,
-                tint = CineArkGoldLight,
-                modifier = Modifier.size(13.dp),
-            )
-            Text(
-                text = if ((card.item.playbackPositionTicks ?: 0L) > 0L) "继续播放" else "下一集",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = ArkTextPrimary,
-            )
         }
     }
 }
@@ -235,13 +217,15 @@ internal fun PersonalViewAllCard(
                     dimmed = rowFocused && !focused,
                 )
                 .background(
-                    if (focused) PersonalWarmGlassFocusBrush else PersonalWarmGlassIdleBrush,
+                    if (focused) TvCinemaFocusGlassBrush else PersonalWarmGlassIdleBrush,
                     ArkCardShape,
                 )
-                .border(
-                    width = 1.dp,
-                    color = if (focused) CineArkGoldLight.copy(alpha = 0.65f) else CineArkGlassBorder,
-                    shape = ArkCardShape,
+                .then(
+                    if (!focused) {
+                        Modifier.border(width = 1.dp, color = CineArkGlassBorder, shape = ArkCardShape)
+                    } else {
+                        Modifier
+                    },
                 )
                 .clip(ArkCardShape),
             contentAlignment = Alignment.Center,
@@ -269,7 +253,7 @@ internal fun PersonalViewAllCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = label,
-                        tint = if (focused) ArkFocusText else CineArkGoldLight,
+                        tint = if (focused) ArkTextOnGold else CineArkGoldLight,
                         modifier = Modifier.size(if (isPortrait) 20.dp else 18.dp),
                     )
                 }

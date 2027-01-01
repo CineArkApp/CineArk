@@ -22,6 +22,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -46,10 +47,10 @@ import app.cineark.tv.core.ui.theme.ResumePillShape
 import app.cineark.tv.feature.state.DashboardTab
 
 /**
- * CineArk 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
- * - 左翼：磨砂服务器身份卡（仅圆形账号头像 + 服务器名称，点击滑出左侧服务器与媒体库抽屉）
- * - 中翼：绝对居中的悬浮磨砂 Ark Dock 胶囊舱（首页 / 历史 / 收藏，选中琥珀金暖舱+底光束，聚焦实心琥珀金）
- * - 右翼：磨砂「搜索」胶囊 + 设置方圆钮 + 等宽 TV 实时时钟
+ * CineArk TV 影院悬浮导航栏（Cinema Dock，共享于 Dashboard 与 SearchScreen）：
+ * - 左翼：磨砂服务器身份卡（圆形头像 + 服务器名称，点击直达「谁在看」切服页）
+ * - 中翼：绝对居中的悬浮磨砂 Ark Dock 3 键内容主舱（首页 / 影库 / 搜索）
+ * - 右翼：极简设置方圆钮 + 细竖线 + 等宽 TV 实时时钟
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -61,6 +62,7 @@ internal fun DashboardTopBar(
     onAccountClick: () -> Unit,
     modifier: Modifier = Modifier,
     searchSelected: Boolean = false,
+    hubTargetTab: DashboardTab = DashboardTab.HISTORY,
     accountLabel: String? = null,
     accountAvatarUrl: String? = null,
     canFocus: Boolean = true,
@@ -68,6 +70,26 @@ internal fun DashboardTopBar(
     onItemFocused: (Int) -> Unit = {},
     onFocusChanged: (Boolean) -> Unit = {},
 ) {
+    val hubSelected = selectedTab != null && isDashboardHubTab(selectedTab)
+    var focusedDockIdx by remember { mutableStateOf<Int?>(null) }
+    val latestOnTabSelected by rememberUpdatedState(onTabSelected)
+
+    LaunchedEffect(focusedDockIdx, canFocus, selectedTab, hubTargetTab) {
+        if (!canFocus) return@LaunchedEffect
+        val idx = focusedDockIdx ?: return@LaunchedEffect
+        val needsSwitch = when (idx) {
+            TOPBAR_IDX_HOME -> selectedTab != DashboardTab.HOME
+            TOPBAR_IDX_HUB -> !hubSelected
+            else -> false
+        }
+        if (!needsSwitch) return@LaunchedEffect
+        delay(400L)
+        when (idx) {
+            TOPBAR_IDX_HOME -> latestOnTabSelected(DashboardTab.HOME)
+            TOPBAR_IDX_HUB -> latestOnTabSelected(hubTargetTab)
+        }
+    }
+
     fun slotMod(idx: Int, prevIdx: Int?, nextIdx: Int?): Modifier {
         val selfReq = itemFocusRequesters?.getOrNull(idx)
         val prevReq = prevIdx?.let { itemFocusRequesters?.getOrNull(it) }
@@ -79,19 +101,31 @@ internal fun DashboardTopBar(
                 left = prevReq ?: FocusRequester.Cancel
                 right = nextReq ?: FocusRequester.Cancel
             }
-            .onFocusChanged { if (it.isFocused) onItemFocused(idx) }
+            .onFocusChanged {
+                if (it.isFocused) {
+                    focusedDockIdx = idx
+                    onItemFocused(idx)
+                } else if (focusedDockIdx == idx) {
+                    focusedDockIdx = null
+                }
+            }
     }
 
     Box(
         modifier = modifier
             .height(48.dp)
-            .onFocusChanged { onFocusChanged(it.hasFocus) }
+            .onFocusChanged {
+                if (!it.hasFocus) {
+                    focusedDockIdx = null
+                }
+                onFocusChanged(it.hasFocus)
+            }
             .focusProperties {
                 enter = { if (canFocus) FocusRequester.Default else FocusRequester.Cancel }
             }
             .focusGroup(),
     ) {
-        // 左翼：仅磨砂服务器身份卡（圆形头像 + 服务器名称，无 Logo/箭标/彩点）
+        // 左翼：保留磨砂服务器身份卡（点击直达「谁在看」）
         DashboardServerIdentityChip(
             label = accountLabel,
             avatarUrl = accountAvatarUrl,
@@ -102,7 +136,7 @@ internal fun DashboardTopBar(
                 .then(slotMod(TOPBAR_IDX_ACCOUNT, null, TOPBAR_IDX_HOME)),
         )
 
-        // 中翼：悬浮磨砂 Ark Dock 主导航（不 clip 外层，确保聚焦 1.05x 发光不被裁切）
+        // 中翼：悬浮磨砂 Ark Dock 内容三键主舱（首页 · 影库 · 搜索）
         Row(
             modifier = Modifier
                 .align(Alignment.Center)
@@ -125,49 +159,40 @@ internal fun DashboardTopBar(
                 modifier = slotMod(
                     idx = TOPBAR_IDX_HOME,
                     prevIdx = TOPBAR_IDX_ACCOUNT,
-                    nextIdx = TOPBAR_IDX_HISTORY,
+                    nextIdx = TOPBAR_IDX_HUB,
                 ),
             )
             DashboardArkNavTab(
-                text = "历史",
-                selected = selectedTab == DashboardTab.HISTORY,
+                text = "影库",
+                selected = hubSelected,
                 canFocus = canFocus,
-                onClick = { onTabSelected(DashboardTab.HISTORY) },
+                onClick = {
+                    onTabSelected(if (hubSelected) selectedTab!! else hubTargetTab)
+                },
                 modifier = slotMod(
-                    idx = TOPBAR_IDX_HISTORY,
+                    idx = TOPBAR_IDX_HUB,
                     prevIdx = TOPBAR_IDX_HOME,
-                    nextIdx = TOPBAR_IDX_FAVORITES,
-                ),
-            )
-            DashboardArkNavTab(
-                text = "收藏",
-                selected = selectedTab == DashboardTab.FAVORITES,
-                canFocus = canFocus,
-                onClick = { onTabSelected(DashboardTab.FAVORITES) },
-                modifier = slotMod(
-                    idx = TOPBAR_IDX_FAVORITES,
-                    prevIdx = TOPBAR_IDX_HISTORY,
                     nextIdx = TOPBAR_IDX_SEARCH,
                 ),
             )
-        }
-
-        // 右翼：搜索胶囊 + 设置方圆钮 + 细竖线 + 等宽实时 TV 时钟
-        Row(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            DashboardSearchChip(
+            DashboardArkSearchTab(
                 selected = searchSelected,
                 canFocus = canFocus,
                 onClick = onSearchClick,
                 modifier = slotMod(
                     idx = TOPBAR_IDX_SEARCH,
-                    prevIdx = TOPBAR_IDX_FAVORITES,
+                    prevIdx = TOPBAR_IDX_HUB,
                     nextIdx = TOPBAR_IDX_SETTINGS,
                 ),
             )
+        }
+
+        // 右翼：极简设置方圆钮 + 细竖线 + 等宽实时 TV 时钟
+        Row(
+            modifier = Modifier.align(Alignment.CenterEnd),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             DashboardGlassIconButton(
                 icon = Icons.Filled.Settings,
                 contentDescription = "设置",
@@ -190,6 +215,73 @@ internal fun DashboardTopBar(
     }
 }
 
+/** 顶栏居中 Ark Dock 内嵌「搜索」标签（与首页/影库等高同舱，聚焦实心琥珀金，选中暖金+底光束）。 */
+@Composable
+internal fun DashboardArkSearchTab(
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    canFocus: Boolean = true,
+    onClick: () -> Unit,
+) {
+    DashboardTopBarGlassPill(
+        onClick = onClick,
+        canFocus = canFocus,
+        selected = selected,
+        idleGlass = false,
+        showFocusGlow = true,
+        selectedBorderAlpha = 0f,
+        modifier = modifier.height(34.dp),
+    ) { focused ->
+        Box(
+            modifier = Modifier
+                .fillMaxHeight()
+                .padding(horizontal = 15.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = "搜索",
+                    tint = when {
+                        focused || selected -> CineArkGoldLight
+                        else -> ArkTextPrimary.copy(alpha = 0.78f)
+                    },
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = "搜索",
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        shadow = if (focused || selected) null else TopBarTextShadow,
+                    ),
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    color = when {
+                        focused -> ArkFocusText
+                        selected -> CineArkGoldLight
+                        else -> ArkTextPrimary.copy(alpha = 0.76f)
+                    },
+                    maxLines = 1,
+                )
+            }
+            if (selected && !focused) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 2.dp)
+                        .width(18.dp)
+                        .height(2.5.dp)
+                        .clip(ResumePillShape)
+                        .background(CineArkBeamBrush),
+                )
+            }
+        }
+    }
+}
+
 /** 顶栏居中 Ark Dock 导航标签：聚焦实心琥珀金带微光晕，选中呈暖棕金玻璃舱+放映光束底条。 */
 @Composable
 internal fun DashboardArkNavTab(
@@ -205,7 +297,7 @@ internal fun DashboardArkNavTab(
         selected = selected,
         idleGlass = false,
         showFocusGlow = true,
-        selectedBorderAlpha = 0.48f,
+        selectedBorderAlpha = 0f,
         modifier = modifier.height(34.dp),
     ) { focused ->
         Box(
@@ -268,7 +360,7 @@ internal fun DashboardSearchChip(
             Icon(
                 imageVector = Icons.Filled.Search,
                 contentDescription = "搜索",
-                tint = if (focused) ArkFocusText else CineArkGoldLight,
+                tint = CineArkGoldLight,
                 modifier = Modifier.size(16.dp),
             )
             Text(

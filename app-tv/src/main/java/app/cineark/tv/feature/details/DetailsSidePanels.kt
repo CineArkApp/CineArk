@@ -35,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -75,13 +76,17 @@ import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
 import app.cineark.tv.core.ui.theme.DynamicRangeSpecRow
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
+import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaVersion
+import app.cineark.tv.core.model.formatDynamicRangeLabel
 import app.cineark.tv.core.model.normalizeDvProfile
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.yield
 import app.cineark.tv.feature.server.CrossServerVersionCandidate
+import app.cineark.tv.feature.server.FormattedVersionRow
 import app.cineark.tv.feature.server.formatAudioTrackCapsuleLabel
-import app.cineark.tv.feature.server.formatDetailsVersionRow
+import app.cineark.tv.feature.server.stripVersionTitlePrefix
 
 internal val DetailsPosterShape14 = RoundedCornerShape(14.dp)
 internal val DetailsSidePanelShape = RoundedCornerShape(18.dp)
@@ -162,13 +167,13 @@ internal fun DetailsVersionListContent(
     if (versions.isEmpty()) {
         VersionPanelRow(
             primary = "默认流",
-            secondary = "播放默认版本",
+            secondary = "播放默认片源",
             focusRequester = firstFocus,
             onClick = onPlayDefault,
         )
     } else {
         versions.forEachIndexed { idx, ver ->
-            val row = formatDetailsVersionRow(ver, titleHints = titleHints, itemYear = itemYear)
+            val row = formatCleanTvVersionRow(ver, titleHints = titleHints, itemYear = itemYear)
             VersionPanelRow(
                 primary = row.primaryText,
                 secondary = row.secondaryText,
@@ -185,7 +190,7 @@ internal fun DetailsVersionListContent(
                         textColor = if (focused) Color.White else ArkTextPrimary,
                         onLightSurface = false,
                         fallbackText = row.primaryText,
-                        chipFontSize = 11.5.sp,
+                        chipFontSize = 12.sp,
                     )
                 },
                 onClick = { onPick(ver) },
@@ -208,13 +213,21 @@ internal fun DetailsVersionSidePanel(
     itemYear: Int? = null,
 ) {
     val firstFocus = remember { FocusRequester() }
+    var panelHasFocus by remember { mutableStateOf(false) }
+    val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
     LaunchedEffect(header, versions.size) {
-        for (attempt in 0 until 5) {
-            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
-            yield()
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            val ok = runCatching { firstFocus.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && latestPanelHasFocus) break
+            if (attempt >= 3) delay(16)
         }
     }
-    DetailsSidePanelShell(width = 340.dp, modifier = modifier) {
+    DetailsSidePanelShell(
+        width = 340.dp,
+        modifier = modifier.onFocusChanged { panelHasFocus = it.hasFocus },
+    ) {
         Text(header, style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsVersionListContent(
             subtitle = subtitle,
@@ -247,24 +260,59 @@ internal fun DetailsAudioListContent(
         )
     }
     Spacer(Modifier.height(4.dp))
-    tracks.forEachIndexed { idx, track ->
-        val primary = formatAudioTrackCapsuleLabel(track)
-        val rawTitle = track.title?.trim()?.takeIf { it.isNotEmpty() && it != primary }
-        val layoutInText = track.channelLayout?.takeIf { it.isNotBlank() }?.let { lay ->
-            lay in primary || (rawTitle != null && lay in rawTitle)
-        } ?: false
-        val secondary = listOfNotNull(
-            rawTitle,
-            track.channels?.takeIf { it > 0 && !layoutInText && rawTitle == null }?.let { "$it 声道" },
-            if (track.isDefault) "默认轨" else null,
-        ).joinToString(" · ").ifBlank { "音轨 ${track.audioOrderIndex + 1}" }
-        VersionPanelRow(
-            primary = primary,
-            secondary = secondary,
-            selected = selectedAudioOrder != null && track.audioOrderIndex == selectedAudioOrder,
-            focusRequester = if (idx == 0) firstFocus else null,
-            onClick = { onPick(track) },
-        )
+    if (tracks.isEmpty()) {
+        var emptyFocused by remember { mutableStateOf(false) }
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(DetailsCardShape10)
+                .then(
+                    if (emptyFocused) {
+                        Modifier
+                            .background(DetailsSidePanelFocusBrush, DetailsCardShape10)
+                            .border(2.dp, DetailsSidePanelFocusBorder, DetailsCardShape10)
+                    } else {
+                        Modifier.background(CineArkGlassHighlight, DetailsCardShape10)
+                    },
+                )
+                .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
+                .onFocusChanged { emptyFocused = it.isFocused || it.hasFocus }
+                .focusable()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                text = "暂无可选音轨",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (emptyFocused) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (emptyFocused) Color.White else ArkTextSecondary,
+            )
+            Text(
+                text = "按返回键关闭",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (emptyFocused) DetailsSidePanelFocusSubText else ArkTextSecondary.copy(alpha = 0.78f),
+            )
+        }
+    } else {
+        tracks.forEachIndexed { idx, track ->
+            val primary = formatAudioTrackCapsuleLabel(track)
+            val rawTitle = track.title?.trim()?.takeIf { it.isNotEmpty() && it != primary }
+            val layoutInText = track.channelLayout?.takeIf { it.isNotBlank() }?.let { lay ->
+                lay in primary || (rawTitle != null && lay in rawTitle)
+            } ?: false
+            val secondary = listOfNotNull(
+                rawTitle,
+                track.channels?.takeIf { it > 0 && !layoutInText && rawTitle == null }?.let { "$it 声道" },
+                if (track.isDefault) "默认轨" else null,
+            ).joinToString(" · ").ifBlank { "音轨 ${track.audioOrderIndex + 1}" }
+            VersionPanelRow(
+                primary = primary,
+                secondary = secondary,
+                selected = selectedAudioOrder != null && track.audioOrderIndex == selectedAudioOrder,
+                focusRequester = if (idx == 0) firstFocus else null,
+                onClick = { onPick(track) },
+            )
+        }
     }
 }
 
@@ -278,13 +326,21 @@ internal fun DetailsAudioSidePanel(
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
+    var panelHasFocus by remember { mutableStateOf(false) }
+    val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
     LaunchedEffect(tracks.size, selectedAudioOrder) {
-        for (attempt in 0 until 5) {
-            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
-            yield()
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            val ok = runCatching { firstFocus.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && latestPanelHasFocus) break
+            if (attempt >= 3) delay(16)
         }
     }
-    DetailsSidePanelShell(width = 380.dp, modifier = modifier) {
+    DetailsSidePanelShell(
+        width = 380.dp,
+        modifier = modifier.onFocusChanged { panelHasFocus = it.hasFocus },
+    ) {
         Text("选择音轨", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsAudioListContent(
             subtitle = subtitle,
@@ -293,6 +349,67 @@ internal fun DetailsAudioSidePanel(
             firstFocus = firstFocus,
             onPick = onPick,
         )
+    }
+}
+
+/** 右侧「选择分季」面板（多季剧集统一折叠为单颗下拉胶囊，打开此面板高速纵向选季）。 */
+@Composable
+internal fun DetailsSeasonSidePanel(
+    subtitle: String?,
+    seasons: List<LibraryItem>,
+    selectedSeasonId: String?,
+    onPick: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val selectedIdx = remember(seasons, selectedSeasonId) {
+        seasons.indexOfFirst { it.id == selectedSeasonId }.coerceAtLeast(0)
+    }
+    val selectedFocus = remember { FocusRequester() }
+    var panelHasFocus by remember { mutableStateOf(false) }
+    val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
+    LaunchedEffect(seasons.size, selectedSeasonId) {
+        for (attempt in 0 until 8) {
+            withFrameNanos { }
+            val ok = runCatching { selectedFocus.requestFocus() }.isSuccess
+            withFrameNanos { }
+            if (ok && latestPanelHasFocus) break
+            if (attempt >= 3) delay(16)
+        }
+    }
+    DetailsSidePanelShell(
+        width = 328.dp,
+        modifier = modifier.onFocusChanged { panelHasFocus = it.hasFocus },
+    ) {
+        Text("选择分季", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
+        if (!subtitle.isNullOrBlank()) {
+            Text(
+                text = "$subtitle · 共 ${seasons.size} 季",
+                style = MaterialTheme.typography.bodySmall,
+                color = ArkTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        seasons.forEachIndexed { idx, season ->
+            val primary = season.parentIndexNumber?.let { "第 $it 季" } ?: season.name.ifBlank { "第 ${idx + 1} 季" }
+            val isSelected = season.id == selectedSeasonId || (selectedSeasonId == null && idx == 0)
+            val secondary = buildList {
+                season.year?.let { add("$it") }
+                season.name.trim().takeIf { it.isNotEmpty() && it != primary }?.let { add(it) }
+                when {
+                    season.userDataPlayed -> add("已看完")
+                    (season.unplayedItemCount ?: 0) > 0 -> add("剩余 ${season.unplayedItemCount} 集")
+                }
+            }.joinToString(" · ").ifBlank { if (isSelected) "当前分季" else "按确定切换" }
+            VersionPanelRow(
+                primary = primary,
+                secondary = secondary,
+                selected = isSelected,
+                focusRequester = if (idx == selectedIdx) selectedFocus else null,
+                onClick = { onPick(season.id) },
+            )
+        }
     }
 }
 
@@ -320,30 +437,42 @@ internal fun DetailsCrossServerListContent(
             isSearching -> "搜索中…"
             warning != null -> warning
             serverCount == 0 -> "无可搜索服务器"
-            serverCount == 1 -> "未找到其它版本"
+            serverCount == 1 -> "未找到其它片源"
             else -> "无结果"
         }
         var focused by remember { mutableStateOf(false) }
-        Box(
+        Column(
             Modifier
                 .fillMaxWidth()
                 .clip(DetailsCardShape10)
-                .background(if (focused) CineArkGlassHighlightStrong else CineArkGlassHighlight)
-                .border(
-                    width = if (focused) 1.dp else 0.dp,
-                    color = if (focused) CineArkGlassBorderStrong else Color.Transparent,
-                    shape = DetailsCardShape10,
+                .then(
+                    if (focused) {
+                        Modifier
+                            .background(DetailsSidePanelFocusBrush, DetailsCardShape10)
+                            .border(2.dp, DetailsSidePanelFocusBorder, DetailsCardShape10)
+                    } else {
+                        Modifier.background(CineArkGlassHighlight, DetailsCardShape10)
+                    },
                 )
                 .then(if (firstFocus != null) Modifier.focusRequester(firstFocus) else Modifier)
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
                 .focusable()
                 .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
                 text = emptyText,
                 style = MaterialTheme.typography.bodyMedium,
-                color = if (focused) CineArkTextBody else ArkTextSecondary,
+                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (focused) Color.White else ArkTextSecondary,
             )
+            if (!isSearching) {
+                Text(
+                    text = "按返回键关闭",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (focused) DetailsSidePanelFocusSubText else ArkTextSecondary.copy(alpha = 0.78f),
+                )
+            }
         }
     } else {
         candidates.forEachIndexed { idx, cand ->
@@ -376,7 +505,7 @@ internal fun DetailsCrossServerVersionPanel(
         }
     }
     DetailsSidePanelShell(width = 356.dp, modifier = modifier) {
-        Text("搜索其它版本", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
+        Text("搜索其它片源", style = MaterialTheme.typography.titleLarge, color = ArkTextPrimary)
         DetailsCrossServerListContent(
             candidates = candidates,
             isSearching = isSearching,
@@ -434,13 +563,13 @@ internal fun CrossServerCandidateRow(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(DetailsCardShape10)
             .then(
-                if (focused) Modifier.background(DetailsSidePanelFocusBrush, DetailsCardShape10)
-                else Modifier.background(CineArkGlassHighlight, DetailsCardShape10),
-            )
-            .border(
-                width = if (focused) 1.5.dp else 1.dp,
-                color = if (focused) DetailsSidePanelFocusBorder else CineArkGlassBorder,
-                shape = DetailsCardShape10,
+                if (focused) {
+                    Modifier
+                        .background(DetailsSidePanelFocusBrush, DetailsCardShape10)
+                        .border(2.dp, DetailsSidePanelFocusBorder, DetailsCardShape10)
+                } else {
+                    Modifier.background(CineArkGlassHighlight, DetailsCardShape10)
+                },
             )
             .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
             .onFocusChanged { focused = it.isFocused || it.hasFocus }
@@ -496,5 +625,98 @@ internal fun CrossServerCandidateRow(
             overflow = TextOverflow.Ellipsis,
         )
     }
+}
+
+private fun resolveTvVersionAudioSummary(version: MediaVersion): String? {
+    version.audioSummary?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+    val track = version.audioTracks.firstOrNull { it.isDefault } ?: version.audioTracks.firstOrNull() ?: return null
+    val codec = track.codec?.trim()?.takeIf { it.isNotEmpty() }
+    val layout = track.channelLayout?.trim()?.takeIf { it.isNotEmpty() }
+    return buildList {
+        if (codec != null) add(codec)
+        if (layout != null && (codec == null || layout !in codec)) add(layout)
+    }.joinToString(" ").takeIf { it.isNotBlank() }
+}
+
+private fun formatTvBitrateShort(bps: Long): String =
+    if (bps >= 1_000_000L) String.format(java.util.Locale.ROOT, "%.1f Mbps", bps / 1_000_000.0)
+    else "${(bps / 1_000L).coerceAtLeast(1L)} kbps"
+
+private fun formatTvFileSizeShort(bytes: Long): String {
+    val gb = bytes / (1024.0 * 1024.0 * 1024.0)
+    return when {
+        gb >= 1.0 -> "${String.format(java.util.Locale.ROOT, "%.2f", gb).trimEnd('0').trimEnd('.')} GB"
+        bytes >= 1024L * 1024L -> "${bytes / (1024 * 1024)} MB"
+        else -> "${(bytes / 1024L).coerceAtLeast(1L)} KB"
+    }
+}
+
+/** TV 端精简多片源胶囊文案：优先展示「分辨率 · 动态范围 · 音频」，剥离冗长字幕与文件名噪音。 */
+internal fun formatCleanTvVersionCapsuleLabel(
+    version: MediaVersion,
+    titleHints: List<String> = emptyList(),
+    itemYear: Int? = null,
+): String {
+    val res = version.resolution?.trim()?.takeIf { it.isNotEmpty() }
+    val rangeLabel = formatDynamicRangeLabel(version.videoRange, version.dvProfile)
+    val audio = resolveTvVersionAudioSummary(version)
+    val fallbackBitrate = if (audio == null) {
+        version.bitrate?.takeIf { it > 0L }?.let(::formatTvBitrateShort)
+    } else null
+    val parts = listOfNotNull(res, rangeLabel, audio, fallbackBitrate)
+    return if (parts.isNotEmpty()) {
+        parts.joinToString(" · ")
+    } else {
+        stripVersionTitlePrefix(version.name, titleHints, itemYear).ifBlank { "默认片源" }
+    }
+}
+
+private val RAW_RELEASE_VERSION_NAME_REGEX = Regex(
+    """(?i)(\.(mkv|mp4|m2ts|ts|avi|mov|iso|strm|webm|flv|wmv)$|(\b(2160p|1080p|720p|480p|web[-.]?dl|webrip|bluray|blu[-.]?ray|remux|bdrip|hdrip|hdtv|x264|x265|h264|h265|hevc|av1|aac|ac3|eac3|dts|truehd|atmos)\b.*){2,})""",
+)
+
+/** TV 端精简多片源列表行：主行突出分辨率/动态范围/音轨，次行保留可区分的非原始文件名标签与视频编码·码率·体积。 */
+internal fun formatCleanTvVersionRow(
+    version: MediaVersion,
+    titleHints: List<String> = emptyList(),
+    itemYear: Int? = null,
+): FormattedVersionRow {
+    val cleanName = stripVersionTitlePrefix(version.name, titleHints, itemYear)
+        .ifBlank { version.name.trim().ifBlank { "默认片源" } }
+    val res = version.resolution?.trim()?.takeIf { it.isNotEmpty() }
+    val rangeLabel = formatDynamicRangeLabel(version.videoRange, version.dvProfile)
+    val audio = resolveTvVersionAudioSummary(version)
+    val hasPrimarySpec = res != null || rangeLabel != null || audio != null
+    val leadingText = if (hasPrimarySpec) res else cleanName
+    val primaryText = if (hasPrimarySpec) {
+        listOfNotNull(res, rangeLabel, audio).joinToString(" · ")
+    } else {
+        cleanName
+    }
+    val distinctName = if (hasPrimarySpec) {
+        cleanName.takeIf { name ->
+            name.isNotBlank() &&
+                name.length <= 28 &&
+                !name.equals("默认片源", ignoreCase = true) &&
+                !name.equals(primaryText, ignoreCase = true) &&
+                !name.equals(res, ignoreCase = true) &&
+                !RAW_RELEASE_VERSION_NAME_REGEX.containsMatchIn(name)
+        }
+    } else null
+    val codec = version.videoCodec?.trim()?.takeIf { it.isNotEmpty() }
+    val mbps = version.bitrate?.takeIf { it > 0L }?.let(::formatTvBitrateShort)
+    val sizeLabel = version.sizeBytes?.takeIf { it > 0L }?.let(::formatTvFileSizeShort)
+    val containerLabel = if (codec == null && mbps == null && sizeLabel == null) {
+        version.container?.trim()?.takeIf { it.isNotEmpty() && !it.equals("strm", ignoreCase = true) }?.uppercase()
+    } else null
+    val secondaryText = listOfNotNull(distinctName, codec, mbps, sizeLabel, containerLabel).joinToString(" · ")
+    return FormattedVersionRow(
+        leadingText = leadingText,
+        videoRange = version.videoRange,
+        dvProfile = version.dvProfile,
+        trailingText = audio,
+        primaryText = primaryText,
+        secondaryText = secondaryText,
+    )
 }
 

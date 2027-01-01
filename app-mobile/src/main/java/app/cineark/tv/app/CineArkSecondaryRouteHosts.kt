@@ -2,14 +2,12 @@ package app.cineark.tv.app
 
 import android.content.Context
 import android.content.Intent
-import android.widget.Toast
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.cineark.tv.core.auth.store.db.ServerType
@@ -24,8 +22,6 @@ import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.details.PersonDetailsScreen
 import app.cineark.tv.feature.main.MainViewModel
 import app.cineark.tv.feature.player.PlayerScreen
-import app.cineark.tv.feature.player.buildExternalPlayerLaunchSpec
-import app.cineark.tv.feature.player.launchExternalVideoPlayer
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.settings.SettingsScreenV2
 import app.cineark.tv.feature.settings.BACKUP_RESTORE_SOURCE
@@ -42,7 +38,6 @@ internal fun DetailsRouteHost(
 ) {
     val detailsState by vm.detailsState.collectAsStateWithLifecycle()
     val personalState by vm.personalState.collectAsStateWithLifecycle()
-    val localContext = LocalContext.current
     MediaDetailsScreen(
         detailsState = detailsState,
         servers = accountState.servers,
@@ -50,26 +45,7 @@ internal fun DetailsRouteHost(
         favorites = personalState.favorites,
         loading = detailsState.loading,
         onPlay = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio); nav.navigateTo(Route.Player, hasServers) },
-        onOpenExternalPlayer = { ver ->
-            val curItem = detailsState.currentItem ?: return@MediaDetailsScreen
-            vm.resolveExternalPlayback(
-                item = curItem,
-                version = ver,
-                onResolved = { target ->
-                    val spec = buildExternalPlayerLaunchSpec(
-                        source = target.source,
-                        title = target.title,
-                        positionMs = target.resumePositionMs,
-                    )
-                    if (spec == null || !launchExternalVideoPlayer(localContext, spec, onStartExternalIntent)) {
-                        Toast.makeText(localContext, "未找到可用的外部视频播放器", Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onError = { msg ->
-                    Toast.makeText(localContext, msg, Toast.LENGTH_SHORT).show()
-                },
-            )
-        },
+        onPlayFromStart = { ver, audio -> vm.play(detailsState.currentItem ?: return@MediaDetailsScreen, ver, audio, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
         onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
         onLoadExternal = { vm.loadExternalVideos() },
         onPlayExternal = { url -> vm.playExternal(url); nav.navigateTo(Route.Player, hasServers) },
@@ -87,8 +63,14 @@ internal fun DetailsRouteHost(
         appSettings = appSettings,
         onFetchSeasons = { seriesId -> vm.loadSeasons(seriesId) },
         onSelectSeason = { seasonId -> vm.selectSeason(seasonId) },
+        onPreviewEpisode = { ep -> vm.previewEpisode(ep) },
         onPlayEpisode = { ep -> vm.play(ep); nav.navigateTo(Route.Player, hasServers) },
+        onPlayEpisodeFromStart = { ep -> vm.play(ep, startFromBeginning = true); nav.navigateTo(Route.Player, hasServers) },
         onPlayEpisodeVersion = { ep, ver -> vm.play(ep, ver); nav.navigateTo(Route.Player, hasServers) },
+        onPlayEpisodeWithOptions = { ep, ver, audio, startFromBeginning ->
+            vm.play(ep, ver, audio, startFromBeginning = startFromBeginning)
+            nav.navigateTo(Route.Player, hasServers)
+        },
         onToggleEpisodeFavorite = { ep -> vm.toggleItemFavorite(ep) },
         onToggleEpisodePlayed = { ep -> vm.toggleItemPlayed(ep) },
         onPersonClick = { member -> nav.openPerson(hasServers, member) },
@@ -141,6 +123,11 @@ internal fun PlayerRouteHost(
     val detailsState by vm.detailsState.collectAsStateWithLifecycle()
     val session by vm.currentSession.collectAsState()
     val controller by vm.controller.collectAsState()
+    val exitToDetails = {
+        // 预告片使用临时条目，返回原影片的详情页。
+        val item = vm.currentSession.value?.item?.takeUnless { it.id == "ext" }
+        nav.exitPlayerOnComplete(hasServers, item ?: vm.detailsState.value.currentItem)
+    }
     PlayerScreen(
         session = session,
         controller = controller,
@@ -158,8 +145,8 @@ internal fun PlayerRouteHost(
         onMarkIntroEnd = { item, pos, dur -> vm.saveManualIntroMark(item, introEndMs = pos, durationMs = dur) },
         onMarkOutroStart = { item, pos, dur -> vm.saveManualIntroMark(item, outroStartMs = pos, durationMs = dur) },
         onClearIntroMark = { item, dur -> vm.clearManualIntroMark(item, dur) },
-        onOpenItemDetails = { nav.exitPlayerOnComplete(hasServers, vm.currentSession.value?.item ?: vm.detailsState.value.currentItem) },
-        onBack = { nav.navigateBack(hasServers, detailsState.currentItem != null) },
+        onOpenItemDetails = exitToDetails,
+        onBack = exitToDetails,
     )
 }
 
@@ -200,6 +187,22 @@ internal fun SettingsRouteHost(
         activeServerId = accountState.activeServer?.id,
         activeAccountLabel = accountState.activeServer?.let { displayUserName(it) },
         activeServerLabel = accountState.activeServer?.name,
+        onSwitchServerClick = if (hasServers) {
+            { nav.navigateTo(Route.WhoIsWatching, hasServers) }
+        } else null,
+        showBottomDock = hasServers,
+        hubTargetTab = nav.lastHubTab,
+        onTabSelected = { tab ->
+            val targetTab = if (tab != app.cineark.tv.feature.state.DashboardTab.HOME) nav.lastHubTab else app.cineark.tv.feature.state.DashboardTab.HOME
+            nav.dashboardTab = targetTab
+            nav.dashboardReturnFocus = null
+            nav.resetTo(Route.Dashboard)
+        },
+        onSearchClick = {
+            nav.resetSearchBrowseState()
+            nav.resetTo(Route.Dashboard)
+            nav.navigateTo(Route.Search, hasServers)
+        },
     )
 }
 
@@ -293,6 +296,8 @@ internal fun WhoIsWatchingRouteHost(
                 homeState.items.isNotEmpty()
             if (srv != null && !sameActive) {
                 vm.openServer(srv); nav.resetTo(Route.Dashboard, resetScroll = true)
+            } else if (nav.navState.backStack.isNotEmpty()) {
+                nav.navigateBack(hasServers, vm.detailsState.value.currentItem != null)
             } else {
                 nav.resetTo(Route.Dashboard, resetScroll = false)
             }
@@ -329,17 +334,6 @@ internal fun AddAccountRouteHost(
         onLoginWithTypeMode = { name, base, explicitType, user, pass ->
             val cleanBase = base.trim().trimEnd('/')
             val srv = MediaServer("srv-${System.currentTimeMillis()}", name.ifBlank { cleanBase }, cleanBase, type = explicitType ?: ServerType.JELLYFIN)
-            vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
-        },
-        onLoginWithOptions = { name, base, explicitType, allowHttp, user, pass ->
-            val cleanBase = base.trim().trimEnd('/')
-            val srv = MediaServer(
-                id = "srv-${System.currentTimeMillis()}",
-                name = name.ifBlank { cleanBase },
-                baseUrl = cleanBase,
-                type = explicitType ?: ServerType.JELLYFIN,
-                allowInsecureHttp = allowHttp,
-            )
             vm.loginServer(srv, user, pass, autoDetectType = explicitType == null) { vm.openServer(it); nav.resetTo(postLoginRoute()) }
         },
         onRestoreBackup = {

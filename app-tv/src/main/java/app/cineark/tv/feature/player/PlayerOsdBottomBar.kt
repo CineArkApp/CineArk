@@ -1,26 +1,38 @@
 package app.cineark.tv.feature.player
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -29,17 +41,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.theme.ArkAccentGold
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.core.model.isDolbyVisionRange
 import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,9 +130,11 @@ internal fun OsdBottomBarV2(
     danmakuSourceSetting: String = AppSettingsStore.DEFAULT_DANMAKU_SOURCES,
     initialFocusTarget: OsdPillTarget? = null,
     activeIntroPrompt: IntroSegment?,
+    seekThumbnailSession: SeekThumbnailSession? = null,
     onUserInteraction: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onOpenEpisodes: () -> Unit,
+    onOpenChapters: () -> Unit = {},
     onSkipIntro: (IntroSegment) -> Unit,
     onOpenPanelTab: (OsdPanel, PlaybackSubPanel?, OsdPillTarget) -> Unit,
     onDismissOsd: () -> Unit,
@@ -159,8 +183,7 @@ internal fun OsdBottomBarV2(
             capabilities.showChapters,
         )
     }
-    val pillFocusMap = remember { OsdPillTarget.entries.associateWith { FocusRequester() } }
-    val pillsListState = rememberLazyListState()
+    val pillFocusMap = remember { OsdPillTarget.entries.associateWith { TrackedFocusRequester() } }
     val visiblePillOrder = remember(capabilities) {
         buildList {
             if (capabilities.showEpisodes) add(OsdPillTarget.EPISODES)
@@ -173,34 +196,81 @@ internal fun OsdBottomBarV2(
             add(OsdPillTarget.SETTINGS)
         }
     }
+    val initialScrollIdx = remember(resolvedInitialTarget, visiblePillOrder) {
+        val idx = visiblePillOrder.indexOf(resolvedInitialTarget)
+        if (idx > 4) (idx - 2).coerceAtLeast(0) else 0
+    }
+    val pillsListState = rememberLazyListState(initialFirstVisibleItemIndex = initialScrollIdx)
     val progressFocus = remember { FocusRequester() }
+    var osdHasFocus by remember { mutableStateOf(false) }
+    var initialFocusSettled by remember { mutableStateOf(false) }
     var lastFocusedPill by remember(resolvedInitialTarget) { mutableStateOf(resolvedInitialTarget) }
     var barFocused by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        val pillIdx = visiblePillOrder.indexOf(resolvedInitialTarget)
-        if (pillIdx >= 0) {
-            withFrameNanos { }
-            runCatching { pillsListState.scrollToItem(pillIdx) }
-        }
-        var landed = false
-        for (attempt in 0 until 8) {
-            withFrameNanos { }
-            if (runCatching { pillFocusMap.getValue(resolvedInitialTarget).requestFocus() }.isSuccess) {
-                landed = true
-                break
-            }
-            if (attempt >= 3) delay(16)
-        }
-        if (!landed) {
-            runCatching { progressFocus.requestFocus() }
+    var barStepPreviewMs by remember { mutableStateOf<Long?>(null) }
+    var barStepPreviewTick by remember { mutableIntStateOf(0) }
+    val barPreviewBitmap = rememberSeekPreviewBitmap(seekThumbnailSession, barStepPreviewMs)
+    LaunchedEffect(barStepPreviewMs, barStepPreviewTick, barFocused) {
+        if (!barFocused) {
+            barStepPreviewMs = null
+        } else if (barStepPreviewMs != null) {
+            delay(1_600L)
+            barStepPreviewMs = null
         }
     }
+
+    LaunchedEffect(Unit) {
+        try {
+            val pillIdx = visiblePillOrder.indexOf(resolvedInitialTarget)
+            if (pillIdx >= 0 && pillsListState.layoutInfo.visibleItemsInfo.none { it.index == pillIdx }) {
+                withFrameNanos { }
+                runCatching { pillsListState.scrollToItem(pillIdx) }
+            }
+            if (osdHasFocus) return@LaunchedEffect
+            var landed = false
+            for (attempt in 0 until 8) {
+                withFrameNanos { }
+                if (osdHasFocus) {
+                    landed = true
+                    break
+                }
+                if (runCatching { pillFocusMap.getValue(resolvedInitialTarget).requester.requestFocus() }.isSuccess) {
+                    landed = true
+                    break
+                }
+                if (attempt >= 3) delay(16)
+            }
+            initialFocusSettled = true
+            if (!landed && !osdHasFocus) {
+                runCatching { progressFocus.requestFocus() }
+            }
+        } finally {
+            initialFocusSettled = true
+        }
+    }
+    val scope = rememberCoroutineScope()
     val activeIntroKey = activeIntroPrompt?.let { "${it.kind}:${it.startMs}:${it.endMs}" }
+    var hadActiveIntro by remember { mutableStateOf(activeIntroKey != null) }
     LaunchedEffect(activeIntroKey) {
-        if (activeIntroKey != null && initialFocusTarget == null) {
-            delay(24)
-            runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requestFocus() }
+        if (activeIntroKey != null) {
+            hadActiveIntro = true
+            if (initialFocusTarget == null) {
+                delay(24)
+                runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requester.requestFocus() }
+            }
+        } else if (hadActiveIntro) {
+            hadActiveIntro = false
+            if (lastFocusedPill == OsdPillTarget.SKIP_INTRO) {
+                val fallback = resolveOsdInitialPillTarget(
+                    null, false, capabilities.showEpisodes, capabilities.showVersion,
+                    capabilities.showSubtitle, capabilities.showAudio, capabilities.showDanmaku,
+                    capabilities.showChapters,
+                )
+                lastFocusedPill = fallback
+                withFrameNanos { }
+                if (runCatching { progressFocus.requestFocus() }.isFailure) {
+                    runCatching { pillFocusMap.getValue(fallback).requester.requestFocus() }
+                }
+            }
         }
     }
 
@@ -246,16 +316,133 @@ internal fun OsdBottomBarV2(
         modifier
             .fillMaxWidth()
             .background(PlayerOsdScrimBrush)
-            .focusProperties { exit = { FocusRequester.Cancel } }
+            .onFocusChanged { osdHasFocus = it.hasFocus }
+            .focusProperties {
+                enter = {
+                    if (!osdHasFocus) {
+                        val target = pillFocusMap[resolvedInitialTarget]
+                        when {
+                            target != null && target.isAttached -> target.requester
+                            !initialFocusSettled -> FocusRequester.Cancel
+                            else -> FocusRequester.Default
+                        }
+                    } else {
+                        FocusRequester.Default
+                    }
+                }
+                exit = { FocusRequester.Cancel }
+            }
             .focusGroup()
             .padding(top = 24.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        val previewMs = barStepPreviewMs
+        AnimatedVisibility(
+            visible = barFocused && previewMs != null && duration > 0L,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 48.dp),
+        ) {
+            if (previewMs != null) {
+                val chapterTitle = remember(session.item.chapters, duration, previewMs) {
+                    val displayChapters = buildDisplayChapters(session.item.chapters, duration)
+                    val idx = resolveActiveChapterIndex(displayChapters, previewMs)
+                    displayChapters.getOrNull(idx)?.title
+                }
+                val previewFrac = (previewMs.toFloat() / duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                    val bubbleWidth = if (barPreviewBitmap != null) 196.dp else 172.dp
+                    val clampedOffsetX = ((maxWidth * previewFrac) - (bubbleWidth / 2f))
+                        .coerceIn(0.dp, (maxWidth - bubbleWidth).coerceAtLeast(0.dp))
+                    if (barPreviewBitmap != null) {
+                        Column(
+                            modifier = Modifier
+                                .offset(x = clampedOffsetX)
+                                .width(196.dp)
+                                .clip(PlayerCardShape14)
+                                .background(CineArkGlassFillStrong)
+                                .border(1.dp, CineArkGlassBorder, PlayerCardShape14),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f),
+                            ) {
+                                Image(
+                                    bitmap = barPreviewBitmap,
+                                    contentDescription = fmtMs(previewMs),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 6.dp)
+                                        .clip(PlayerBadgeShape5)
+                                        .background(CineArkScrimSolid.copy(alpha = 0.80f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = fmtMs(previewMs),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                    )
+                                }
+                            }
+                            if (!chapterTitle.isNullOrBlank()) {
+                                Text(
+                                    text = chapterTitle,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                    color = CineArkGoldLight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .offset(x = clampedOffsetX)
+                                .widthIn(max = 260.dp)
+                                .clip(PlayerCardShape14)
+                                .background(CineArkGlassFillStrong)
+                                .border(1.dp, CineArkGlassBorder, PlayerCardShape14)
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = fmtMs(previewMs),
+                                style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                            if (!chapterTitle.isNullOrBlank()) {
+                                Text(
+                                    text = "· $chapterTitle",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                                    color = CineArkGoldLight,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (activeIntroPrompt != null) {
             Box(Modifier.fillMaxWidth().padding(horizontal = 48.dp), contentAlignment = Alignment.CenterEnd) {
+                val skipTracked = pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO)
                 OsdDockedSkipPill(
                     label = resolveSkipSegmentLabel(activeIntroPrompt.kind),
-                    focusRequester = pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO),
+                    focusRequester = skipTracked.requester,
+                    focusAttachment = skipTracked.attachment,
                     onFocused = { lastFocusedPill = OsdPillTarget.SKIP_INTRO; onUserInteraction() },
                     onMoveUp = { onDismissOsd() },
                     onMoveDown = { runCatching { progressFocus.requestFocus() }; onUserInteraction() },
@@ -271,10 +458,19 @@ internal fun OsdBottomBarV2(
         )
         OsdBottomBarProgressRow(
             controller = controller, position = position, duration = duration, bufferedPos = bufferedPos,
-            seekStepMs = seekStepMs, markIntroOnBar = markIntroOnBar, barFocused = barFocused,
+            seekStepMs = seekStepMs, markIntroOnBar = markIntroOnBar,
+            chapters = session.item.chapters,
+            barFocused = barFocused,
             progressFocus = progressFocus, hasActiveIntroPrompt = activeIntroPrompt != null,
-            onBarFocusChanged = { barFocused = it },
-            onMoveUpToSkip = { runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requestFocus() }; onUserInteraction() },
+            onBarFocusChanged = {
+                barFocused = it
+                if (!it) barStepPreviewMs = null
+            },
+            onBarStepSeek = { targetMs ->
+                barStepPreviewMs = targetMs
+                barStepPreviewTick++
+            },
+            onMoveUpToSkip = { runCatching { pillFocusMap.getValue(OsdPillTarget.SKIP_INTRO).requester.requestFocus() }; onUserInteraction() },
             onDismissOsd = onDismissOsd,
             onMoveDownToPills = {
                 val target = resolveOsdInitialPillTarget(
@@ -282,7 +478,16 @@ internal fun OsdBottomBarV2(
                     capabilities.showSubtitle, capabilities.showAudio, capabilities.showDanmaku,
                     capabilities.showChapters,
                 )
-                runCatching { pillFocusMap.getValue(target).requestFocus() }
+                val pillIdx = visiblePillOrder.indexOf(target)
+                if (pillIdx >= 0 && pillsListState.layoutInfo.visibleItemsInfo.none { it.index == pillIdx }) {
+                    scope.launch {
+                        runCatching { pillsListState.scrollToItem(pillIdx) }
+                        withFrameNanos { }
+                        runCatching { pillFocusMap.getValue(target).requester.requestFocus() }
+                    }
+                } else {
+                    runCatching { pillFocusMap.getValue(target).requester.requestFocus() }
+                }
                 onUserInteraction()
             },
             onTogglePlayPause = onTogglePlayPause, onUserInteraction = onUserInteraction,
@@ -293,7 +498,9 @@ internal fun OsdBottomBarV2(
             pillFocusMap = pillFocusMap, progressFocus = progressFocus,
             pillsListState = pillsListState,
             onPillFocused = { lastFocusedPill = it; onUserInteraction() },
-            onOpenEpisodes = onOpenEpisodes, onOpenPanelTab = onOpenPanelTab, onUserInteraction = onUserInteraction,
+            onOpenEpisodes = onOpenEpisodes,
+            onOpenChapters = onOpenChapters,
+            onOpenPanelTab = onOpenPanelTab, onUserInteraction = onUserInteraction,
         )
     }
 }

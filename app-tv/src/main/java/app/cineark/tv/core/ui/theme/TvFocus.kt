@@ -68,6 +68,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,6 +78,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -106,6 +109,8 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -149,10 +154,16 @@ val ArkTextPrimary = CineArkOnDark
 val ArkTextSecondary = CineArkTextMuted
 /** 右下角操作提示灰字。 */
 val ArkHintGrey = CineArkTextSubtle
-/** 聚焦控件底（瓷白，配深字）。 */
-val ArkFocusBg = CineArkOnDark
-/** 亮底控件上的深字。 */
-val ArkFocusText = CineArkTextOnFocus
+/** 聚焦控件底（暖曜石微金暗色提亮，绝不刺眼反白）。 */
+val ArkFocusBg = CineArkFocusSurfaceStrong
+/** 聚焦控件上的高对比主字（瓷白）。 */
+val ArkFocusText = CineArkFocusText
+/** 聚焦控件上的高对比次级字。 */
+val ArkFocusSubText = CineArkFocusSubText
+/** 聚焦控件统一琥珀金描边。 */
+val ArkFocusBorder = CineArkFocusBorder
+/** 实心琥珀金底上的深曜石文字/图标（仅用于主 CTA / 金色徽章）。 */
+val ArkTextOnGold = CineArkTextOnAccent
 /** 未聚焦控件底。 */
 val ArkBtnUnfocused = CineArkControlHover
 /** 顶栏选中标签药丸底。 */
@@ -165,10 +176,10 @@ val ArkIconCircleBg = CineArkControlIdle
 val ArkAccentGold = CineArkPrimary
 
 // —— CineArk 焦点系统配色 ——
-/** 按钮/列表行/圆钮/Tab 胶囊聚焦：瓷白填充。 */
-val FocusFillBg = CineArkOnDark
-/** 亮底上的深曜石文字/图标。 */
-val FocusFillText = CineArkTextOnFocus
+/** 按钮/列表行/圆钮/Tab 胶囊聚焦：暖曜石暗色提亮填充。 */
+val FocusFillBg = CineArkFocusSurfaceStrong
+/** 暗色提亮聚焦底上的高对比主字/图标。 */
+val FocusFillText = CineArkFocusText
 /** 媒体卡片聚焦外描边环（琥珀金）。 */
 val CardFocusRing = CineArkPrimary
 /** 媒体卡片聚焦暗色内留白缝隙（背景色）。 */
@@ -223,10 +234,10 @@ private object CardAmbientGlowCache {
     }
 }
 
-/** 按钮反白配方底色：聚焦浅白，未聚焦给定的深灰。 */
+/** 按钮暗色提亮配方底色：聚焦暖曜石提亮，未聚焦给定的深灰。 */
 fun focusFillBg(focused: Boolean, idle: Color): Color = if (focused) FocusFillBg else idle
 
-/** 按钮反白配方字色：聚焦深炭黑，未聚焦白。 */
+/** 按钮暗色提亮配方字色：聚焦高对比瓷白，未聚焦给定色。 */
 fun focusFillText(focused: Boolean, idle: Color = Color.White): Color = if (focused) FocusFillText else idle
 
 /**
@@ -241,8 +252,9 @@ object ArkCardMetrics {
     val PortraitSpacing: Dp = 26.dp
     val LandscapeSpacing: Dp = 28.dp
     val HeroThumbSpacing: Dp = 22.dp
-    val RowTopPadding: Dp = 24.dp
-    val RowBottomPadding: Dp = 20.dp
+    val RowTopPadding: Dp = 16.dp
+    val PortraitRowTopPadding: Dp = 20.dp
+    val RowBottomPadding: Dp = 10.dp
     val CastAvatarSize: Dp = 134.dp
     val CastSpacing: Dp = 26.dp
     val EpisodeSpacing: Dp = 28.dp
@@ -486,5 +498,148 @@ fun Modifier.arkCardFocus(
             }
         }
 }
+
+/**
+ * 基于 Modifier.Node.onAttach / onDetach 的同步焦点节点挂载计数器：
+ * 与 DisposableEffect 不同，onDetach 在 UiApplier.remove 阶段同步递减（早于 onEndApplyChanges 触发的焦点失效重算），
+ * 彻底杜绝 focusProperties { enter = { ... } } 返回已卸载 FocusRequester 导致的 IllegalStateException 闪退。
+ */
+class FocusAttachmentCounter {
+    var count: Int = 0
+        internal set
+    val isAttached: Boolean get() = count > 0
+}
+
+private class FocusAttachmentTrackerNode(
+    var counter: FocusAttachmentCounter,
+) : Modifier.Node() {
+    override fun onAttach() {
+        counter.count += 1
+    }
+
+    override fun onDetach() {
+        counter.count = (counter.count - 1).coerceAtLeast(0)
+    }
+
+    fun updateCounter(next: FocusAttachmentCounter) {
+        if (counter === next) return
+        if (isAttached) {
+            counter.count = (counter.count - 1).coerceAtLeast(0)
+            next.count += 1
+        }
+        counter = next
+    }
+}
+
+private class FocusAttachmentTrackerElement(
+    private val counter: FocusAttachmentCounter,
+) : ModifierNodeElement<FocusAttachmentTrackerNode>() {
+    override fun create(): FocusAttachmentTrackerNode = FocusAttachmentTrackerNode(counter)
+    override fun update(node: FocusAttachmentTrackerNode) = node.updateCounter(counter)
+    override fun InspectorInfo.inspectableProperties() {
+        name = "trackFocusAttachment"
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is FocusAttachmentTrackerElement && counter == other.counter)
+
+    override fun hashCode(): Int = counter.hashCode()
+}
+
+fun Modifier.trackFocusAttachment(counter: FocusAttachmentCounter): Modifier =
+    this.then(FocusAttachmentTrackerElement(counter))
+
+/**
+ * 带同步挂载计数的 [FocusRequester]：用于 `focusProperties { enter = { ... } }`
+ * 在浮窗卸载当帧直接安全回焦到原控件，避免先闪到默认首焦点再跳回。
+ */
+@Stable
+class TrackedFocusRequester(
+    val requester: FocusRequester = FocusRequester(),
+    val attachment: FocusAttachmentCounter = FocusAttachmentCounter(),
+) {
+    val isAttached: Boolean get() = attachment.isAttached
+
+    fun requestFocusSafely(): Boolean =
+        isAttached && runCatching { requester.requestFocus() }.isSuccess
+}
+
+@Composable
+fun rememberTrackedFocusRequester(): TrackedFocusRequester = remember { TrackedFocusRequester() }
+
+fun Modifier.trackedFocusRequester(target: TrackedFocusRequester?): Modifier =
+    if (target == null) {
+        this
+    } else {
+        this
+            .trackFocusAttachment(target.attachment)
+            .focusRequester(target.requester)
+    }
+
+/**
+ * 浮窗关闭零闪烁回焦门控：
+ * - 浮窗打开期间：`resolveEnter(true)` 返回 [FocusRequester.Cancel]，同时在 `SideEffect` 提交时武装代次；
+ * - 浮窗关闭当帧（`isOverlayOpen` 变 `false`，但 `LaunchedEffect` 尚未执行）：
+ *   1. 若登记的回焦目标已挂载（`target.isAttached`），`resolveEnter(false)` 直接返回该目标 [FocusRequester]，
+ *      让 Compose 在浮窗 `detach` 触发系统补焦的当帧直接落焦原位（0 帧闪烁、无空窗）；
+ *   2. 若目标尚未挂载（例如离屏需滚动或已删除），返回 [FocusRequester.Cancel] 拦住默认补焦到首项，
+ *      待 `LaunchedEffect` 完成滚动/重试或兜底前调用 [disarmReturn] 放行。
+ */
+@Stable
+class OverlayReturnFocusGate {
+    private var lastCommittedOpen: Boolean = false
+    private var armedEpoch: Int = 0
+    private var disarmedEpoch: Int = 0
+    private var returnTargetProvider: (() -> TrackedFocusRequester?)? = null
+
+    val isAwaitingReturn: Boolean
+        get() = armedEpoch > disarmedEpoch
+
+    fun setReturnTargetProvider(provider: () -> TrackedFocusRequester?) {
+        returnTargetProvider = provider
+    }
+
+    /** 在 `SideEffect` 中调用，仅在每次 `false -> true` 提交跃迁时递增武装代次。 */
+    fun onCommittedOverlayState(isOverlayOpen: Boolean) {
+        if (isOverlayOpen && !lastCommittedOpen) {
+            armedEpoch += 1
+        }
+        lastCommittedOpen = isOverlayOpen
+    }
+
+    fun currentEpoch(): Int = armedEpoch
+
+    fun disarmReturn(epoch: Int = armedEpoch) {
+        if (epoch > disarmedEpoch) {
+            disarmedEpoch = epoch.coerceAtMost(armedEpoch)
+        }
+    }
+
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun resolveEnter(isOverlayOpen: Boolean): FocusRequester {
+        if (isOverlayOpen) return FocusRequester.Cancel
+        if (!isAwaitingReturn) return FocusRequester.Default
+        val target = returnTargetProvider?.invoke()
+        return if (target != null && target.isAttached) {
+            target.requester
+        } else {
+            FocusRequester.Cancel
+        }
+    }
+}
+
+@Composable
+fun rememberOverlayReturnFocusGate(
+    isOverlayOpen: Boolean,
+    returnTarget: () -> TrackedFocusRequester?,
+): OverlayReturnFocusGate {
+    val gate = remember { OverlayReturnFocusGate() }
+    gate.setReturnTargetProvider(returnTarget)
+    SideEffect {
+        gate.onCommittedOverlayState(isOverlayOpen)
+    }
+    return gate
+}
+
 
 

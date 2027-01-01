@@ -33,6 +33,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,8 +49,8 @@ import app.cineark.tv.core.ui.adaptive.arkCardHighlight
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
 import app.cineark.tv.core.ui.theme.ArkCardShape
-import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkMediaCard
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBeamBrush
@@ -59,8 +63,8 @@ import app.cineark.tv.core.ui.theme.ResumePillShape
 import app.cineark.tv.feature.state.PersonalCard
 
 /**
- * 16:9 历史/续播卡片（零左上角服务器角标，纯剧照 + 琥珀进度条 + 标题 + 集数/剩余时间；
- * 手机端右上角提供轻磨砂 ⋮ 按钮，TV/手机均支持长按弹起操作面板）。
+ * 16:9 历史/续播卡片（零左上角服务器角标、零画面悬浮 ⋮ 按钮，纯剧照 + 琥珀进度条 + 标题 + 集数/剩余时间；
+ * 支持长按弹起操作面板）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -77,13 +81,14 @@ internal fun PersonalResumeCard(
     focusModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
 ) {
-    val profile = LocalArkUiProfile.current
     val item = card.item
     val run = item.runTicks ?: 0L
     val pos = item.playbackPositionTicks ?: 0L
     val progress = if (run > 0L) (pos.toFloat() / run.toFloat()).coerceIn(0f, 1f) else 0f
     val mainTitle = item.cardTitleText()
     val subtitle = remember(item) { formatHistoryResumeSubtitle(item) }
+    val anchorRegistry = LocalCardMenuAnchorRegistry.current
+    var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     ArkMediaCard(
         title = mainTitle,
@@ -111,17 +116,18 @@ internal fun PersonalResumeCard(
         secondaryFocusRequester = secondaryFocusRequester,
         focusModifier = focusModifier,
         onClick = onClick,
-        onLongClick = onMoreClick,
+        onLongClick = {
+            anchorRegistry?.lastAnchorCoordinates = cardCoords
+            anchorRegistry?.lastAnchorBoundsInWindow =
+                cardCoords?.takeIf { it.isAttached }?.boundsInWindow()
+            onMoreClick()
+        },
         onLongClickLabel = "继续观看选项",
         onFocused = onCardFocused,
-        modifier = modifier,
-    ) { focused ->
-        PersonalCardMoreButton(
-            onClick = onMoreClick,
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(6.dp),
-        )
+        modifier = modifier.onGloballyPositioned { coords ->
+            cardCoords = coords
+        },
+    ) { _ ->
         if (progress > 0f) {
             Box(
                 Modifier
@@ -226,7 +232,7 @@ internal fun PersonalViewAllCard(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                         contentDescription = label,
-                        tint = if (focused) ArkFocusText else CineArkGoldLight,
+                        tint = if (focused) ArkTextOnGold else CineArkGoldLight,
                         modifier = Modifier.size(if (isPortrait) 20.dp else 18.dp),
                     )
                 }

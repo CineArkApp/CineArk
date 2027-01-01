@@ -56,6 +56,15 @@ val CineArkTextDim = Color(0xFF5A6275)
 val CineArkTextOnFocus = Color(0xFF0B0D12)
 val CineArkTextOnFocusMuted = Color(0xFF424857)
 
+// Unified Warm Obsidian Focus Tokens (暗色提亮 + 琥珀金边)
+val CineArkFocusSurface = Color(0xFF2D271F)
+val CineArkFocusSurfaceEnd = Color(0xFF201E24)
+val CineArkFocusSurfaceStrong = Color(0xFF352E23)
+val CineArkFocusBorder = CineArkGoldLight
+val CineArkFocusText = CineArkOnDark
+val CineArkFocusSubText = CineArkTextBody
+val CineArkTextOnAccent = CineArkTextOnFocus
+
 // Borders & Frosted Glass
 val CineArkBorderSubtle = Color(0xFF2B303E)
 val CineArkBorderStrong = Color(0xFF3E4558)
@@ -63,10 +72,10 @@ val CineArkBorderGold = CineArkPrimary.copy(alpha = 0.55f)
 val CineArkGlassFill = Color(0xFF12151E).copy(alpha = 0.76f)
 val CineArkGlassFillStrong = Color(0xFF141822).copy(alpha = 0.94f)
 val CineArkGlassFillWarm = Color(0xFF241D14).copy(alpha = 0.88f)
-val CineArkGlassHighlight = CineArkOnDark.copy(alpha = 0.11f)
-val CineArkGlassHighlightStrong = CineArkOnDark.copy(alpha = 0.22f)
-val CineArkGlassBorder = CineArkOnDark.copy(alpha = 0.16f)
-val CineArkGlassBorderStrong = CineArkOnDark.copy(alpha = 0.30f)
+val CineArkGlassHighlight = CineArkOnDark.copy(alpha = 0.09f)
+val CineArkGlassHighlightStrong = CineArkOnDark.copy(alpha = 0.16f)
+val CineArkGlassBorder = CineArkOnDark.copy(alpha = 0.09f)
+val CineArkGlassBorderStrong = CineArkOnDark.copy(alpha = 0.18f)
 
 // Scrims & Vignettes
 val CineArkScrimSolid = Color(0xFF07080C)
@@ -152,9 +161,9 @@ object CineArkPalette {
     }
 
     object SidePanelFocus {
-        val GradientStart = Color(0xFF283552).copy(alpha = 0.96f)
-        val GradientEnd = Color(0xFF1D2740).copy(alpha = 0.92f)
-        val SubtitleText = Color(0xFFDDE5F4)
+        val GradientStart = CineArkFocusSurface.copy(alpha = 0.98f)
+        val GradientEnd = CineArkFocusSurfaceEnd.copy(alpha = 0.96f)
+        val SubtitleText = CineArkFocusSubText
     }
 }
 

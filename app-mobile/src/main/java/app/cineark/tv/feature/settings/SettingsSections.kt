@@ -152,10 +152,10 @@ internal fun PlaybackDecodeContent(
 ) {
     SettingsSectionCard("画质与音频", accent, onInspect, railFocus) {
         Drill(
-            label = "默认视频版本",
+            label = "默认片源",
             summary = formatVideoVersionRuleSummary(s),
             badgeText = "选流规则",
-            description = "多版本片源按分辨率、HDR、音轨与码率自动选择。",
+            description = "多片源按分辨率、HDR、音轨与码率自动选择。",
             hint = "进入配置",
             modifier = Modifier.focusRequester(videoVersionFocus),
             onClick = onOpenVideoVersionPolicy,
@@ -286,7 +286,7 @@ internal fun ControlsSkipContent(
     onOpenIntroSources: () -> Unit,
 ) {
     val mobileSettings = rememberMobileSettings(store)
-    SettingsSectionCard("画中画与后台播放", accent, onInspect, railFocus) {
+    SettingsSectionCard("画中画小窗", accent, onInspect, railFocus) {
         Toggle(
             label = "切后台自动画中画",
             subtitle = "播放视频时返回桌面自动切换小窗播放",
@@ -295,15 +295,6 @@ internal fun ControlsSkipContent(
             onBadge = "自动小窗",
             offBadge = "仅手动",
             onChange = { store?.setAutoEnterPip(it) },
-        )
-        Toggle(
-            label = "后台听剧（息屏继续播放）",
-             subtitle = "锁屏或切至后台未开小窗时保留音频播放",
-            checked = mobileSettings.backgroundAudioPlayback,
-            description = "开启后息屏或切出应用不会自动暂停播放器，适合当广播听剧；若需切桌面纯后台听剧可关闭自动画中画。",
-            onBadge = "已开启",
-            offBadge = "切出暂停",
-            onChange = { store?.setBackgroundAudioPlayback(it) },
         )
     }
 

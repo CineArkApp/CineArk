@@ -55,9 +55,9 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFill
 import app.cineark.tv.core.ui.theme.CineArkGlassFillWarm
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
+import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import coil3.compose.AsyncImage
-import app.cineark.tv.core.ui.theme.CineArkGoldBrush
 
 internal val TopBarGlassBg = CineArkGlassFill
 internal val TopBarGlassBorder = CineArkGlassBorder
@@ -120,8 +120,8 @@ internal fun DashboardTopBarGlassPill(
             .then(
                 when {
                     focused -> Modifier
-                        .background(CineArkGoldBrush, TopBarItemShape)
-                        .border(1.dp, CineArkGoldLight, TopBarItemShape)
+                        .background(ArkFocusBg, TopBarItemShape)
+                        .border(2.dp, CineArkGoldLight, TopBarItemShape)
                     selected -> Modifier
                         .background(CineArkGlassFillWarm, TopBarItemShape)
                         .border(1.dp, CineArkPrimary.copy(alpha = selectedBorderAlpha), TopBarItemShape)

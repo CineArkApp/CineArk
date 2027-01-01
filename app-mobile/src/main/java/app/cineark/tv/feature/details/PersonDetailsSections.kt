@@ -56,7 +56,6 @@ import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
 import app.cineark.tv.core.ui.adaptive.rememberCompactTopSafePadding
-import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
 import app.cineark.tv.core.ui.theme.ArkMediaCard
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
@@ -64,6 +63,7 @@ import app.cineark.tv.core.ui.theme.CardIdleBg
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlightStrong
 import app.cineark.tv.core.ui.theme.CineArkScrimHeavy
+import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkTextBody
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.feature.metadata.CastMember
@@ -83,6 +83,8 @@ internal fun PersonHeaderSection(
     sideMargin: Dp,
     bioFocusRequester: FocusRequester? = null,
     onOpenBio: () -> Unit,
+    showBackButton: Boolean = false,
+    onBack: (() -> Unit)? = null,
 ) {
     if (isCompactMobile) {
         Column(
@@ -91,6 +93,9 @@ internal fun PersonHeaderSection(
                 .padding(start = sideMargin, end = sideMargin, top = rememberCompactTopSafePadding(extra = 12.dp), bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            if (showBackButton && onBack != null) {
+                ArkCompactBackButton(onClick = onBack)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 PersonAvatarCircle(member.name, avatarModel, sizeDp = 76)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -341,7 +346,7 @@ internal fun PersonBioOverlay(
             Modifier
                 .fillMaxSize()
                 .zIndex(60f)
-                .background(CineArkScrimHeavy)
+                .background(CineArkScrimSolid.copy(alpha = 0.98f))
                 .pointerInput(Unit) { detectTapGestures {} }
                 .horizontalDisplayCutoutPadding()
                 .navigationBarsPadding()
@@ -349,7 +354,7 @@ internal fun PersonBioOverlay(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (resolveShouldShowPageBackButton(profile)) ArkCompactBackButton(onClick = onDismiss)
+                ArkCompactBackButton(onClick = onDismiss)
                 Text(
                     text = name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold,
                     color = ArkTextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
@@ -366,7 +371,7 @@ internal fun PersonBioOverlay(
         Modifier
             .fillMaxSize()
             .zIndex(60f)
-            .background(CineArkScrimHeavy)
+            .background(CineArkScrimSolid.copy(alpha = 0.98f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

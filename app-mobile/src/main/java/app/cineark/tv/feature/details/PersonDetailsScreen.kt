@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -31,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.ArkFormFactor
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
@@ -188,6 +190,8 @@ fun PersonDetailsScreen(
                 member = member, avatarModel = avatarModel, subtitleMeta = subtitleMeta,
                 biography = personState.biography, isCompactMobile = isCompactMobile,
                 sideMargin = sideMargin, bioFocusRequester = bioButtonFocus, onOpenBio = { showBioOverlay = true },
+                showBackButton = resolveShouldShowPageBackButton(profile) || isCompactMobile || profile.formFactor == ArkFormFactor.TABLET,
+                onBack = onBack,
             )
             PersonFilmographySection(
                 profile = profile, personState = personState, isCompactMobile = isCompactMobile,
@@ -214,10 +218,13 @@ fun PersonDetailsScreen(
             )
         }
 
-        if (resolveShouldShowPageBackButton(profile) && !showBioOverlay) {
+        if (!isCompactMobile && (resolveShouldShowPageBackButton(profile) || profile.formFactor == ArkFormFactor.TABLET) && !showBioOverlay) {
             ArkCompactBackButton(
                 onClick = onBack,
-                modifier = Modifier.align(Alignment.TopStart).padding(start = sideMargin, top = 12.dp),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(start = sideMargin, top = 12.dp),
             )
         }
 

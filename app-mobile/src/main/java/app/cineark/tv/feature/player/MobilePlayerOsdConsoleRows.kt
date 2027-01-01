@@ -1,5 +1,6 @@
 package app.cineark.tv.feature.player
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -7,14 +8,17 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
@@ -34,11 +38,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,6 +56,7 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.MediaChapter
 import kotlin.math.roundToInt
 
 @Composable
@@ -57,26 +65,96 @@ internal fun ColumnScope.MobileOsdFloatingPills(
     displayPos: Long,
     duration: Long,
     activeIntroPrompt: IntroSegment?,
+    previewBitmap: ImageBitmap? = null,
+    chapters: List<MediaChapter> = emptyList(),
     onSkipIntro: (IntroSegment) -> Unit,
 ) {
     if (scrubbingPosMs != null && duration > 0L) {
-        Box(
-            modifier = Modifier
-                .align(Alignment.CenterHorizontally)
-                .clip(MobilePillShape)
-                .background(MobileCapsuleGlassBrush)
-                .border(1.dp, ArkAccentGold.copy(alpha = 0.68f), MobilePillShape)
-                .padding(horizontal = 14.dp, vertical = 6.dp),
-        ) {
-            Text(
-                text = "${fmtMs(displayPos)} / ${fmtMs(duration)}",
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontSize = 13.sp,
-                    fontFeatureSettings = "tnum",
-                ),
-                fontWeight = FontWeight.SemiBold,
-                color = CineArkGoldLight,
-            )
+        val displayChapters = remember(chapters, duration) {
+            if (hasNavigableChapters(chapters)) buildDisplayChapters(chapters, duration) else emptyList()
+        }
+        val activeChapterTitle = remember(displayChapters, displayPos) {
+            val idx = resolveActiveChapterIndex(displayChapters, displayPos)
+            displayChapters.getOrNull(idx)?.title
+        }
+        if (previewBitmap != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(196.dp)
+                    .height(110.dp)
+                    .clip(PlayerThumbShape10)
+                    .background(Color.Black)
+                    .border(1.5.dp, ArkAccentGold.copy(alpha = 0.85f), PlayerThumbShape10),
+            ) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = "拖动进度预览",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(PlayerSeekThumbScrimBrush)
+                        .padding(horizontal = 9.dp, vertical = 5.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    if (!activeChapterTitle.isNullOrBlank()) {
+                        Text(
+                            text = activeChapterTitle,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.Medium,
+                            color = CineArkGoldLight,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "${fmtMs(displayPos)} / ${fmtMs(duration)}",
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontSize = 12.5.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .widthIn(max = 260.dp)
+                    .clip(MobilePillShape)
+                    .background(MobileCapsuleGlassBrush)
+                    .border(1.dp, ArkAccentGold.copy(alpha = 0.68f), MobilePillShape)
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (!activeChapterTitle.isNullOrBlank()) {
+                    Text(
+                        text = activeChapterTitle,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp),
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White.copy(alpha = 0.90f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "${fmtMs(displayPos)} / ${fmtMs(duration)}",
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontSize = 13.5.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    fontWeight = FontWeight.SemiBold,
+                    color = CineArkGoldLight,
+                )
+            }
         }
     }
     if (activeIntroPrompt != null && scrubbingPosMs == null) {
@@ -203,6 +281,7 @@ internal fun MobileOsdScrubBarRow(
     curOnUserInteraction: () -> Unit,
     curOnScrubStateChange: (Boolean) -> Unit,
     markIntroOnBar: Boolean,
+    chapters: List<MediaChapter> = emptyList(),
     onSetScrubbingPosMs: (Long?) -> Unit,
     onSetScrubLastPosMs: (Long) -> Unit,
     onSetTrackWidthPx: (Float) -> Unit,
@@ -245,16 +324,16 @@ internal fun MobileOsdScrubBarRow(
         Text(
             text = fmtMs(displayPos),
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
                 fontFeatureSettings = "tnum",
             ),
             fontWeight = FontWeight.SemiBold,
-            color = Color.White.copy(alpha = 0.95f),
+            color = Color.White.copy(alpha = 0.96f),
         )
         Box(
             modifier = Modifier
                 .weight(1f)
-                .height(24.dp)
+                .height(28.dp)
                 .testTag("mobile_osd_scrub_bar")
                 .onSizeChanged { onSetTrackWidthPx(it.width.toFloat()) }
                 .pointerInput(playbackIdentity) {
@@ -284,13 +363,13 @@ internal fun MobileOsdScrubBarRow(
         ) {
             val frac = if (duration > 0L) (displayPos.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val bufFrac = if (duration > 0L) (bufferedPos.toFloat() / duration).coerceIn(frac, 1f) else 0f
-            val trackH = if (scrubbingPosMs != null) 7.dp else 4.dp
+            val trackH = if (scrubbingPosMs != null) 7.5.dp else 4.5.dp
             Box(
                 Modifier
                     .fillMaxWidth()
                     .height(trackH)
                     .clip(MobileTrackShape)
-                    .background(CineArkOnDark.copy(alpha = 0.22f)),
+                    .background(CineArkOnDark.copy(alpha = 0.24f)),
             )
             if (bufFrac > 0f) {
                 Box(
@@ -298,7 +377,7 @@ internal fun MobileOsdScrubBarRow(
                         .fillMaxWidth(bufFrac)
                         .height(trackH)
                         .clip(MobileTrackShape)
-                        .background(CineArkOnDark.copy(alpha = 0.36f)),
+                        .background(CineArkOnDark.copy(alpha = 0.38f)),
                 )
             }
             if (frac > 0f) {
@@ -317,7 +396,14 @@ internal fun MobileOsdScrubBarRow(
                     modifier = Modifier.fillMaxWidth().height(trackH),
                 )
             }
-            val thumbSize = if (scrubbingPosMs != null) 18.dp else 13.dp
+            if (duration > 0L && chapters.isNotEmpty()) {
+                ProgressBarChapterMarkers(
+                    chapters = chapters,
+                    durationMs = duration,
+                    modifier = Modifier.fillMaxWidth().height(trackH),
+                )
+            }
+            val thumbSize = if (scrubbingPosMs != null) 19.dp else 15.dp
             val thumbPx = with(LocalDensity.current) { thumbSize.toPx() }
             val maxOffsetPx = (trackWidthPx - thumbPx).coerceAtLeast(0f)
             Box(
@@ -325,17 +411,16 @@ internal fun MobileOsdScrubBarRow(
                     .offset { IntOffset((maxOffsetPx * frac).roundToInt(), 0) }
                     .size(thumbSize)
                     .clip(CircleShape)
-                    .background(Color.White)
-                    .border(2.dp, ArkAccentGold, CircleShape),
+                    .background(ArkAccentGold),
             )
         }
         Text(
             text = if (duration > 0L) "-${fmtMs(remainMs)}" else "--:--",
             style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 11.5.sp,
+                fontSize = 13.sp,
                 fontFeatureSettings = "tnum",
             ),
-            color = Color.White.copy(alpha = 0.72f),
+            color = Color.White.copy(alpha = 0.82f),
         )
     }
 }
@@ -351,7 +436,7 @@ internal fun MobileOsdTransportGroup(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         MobilePlayPauseOrb(
             isPlaying = isPlaying,
@@ -361,18 +446,18 @@ internal fun MobileOsdTransportGroup(
             icon = Icons.Rounded.Replay10,
             contentDescription = "快退 10 秒",
             subtleGlass = true,
-            visualSizeDp = 32,
-            touchSizeDp = 40,
-            iconSizeDp = 17,
+            visualSizeDp = 38,
+            touchSizeDp = 44,
+            iconSizeDp = 20,
             onClick = { onQuickSeekDelta(-10_000L); onUserInteraction() },
         )
         MobileChromeIcon(
             icon = Icons.Rounded.Forward10,
             contentDescription = "快进 10 秒",
             subtleGlass = true,
-            visualSizeDp = 32,
-            touchSizeDp = 40,
-            iconSizeDp = 17,
+            visualSizeDp = 38,
+            touchSizeDp = 44,
+            iconSizeDp = 20,
             onClick = { onQuickSeekDelta(10_000L); onUserInteraction() },
         )
         if (hasNextEpisode) {
@@ -380,9 +465,9 @@ internal fun MobileOsdTransportGroup(
                 icon = Icons.Rounded.SkipNext,
                 contentDescription = "下一集",
                 subtleGlass = true,
-                visualSizeDp = 32,
-                touchSizeDp = 40,
-                iconSizeDp = 17,
+                visualSizeDp = 38,
+                touchSizeDp = 44,
+                iconSizeDp = 20,
                 onClick = { onNextEpisode(); onUserInteraction() },
             )
         }
@@ -413,25 +498,25 @@ internal fun MobileOsdActionControlsSection(
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.End),
             ) {
                 visibleFeatures.forEach { feature ->
-                    MobileCompactActionPill(feature = feature, minWidthDp = 58, maxWidthDp = null)
+                    MobileCompactActionPill(feature = feature, minWidthDp = 64, maxWidthDp = null)
                 }
                 Box(
                     modifier = Modifier
                         .padding(horizontal = 2.dp)
                         .width(1.dp)
-                        .height(16.dp)
+                        .height(18.dp)
                         .background(Color.White.copy(alpha = 0.18f)),
                 )
                 MobileChromeIcon(
                     icon = Icons.Rounded.ScreenRotation,
                     contentDescription = "切换竖屏",
                     subtleGlass = true,
-                    visualSizeDp = 32,
-                    touchSizeDp = 38,
-                    iconSizeDp = 16,
+                    visualSizeDp = 38,
+                    touchSizeDp = 44,
+                    iconSizeDp = 19,
                     onClick = { onToggleOrientation(); onUserInteraction() },
                 )
             }
@@ -451,15 +536,15 @@ internal fun MobileOsdActionControlsSection(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     visibleFeatures.firstOrNull()?.let { only ->
-                        MobileCompactActionPill(feature = only, minWidthDp = 58, maxWidthDp = null)
+                        MobileCompactActionPill(feature = only, minWidthDp = 64, maxWidthDp = null)
                     }
                     MobileChromeIcon(
                         icon = Icons.Rounded.ScreenRotation,
                         contentDescription = "切换横屏",
                         subtleGlass = true,
-                        visualSizeDp = 32,
-                        touchSizeDp = 38,
-                        iconSizeDp = 16,
+                        visualSizeDp = 38,
+                        touchSizeDp = 44,
+                        iconSizeDp = 19,
                         onClick = { onToggleOrientation(); onUserInteraction() },
                     )
                 }
@@ -476,9 +561,9 @@ internal fun MobileOsdActionControlsSection(
                     icon = Icons.Rounded.ScreenRotation,
                     contentDescription = "切换横屏",
                     subtleGlass = true,
-                    visualSizeDp = 32,
-                    touchSizeDp = 38,
-                    iconSizeDp = 16,
+                    visualSizeDp = 38,
+                    touchSizeDp = 44,
+                    iconSizeDp = 19,
                     onClick = { onToggleOrientation(); onUserInteraction() },
                 )
             }
@@ -490,8 +575,8 @@ internal fun MobileOsdActionControlsSection(
                 visibleFeatures.forEach { feature ->
                     MobileCompactActionPill(
                         feature = feature,
-                        minWidthDp = 66,
-                        maxWidthDp = 84,
+                        minWidthDp = 70,
+                        maxWidthDp = 92,
                         modifier = Modifier.weight(1f, fill = false),
                     )
                 }
@@ -508,9 +593,9 @@ internal fun MobileOsdActionControlsSection(
                     icon = Icons.Rounded.ScreenRotation,
                     contentDescription = "切换横屏",
                     subtleGlass = true,
-                    visualSizeDp = 32,
-                    touchSizeDp = 38,
-                    iconSizeDp = 16,
+                    visualSizeDp = 38,
+                    touchSizeDp = 44,
+                    iconSizeDp = 19,
                     onClick = { onToggleOrientation(); onUserInteraction() },
                 )
             }

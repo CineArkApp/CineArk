@@ -48,6 +48,7 @@ internal class PlayerOverlayUiState {
     var osdRestoreFocusTarget by mutableStateOf<OsdPillTarget?>(null)
     var panelOpenedDirectlyToSub by mutableStateOf(false)
     var episodeDrawerVisible by mutableStateOf(false)
+    var chapterDrawerVisible by mutableStateOf(false)
     var episodeViewMode by mutableStateOf(EpisodeViewMode.CARDS)
     var showInfoHud by mutableStateOf(false)
     var aspectMode by mutableStateOf(PlayerAspectMode.FIT)
@@ -70,7 +71,7 @@ internal class PlayerOverlayUiState {
     val doubleBackGuard = DoubleBackExitGuard(2_000L)
 
     val hasModalOverlay: Boolean
-        get() = panel != null || episodeDrawerVisible
+        get() = panel != null || episodeDrawerVisible || chapterDrawerVisible
 
     fun showToast(msg: String) {
         statusToast = msg
@@ -159,6 +160,7 @@ internal class PlayerOverlayUiState {
     fun openPanel(target: OsdPanel, sub: PlaybackSubPanel?, fromOsd: Boolean, restorePill: OsdPillTarget?) {
         osdVisible = false
         episodeDrawerVisible = false
+        chapterDrawerVisible = false
         clearSeekPreview()
         doubleBackGuard.reset()
         returnToOsdOnOverlayClose = fromOsd
@@ -198,6 +200,16 @@ internal class PlayerOverlayUiState {
         doubleBackGuard.reset()
     }
 
+    fun closeChapterDrawer() {
+        chapterDrawerVisible = false
+        if (returnToOsdOnOverlayClose) {
+            returnToOsdOnOverlayClose = false
+            osdVisible = true
+            osdHideTick += 1
+        }
+        doubleBackGuard.reset()
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun triggerSeekStep(
         dir: Int,
@@ -227,6 +239,8 @@ internal class PlayerOverlayUiState {
             seekOriginMs = null
             seekPreviewIdentity = null
         } else {
+            // OSD 展开态触发硬件快进/快退时同步收起 OSD，避免卸载 PlaybackControls 后 TvVideoInput 仍 canFocus=false 导致黑焦。
+            osdVisible = false
             if (seekPreviewIdentity != resolvedIdentity || seekPreviewMs == null) {
                 seekOriginMs = p.currentPosition.coerceAtLeast(0L)
             }
@@ -261,6 +275,7 @@ internal class PlayerOverlayUiState {
                 panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
                 skipPromptVisible = showSkipPill,
                 screenLocked = false,
+                chapterDrawerVisible = chapterDrawerVisible,
             ),
             doubleBackGuard = doubleBackGuard,
             doubleBackToExitPlayer = settings.doubleBackToExitPlayer,
@@ -279,6 +294,7 @@ internal class PlayerOverlayUiState {
                 }
             },
             onCloseEpisodes = ::closeEpisodeDrawer,
+            onCloseChapters = ::closeChapterDrawer,
             onCloseInfoHud = { showInfoHud = false },
             onCancelSeekPreview = ::clearSeekPreview,
             onHideOsd = {

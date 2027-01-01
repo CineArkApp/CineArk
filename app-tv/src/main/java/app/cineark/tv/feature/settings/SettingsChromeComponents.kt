@@ -42,6 +42,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkTextField
@@ -118,9 +120,9 @@ internal fun CategoryRailItem(
             .clip(RailItemShape)
             .drawBehind { drawRect(bgState.value) }
             .border(
-                width = 1.dp,
+                width = if (showFocused) 2.dp else 1.dp,
                 color = when {
-                    showFocused -> Color.Transparent
+                    showFocused -> SettingsDeckPalette.RowFocusBorder
                     selected -> category.accent.copy(alpha = 0.36f)
                     else -> Color.Transparent
                 },
@@ -162,7 +164,7 @@ internal fun CategoryRailItem(
                     .clip(SettingsIconBoxShape)
                     .background(
                         when {
-                            showFocused -> SettingsDeckPalette.ChipFocusBg
+                            showFocused -> category.accent.copy(alpha = 0.22f)
                             selected -> category.accent.copy(alpha = 0.18f)
                             else -> CineArkGlassHighlight
                         },
@@ -173,8 +175,7 @@ internal fun CategoryRailItem(
                     imageVector = category.icon,
                     contentDescription = null,
                     tint = when {
-                        showFocused -> SettingsDeckPalette.RowFocusText
-                        selected -> category.accent
+                        showFocused || selected -> category.accent
                         else -> SettingsDeckPalette.TextSecondary
                     },
                     modifier = Modifier.size(16.dp),
@@ -220,6 +221,8 @@ internal fun SettingsDeferredTextField(
     leftFocusTarget: FocusRequester? = null,
     onFocusInspect: (() -> Unit)? = null,
     onDoneCommit: () -> Unit = {},
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardType: KeyboardType = KeyboardType.Text,
     modifier: Modifier = Modifier,
 ) {
     ArkTextField(
@@ -236,9 +239,9 @@ internal fun SettingsDeferredTextField(
         hintColor = accent,
         cursorColor = accent,
         containerBgDefault = CineArkBg,
-        containerBgFocused = CineArkBg,
+        containerBgFocused = SettingsDeckPalette.RowFocusBg,
         borderDefault = CineArkGlassBorderStrong,
-        borderFocused = accent,
+        borderFocused = SettingsDeckPalette.RowFocusBorder,
         borderWidthDefault = 1.dp,
         borderWidthFocused = 2.dp,
         cornerRadius = 10.dp,
@@ -247,7 +250,8 @@ internal fun SettingsDeferredTextField(
         horizontalSpacing = 10.dp,
         leftFocusTarget = leftFocusTarget,
         onFocusChanged = { focused -> if (focused) onFocusInspect?.invoke() },
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        visualTransformation = visualTransformation,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done, keyboardType = keyboardType),
         keyboardActions = KeyboardActions(onDone = { onDoneCommit() }),
     )
 }

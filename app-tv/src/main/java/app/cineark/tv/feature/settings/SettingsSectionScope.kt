@@ -103,6 +103,10 @@ internal fun SettingRowShell(
             }
             .clip(SettingRowShape)
             .drawBehind { drawRect(bgState.value) }
+            .then(
+                if (focused) Modifier.border(2.dp, SettingsDeckPalette.RowFocusBorder, SettingRowShape)
+                else Modifier,
+            )
             .focusProperties {
                 if (leftFocusTarget != null) left = leftFocusTarget
             }
@@ -188,7 +192,7 @@ internal class SettingsSectionScope(
         valueLabel: (T) -> String = { it.toString() },
         subtitle: String? = null,
         inspectorTitle: String = label,
-        hint: String = "←→ 调档",
+        hint: String = "←→ 调档 · 返回左栏",
         onSelect: (T) -> Unit,
     ) = SettingStepperRow(
         label = label,

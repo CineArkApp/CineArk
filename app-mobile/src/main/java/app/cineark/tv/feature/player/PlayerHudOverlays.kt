@@ -8,10 +8,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,8 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.FastRewind
@@ -37,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.nativeCanvas
@@ -44,7 +51,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.theme.ArkAccentGold
+import app.cineark.tv.core.ui.theme.CineArkPalette
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
@@ -52,12 +61,14 @@ import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
 import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkInfo
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.CineArkInfoSoft
 import app.cineark.tv.core.ui.theme.CineArkOnDark
 import app.cineark.tv.core.ui.theme.CineArkScrimSolid
 import app.cineark.tv.core.ui.theme.CineArkWarning
 import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.server.IntroSegment
+import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.state.PlayerSession
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.core.model.DvProfileRisk
@@ -138,12 +149,13 @@ internal fun PlayerInfoHud(
         else -> "无匹配弹幕"
     }
 
+    val profile = LocalArkUiProfile.current
     Column(
         modifier = Modifier
-            .widthIn(max = 316.dp)
+            .widthIn(max = if (profile.isMobileLayout && profile.isLandscape) 300.dp else 360.dp)
             .clip(PlayerCardShape14)
-            .background(CineArkGlassFillStrong)
-            .border(1.dp, CineArkGlassHighlight, PlayerCardShape14)
+            .background(CineArkPalette.MobilePlayerChrome.HudCardBg)
+            .border(1.dp, Color.White.copy(alpha = 0.14f), PlayerCardShape14)
             .then(
                 if (onDismiss != null) {
                     Modifier.clickable(
@@ -153,8 +165,8 @@ internal fun PlayerInfoHud(
                     )
                 } else Modifier,
             )
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -186,43 +198,71 @@ internal fun PlayerInfoHud(
                 Text("点击收起", style = MaterialTheme.typography.labelSmall, color = OsdTextSecondary)
             }
         }
-        InfoHudRow("片名", title)
-        InfoHudRow("视频", videoLine, valueColor = videoValueColor)
-        if (dvCompatSummary != null) {
-            InfoHudRow("杜比兼容", dvCompatSummary, valueColor = dvCompatColor)
-        }
-        InfoHudRow("音频", audioLine)
-        InfoHudRow("音频输出", stats.audioOutputSummary)
-        InfoHudRow("串流", streamLine)
-        InfoHudRow(
-            "缓冲 / 速率",
-            buildString {
-                append(
-                    formatBufferHudText(
-                        bufferedAheadMs = controller.bufferedAheadMs,
-                        downloadBytesPerSec = controller.downloadBytesPerSec,
-                        readAheadMb = controller.activeReadAheadMb,
-                    ),
-                )
-                if (controller.isNextEpisodePreloaded) {
-                    append(" · 下集已预载")
+        val infoScrollState = rememberScrollState()
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(infoScrollState),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                InfoHudRow("片名", title)
+                InfoHudRow("视频", videoLine, valueColor = videoValueColor)
+                if (dvCompatSummary != null) {
+                    InfoHudRow("杜比兼容", dvCompatSummary, valueColor = dvCompatColor)
                 }
-            },
-        )
-        InfoHudRow("字幕", subStatus)
-        InfoHudRow("片头片尾", formatIntroHudText(controller.introSegments))
-        InfoHudRow("弹幕", danmakuLine)
-        InfoHudRow("倍速 / 画幅", "${formatSpeedLabel(controller.playbackSpeed)} · ${aspectMode.label}")
+                InfoHudRow("音频", audioLine)
+                InfoHudRow("音频输出", stats.audioOutputSummary)
+                InfoHudRow("串流", streamLine)
+                InfoHudRow(
+                    "缓冲 / 速率",
+                    buildString {
+                        append(
+                            formatBufferHudText(
+                                bufferedAheadMs = controller.bufferedAheadMs,
+                                downloadBytesPerSec = controller.downloadBytesPerSec,
+                                readAheadMb = controller.activeReadAheadMb,
+                            ),
+                        )
+                        if (controller.isNextEpisodePreloaded) {
+                            append(" · 下集已预载")
+                        }
+                    },
+                )
+                InfoHudRow("字幕", subStatus)
+                InfoHudRow("片头片尾", formatIntroHudText(controller.introSegments))
+                InfoHudRow("弹幕", danmakuLine)
+                InfoHudRow("倍速 / 画幅", "${formatSpeedLabel(controller.playbackSpeed)} · ${aspectMode.label}")
+            }
+            if (infoScrollState.canScrollForward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(14.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color.Transparent, CineArkPalette.MobilePlayerChrome.HudCardBg),
+                            ),
+                        ),
+                )
+            }
+        }
     }
 }
 
 @Composable
 internal fun InfoHudRow(label: String, value: String, valueColor: Color = OsdTextPrimary) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-        Text(label, style = MaterialTheme.typography.bodySmall, color = OsdTextSecondary, modifier = Modifier.width(72.dp))
+    val rowStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 14.5.sp)
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.Top,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(label, style = rowStyle, color = OsdTextSecondary, maxLines = 1, modifier = Modifier.width(68.dp))
         Text(
             value,
-            style = MaterialTheme.typography.bodySmall,
+            style = rowStyle,
             color = valueColor,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -240,7 +280,15 @@ internal fun SeekPreviewHud(
     delayLabel: String,
     introSegments: List<IntroSegment>,
     previewBitmap: ImageBitmap? = null,
+    chapters: List<MediaChapter> = emptyList(),
 ) {
+    val displayChapters = remember(chapters, totalDurMs) {
+        if (hasNavigableChapters(chapters)) buildDisplayChapters(chapters, totalDurMs) else emptyList()
+    }
+    val activeChapterTitle = remember(displayChapters, previewPosMs) {
+        val idx = resolveActiveChapterIndex(displayChapters, previewPosMs)
+        displayChapters.getOrNull(idx)?.title
+    }
     Box(Modifier.fillMaxSize()) {
         val abs = kotlin.math.abs(deltaMs) / 1000
         val sign = when {
@@ -270,13 +318,24 @@ internal fun SeekPreviewHud(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
                     )
-                    Box(
+                    Column(
                         Modifier
                             .align(Alignment.BottomCenter)
                             .fillMaxWidth()
                             .background(PlayerSeekThumbScrimBrush)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
+                        if (!activeChapterTitle.isNullOrBlank()) {
+                            Text(
+                                text = activeChapterTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = CineArkGoldLight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                         Row(
                             Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -321,12 +380,23 @@ internal fun SeekPreviewHud(
                         .border(1.dp, CineArkGlassHighlight, PlayerPillShape)
                         .padding(horizontal = 20.dp, vertical = 7.dp),
                 ) {
-                    Text(
-                        deltaText,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
-                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            deltaText,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                        if (!activeChapterTitle.isNullOrBlank()) {
+                            Text(
+                                text = activeChapterTitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CineArkGoldLight,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
             if (delayLabel.isNotBlank()) {
@@ -373,6 +443,9 @@ internal fun SeekPreviewHud(
                 if (introSegments.isNotEmpty()) {
                     ProgressBarIntroMarkers(introSegments, totalDurMs, Modifier.fillMaxWidth().height(6.dp))
                 }
+                if (chapters.isNotEmpty()) {
+                    ProgressBarChapterMarkers(chapters, totalDurMs, Modifier.fillMaxWidth().height(6.dp))
+                }
                 Box(Modifier.fillMaxWidth(targetFrac.coerceAtLeast(0.004f)).wrapContentWidth(Alignment.End)) {
                     Box(Modifier.width(3.dp).height(18.dp).background(Color.White))
                 }
@@ -395,30 +468,62 @@ internal fun DanmakuOverlay(controller: PlayerController) {
             setShadowLayer(4f, 2f, 2f, android.graphics.Color.BLACK)
         }
     }
-    Canvas(Modifier.fillMaxSize()) {
-        val w = size.width.toInt()
-        val h = size.height.toInt()
-        if (w > 0 && h > 0) controller.setCanvasSize(w, h)
-        val ops = controller.drawOps
-        if (ops.isEmpty()) return@Canvas
-        val opacity = controller.opacity
-        val nativeCanvas = drawContext.canvas.nativeCanvas
-        var lastTextSize = 0f
-        for (i in ops.indices) {
-            val op = ops[i]
-            val alpha = (android.graphics.Color.alpha(op.color) * opacity).toInt().coerceIn(0, 255)
-            paint.color = android.graphics.Color.argb(
-                alpha,
-                android.graphics.Color.red(op.color),
-                android.graphics.Color.green(op.color),
-                android.graphics.Color.blue(op.color),
-            )
-            if (op.size != lastTextSize) {
-                lastTextSize = op.size
-                paint.textSize = op.size
-                paint.setShadowLayer((op.size * 0.08f).coerceIn(2f, 6f), 2f, 2f, android.graphics.Color.BLACK)
+    val stats = controller.mediaStats
+    val videoAspect = if (stats.videoWidth > 0 && stats.videoHeight > 0) {
+        (stats.videoWidth.toFloat() / stats.videoHeight.toFloat()).coerceIn(1.25f, 2.39f)
+    } else {
+        16f / 9f
+    }
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val containerAspect = if (maxHeight > 0.dp) maxWidth / maxHeight else 16f / 9f
+        val isPortraitFit = maxHeight > maxWidth && videoAspect >= containerAspect
+        // 按视频实际宽高比将弹幕精确裁剪在居中画面区域内：竖屏不溢出上下黑边、超宽横屏不漂入左右柱状黑边；
+        // 竖屏 FIT 模式下进一步限制弹幕仅占用视频条上半 55%，避免满屏弹幕压住下方字幕与画面主体。
+        val fittedModifier = if (videoAspect >= containerAspect) {
+            Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .aspectRatio(videoAspect)
+        } else {
+            Modifier
+                .align(Alignment.Center)
+                .fillMaxHeight()
+                .aspectRatio(videoAspect)
+        }
+        Box(modifier = fittedModifier) {
+            Canvas(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .then(if (isPortraitFit) Modifier.fillMaxHeight(0.55f) else Modifier.fillMaxHeight())
+                    .padding(top = 6.dp)
+                    .clipToBounds(),
+            ) {
+                val w = size.width.toInt()
+                val h = size.height.toInt()
+                if (w > 0 && h > 0) controller.setCanvasSize(w, h)
+                val ops = controller.drawOps
+                if (ops.isEmpty()) return@Canvas
+                val opacity = controller.opacity
+                val nativeCanvas = drawContext.canvas.nativeCanvas
+                var lastTextSize = 0f
+                for (i in ops.indices) {
+                    val op = ops[i]
+                    val alpha = (android.graphics.Color.alpha(op.color) * opacity).toInt().coerceIn(0, 255)
+                    paint.color = android.graphics.Color.argb(
+                        alpha,
+                        android.graphics.Color.red(op.color),
+                        android.graphics.Color.green(op.color),
+                        android.graphics.Color.blue(op.color),
+                    )
+                    if (op.size != lastTextSize) {
+                        lastTextSize = op.size
+                        paint.textSize = op.size
+                        paint.setShadowLayer((op.size * 0.08f).coerceIn(2f, 6f), 2f, 2f, android.graphics.Color.BLACK)
+                    }
+                    nativeCanvas.drawText(op.text, op.x, op.y, paint)
+                }
             }
-            nativeCanvas.drawText(op.text, op.x, op.y, paint)
         }
     }
 }

@@ -47,6 +47,7 @@ internal class PlayerOverlayUiState {
     var osdRestoreFocusTarget by mutableStateOf<OsdPillTarget?>(null)
     var panelOpenedDirectlyToSub by mutableStateOf(false)
     var episodeDrawerVisible by mutableStateOf(false)
+    var chapterDrawerVisible by mutableStateOf(false)
     var episodeViewMode by mutableStateOf(EpisodeViewMode.CARDS)
     var showInfoHud by mutableStateOf(false)
     var aspectMode by mutableStateOf(PlayerAspectMode.FIT)
@@ -63,6 +64,7 @@ internal class PlayerOverlayUiState {
     var canvasSize by mutableStateOf(IntSize.Zero)
 
     var seekPreviewMs by mutableStateOf<Long?>(null)
+    var barScrubPreviewMs by mutableStateOf<Long?>(null)
     var seekOriginMs by mutableStateOf<Long?>(null)
     var seekPreviewIdentity by mutableStateOf<PlaybackSeekIdentity?>(null)
     var touchScrubbingIdentity by mutableStateOf<PlaybackSeekIdentity?>(null)
@@ -75,7 +77,7 @@ internal class PlayerOverlayUiState {
     val doubleBackGuard = DoubleBackExitGuard(2_000L)
 
     val hasModalOverlay: Boolean
-        get() = panel != null || episodeDrawerVisible
+        get() = panel != null || episodeDrawerVisible || chapterDrawerVisible
 
     fun showToast(msg: String) {
         statusToast = msg
@@ -84,6 +86,9 @@ internal class PlayerOverlayUiState {
 
     fun activeSeekPreviewMs(currentIdentity: PlaybackSeekIdentity?): Long? =
         seekPreviewMs.takeIf { currentIdentity != null && seekPreviewIdentity == currentIdentity }
+
+    fun activeBarScrubPreviewMs(currentIdentity: PlaybackSeekIdentity?): Long? =
+        barScrubPreviewMs.takeIf { currentIdentity != null && (touchScrubbingIdentity == null || touchScrubbingIdentity == currentIdentity) }
 
     fun activeSeekOriginMs(currentIdentity: PlaybackSeekIdentity?): Long? =
         seekOriginMs.takeIf { currentIdentity != null && seekPreviewIdentity == currentIdentity }
@@ -100,6 +105,7 @@ internal class PlayerOverlayUiState {
 
     fun clearSeekPreview() {
         seekPreviewMs = null
+        barScrubPreviewMs = null
         seekOriginMs = null
         seekPreviewIdentity = null
         resetSeekStreak()
@@ -125,6 +131,7 @@ internal class PlayerOverlayUiState {
         if (touchScrubbingIdentity != currentIdentity) {
             isTouchScrubbing = false
             touchScrubbingIdentity = null
+            barScrubPreviewMs = null
         }
         if (lastSeekIdentity != currentIdentity) {
             resetSeekStreak()
@@ -138,6 +145,16 @@ internal class PlayerOverlayUiState {
         } else if (identity == null || touchScrubbingIdentity == null || touchScrubbingIdentity == identity) {
             isTouchScrubbing = false
             touchScrubbingIdentity = null
+            barScrubPreviewMs = null
+        }
+    }
+
+    fun setBarScrubPreview(previewMs: Long?, identity: PlaybackSeekIdentity?) {
+        if (previewMs == null || identity == null) {
+            barScrubPreviewMs = null
+        } else {
+            touchScrubbingIdentity = identity
+            barScrubPreviewMs = previewMs
         }
     }
 
@@ -230,8 +247,10 @@ internal class PlayerOverlayUiState {
     fun openPanel(target: OsdPanel, sub: PlaybackSubPanel?, fromOsd: Boolean, restorePill: OsdPillTarget?) {
         osdVisible = false
         episodeDrawerVisible = false
+        chapterDrawerVisible = false
         isTouchScrubbing = false
         touchScrubbingIdentity = null
+        barScrubPreviewMs = null
         clearSeekPreview()
         doubleBackGuard.reset()
         returnToOsdOnOverlayClose = fromOsd
@@ -271,6 +290,16 @@ internal class PlayerOverlayUiState {
         doubleBackGuard.reset()
     }
 
+    fun closeChapterDrawer() {
+        chapterDrawerVisible = false
+        if (returnToOsdOnOverlayClose) {
+            returnToOsdOnOverlayClose = false
+            osdVisible = true
+            osdHideTick += 1
+        }
+        doubleBackGuard.reset()
+    }
+
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     fun triggerSeekStep(dir: Int, controller: PlayerController?) {
         val player = controller?.player ?: return
@@ -299,6 +328,7 @@ internal class PlayerOverlayUiState {
                 panelOpenedDirectlyToSub = panelOpenedDirectlyToSub,
                 skipPromptVisible = showSkipPill,
                 screenLocked = screenLocked,
+                chapterDrawerVisible = chapterDrawerVisible,
             ),
             doubleBackGuard = doubleBackGuard,
             doubleBackToExitPlayer = settings.doubleBackToExitPlayer,
@@ -322,6 +352,7 @@ internal class PlayerOverlayUiState {
                 }
             },
             onCloseEpisodes = ::closeEpisodeDrawer,
+            onCloseChapters = ::closeChapterDrawer,
             onCloseInfoHud = { showInfoHud = false },
             onCancelSeekPreview = {
                 isTouchScrubbing = false

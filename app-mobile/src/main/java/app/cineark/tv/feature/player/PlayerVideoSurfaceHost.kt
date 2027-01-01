@@ -15,6 +15,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.cineark.tv.core.settings.AppSettingsStore
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.feature.player.ass.CineArkAssOverlayHost
 
 @Composable
@@ -29,10 +30,15 @@ internal fun PlayerVideoSurfaceHost(
     isPaused: Boolean,
     seekPreviewMs: Long?,
     keepScreenOnEnabled: Boolean = !isPaused,
+    isTouchScrubbing: Boolean = false,
 ) {
+    val profile = LocalArkUiProfile.current
     val assActive = controller?.isAssActive ?: false
     val currentAssHandler = controller?.assHandler
+    // 竖屏适应屏幕（16:9 画面居中、上下黑边充足）时底栏控制台与画面底缘完全分离，无需将字幕顶入画面中央播放键下。
+    val portraitFittedVideo = !profile.isLandscape && aspectMode == PlayerAspectMode.FIT
     val subtitleBottomMode = when {
+        portraitFittedVideo -> SubtitleBottomMode.NORMAL
         episodeDrawerVisible -> SubtitleBottomMode.EPISODE_DRAWER
         osdVisible -> SubtitleBottomMode.OSD
         seekPreviewMs != null || isPaused -> SubtitleBottomMode.SEEK_BAR
@@ -71,10 +77,10 @@ internal fun PlayerVideoSurfaceHost(
                             view.resizeMode = aspectMode.resizeMode
                         }
                         view.keepScreenOn = keepScreenOnEnabled
-                        val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive"
+                        val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive|$isTouchScrubbing"
                         if (lastAppliedSubKey != subKey) {
                             lastAppliedSubKey = subKey
-                            applySubtitleViewStyle(view, settings, subtitleBottomMode, assActive)
+                            applySubtitleViewStyle(view, settings, subtitleBottomMode, assActive, isTouchScrubbing)
                         }
                         assHostRef[0]?.bind(currentAssHandler, assActive)
                     },

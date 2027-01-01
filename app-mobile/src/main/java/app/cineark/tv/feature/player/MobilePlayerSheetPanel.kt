@@ -90,8 +90,6 @@ internal fun MobilePlayerSheetPanel(
     onMarkIntroEnd: (Long, Long) -> Unit,
     onMarkOutroStart: (Long, Long) -> Unit,
     onClearIntroMark: (Long) -> Unit,
-    onSeekChapter: (DisplayChapter) -> Unit = {},
-    onShowToast: (String) -> Unit = {},
     onClosePanel: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -103,9 +101,7 @@ internal fun MobilePlayerSheetPanel(
     val scrollState = rememberScrollState()
 
     LaunchedEffect(selectedTab, subRoute) {
-        if (subRoute != PlaybackSubPanel.CHAPTERS) {
-            scrollState.scrollTo(0)
-        }
+        scrollState.scrollTo(0)
     }
 
     val selectedSub = remember(tracksRev, controller) { controller.selectedSubtitleTrackIndex() }
@@ -116,18 +112,10 @@ internal fun MobilePlayerSheetPanel(
     val panelShape = if (isLandscape) MobileSheetSideShape else MobileSheetBottomShape
     val sizingModifier = if (isLandscape) {
         Modifier
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(end = 14.dp, top = 14.dp, bottom = 14.dp)
-            .width(356.dp)
+            .width(360.dp)
             .fillMaxHeight()
     } else {
         Modifier
-            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .navigationBarsPadding()
-            .imePadding()
-            .padding(horizontal = 10.dp, vertical = 10.dp)
             .fillMaxWidth()
             .wrapContentHeight()
             .heightIn(max = 520.dp)
@@ -138,29 +126,45 @@ internal fun MobilePlayerSheetPanel(
             .then(sizingModifier)
             .clip(panelShape)
             .background(MobileSheetGlassBrush)
-            .border(1.dp, MobileCapsuleBorderBrush, panelShape)
+            .border(0.75.dp, Color.White.copy(alpha = 0.10f), panelShape)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
-            .padding(horizontal = 14.dp, vertical = 12.dp),
+            .then(
+                if (isLandscape) {
+                    Modifier
+                        .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
+                        .navigationBarsPadding()
+                        .imePadding()
+                } else {
+                    Modifier
+                        .navigationBarsPadding()
+                        .imePadding()
+                },
+            )
+            .padding(
+                start = 14.dp,
+                end = 14.dp,
+                top = if (isLandscape) 12.dp else 10.dp,
+                bottom = if (isLandscape) 8.dp else 20.dp,
+            ),
     ) {
         if (!isLandscape) {
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
                     .padding(bottom = 10.dp)
-                    .width(40.dp)
+                    .width(38.dp)
                     .height(4.dp)
                     .clip(MobileTrackShape)
-                    .background(Color.White.copy(alpha = 0.28f)),
+                    .background(Color.White.copy(alpha = 0.24f)),
             )
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(MobileSheetTabBarShape)
-                .background(Color.Black.copy(alpha = 0.28f))
-                .border(1.dp, CineArkGlassBorder.copy(alpha = 0.55f), MobileSheetTabBarShape)
-                .padding(4.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .background(Color.White.copy(alpha = 0.06f))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             MobileSheetTab.entries.forEach { tab ->
                 val isSel = tab == selectedTab
@@ -169,8 +173,11 @@ internal fun MobilePlayerSheetPanel(
                         .weight(1f)
                         .height(40.dp)
                         .clip(MobileSheetTabShape)
-                        .background(if (isSel) CineArkPrimary.copy(alpha = 0.22f) else Color.Transparent)
-                        .border(1.dp, if (isSel) CineArkPrimary.copy(alpha = 0.55f) else Color.Transparent, MobileSheetTabShape)
+                        .background(if (isSel) CineArkPrimary.copy(alpha = 0.24f) else Color.Transparent)
+                        .then(
+                            if (isSel) Modifier.border(1.dp, CineArkPrimary.copy(alpha = 0.55f), MobileSheetTabShape)
+                            else Modifier,
+                        )
                         .arkInteractive(onClick = {
                             when (tab) {
                                 MobileSheetTab.SUBTITLE -> { onTabChange(OsdPanel.SUBTITLE); onSubRouteChange(null) }
@@ -194,29 +201,27 @@ internal fun MobilePlayerSheetPanel(
             }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.75.dp)
+                .background(Color.White.copy(alpha = 0.08f)),
+        )
 
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = isLandscape)
-                .verticalScroll(scrollState),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .verticalScroll(scrollState)
+                .padding(top = if (isLandscape) 8.dp else 10.dp, bottom = if (isLandscape) 10.dp else 14.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isLandscape) 5.dp else 7.dp),
         ) {
             when {
                 selectedTab == MobileSheetTab.SUBTITLE -> MobileSheetSubtitleTab(subTracks, selectedSub, controller, settings, settingsStore)
                 selectedTab == MobileSheetTab.AUDIO -> MobileSheetAudioTab(audioTracks, selectedAud, controller, settings, settingsStore, onClosePanel)
                 selectedTab == MobileSheetTab.SPEED -> MobileSheetSpeedTab(currentSpeed, controller, onSpeedChanged, onClosePanel)
                 selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.VERSION -> MobileSheetVersionSubTab(session, onSwitchVersion) { onSubRouteChange(null) }
-                selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.CHAPTERS -> MobileSheetChaptersSubTab(
-                    session = session,
-                    controller = controller,
-                    livePosMs = livePosMs,
-                    liveDurMs = liveDurMs,
-                    scrollState = scrollState,
-                    onSeekChapter = onSeekChapter,
-                    onBack = onClosePanel,
-                )
                 selectedTab == MobileSheetTab.MORE && subRoute == PlaybackSubPanel.INTRO_MARKS -> MobileSheetIntroMarksSubTab(
                     session, controller, livePosMs, liveDurMs,
                     onMarkIntroStart, onMarkIntroEnd, onMarkOutroStart, onClearIntroMark,
@@ -226,10 +231,18 @@ internal fun MobilePlayerSheetPanel(
                 selectedTab == MobileSheetTab.DANMAKU ->
                     MobileSheetDanmakuRootTab(dmState, danmakuOn, controller, settings, settingsStore, onTabChange, onSubRouteChange)
                 else -> MobileSheetMoreRootTab(
-                    session, controller, settings, settingsStore, dmState, aspectMode, showInfoHud,
-                    livePosMs, liveDurMs,
-                    onAspectModeChange, onToggleInfoHud, onOpenItemDetails, onTabChange, onSubRouteChange, onClosePanel,
-                    onShowToast,
+                    session = session,
+                    controller = controller,
+                    settings = settings,
+                    settingsStore = settingsStore,
+                    aspectMode = aspectMode,
+                    showInfoHud = showInfoHud,
+                    onAspectModeChange = onAspectModeChange,
+                    onToggleInfoHud = onToggleInfoHud,
+                    onTabChange = onTabChange,
+                    onSubRouteChange = onSubRouteChange,
+                    onClosePanel = onClosePanel,
+                    isLandscape = isLandscape,
                 )
             }
         }

@@ -1,6 +1,5 @@
 package app.cineark.tv.feature.library
 
-import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,29 +11,34 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.FilterList
-import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.Layers
+import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
@@ -45,27 +49,38 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
-import app.cineark.tv.core.ui.theme.ArkMediaCard
+import app.cineark.tv.core.ui.theme.ArkHintGrey
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
-import app.cineark.tv.core.ui.theme.CineArkControlHover
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
-import app.cineark.tv.core.ui.theme.CineArkGlassFillStrong
+import app.cineark.tv.core.ui.theme.CineArkGlassDivider
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
-import app.cineark.tv.core.ui.theme.CineArkPalette
-import app.cineark.tv.core.ui.theme.CineArkTextOnFocusMuted
+import app.cineark.tv.core.ui.theme.CineArkInfo
+import app.cineark.tv.core.ui.theme.CinemaAccentPurple
+import app.cineark.tv.core.ui.theme.CinemaGlassPanelBrush
+import app.cineark.tv.core.ui.theme.CinemaGlassWarmBorder
+import app.cineark.tv.core.ui.theme.CinemaGlassWarmBrush
+import app.cineark.tv.core.ui.theme.CinemaIconBadge
+import app.cineark.tv.core.ui.theme.CinemaWarmText
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.trackedFocusRequester
+import app.cineark.tv.core.ui.theme.CinemaPanelBottomFadeBrush
+import app.cineark.tv.core.ui.theme.CinemaPanelTopFadeBrush
+import app.cineark.tv.core.ui.theme.CinemaStatusPill
 import app.cineark.tv.feature.server.ItemType
-import app.cineark.tv.feature.server.LibraryItem
+import kotlinx.coroutines.launch
 
-/** 顶部行：大标题（媒体库名）+ 筛选/排序/选项按钮组（手机竖屏自动切换双行紧凑头）。 */
+private val LibTabTrackShape = RoundedCornerShape(13.dp)
+private val LibTabItemShape = RoundedCornerShape(10.dp)
+
+/** TV 端媒体库顶栏：大标题 + 数量徽章 + 筛选/排序/调校选项毛玻璃按钮组（无返回箭头）。 */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun LibraryHeaderRow(
@@ -74,73 +89,21 @@ internal fun LibraryHeaderRow(
     sortLabel: String,
     descending: Boolean,
     modifier: Modifier = Modifier,
-    showBackButton: Boolean = false,
-    compact: Boolean = false,
+    itemCount: Int = 0,
+    filterActive: Boolean = false,
+    optionsHighlighted: Boolean = false,
+    hintText: String? = null,
+    @Suppress("UNUSED_PARAMETER") showBackButton: Boolean = false,
+    @Suppress("UNUSED_PARAMETER") compact: Boolean = false,
     canFocus: Boolean = true,
-    firstFocusRequester: FocusRequester? = null,
-    sortFocusRequester: FocusRequester? = null,
-    optionsFocusRequester: FocusRequester? = null,
-    onBack: () -> Unit = {},
+    firstFocusRequester: TrackedFocusRequester? = null,
+    sortFocusRequester: TrackedFocusRequester? = null,
+    optionsFocusRequester: TrackedFocusRequester? = null,
+    @Suppress("UNUSED_PARAMETER") onBack: () -> Unit = {},
     onFilterClick: () -> Unit,
     onSortClick: () -> Unit,
     onOptionsClick: () -> Unit,
 ) {
-    if (compact) {
-        Column(
-            modifier = modifier,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                if (showBackButton) {
-                    ArkCompactBackButton(onClick = onBack)
-                }
-                Text(
-                    text = libraryName,
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = LibraryFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                LibraryIconButton(onClick = onOptionsClick)
-            }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                LibraryPillButton(
-                    text = filterLabel,
-                    leadingIcon = { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.FilterList,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    onClick = onFilterClick,
-                )
-                LibraryPillButton(
-                    text = sortLabel,
-                    trailingIcon = { tint ->
-                        Icon(
-                            imageVector = if (descending) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
-                            contentDescription = if (descending) "降序" else "升序",
-                            tint = tint,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    },
-                    onClick = onSortClick,
-                )
-            }
-        }
-        return
-    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -148,12 +111,9 @@ internal fun LibraryHeaderRow(
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f, fill = false),
         ) {
-            if (showBackButton) {
-                ArkCompactBackButton(onClick = onBack)
-            }
             Text(
                 text = libraryName,
                 style = MaterialTheme.typography.headlineLarge.copy(fontSize = 26.sp),
@@ -162,47 +122,66 @@ internal fun LibraryHeaderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (itemCount > 0 || filterActive) {
+                CinemaStatusPill(
+                    text = "$itemCount 项",
+                    tint = ArkTextSecondary,
+                )
+            }
         }
-        Spacer(Modifier.size(24.dp))
+        Spacer(Modifier.size(16.dp))
         Row(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .focusProperties {
                     enter = { if (!canFocus) FocusRequester.Cancel else FocusRequester.Default }
                 }
                 .focusGroup(),
         ) {
+            if (!hintText.isNullOrBlank()) {
+                Text(
+                    text = hintText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = ArkHintGrey,
+                    maxLines = 1,
+                    modifier = Modifier.padding(end = 4.dp),
+                )
+            }
             LibraryPillButton(
                 text = filterLabel,
+                active = filterActive,
                 canFocus = canFocus,
-                modifier = if (firstFocusRequester != null) Modifier.focusRequester(firstFocusRequester) else Modifier,
+                modifier = Modifier.trackedFocusRequester(firstFocusRequester),
                 leadingIcon = { tint ->
                     Icon(
                         imageVector = Icons.Filled.FilterList,
                         contentDescription = null,
                         tint = tint,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 },
                 onClick = onFilterClick,
             )
             LibraryPillButton(
                 text = sortLabel,
+                active = false,
                 canFocus = canFocus,
-                modifier = if (sortFocusRequester != null) Modifier.focusRequester(sortFocusRequester) else Modifier,
+                modifier = Modifier.trackedFocusRequester(sortFocusRequester),
                 trailingIcon = { tint ->
                     Icon(
                         imageVector = if (descending) Icons.Filled.ArrowDownward else Icons.Filled.ArrowUpward,
                         contentDescription = if (descending) "降序" else "升序",
                         tint = tint,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(17.dp),
                     )
                 },
                 onClick = onSortClick,
             )
             LibraryIconButton(
+                active = optionsHighlighted,
                 canFocus = canFocus,
-                modifier = if (optionsFocusRequester != null) Modifier.focusRequester(optionsFocusRequester) else Modifier,
+                modifier = Modifier.trackedFocusRequester(optionsFocusRequester),
                 onClick = onOptionsClick,
             )
         }
@@ -218,80 +197,159 @@ internal fun LibraryPanelContent(
     typeFilter: ItemType?,
     collapseCollections: Boolean,
     filterSummaryText: String,
+    isPlaylistContainer: Boolean = false,
     firstFocus: FocusRequester?,
+    onFirstControlFocused: (() -> Unit)? = null,
     onSelectSort: (LibrarySortBy) -> Unit,
     onToggleDirection: () -> Unit,
     onSelectStatus: (LibraryStatusFilter) -> Unit,
     onSelectType: (ItemType?) -> Unit,
     onToggleCollapseCollections: (Boolean) -> Unit,
     onSwitchPanel: (LibrarySidePanel) -> Unit,
+    @Suppress("UNUSED_PARAMETER") onClearFilters: () -> Unit = {},
 ) {
-    when (panel) {
-        LibrarySidePanel.SORT -> {
-            LibraryPanelRow(
-                label = "排序方向",
-                subtitle = if (descending) "降序" else "升序",
-                focusRequester = firstFocus,
-                onClick = onToggleDirection,
-            )
-            LibrarySortBy.entries.forEach { option ->
-                LibraryPanelRow(
-                    label = option.label,
-                    selected = sortBy == option,
-                    onClick = { onSelectSort(option) },
-                )
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when (panel) {
+            LibrarySidePanel.OPTIONS -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LibraryOptionsNavRow(
+                        icon = Icons.Rounded.SwapVert,
+                        iconTint = CineArkGoldLight,
+                        title = "排序",
+                        subtitle = "${sortBy.label} · ${if (descending) "降序" else "升序"}",
+                        focusRequester = firstFocus,
+                        onFocused = onFirstControlFocused,
+                        onClick = { onSwitchPanel(LibrarySidePanel.SORT) },
+                    )
+                    LibraryOptionsNavRow(
+                        icon = Icons.Rounded.FilterList,
+                        iconTint = CineArkInfo,
+                        title = "筛选",
+                        subtitle = filterSummaryText,
+                        onClick = { onSwitchPanel(LibrarySidePanel.FILTER) },
+                    )
+                    LibraryPanelToggleRow(
+                        icon = Icons.Rounded.Layers,
+                        iconTint = CinemaAccentPurple,
+                        label = "合并合集",
+                        subtitle = "将同合集影片合并显示",
+                        checked = collapseCollections,
+                        onToggle = onToggleCollapseCollections,
+                    )
+                }
             }
-        }
-        LibrarySidePanel.FILTER -> {
-            Text("状态", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
-            LIBRARY_STATUS_FILTERS.forEachIndexed { idx, st ->
-                LibraryPanelRow(
-                    label = st.label,
-                    checkedBox = statusFilter == st,
-                    focusRequester = if (idx == 0) firstFocus else null,
-                    onClick = { onSelectStatus(st) },
-                )
+
+            LibrarySidePanel.FILTER -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "观看状态",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LibrarySubFg,
+                    )
+                    LIBRARY_STATUS_FILTERS.chunked(2).forEachIndexed { rowIdx, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            pair.forEachIndexed { colIdx, st ->
+                                LibraryFilterChip(
+                                    label = st.label,
+                                    selected = statusFilter == st,
+                                    focusRequester = if (rowIdx == 0 && colIdx == 0) firstFocus else null,
+                                    onFocused = if (rowIdx == 0) onFirstControlFocused else null,
+                                    onClick = { onSelectStatus(st) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "内容类型",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LibrarySubFg,
+                    )
+                    val typeOptions: List<Pair<String, ItemType?>> =
+                        listOf("全部类型" to null) + LIBRARY_TYPE_FILTERS.map { itemTypeLabel(it) to it }
+                    typeOptions.chunked(2).forEach { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            pair.forEach { (label, t) ->
+                                LibraryFilterChip(
+                                    label = label,
+                                    selected = typeFilter == t,
+                                    onClick = { onSelectType(t) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
             }
-            Spacer(Modifier.height(6.dp))
-            Text("类型", style = MaterialTheme.typography.labelLarge, color = LibrarySubFg)
-            LibraryPanelRow(
-                label = "全部类型",
-                selected = typeFilter == null,
-                onClick = { onSelectType(null) },
-            )
-            LIBRARY_TYPE_FILTERS.forEach { t ->
-                LibraryPanelRow(
-                    label = itemTypeLabel(t),
-                    selected = typeFilter == t,
-                    onClick = { onSelectType(t) },
-                )
+
+            LibrarySidePanel.SORT -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "排序方向",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LibrarySubFg,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LibraryDirectionCard(
+                            label = "降序",
+                            icon = Icons.Filled.ArrowDownward,
+                            selected = descending,
+                            focusRequester = firstFocus,
+                            onFocused = onFirstControlFocused,
+                            onClick = { if (!descending) onToggleDirection() },
+                            modifier = Modifier.weight(1f),
+                        )
+                        LibraryDirectionCard(
+                            label = "升序",
+                            icon = Icons.Filled.ArrowUpward,
+                            selected = !descending,
+                            onFocused = onFirstControlFocused,
+                            onClick = { if (descending) onToggleDirection() },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "排序依据",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LibrarySubFg,
+                    )
+                    LibrarySortBy.availableOptions(isPlaylistContainer).forEach { option ->
+                        LibrarySortOptionRow(
+                            label = option.label,
+                            selected = sortBy == option,
+                            onClick = { onSelectSort(option) },
+                        )
+                    }
+                }
             }
-        }
-        LibrarySidePanel.OPTIONS -> {
-            LibraryPanelRow(
-                label = "排序",
-                subtitle = "${sortBy.label} · ${if (descending) "降序" else "升序"}",
-                trailing = ">",
-                focusRequester = firstFocus,
-                onClick = { onSwitchPanel(LibrarySidePanel.SORT) },
-            )
-            LibraryPanelRow(
-                label = "筛选",
-                subtitle = filterSummaryText,
-                trailing = ">",
-                onClick = { onSwitchPanel(LibrarySidePanel.FILTER) },
-            )
-            LibraryPanelToggleRow(
-                label = "合并合集",
-                subtitle = "将同合集影片合并显示",
-                checked = collapseCollections,
-                onToggle = onToggleCollapseCollections,
-            )
         }
     }
 }
 
-/** 右侧悬空面板（宽 280dp）。 */
+/** TV 端右侧影院毛玻璃调校控制台（宽 344dp，无关闭 X 按钮，由遥控器返回键关闭）。 */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun LibraryRightPanel(
@@ -302,314 +360,244 @@ internal fun LibraryRightPanel(
     typeFilter: ItemType?,
     collapseCollections: Boolean,
     filterSummaryText: String,
+    itemCount: Int = 0,
+    canReset: Boolean = false,
+    isPlaylistContainer: Boolean = false,
+    playlistLocalSortTruncated: Boolean = false,
     onSelectSort: (LibrarySortBy) -> Unit,
     onToggleDirection: () -> Unit,
     onSelectStatus: (LibraryStatusFilter) -> Unit,
     onSelectType: (ItemType?) -> Unit,
     onToggleCollapseCollections: (Boolean) -> Unit,
     onSwitchPanel: (LibrarySidePanel) -> Unit,
+    onClearFilters: () -> Unit = {},
+    onResetAll: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val firstFocus = remember { FocusRequester() }
+    var panelHasFocus by remember { mutableStateOf(false) }
+    val latestPanelHasFocus by rememberUpdatedState(panelHasFocus)
+    var everHadFocus by remember(panel) { mutableStateOf(false) }
     LaunchedEffect(panel) {
         for (attempt in 0 until 8) {
             withFrameNanos { }
-            if (runCatching { firstFocus.requestFocus() }.isSuccess) break
+            if (runCatching { firstFocus.requestFocus() }.isSuccess) {
+                withFrameNanos { }
+                if (latestPanelHasFocus) break
+            }
         }
     }
-    val title = when (panel) {
-        LibrarySidePanel.FILTER -> "筛选"
-        LibrarySidePanel.SORT -> "排序"
-        LibrarySidePanel.OPTIONS -> "媒体库选项"
+    LaunchedEffect(panelHasFocus, canReset) {
+        if (panelHasFocus) {
+            everHadFocus = true
+        } else if (everHadFocus) {
+            // 若面板内当前聚焦控件动态卸载（如「重置」或「清空筛选」），自动将焦点救回首项，防止遥控器失灵。
+            for (attempt in 0 until 8) {
+                withFrameNanos { }
+                if (latestPanelHasFocus) break
+                if (runCatching { firstFocus.requestFocus() }.isSuccess) {
+                    withFrameNanos { }
+                    if (latestPanelHasFocus) break
+                }
+            }
+        }
     }
+    val panelScope = rememberCoroutineScope()
     Column(
         modifier
-            .width(304.dp)
+            .padding(top = 28.dp, bottom = 28.dp, end = 32.dp, start = 20.dp)
+            .width(336.dp)
             .fillMaxHeight()
-            .padding(24.dp)
             .clip(LibraryPanelShape)
-            .background(CineArkGlassFillStrong)
+            .background(CinemaGlassPanelBrush, LibraryPanelShape)
             .border(1.dp, CineArkGlassBorder, LibraryPanelShape)
+            .onFocusChanged { panelHasFocus = it.hasFocus }
             .focusProperties { exit = { FocusRequester.Cancel } }
             .focusGroup()
-            .clickable(enabled = false) {}
-            .padding(horizontal = 20.dp, vertical = 22.dp)
-            .verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 18.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, color = LibraryFg)
-        Spacer(Modifier.height(4.dp))
-        LibraryPanelContent(
-            panel = panel,
-            sortBy = sortBy,
-            descending = descending,
-            statusFilter = statusFilter,
-            typeFilter = typeFilter,
-            collapseCollections = collapseCollections,
-            filterSummaryText = filterSummaryText,
-            firstFocus = firstFocus,
-            onSelectSort = onSelectSort,
-            onToggleDirection = onToggleDirection,
-            onSelectStatus = onSelectStatus,
-            onSelectType = onSelectType,
-            onToggleCollapseCollections = onToggleCollapseCollections,
-            onSwitchPanel = onSwitchPanel,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            CinemaIconBadge(
+                icon = Icons.Rounded.Tune,
+                tint = CineArkGoldLight,
+                size = 34.dp,
+                iconSize = 18.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "媒体库选项",
+                    style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = LibraryFg,
+                )
+                Text(
+                    text = "共 $itemCount 项",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LibrarySubFg,
+                )
+            }
+            if (canReset) {
+                LibraryMiniActionChip(
+                    text = "重置",
+                    onClick = {
+                        // 「重置」点击后 canReset 变为 false 导致自身卸载，先回落焦点到当前页签首项。
+                        runCatching { firstFocus.requestFocus() }
+                        onResetAll()
+                    },
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(CineArkGlassDivider),
         )
+        LibraryPanelTabBar(
+            activePanel = panel,
+            filterActive = statusFilter != LibraryStatusFilter.ALL || typeFilter != null,
+            onSelect = onSwitchPanel,
+        )
+        if (playlistLocalSortTruncated) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CineArkGlassHighlight, LibTabItemShape)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+            ) {
+                Text(
+                    text = "片单超过 1,000 项，本地排序与筛选仅作用于前 1,000 项",
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                    color = CineArkGoldLight,
+                    maxLines = 2,
+                )
+            }
+        }
+        val contentScrollState = rememberScrollState()
+        LaunchedEffect(panel) {
+            contentScrollState.scrollTo(0)
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(contentScrollState)
+                    .padding(top = 4.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                LibraryPanelContent(
+                    panel = panel,
+                    sortBy = sortBy,
+                    descending = descending,
+                    statusFilter = statusFilter,
+                    typeFilter = typeFilter,
+                    collapseCollections = collapseCollections,
+                    filterSummaryText = filterSummaryText,
+                    isPlaylistContainer = isPlaylistContainer,
+                    firstFocus = firstFocus,
+                    onFirstControlFocused = {
+                        if (contentScrollState.value > 0) {
+                            panelScope.launch { contentScrollState.animateScrollTo(0) }
+                        }
+                    },
+                    onSelectSort = onSelectSort,
+                    onToggleDirection = onToggleDirection,
+                    onSelectStatus = onSelectStatus,
+                    onSelectType = onSelectType,
+                    onToggleCollapseCollections = onToggleCollapseCollections,
+                    onSwitchPanel = onSwitchPanel,
+                    onClearFilters = onClearFilters,
+                )
+            }
+            if (contentScrollState.canScrollBackward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .background(CinemaPanelTopFadeBrush),
+                )
+            }
+            if (contentScrollState.canScrollForward) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(24.dp)
+                        .background(CinemaPanelBottomFadeBrush),
+                )
+            }
+        }
     }
 }
 
 @Composable
-internal fun LibraryPanelRow(
-    label: String,
-    subtitle: String? = null,
-    selected: Boolean = false,
-    checkedBox: Boolean? = null,
-    trailing: String? = null,
-    focusRequester: FocusRequester? = null,
-    onClick: () -> Unit,
+private fun LibraryPanelTabBar(
+    activePanel: LibrarySidePanel,
+    filterActive: Boolean = false,
+    onSelect: (LibrarySidePanel) -> Unit,
 ) {
-    var focused by remember { mutableStateOf(false) }
-    val focusBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
-                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
-            ),
+    val tabs = remember(filterActive) {
+        listOf(
+            LibrarySidePanel.OPTIONS to "选项",
+            LibrarySidePanel.FILTER to if (filterActive) "筛选 ·" else "筛选",
+            LibrarySidePanel.SORT to "排序",
         )
     }
     Row(
-        Modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .clip(LibraryRowShape)
-            .then(
-                if (focused) Modifier.background(focusBrush, LibraryRowShape)
-                else Modifier.background(Color.Transparent, LibraryRowShape),
-            )
-            .border(
-                width = if (focused) 1.5.dp else 0.dp,
-                color = if (focused) CineArkGoldLight.copy(alpha = 0.90f) else Color.Transparent,
-                shape = LibraryRowShape,
-            )
-            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .background(Color.White.copy(alpha = 0.05f), LibTabTrackShape)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (focused) Color.White else LibraryFg,
-                maxLines = 1,
-            )
-            if (subtitle != null) {
+        tabs.forEach { (tab, label) ->
+            val selected = activePanel == tab
+            var focused by remember { mutableStateOf(false) }
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(38.dp)
+                    .then(
+                        when {
+                            focused -> Modifier
+                                .background(ArkFocusBg, LibTabItemShape)
+                                .border(2.dp, CineArkGoldLight, LibTabItemShape)
+                            selected -> Modifier
+                                .background(CinemaGlassWarmBrush, LibTabItemShape)
+                                .border(1.dp, CinemaGlassWarmBorder, LibTabItemShape)
+                            else -> Modifier.background(Color.Transparent, LibTabItemShape)
+                        },
+                    )
+                    .onFocusChanged { focused = it.isFocused || it.hasFocus }
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { onSelect(tab) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText else LibrarySubFg,
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp),
+                    fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+                    color = when {
+                        focused -> ArkFocusText
+                        selected -> CinemaWarmText
+                        else -> ArkTextSecondary
+                    },
                     maxLines = 1,
                 )
             }
         }
-        val rightMark = when {
-            checkedBox == true -> "☑"
-            checkedBox == false -> "□"
-            selected -> "✓"
-            trailing != null -> trailing
-            else -> ""
-        }
-        if (rightMark.isNotEmpty()) {
-            Text(
-                rightMark,
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (focused || selected || checkedBox == true) CineArkGoldLight else LibraryFg,
-            )
-        }
     }
 }
-
-@Composable
-internal fun LibraryPanelToggleRow(
-    label: String,
-    subtitle: String? = null,
-    checked: Boolean,
-    onToggle: (Boolean) -> Unit,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val focusBrush = remember {
-        Brush.linearGradient(
-            colors = listOf(
-                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientStart,
-                app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.GradientEnd,
-            ),
-        )
-    }
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(LibraryRowShape)
-            .then(
-                if (focused) Modifier.background(focusBrush, LibraryRowShape)
-                else Modifier.background(Color.Transparent, LibraryRowShape),
-            )
-            .border(
-                width = if (focused) 1.5.dp else 0.dp,
-                color = if (focused) CineArkGoldLight.copy(alpha = 0.90f) else Color.Transparent,
-                shape = LibraryRowShape,
-            )
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-            ) { onToggle(!checked) }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                label,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = if (focused) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (focused) Color.White else LibraryFg,
-                maxLines = 1,
-            )
-            if (subtitle != null) {
-                Text(
-                    subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (focused) app.cineark.tv.core.ui.theme.CineArkPalette.SidePanelFocus.SubtitleText else LibrarySubFg,
-                    maxLines = 1,
-                )
-            }
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onToggle,
-            colors = SwitchDefaults.colors(
-                checkedThumbColor = ArkFocusText,
-                checkedTrackColor = ArkAccentGold,
-                uncheckedThumbColor = ArkTextSecondary,
-                uncheckedTrackColor = CineArkControlHover,
-            ),
-        )
-    }
-}
-
-/** 药丸按钮（高 48dp，全圆角）：聚焦高对比反白。 */
-@Composable
-internal fun LibraryPillButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    canFocus: Boolean = true,
-    leadingIcon: (@Composable (Color) -> Unit)? = null,
-    trailingIcon: (@Composable (Color) -> Unit)? = null,
-) {
-    var focused by remember { mutableStateOf(false) }
-    val contentColor = if (focused) LibraryFocusFg else LibraryFg
-    Row(
-        modifier = modifier
-            .height(48.dp)
-            .clip(LibraryPillShape)
-            .background(if (focused) LibraryFocusBg else LibraryPillBg)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .focusProperties { this.canFocus = canFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-            .padding(horizontal = 20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        leadingIcon?.invoke(contentColor)
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
-            color = contentColor,
-            maxLines = 1,
-        )
-        trailingIcon?.invoke(if (focused) LibraryFocusFg else LibrarySubFg)
-    }
-}
-
-/** 圆形图标按钮（库选项，48×48dp）：聚焦高对比反白。 */
-@Composable
-internal fun LibraryIconButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    canFocus: Boolean = true,
-) {
-    var focused by remember { mutableStateOf(false) }
-    Box(
-        modifier = modifier
-            .size(48.dp)
-            .clip(LibraryPillShape)
-            .background(if (focused) LibraryFocusBg else LibraryPillBg)
-            .onFocusChanged { focused = it.isFocused || it.hasFocus }
-            .focusProperties { this.canFocus = canFocus }
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Filled.MoreVert,
-            contentDescription = "媒体库选项",
-            tint = if (focused) LibraryFocusFg else LibraryFg,
-            modifier = Modifier.size(26.dp),
-        )
-    }
-}
-
-/** 海报卡（2:3 比例，5 列）：Coil 海报加载 + 角标/评分 + 聚光灯聚焦描边缩放；下方居中片名 + 年份。 */
-@Composable
-internal fun LibraryPosterCard(
-    item: LibraryItem,
-    modifier: Modifier = Modifier,
-    gridFocused: Boolean = false,
-    showCardWatchIndicators: Boolean = true,
-    showCardRatings: Boolean = true,
-    cardGlowEnabled: Boolean = true,
-    cardBorderBreathingEnabled: Boolean = true,
-    cardFocusRequester: FocusRequester? = null,
-    secondaryFocusRequester: FocusRequester? = null,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit = {},
-) {
-    ArkMediaCard(
-        title = item.cardTitleText(),
-        subtitle = item.cardSubtitleText(),
-        imageUrl = item.imageTag,
-        aspectRatio = 2f / 3f,
-        cardWidth = null,
-        placeholderBrush = LIBRARY_PLACEHOLDER_BRUSHES.getValue(item.type),
-        optimizeMaxWidth = 400,
-        played = item.userDataPlayed,
-        unplayedCount = item.unplayedItemCount,
-        rating = item.communityRating,
-        showWatchIndicators = showCardWatchIndicators,
-        showRatings = showCardRatings,
-        rowFocused = gridFocused,
-        alwaysShowCaption = true,
-        cardGlowEnabled = cardGlowEnabled,
-        cardBorderBreathingEnabled = cardBorderBreathingEnabled,
-        cardFocusRequester = cardFocusRequester,
-        secondaryFocusRequester = secondaryFocusRequester,
-        onClick = onClick,
-        onLongClick = onLongClick,
-        onLongClickLabel = "媒体库选项",
-        modifier = modifier,
-    )
-}
-

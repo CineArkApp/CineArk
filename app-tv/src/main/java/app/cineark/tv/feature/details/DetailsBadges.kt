@@ -47,16 +47,21 @@ internal sealed interface DetailsSpecBadgeItem {
     }
 }
 
+internal data class DetailsSplitSpecBadges(
+    val videoBadges: List<DetailsSpecBadgeItem>,
+    val audioBadge: String?,
+)
+
 /**
- * 构建详情页上方规格徽章结构列表（杜比视界含 Profile 时使用方案 A 双段微标项）。
+ * 将规格徽章拆分为「视频规格项 + 音频摘要」，供活规格栏按片源/音轨是否可切换分别渲染，避免重复显示。
  */
-internal fun buildDetailsSpecBadgeItems(
+internal fun buildDetailsSplitSpecBadges(
     activeVersion: MediaVersion?,
     activeAudio: MediaAudioTrack?,
     mediaOwner: LibraryItem?,
     item: LibraryItem?,
     hasMultiVersion: Boolean = false,
-): List<DetailsSpecBadgeItem> = buildList {
+): DetailsSplitSpecBadges {
     val resolution = (
         if (activeVersion != null && hasMultiVersion) activeVersion.resolution
         else activeVersion?.resolution ?: mediaOwner?.resolution ?: item?.resolution
@@ -93,13 +98,38 @@ internal fun buildDetailsSpecBadgeItems(
         ?.trim()
         ?.takeIf { it.isNotEmpty() }
 
-    resolution?.let { add(DetailsSpecBadgeItem.Plain(it)) }
-    if (dvProfile != null) {
-        add(DetailsSpecBadgeItem.DolbyVision(dvProfile))
-    } else {
-        videoRange?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+    val videoBadges = buildList {
+        resolution?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+        if (dvProfile != null) {
+            add(DetailsSpecBadgeItem.DolbyVision(dvProfile))
+        } else {
+            videoRange?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+        }
     }
-    audioSummary?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+    return DetailsSplitSpecBadges(videoBadges = videoBadges, audioBadge = audioSummary)
+}
+
+/**
+ * 构建详情页上方规格徽章结构列表（杜比视界含 Profile 时使用方案 A 双段微标项）。
+ */
+internal fun buildDetailsSpecBadgeItems(
+    activeVersion: MediaVersion?,
+    activeAudio: MediaAudioTrack?,
+    mediaOwner: LibraryItem?,
+    item: LibraryItem?,
+    hasMultiVersion: Boolean = false,
+): List<DetailsSpecBadgeItem> {
+    val split = buildDetailsSplitSpecBadges(
+        activeVersion = activeVersion,
+        activeAudio = activeAudio,
+        mediaOwner = mediaOwner,
+        item = item,
+        hasMultiVersion = hasMultiVersion,
+    )
+    return buildList {
+        addAll(split.videoBadges)
+        split.audioBadge?.let { add(DetailsSpecBadgeItem.Plain(it)) }
+    }
 }
 
 /**
@@ -221,21 +251,61 @@ internal fun buildRatingBadges(
     return list.take(maxCount)
 }
 
+internal fun resolveDetailsResumeTarget(
+    item: LibraryItem?,
+    currentWatchingEpisode: LibraryItem?,
+    detailsPreviewEpisode: LibraryItem?,
+): LibraryItem? = when {
+    item == null -> null
+    item.type == ItemType.SERIES || item.type == ItemType.EPISODE ->
+        currentWatchingEpisode ?: detailsPreviewEpisode ?: item.takeIf { it.type == ItemType.EPISODE }
+    else -> item
+}
+
+internal fun hasDetailsResumeProgress(
+    item: LibraryItem?,
+    currentWatchingEpisode: LibraryItem?,
+    detailsPreviewEpisode: LibraryItem?,
+): Boolean {
+    val resumeTarget = resolveDetailsResumeTarget(item, currentWatchingEpisode, detailsPreviewEpisode)
+    return resumeTarget != null &&
+        !resumeTarget.userDataPlayed &&
+        (resumeTarget.playbackPositionTicks ?: 0L) > 0L
+}
+
+private fun formatDetailsResumeTimestamp(ticks: Long): String {
+    val totalSec = (ticks / 10_000_000L).coerceAtLeast(0L)
+    val h = totalSec / 3600L
+    val m = (totalSec % 3600L) / 60L
+    val s = totalSec % 60L
+    return if (h > 0L) {
+        String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
+    } else {
+        String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}
+
 internal fun resolveDetailsPlayButtonLabel(
     item: LibraryItem?,
     currentWatchingEpisode: LibraryItem?,
     detailsPreviewEpisode: LibraryItem?,
 ): String {
     if (item == null) return "暂无片源"
-    val resumeTarget = if (item.type == ItemType.SERIES) {
-        currentWatchingEpisode ?: detailsPreviewEpisode
+    val resumeTarget = resolveDetailsResumeTarget(item, currentWatchingEpisode, detailsPreviewEpisode)
+    val ticks = resumeTarget?.playbackPositionTicks ?: 0L
+    if (resumeTarget == null || resumeTarget.userDataPlayed || ticks <= 0L) return "立即观看"
+    val timeText = formatDetailsResumeTimestamp(ticks)
+    val epCode = if (resumeTarget.type == ItemType.EPISODE || item.type == ItemType.SERIES) {
+        buildString {
+            resumeTarget.parentIndexNumber?.takeIf { it > 0 }?.let { append("S$it:") }
+            resumeTarget.indexNumber?.takeIf { it > 0 }?.let { append("E$it") }
+        }
+    } else ""
+    return if (epCode.isNotEmpty()) {
+        "继续播放 $epCode · $timeText"
     } else {
-        item
+        "继续播放 · $timeText"
     }
-    val hasProgress = resumeTarget != null &&
-        !resumeTarget.userDataPlayed &&
-        (resumeTarget.playbackPositionTicks ?: 0L) > 0L
-    return if (hasProgress) "继续播放" else "立即观看"
 }
 
 /** 详情页毛玻璃多源评分徽章：左侧品牌色来源小标签 + 右侧加粗分值。 */
@@ -276,12 +346,15 @@ internal fun DetailsSourceRatingBadge(badge: RatingBadgeModel) {
     }
 }
 
-/** 统一极简细描边毛玻璃规格胶囊（等高 24dp，清爽无违和白块）。 */
+/** 统一极简细描边毛玻璃规格胶囊（默认 24dp，活规格栏传 28dp 与交互芯片齐平）。 */
 @Composable
-internal fun DetailsGlassBadge(text: String) {
+internal fun DetailsGlassBadge(
+    text: String,
+    height: androidx.compose.ui.unit.Dp = 24.dp,
+) {
     Box(
         Modifier
-            .height(24.dp)
+            .height(height)
             .clip(DetailsBadgeShape6)
             .background(CineArkGlassHighlightStrong)
             .border(0.8.dp, CineArkGlassBorderStrong, DetailsBadgeShape6)

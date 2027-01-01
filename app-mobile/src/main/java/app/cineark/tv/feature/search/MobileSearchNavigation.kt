@@ -25,8 +25,11 @@ internal fun BoxScope.SearchNavigation(
 ) {
     if (showMobileBottomDock) {
         DashboardMobileBottomBar(
-            selectedTab = null, searchSelected = true, onTabSelected = onTabSelected,
+            selectedTab = null,
+            searchSelected = true,
+            onTabSelected = onTabSelected,
             onSearchClick = { runCatching { focusRequester.requestFocus() } },
+            onSettingsClick = onSettingsClick,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }

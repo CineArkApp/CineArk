@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +49,7 @@ import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkHintGrey
+import app.cineark.tv.core.ui.theme.ArkTextOnGold
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
 import app.cineark.tv.core.ui.theme.ArkTextSecondary
 import app.cineark.tv.core.ui.theme.CineArkBorderStrong
@@ -63,6 +63,12 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkPrimary
 import app.cineark.tv.core.ui.theme.CineArkSurfaceDisabled
 import app.cineark.tv.core.ui.theme.CineArkSurfaceElevated
+import app.cineark.tv.core.ui.theme.CinemaGlassWarmBorder
+import app.cineark.tv.core.ui.theme.CinemaGlassWarmBrush
+import app.cineark.tv.core.ui.theme.CinemaInputFieldFocusedBg
+import app.cineark.tv.core.ui.theme.CinemaInputFieldIdleBg
+import app.cineark.tv.core.ui.theme.CinemaPrimaryPressBorder
+import app.cineark.tv.core.ui.theme.CinemaWarmText
 import app.cineark.tv.core.ui.theme.CineArkTextDim
 import app.cineark.tv.core.ui.adaptive.ArkTextField
 
@@ -126,7 +132,13 @@ internal fun DefaultAvatarOptionRow(
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(20.dp),
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
     ) {
         AvatarPickerCircleTile(
             selected = selected,
@@ -179,11 +191,12 @@ internal fun AvatarPickerCircleTile(
             },
         contentAlignment = Alignment.Center,
     ) {
+        val tileShape = remember(sizeDp) { accountAvatarShape(sizeDp.dp) }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(CircleShape)
-                .background(if (focused) CineArkControlHover else CineArkControlIdle)
+                .clip(tileShape)
+                .background(if (focused) ArkFocusBg else AccountLibraryBackdrop)
                 .border(
                     width = when {
                         focused -> 2.5.dp
@@ -191,19 +204,18 @@ internal fun AvatarPickerCircleTile(
                         else -> 1.5.dp
                     },
                     color = when {
-                        focused -> Color.White
+                        focused -> CineArkGoldLight
                         selected -> ArkAccentGold
                         else -> CineArkGlassHighlight
                     },
-                    shape = CircleShape,
+                    shape = tileShape,
                 )
                 .onFocusChanged { focused = it.isFocused || it.hasFocus }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onClick,
-                )
-                .focusable(),
+                ),
             contentAlignment = Alignment.Center,
         ) {
             content()
@@ -275,7 +287,6 @@ internal fun AccountPillButton(
                 indication = null,
                 onClick = onClick,
             )
-            .focusable()
             .padding(horizontal = horizontalPadding),
         contentAlignment = Alignment.Center,
     ) {
@@ -294,24 +305,52 @@ internal fun AvatarModeTab(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
-    AccountPillButton(
-        text = text,
-        height = 34.dp,
-        horizontalPadding = 18.dp,
-        textStyle = MaterialTheme.typography.bodyMedium,
-        backgroundColor = { focused ->
-            when {
-                focused -> ArkFocusBg
-                selected -> CineArkSurfaceElevated
-                else -> Color.Transparent
-            }
-        },
-        contentColor = { focused ->
-            if (focused) ArkFocusText else if (selected) ArkTextPrimary else ArkTextSecondary
-        },
-        fontWeight = { focused -> if (selected || focused) FontWeight.Bold else FontWeight.Medium },
-        onClick = onClick,
+    var focused by remember { mutableStateOf(false) }
+    val scaleState = animateFloatAsState(
+        targetValue = if (focused) 1.04f else 1f,
+        animationSpec = FocusScaleSpec,
+        label = "mobileAvatarModeTabScale",
     )
+    Box(
+        modifier = Modifier
+            .height(30.dp)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .clip(PillShape)
+            .then(
+                when {
+                    focused -> Modifier
+                        .background(ArkFocusBg, PillShape)
+                        .border(1.5.dp, CineArkGoldLight, PillShape)
+                    selected -> Modifier
+                        .background(CinemaGlassWarmBrush, PillShape)
+                        .border(1.dp, CinemaGlassWarmBorder, PillShape)
+                    else -> Modifier.background(Color.Transparent, PillShape)
+                },
+            )
+            .onFocusChanged { focused = it.isFocused || it.hasFocus }
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            color = when {
+                focused -> ArkFocusText
+                selected -> CinemaWarmText
+                else -> ArkTextSecondary
+            },
+        )
+    }
 }
 
 @Composable
@@ -329,21 +368,29 @@ internal fun AppearanceActionButton(
         backgroundColor = { focused ->
             when {
                 !enabled -> CineArkSurfaceDisabled
+                primary -> ArkAccentGold
                 focused -> ArkFocusBg
-                primary -> CineArkSurfaceDisabled
-                else -> Color.Transparent
+                else -> CineArkGlassHighlight
             }
         },
         contentColor = { focused ->
             when {
                 !enabled -> CineArkTextDim
+                primary -> ArkTextOnGold
                 focused -> ArkFocusText
-                primary -> Color.White
-                else -> ArkTextSecondary
+                else -> ArkTextPrimary
             }
         },
-        fontWeight = { focused -> if (primary || focused) FontWeight.SemiBold else FontWeight.Medium },
-        borderColor = { focused -> if (!focused && !primary) CineArkBorderStrong else Color.Transparent },
+        fontWeight = { focused -> if (primary || focused) FontWeight.Bold else FontWeight.Medium },
+        borderColor = { focused ->
+            when {
+                !enabled -> Color.Transparent
+                focused && primary -> CinemaPrimaryPressBorder
+                focused -> CineArkGoldLight
+                !primary -> CineArkGlassBorder
+                else -> Color.Transparent
+            }
+        },
         enabled = enabled,
         onClick = onClick,
     )
@@ -366,13 +413,13 @@ internal fun AppearanceTextField(
         textColor = ArkTextPrimary,
         placeholderColor = CineArkTextDim,
         hintColor = ArkHintGrey,
-        cursorColor = ArkTextPrimary,
-        containerBgDefault = CineArkControlIdle,
-        containerBgFocused = CineArkControlHover,
-        borderDefault = CineArkBorderSubtle,
-        borderFocused = ArkFocusBg,
+        cursorColor = ArkAccentGold,
+        containerBgDefault = CinemaInputFieldIdleBg,
+        containerBgFocused = CinemaInputFieldFocusedBg,
+        borderDefault = Color.Transparent,
+        borderFocused = CineArkGoldLight,
         borderEditing = ArkAccentGold,
-        borderWidthDefault = 1.dp,
+        borderWidthDefault = 0.dp,
         borderWidthFocused = 2.dp,
         cornerRadius = 12.dp,
         height = 48.dp,

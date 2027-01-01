@@ -22,10 +22,12 @@ internal fun applySubtitleViewStyle(
     settings: AppSettingsStore.Settings,
     bottomMode: SubtitleBottomMode,
     assActive: Boolean = false,
+    isTouchScrubbing: Boolean = false,
 ) {
     val sv = view.subtitleView ?: return
-    // libass 接管 ASS/SSA 特效字幕时隐藏系统 SubtitleView，避免双层叠字。
+    // libass 接管 ASS/SSA 特效字幕时隐藏系统 SubtitleView，避免双层叠字；按住拖动进度条时临时隐去字幕避免遮挡预览框。
     sv.visibility = if (assActive) android.view.View.GONE else android.view.View.VISIBLE
+    sv.alpha = if (isTouchScrubbing) 0f else 1f
     sv.setApplyEmbeddedStyles(true)
     sv.setApplyEmbeddedFontSizes(false)
     sv.setFractionalTextSize(subtitleFractionalTextSize(settings.subtitleSize))
@@ -51,8 +53,8 @@ internal fun applySubtitleViewStyle(
     }
     val minRaise = when (bottomMode) {
         SubtitleBottomMode.EPISODE_DRAWER -> 0.44f
-        SubtitleBottomMode.OSD -> 0.36f
-        SubtitleBottomMode.SEEK_BAR -> 0.18f
+        SubtitleBottomMode.OSD -> 0.28f
+        SubtitleBottomMode.SEEK_BAR -> 0.14f
         SubtitleBottomMode.NORMAL -> 0f
     }
     sv.setBottomPaddingFraction(maxOf(baseFraction, minRaise))
@@ -65,7 +67,7 @@ internal enum class OsdPanel(val tabLabel: String) {
     PLAYBACK("设置"),
 }
 
-internal enum class PlaybackSubPanel { SPEED, VERSION, CHAPTERS, INTRO_MARKS, DANMAKU_PICKER }
+internal enum class PlaybackSubPanel { SPEED, VERSION, INTRO_MARKS, DANMAKU_PICKER }
 
 internal fun formatDanmakuOffsetShort(offsetMs: Long): String {
     if (offsetMs == 0L) return "0.0s"

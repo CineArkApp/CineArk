@@ -95,10 +95,10 @@ fun resolveLibraryDirectoryColumns(profile: ArkUiProfile): Int = when {
     else -> 4
 }
 
-/** 「谁在看」网格列数：手机竖屏 2 列、手机横屏 3 列可滚动网格（避免横屏矮窗裁切），其余大屏居中横排。 */
+/** 「谁在看」布局列数：手机竖屏 1 列横向条目、手机横屏 2 列横向条目网格，其余大屏返回 null 居中横排。 */
 fun resolveWhoIsWatchingColumns(profile: ArkUiProfile): Int? = when {
-    profile.isCompact -> 2
-    profile.isPhone -> 3
+    profile.isCompact -> 1
+    profile.isPhone -> 2
     else -> null
 }
 

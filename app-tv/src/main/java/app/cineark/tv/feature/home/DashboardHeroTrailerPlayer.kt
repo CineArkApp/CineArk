@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -23,7 +25,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -31,7 +35,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.platform.LocalContext
@@ -47,9 +54,19 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import app.cineark.tv.BuildConfig
+import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
+import app.cineark.tv.core.ui.theme.ArkTextSecondary
+import app.cineark.tv.core.ui.theme.CineArkGlassBorder
+import app.cineark.tv.core.ui.theme.CineArkGlassHighlight
 import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.CineArkTextBody
+import app.cineark.tv.core.ui.theme.ResumePillShape
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import app.cineark.tv.feature.details.RatingBadgeModel
@@ -58,11 +75,21 @@ import app.cineark.tv.feature.player.buildSessionTrackedHttpDataSourceFactory
 import app.cineark.tv.feature.player.createStreamingHttpClient
 
 
+@Stable
+internal data class HeroTrailerPlaybackState(
+    val player: ExoPlayer?,
+    val ready: Boolean,
+    val currentIndex: Int = 0,
+    val totalCount: Int = 0,
+)
+
+internal const val TRAILER_IMMERSIVE_IDLE_DELAY_MS = 9_000L
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun rememberHeroTrailerPlayer(
     heroId: String?,
-    collectedTrailer: String?,
+    collectedTrailers: List<String>,
     allowAutoTrailer: Boolean,
     effectiveHeroVisible: Boolean,
     lifecycleStarted: Boolean,
@@ -71,16 +98,23 @@ internal fun rememberHeroTrailerPlayer(
     onTrailerError: (String) -> Unit,
     trailerAudioEnabled: Boolean = false,
     initialDelayMs: Long = 350L,
-): Pair<ExoPlayer?, Boolean> {
+): HeroTrailerPlaybackState {
     val context = LocalContext.current
+    val normalizedTrailers = remember(collectedTrailers) {
+        collectedTrailers.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    }
+    val hasTrailers = normalizedTrailers.isNotEmpty()
+    val latestTrailers by rememberUpdatedState(normalizedTrailers)
     val latestOnTrailerError by rememberUpdatedState(onTrailerError)
     val latestTrailerAudioEnabled by rememberUpdatedState(trailerAudioEnabled)
-    var trailerActive by remember(heroId, collectedTrailer, allowAutoTrailer) { mutableStateOf(false) }
-    var trailerReady by remember(heroId, collectedTrailer, trailerActive) { mutableStateOf(false) }
-    LaunchedEffect(effectiveHeroVisible, lifecycleStarted, heroId, collectedTrailer, allowAutoTrailer, initialDelayMs) {
-        if (!lifecycleStarted) {
+    var trailerActive by remember(heroId, hasTrailers, allowAutoTrailer) { mutableStateOf(false) }
+    var trailerReady by remember(heroId, hasTrailers, trailerActive) { mutableStateOf(false) }
+    var currentIndex by remember(heroId, hasTrailers, trailerActive) { mutableIntStateOf(0) }
+    var totalCount by remember(heroId, hasTrailers, trailerActive) { mutableIntStateOf(normalizedTrailers.size) }
+    LaunchedEffect(effectiveHeroVisible, lifecycleStarted, heroId, hasTrailers, allowAutoTrailer, initialDelayMs) {
+        if (!lifecycleStarted || !hasTrailers) {
             trailerActive = false
-        } else if (allowAutoTrailer && effectiveHeroVisible && !collectedTrailer.isNullOrBlank()) {
+        } else if (allowAutoTrailer && effectiveHeroVisible) {
             delay(initialDelayMs)
             trailerActive = true
         } else {
@@ -89,8 +123,9 @@ internal fun rememberHeroTrailerPlayer(
         }
     }
     val fallbackHttpClientLazy = remember { lazy(LazyThreadSafetyMode.NONE) { okhttp3.OkHttpClient() } }
-    val activeTrailerSession = remember(heroId, collectedTrailer, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
-        if (!collectedTrailer.isNullOrBlank() && trailerActive) {
+    val activeTrailerSession = remember(heroId, hasTrailers, trailerActive, heroTrailerAuthUrl, heroTrailerAuthHeaders) {
+        if (hasTrailers && trailerActive) {
+            val initialUrls = latestTrailers
             val callRegistry = SessionCallRegistry()
             val player = runCatching {
                 val baseHttp = (context.applicationContext as? app.cineark.tv.app.CineArkApplication)?.graph?.httpClient
@@ -99,6 +134,8 @@ internal fun rememberHeroTrailerPlayer(
                     baseClient = baseHttp,
                     primaryUrl = heroTrailerAuthUrl,
                     primaryHostHeaders = heroTrailerAuthHeaders,
+                    serverOriginUrl = heroTrailerAuthUrl,
+                    serverAuthHeaders = heroTrailerAuthHeaders,
                 )
                 val httpFactory = buildSessionTrackedHttpDataSourceFactory(
                     streamingClient = trailerHttp,
@@ -109,16 +146,39 @@ internal fun rememberHeroTrailerPlayer(
                     .setUsage(androidx.media3.common.C.USAGE_MEDIA)
                     .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
                     .build()
-                ExoPlayer.Builder(context)
+                val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(
+                        /* minBufferMs = */ 2_500,
+                        /* maxBufferMs = */ 15_000,
+                        /* bufferForPlaybackMs = */ 1_200,
+                        /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+                    )
+                    .setPrioritizeTimeOverSizeThresholds(false)
+                    .build()
+                val trackSelector = androidx.media3.exoplayer.trackselection.DefaultTrackSelector(context).apply {
+                    parameters = buildUponParameters()
+                        .setMaxVideoSize(1920, 1080)
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, !latestTrailerAudioEnabled)
+                        .build()
+                }
+                val renderersFactory = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+                    .setEnableDecoderFallback(true)
+                ExoPlayer.Builder(context, renderersFactory)
                     .setMediaSourceFactory(androidx.media3.exoplayer.source.DefaultMediaSourceFactory(httpFactory))
-                    .setAudioAttributes(audioAttrs, false)
+                    .setTrackSelector(trackSelector)
+                    .setLoadControl(loadControl)
+                    .setAudioAttributes(audioAttrs, latestTrailerAudioEnabled)
                     .build()
                     .apply {
                         volume = if (latestTrailerAudioEnabled) 1f else 0f
-                        repeatMode = Player.REPEAT_MODE_ONE
+                        repeatMode = Player.REPEAT_MODE_ALL
                         addListener(object : Player.Listener {
                             override fun onRenderedFirstFrame() {
                                 trailerReady = true
+                            }
+                            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                                currentIndex = currentMediaItemIndex.coerceAtLeast(0)
+                                totalCount = mediaItemCount.coerceAtLeast(0)
                             }
                             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                                 app.cineark.tv.feature.player.PlayerDiagnosticLogger.w(
@@ -126,17 +186,24 @@ internal fun rememberHeroTrailerPlayer(
                                     "hero_trailer_error code=${error.errorCodeName} (${error.errorCode})",
                                     error,
                                 )
+                                val failedUrl = currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+                                    ?: currentMediaItem?.localConfiguration?.uri?.toString()
+                                    ?: latestTrailers.firstOrNull()
                                 trailerReady = false
-                                latestOnTrailerError(collectedTrailer)
+                                if (!failedUrl.isNullOrBlank()) {
+                                    latestOnTrailerError(failedUrl)
+                                }
                             }
                         })
-                        setMediaItem(MediaItem.fromUri(collectedTrailer))
+                        setMediaItems(initialUrls.map { url -> MediaItem.Builder().setMediaId(url).setUri(url).build() })
+                        currentIndex = 0
+                        totalCount = initialUrls.size
                         prepare()
                         playWhenReady = effectiveHeroVisible
                     }
             }.getOrNull()
             if (player != null) {
-                player to callRegistry
+                Triple(player, callRegistry, player.trackSelector as? androidx.media3.exoplayer.trackselection.DefaultTrackSelector)
             } else {
                 callRegistry.cancelAll()
                 null
@@ -144,14 +211,81 @@ internal fun rememberHeroTrailerPlayer(
         } else null
     }
     val activeTrailerPlayer = activeTrailerSession?.first
+    val activeTrackSelector = activeTrailerSession?.third
+    // 动态同步后续异步到达的预告片或剔除失败项：尾部追加时不重建 Player，也不打断当前播放。
+    LaunchedEffect(activeTrailerPlayer, normalizedTrailers) {
+        val p = activeTrailerPlayer ?: return@LaunchedEffect
+        if (normalizedTrailers.isEmpty()) {
+            trailerReady = false
+            return@LaunchedEffect
+        }
+        val existingIds = (0 until p.mediaItemCount).mapNotNull { idx ->
+            p.getMediaItemAt(idx).mediaId.takeIf { it.isNotBlank() }
+                ?: p.getMediaItemAt(idx).localConfiguration?.uri?.toString()
+        }
+        if (existingIds == normalizedTrailers) {
+            totalCount = p.mediaItemCount
+            return@LaunchedEffect
+        }
+        val currentId = p.currentMediaItem?.mediaId?.takeIf { it.isNotBlank() }
+            ?: p.currentMediaItem?.localConfiguration?.uri?.toString()
+        val currentKept = currentId != null && currentId in normalizedTrailers
+        if (currentKept && p.playerError == null) {
+            // 先移除队列中已失效的项（倒序移除不影响前序索引）
+            for (idx in p.mediaItemCount - 1 downTo 0) {
+                val id = p.getMediaItemAt(idx).mediaId.takeIf { it.isNotBlank() }
+                    ?: p.getMediaItemAt(idx).localConfiguration?.uri?.toString()
+                if (id != null && id !in normalizedTrailers) {
+                    p.removeMediaItem(idx)
+                }
+            }
+            val presentIds = (0 until p.mediaItemCount).mapNotNull { idx ->
+                p.getMediaItemAt(idx).mediaId.takeIf { it.isNotBlank() }
+                    ?: p.getMediaItemAt(idx).localConfiguration?.uri?.toString()
+            }.toSet()
+            for (url in normalizedTrailers) {
+                if (url !in presentIds) {
+                    p.addMediaItem(MediaItem.Builder().setMediaId(url).setUri(url).build())
+                }
+            }
+            currentIndex = p.currentMediaItemIndex.coerceAtLeast(0)
+            totalCount = p.mediaItemCount
+        } else {
+            // 当前播放项已失败被剔除，或列表完全切换：从原出错槽位顺延到下一条可用预告片，而非回跳第 1 条
+            val resumeIdx = p.currentMediaItemIndex.coerceAtLeast(0).coerceIn(0, normalizedTrailers.lastIndex)
+            runCatching {
+                p.setMediaItems(
+                    normalizedTrailers.map { url -> MediaItem.Builder().setMediaId(url).setUri(url).build() },
+                    resumeIdx,
+                    0L,
+                )
+                currentIndex = resumeIdx
+                totalCount = normalizedTrailers.size
+                p.prepare()
+                p.playWhenReady = effectiveHeroVisible
+            }
+        }
+    }
     LaunchedEffect(activeTrailerPlayer, effectiveHeroVisible) {
         activeTrailerPlayer?.let { p ->
             runCatching { p.playWhenReady = effectiveHeroVisible }
         }
     }
-    LaunchedEffect(activeTrailerPlayer, trailerAudioEnabled) {
+    LaunchedEffect(activeTrailerPlayer, activeTrackSelector, trailerAudioEnabled) {
         activeTrailerPlayer?.let { p ->
-            runCatching { p.volume = if (trailerAudioEnabled) 1f else 0f }
+            runCatching {
+                activeTrackSelector?.let { ts ->
+                    ts.parameters = ts.buildUponParameters()
+                        .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_AUDIO, !trailerAudioEnabled)
+                        .build()
+                }
+                val audioAttrs = androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(androidx.media3.common.C.USAGE_MEDIA)
+                    .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build()
+                p.setAudioAttributes(audioAttrs, trailerAudioEnabled)
+                p.volume = if (trailerAudioEnabled) 1f else 0f
+            }
         }
     }
     DisposableEffect(activeTrailerSession) {
@@ -160,7 +294,114 @@ internal fun rememberHeroTrailerPlayer(
             runCatching { activeTrailerSession?.first?.release() }
         }
     }
-    return activeTrailerPlayer to trailerReady
+    return HeroTrailerPlaybackState(
+        player = activeTrailerPlayer,
+        ready = trailerReady,
+        currentIndex = currentIndex,
+        totalCount = totalCount.coerceAtLeast(normalizedTrailers.size),
+    )
+}
+
+private val TrailerImmersiveBottomScrim = Brush.verticalGradient(
+    colorStops = arrayOf(
+        0f to Color.Transparent,
+        0.55f to ArkBgDeep.copy(alpha = 0.28f),
+        1f to ArkBgDeep.copy(alpha = 0.62f),
+    ),
+)
+
+/** 预告片沉浸观赏态左下角极简信息角标（仅保留片名、静音/音效状态与多条进度，按任意键即刻唤醒前景）。 */
+@Composable
+internal fun TrailerImmersiveBadge(
+    title: String,
+    trailerAudioEnabled: Boolean,
+    currentIndex: Int,
+    totalCount: Int,
+    alpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    if (alpha <= 0.01f || title.isBlank()) return
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer { this.alpha = alpha }
+            .background(TrailerImmersiveBottomScrim)
+            .padding(start = 58.dp, end = 58.dp, top = 28.dp, bottom = 30.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(0.62f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 24.sp,
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        offset = Offset(0f, 2f),
+                        blurRadius = 8f,
+                    ),
+                ),
+                fontWeight = FontWeight.SemiBold,
+                color = ArkTextPrimary.copy(alpha = 0.94f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(ResumePillShape)
+                        .background(ArkBgDeep.copy(alpha = 0.72f))
+                        .border(0.75.dp, Color.White.copy(alpha = 0.20f), ResumePillShape)
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = if (trailerAudioEnabled) {
+                            Icons.AutoMirrored.Rounded.VolumeUp
+                        } else {
+                            Icons.AutoMirrored.Rounded.VolumeOff
+                        },
+                        contentDescription = if (trailerAudioEnabled) "预告片有声" else "预告片已静音",
+                        tint = if (trailerAudioEnabled) CineArkGoldLight else ArkTextPrimary.copy(alpha = 0.84f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = if (trailerAudioEnabled) "预告片音效" else "已静音",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                        fontWeight = FontWeight.Medium,
+                        color = ArkTextPrimary.copy(alpha = 0.90f),
+                        maxLines = 1,
+                    )
+                    if (totalCount > 1) {
+                        Text(
+                            text = "· ${(currentIndex + 1).coerceIn(1, totalCount)}/$totalCount",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp),
+                            color = ArkTextSecondary.copy(alpha = 0.88f),
+                            maxLines = 1,
+                        )
+                    }
+                }
+                Text(
+                    text = "按任意键显示界面",
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontSize = 12.sp,
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.7f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 4f,
+                        ),
+                    ),
+                    color = ArkTextSecondary.copy(alpha = 0.82f),
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -239,8 +480,8 @@ internal fun HeroScrollDownCue(
     ) {
         Text(
             text = "向下浏览媒体库",
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
-            color = CineArkTextBody.copy(alpha = 0.82f),
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 12.sp, lineHeight = 14.sp),
+            color = CineArkTextBody.copy(alpha = 0.84f),
             maxLines = 1,
         )
         Icon(
@@ -301,13 +542,13 @@ internal fun HeroRatingPill(label: String, score: String, bg: Color, fg: Color) 
             Modifier
                 .clip(HeroRatingPillShape)
                 .background(bg)
-                .padding(horizontal = 4.dp, vertical = 1.dp),
+                .padding(horizontal = 5.dp, vertical = 2.dp),
         ) {
             Text(
                 text = label,
                 maxLines = 1,
                 softWrap = false,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, lineHeight = 10.sp),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.5.sp, lineHeight = 13.sp),
                 fontWeight = FontWeight.ExtraBold,
                 color = fg,
             )

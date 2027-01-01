@@ -32,11 +32,17 @@ internal fun BoxScope.PlaybackInteraction(
     onTouchSeekCancel: (PlaybackSeekIdentity?) -> Unit,
     onSetScreenLocked: (Boolean) -> Unit,
     onShowToast: (String) -> Unit,
+    aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    onPinchAspectMode: ((PlayerAspectMode) -> Unit)? = null,
+    onCenterGestureHudActiveChange: (Boolean) -> Unit = {},
 ) {
     if (!hasModalOverlay && !hasError && controller != null) {
         PlayerTouchGestureLayer(
             screenLocked = screenLocked,
             playbackIdentity = playbackIdentity,
+            aspectMode = aspectMode,
+            onPinchAspectMode = onPinchAspectMode,
+            onCenterGestureHudActiveChange = onCenterGestureHudActiveChange,
             isPlaying = controller.playWhenReady && controller.playerError == null,
             positionMsProvider = { controller.player?.currentPosition?.coerceAtLeast(0L) ?: 0L },
             durationMsProvider = { controller.player?.duration?.coerceAtLeast(0L) ?: 0L },

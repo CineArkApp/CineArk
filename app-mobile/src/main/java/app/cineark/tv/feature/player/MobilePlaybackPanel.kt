@@ -45,8 +45,6 @@ internal fun BoxScope.PlaybackPanel(
     onDoMarkIntroEnd: (Long, Long) -> Unit,
     onDoMarkOutroStart: (Long, Long) -> Unit,
     onDoClearIntroMark: (Long) -> Unit,
-    onDoSeekChapter: (DisplayChapter) -> Unit = {},
-    onShowToast: (String) -> Unit = {},
 ) {
     Box(
         modifier = Modifier
@@ -73,8 +71,6 @@ internal fun BoxScope.PlaybackPanel(
             livePosMs = panelProgress.first, liveDurMs = panelProgress.second,
             onMarkIntroStart = onDoMarkIntroStart, onMarkIntroEnd = onDoMarkIntroEnd,
             onMarkOutroStart = onDoMarkOutroStart, onClearIntroMark = onDoClearIntroMark,
-            onSeekChapter = onDoSeekChapter,
-            onShowToast = onShowToast,
             onClosePanel = onCloseSidePanelOneStep,
             modifier = Modifier.align(if (profile.isLandscape) Alignment.CenterEnd else Alignment.BottomCenter),
         )

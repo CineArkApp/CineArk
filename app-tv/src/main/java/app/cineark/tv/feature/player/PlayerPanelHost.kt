@@ -2,6 +2,7 @@ package app.cineark.tv.feature.player
 
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -36,6 +37,8 @@ internal fun BoxScope.PlayerPanelHost(
     selectedSeasonId: String?,
     promptSeg: IntroSegment?,
     episodeDrawerVisible: Boolean,
+    chapterDrawerVisible: Boolean = false,
+    seekThumbnailSession: SeekThumbnailSession? = null,
     episodeViewMode: EpisodeViewMode,
     panel: OsdPanel?,
     panelSubRoute: PlaybackSubPanel?,
@@ -45,6 +48,7 @@ internal fun BoxScope.PlayerPanelHost(
     onBumpOsdHide: () -> Unit,
     onSetOsdVisible: (Boolean) -> Unit,
     onSetEpisodeDrawerVisible: (Boolean) -> Unit,
+    onSetChapterDrawerVisible: (Boolean) -> Unit = {},
     onSetEpisodeViewMode: (EpisodeViewMode) -> Unit,
     onSetPanel: (OsdPanel?) -> Unit,
     onSetPanelSubRoute: (PlaybackSubPanel?) -> Unit,
@@ -56,6 +60,7 @@ internal fun BoxScope.PlayerPanelHost(
     onShowToast: (String) -> Unit,
     onOpenPanel: (OsdPanel, PlaybackSubPanel?, Boolean, OsdPillTarget?) -> Unit,
     onCloseEpisodeDrawer: () -> Unit,
+    onCloseChapterDrawer: () -> Unit = {},
     onCloseSidePanelOneStep: () -> Unit,
     onSelectEpisode: (LibraryItem) -> Unit,
     onSelectSeason: (String) -> Unit,
@@ -83,14 +88,21 @@ internal fun BoxScope.PlayerPanelHost(
             onBumpOsdHide = onBumpOsdHide,
             onSetOsdVisible = onSetOsdVisible,
             onSetEpisodeDrawerVisible = onSetEpisodeDrawerVisible,
+            onSetChapterDrawerVisible = onSetChapterDrawerVisible,
             onSetReturnToOsd = onSetReturnToOsd,
             onSetOsdRestoreFocusTarget = onSetOsdRestoreFocusTarget,
             onOpenPanel = onOpenPanel,
             activeIntroPrompt = activeIntroPrompt,
+            seekThumbnailSession = seekThumbnailSession,
         )
     }
 
-    if (episodeDrawerVisible && episodes.isNotEmpty()) {
+    LaunchedEffect(episodeDrawerVisible, episodes.isEmpty(), seasons.isEmpty()) {
+        if (episodeDrawerVisible && episodes.isEmpty() && seasons.isEmpty()) {
+            onCloseEpisodeDrawer()
+        }
+    }
+    if (episodeDrawerVisible && (episodes.isNotEmpty() || seasons.isNotEmpty())) {
         PlayerEpisodeDrawerOverlay(
             session = session,
             tvSettings = tvSettings,
@@ -101,6 +113,22 @@ internal fun BoxScope.PlayerPanelHost(
             onSetReturnToOsd = onSetReturnToOsd, onSetOsdRestoreFocusTarget = onSetOsdRestoreFocusTarget,
             onSetEpisodeDrawerVisible = onSetEpisodeDrawerVisible,
             onSelectEpisode = onSelectEpisode, onCloseEpisodeDrawer = onCloseEpisodeDrawer,
+        )
+    }
+
+    if (chapterDrawerVisible && controller != null && hasNavigableChapters(session.item.chapters)) {
+        PlayerChapterDrawerOverlay(
+            session = session,
+            controller = controller,
+            returnToOsdOnOverlayClose = returnToOsdOnOverlayClose,
+            sharedThumbnailSession = seekThumbnailSession,
+            onSeekChapter = { ch ->
+                onSetReturnToOsd(false)
+                onSetOsdRestoreFocusTarget(null)
+                onSetChapterDrawerVisible(false)
+                onShowToast("已跳至：${ch.title} (${formatChapterTimestamp(ch.startMs)})")
+            },
+            onCloseChapterDrawer = onCloseChapterDrawer,
         )
     }
 

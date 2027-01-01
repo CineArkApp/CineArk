@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
+import app.cineark.tv.core.ui.adaptive.ArkFormFactor
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.horizontalDisplayCutoutPadding
@@ -166,7 +167,7 @@ fun SearchScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (resolveShouldShowPageBackButton(profile)) ArkCompactBackButton(onClick = onBack)
+                if (resolveShouldShowPageBackButton(profile) || profile.isMobileLayout || profile.formFactor == ArkFormFactor.TABLET) ArkCompactBackButton(onClick = onBack)
                 ArkSearchField(
                     query = query, searching = searchState.searchLoading, focusRequester = focusRequester,
                     onValueChange = setQuery, onSearch = submitSearch,

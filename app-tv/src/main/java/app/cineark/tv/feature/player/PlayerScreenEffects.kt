@@ -24,11 +24,10 @@ import kotlinx.coroutines.yield
 import okhttp3.OkHttpClient
 
 @Composable
-internal fun rememberSeekPreviewBitmap(
+internal fun rememberSeekThumbnailSession(
     session: PlayerSession?,
     httpClient: OkHttpClient?,
-    seekPreviewMs: Long?,
-): ImageBitmap? {
+): SeekThumbnailSession? {
     val context = LocalContext.current
     val bifDiskCache = remember(context) {
         (context.applicationContext as? CineArkApplication)?.graph?.bifDiskCache
@@ -52,10 +51,18 @@ internal fun rememberSeekPreviewBitmap(
             )
         } else null
     }
-    var previewBitmap by remember(thumbnailSession) { mutableStateOf<ImageBitmap?>(null) }
     DisposableEffect(thumbnailSession) {
         onDispose { thumbnailSession?.release() }
     }
+    return thumbnailSession
+}
+
+@Composable
+internal fun rememberSeekPreviewBitmap(
+    thumbnailSession: SeekThumbnailSession?,
+    seekPreviewMs: Long?,
+): ImageBitmap? {
+    var previewBitmap by remember(thumbnailSession) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(seekPreviewMs, thumbnailSession) {
         val target = seekPreviewMs
         if (target == null || thumbnailSession == null) {
@@ -63,7 +70,7 @@ internal fun rememberSeekPreviewBitmap(
             return@LaunchedEffect
         }
         // 快速连按时只加载最后停留的预览。
-        delay(150L)
+        delay(90L)
         val bmp = thumbnailSession.thumbnailAt(target)?.asImageBitmap()
         if (seekPreviewMs == target) {
             previewBitmap = bmp
@@ -198,6 +205,7 @@ internal fun executePlayerBackAction(
     onPopPanelSub: () -> Unit,
     onClosePanel: (reopenOsd: Boolean) -> Unit,
     onCloseEpisodes: () -> Unit,
+    onCloseChapters: () -> Unit = {},
     onCloseInfoHud: () -> Unit,
     onCancelSeekPreview: () -> Unit,
     onHideOsd: () -> Unit,
@@ -216,6 +224,10 @@ internal fun executePlayerBackAction(
             doubleBackGuard.reset()
         }
         PlayerBackAction.CLOSE_EPISODES -> onCloseEpisodes()
+        PlayerBackAction.CLOSE_CHAPTERS -> {
+            onCloseChapters()
+            doubleBackGuard.reset()
+        }
         PlayerBackAction.CLOSE_INFO_HUD -> {
             onCloseInfoHud()
             doubleBackGuard.reset()

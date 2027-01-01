@@ -1,6 +1,8 @@
 package app.cineark.tv.feature.settings
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +17,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
@@ -27,6 +33,9 @@ import app.cineark.tv.core.ui.adaptive.ArkCompactBackButton
 import app.cineark.tv.core.ui.adaptive.ArkSettingsLayoutMode
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveShouldShowPageBackButton
+import app.cineark.tv.core.ui.theme.TrackedFocusRequester
+import app.cineark.tv.core.ui.theme.arkVerticalEdgeFade
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 import app.cineark.tv.feature.server.MediaLibraryView
 
 @Composable
@@ -39,7 +48,7 @@ internal fun SettingsCategoryMiddleContent(
     libraryViews: List<MediaLibraryView>,
     middleScrollState: ScrollState,
     railTarget: FocusRequester,
-    subParentFocusRequesters: Map<SettingsSubPage, FocusRequester>,
+    subParentFocusRequesters: Map<SettingsSubPage, TrackedFocusRequester>,
     backup: DeviceBackup,
     tmdbStatus: String?,
     backupStatus: String?,
@@ -52,6 +61,10 @@ internal fun SettingsCategoryMiddleContent(
     onTestTmdb: () -> Unit,
     onClearCache: () -> Unit,
     onCheckUpdate: () -> Unit,
+    activeServerId: String? = null,
+    libraryLayoutFocus: TrackedFocusRequester = rememberTrackedFocusRequester(),
+    middleFirstFocus: TrackedFocusRequester? = null,
+    onOpenLibraryLayout: (() -> Unit)? = null,
 ) {
     if (subPage == SettingsSubPage.OPEN_SOURCE_LICENSES) {
         OpenSourceLicensesSubPage(
@@ -79,14 +92,20 @@ internal fun SettingsCategoryMiddleContent(
             s = settings, tv = tvSettings, store = store, accent = selected.accent, railFocus = railTarget,
             recFilterFocus = subParentFocusRequesters.getValue(SettingsSubPage.HOME_REC_FILTER),
             ratingSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.RATING_SOURCES),
+            libraryLayoutFocus = libraryLayoutFocus,
+            activeServerId = activeServerId,
+            libraryViewsCount = libraryViews.size,
+            firstRowFocus = middleFirstFocus,
             onInspect = onInspect,
             onOpenRecFilter = { onOpenSubPage(SettingsSubPage.HOME_REC_FILTER) },
             onOpenRatingSources = { onOpenSubPage(SettingsSubPage.RATING_SOURCES) },
+            onOpenLibraryLayout = onOpenLibraryLayout,
         )
         SettingsCategory.PlaybackDecode -> PlaybackDecodeContent(
             s = settings, tv = tvSettings, store = store, accent = selected.accent, railFocus = railTarget,
             videoVersionFocus = subParentFocusRequesters.getValue(SettingsSubPage.VIDEO_VERSION_POLICY),
             preferredSubtitlesFocus = subParentFocusRequesters.getValue(SettingsSubPage.PREFERRED_SUBTITLES),
+            firstRowFocus = middleFirstFocus,
             onInspect = onInspect,
             onOpenVideoVersionPolicy = { onOpenSubPage(SettingsSubPage.VIDEO_VERSION_POLICY) },
             onOpenPreferredSubtitles = { onOpenSubPage(SettingsSubPage.PREFERRED_SUBTITLES) },
@@ -94,12 +113,14 @@ internal fun SettingsCategoryMiddleContent(
         SettingsCategory.ControlsSkip -> ControlsSkipContent(
             s = settings, tv = tvSettings, store = store, accent = selected.accent, railFocus = railTarget,
             introSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.INTRO_SOURCES),
+            firstRowFocus = middleFirstFocus,
             onInspect = onInspect,
             onOpenIntroSources = { onOpenSubPage(SettingsSubPage.INTRO_SOURCES) },
         )
         SettingsCategory.Danmaku -> DanmakuContent(
             s = settings, store = store, accent = selected.accent, railFocus = railTarget,
             danmakuSourcesFocus = subParentFocusRequesters.getValue(SettingsSubPage.DANMAKU_SOURCES),
+            firstRowFocus = middleFirstFocus,
             onInspect = onInspect,
             onOpenDanmakuSources = { onOpenSubPage(SettingsSubPage.DANMAKU_SOURCES) },
         )
@@ -110,6 +131,7 @@ internal fun SettingsCategoryMiddleContent(
             tmdbStatus = tmdbStatus, onTestTmdb = onTestTmdb, onInspect = onInspect,
             onOpenSearchSource = { onOpenSubPage(SettingsSubPage.SEARCH_SOURCE) },
             onOpenHomeChartLayouts = { onOpenSubPage(SettingsSubPage.HOME_CHART_LAYOUTS) },
+            firstRowFocus = middleFirstFocus,
         )
         SettingsCategory.DataAbout -> DataAboutContent(
             backup = backup, settings = settings, store = store, accent = selected.accent,
@@ -122,6 +144,7 @@ internal fun SettingsCategoryMiddleContent(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun SettingsMultiPaneLayout(
     profile: ArkUiProfile,
@@ -138,6 +161,7 @@ internal fun SettingsMultiPaneLayout(
     onRailClick: (SettingsCategory) -> Unit,
     onMiddlePaneFocusChanged: (Boolean) -> Unit,
     middlePaneBody: @Composable () -> Unit,
+    middleFirstFocus: TrackedFocusRequester? = null,
     preview: @Composable () -> Unit = {},
 ) {
     val focusManager = LocalFocusManager.current
@@ -165,34 +189,75 @@ internal fun SettingsMultiPaneLayout(
             Column(
                 modifier = Modifier
                     .width(if (layoutMode == ArkSettingsLayoutMode.THREE_PANE) 204.dp else 188.dp)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    .focusProperties {
+                        exit = { dir ->
+                            if (dir == FocusDirection.Up || dir == FocusDirection.Down || dir == FocusDirection.Left) {
+                                FocusRequester.Cancel
+                            } else {
+                                FocusRequester.Default
+                            }
+                        }
+                    }
+                    .focusGroup(),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 SettingsCategory.entries.forEach { category ->
+                    val isSelected = category == selected
                     CategoryRailItem(
                         category = category,
-                        selected = category == selected,
+                        selected = isSelected,
                         enabled = railFocusEnabled,
                         subtitle = category.subtitleFor(profile),
-                        modifier = Modifier.focusRequester(railFocusRequesters.getValue(category)),
+                        modifier = Modifier
+                            .focusRequester(railFocusRequesters.getValue(category))
+                            .focusProperties {
+                                if (isSelected && middleFirstFocus != null && middleFirstFocus.isAttached) {
+                                    right = middleFirstFocus.requester
+                                }
+                            },
                         onFocus = { onRailFocus(category) },
                         onClick = {
                             onRailClick(category)
-                            if (profile.isTv) focusManager.moveFocus(FocusDirection.Right)
+                            if (profile.isTv) {
+                                val landed = middleFirstFocus?.requestFocusSafely() == true
+                                if (!landed) focusManager.moveFocus(FocusDirection.Right)
+                            }
                         },
                     )
                 }
             }
-            Column(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    .onFocusChanged { onMiddlePaneFocusChanged(it.hasFocus) }
-                    .verticalScroll(middleScrollState)
-                    .padding(end = 2.dp, bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .arkVerticalEdgeFade(
+                        topFadeHeight = 18.dp,
+                        bottomFadeHeight = 18.dp,
+                        showTopFade = middleScrollState.canScrollBackward,
+                        showBottomFade = middleScrollState.canScrollForward,
+                    ),
             ) {
-                middlePaneBody()
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .focusProperties {
+                            exit = { dir ->
+                                if (dir == FocusDirection.Up || dir == FocusDirection.Down || dir == FocusDirection.Right) {
+                                    FocusRequester.Cancel
+                                } else {
+                                    FocusRequester.Default
+                                }
+                            }
+                        }
+                        .focusGroup()
+                        .onFocusChanged { onMiddlePaneFocusChanged(it.hasFocus) }
+                        .verticalScroll(middleScrollState)
+                        .padding(end = 2.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    middlePaneBody()
+                }
             }
             preview()
         }

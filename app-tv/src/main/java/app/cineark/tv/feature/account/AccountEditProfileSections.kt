@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -77,7 +78,13 @@ internal fun LazyListScope.accountIconCatalogSection(
                     )
                 }
             }
-            if (iconCatalogLoading) {
+            if (iconCatalogLoading && iconCatalog.isEmpty()) {
+                AppearanceActionButton(
+                    text = "加载图标库…",
+                    primary = false,
+                    onClick = {},
+                )
+            } else if (iconCatalogLoading) {
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -131,8 +138,10 @@ internal fun LazyListScope.accountIconCatalogSection(
                         AsyncImage(
                             model = iconRequest,
                             contentDescription = icon.name,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(4.dp),
                         )
                     }
                     Spacer(Modifier.height(labelGap))

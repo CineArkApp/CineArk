@@ -9,6 +9,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,11 +27,17 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.geometry.Rect
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkPivotScrollAnimationSpec
 import app.cineark.tv.core.ui.theme.CineArkScrimMedium
+import app.cineark.tv.core.ui.theme.rememberOverlayReturnFocusGate
+import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
+import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
+import app.cineark.tv.feature.server.filterAndSortResumeItems
 import app.cineark.tv.feature.server.filterNextUpItems
+import app.cineark.tv.feature.server.resolveSeriesPlayedTarget
 import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.PERSONAL_FAVORITES_TYPE_ORDER
 import app.cineark.tv.feature.state.PersonalCard
@@ -46,12 +58,7 @@ internal fun buildFallbackPersonalHistoryShelf(
     loading: Boolean,
     nextUpItems: List<LibraryItem> = emptyList(),
 ): PersonalHistoryShelf {
-    val unfinished = resumeItems.filter { item ->
-        if (item.userDataPlayed) return@filter false
-        val run = item.runTicks ?: 0L
-        val pos = item.playbackPositionTicks ?: 0L
-        run <= 0L || pos < run
-    }
+    val unfinished = filterAndSortResumeItems(resumeItems)
     val merged = unfinished + filterNextUpItems(nextUpItems, unfinished)
     val cards = merged.map { PersonalCard(FallbackSingleServer, it) }
     return PersonalHistoryShelf(
@@ -66,7 +73,7 @@ internal fun buildFallbackPersonalFavoritesShelf(
     items: List<LibraryItem>,
     loading: Boolean,
 ): PersonalFavoritesShelf {
-    val groups = groupFavoriteDashboardItems(items)
+    val groups = groupFavoriteDashboardItems(items.filterNot { it.type == ItemType.EPISODE })
     val rows = orderFavoriteDashboardTypes(groups, PERSONAL_FAVORITES_TYPE_ORDER).mapNotNull { type ->
         val list = groups[type].orEmpty()
         if (list.isEmpty()) null else PersonalFavoriteTypeRow(
@@ -194,11 +201,18 @@ internal fun DashboardScreenOverlays(
     cardAppearance: DashboardCardAppearance,
     personalActionTarget: Pair<PersonalCard, PersonalFeed>?,
     homeResumeMenuTarget: LibraryItem?,
+    actionAnchorRect: Rect? = null,
     onPersonalExpandedItemClick: ((PersonalCard) -> Unit)?,
     onPersonalClick: (PersonalCard) -> Unit,
     onPersonalPlay: (PersonalCard) -> Unit,
+    isCardFavorite: (PersonalCard) -> Boolean = { false },
+    onTogglePersonalFavorite: (PersonalCard) -> Unit = {},
+    onTogglePersonalPlayed: (PersonalCard) -> Unit = {},
     onRemovePersonalResume: (PersonalCard) -> Unit,
     onRemovePersonalFavorite: (PersonalCard) -> Unit,
+    isResumeItemFavorite: (LibraryItem) -> Boolean = { false },
+    onToggleResumeFavorite: (LibraryItem) -> Unit = {},
+    onToggleResumePlayed: (LibraryItem) -> Unit = {},
     onRemoveResume: (LibraryItem) -> Unit,
     onSetPersonalActionTarget: (Pair<PersonalCard, PersonalFeed>?) -> Unit,
     onSetHomeResumeMenuTarget: (LibraryItem?) -> Unit,
@@ -212,11 +226,15 @@ internal fun DashboardScreenOverlays(
     if (personalExpandedGrid != null) {
         val gridBlocked = personalActionTarget != null || hasExternalOverlay
         val effectiveExpandedReturnKey = personalExpandedReturnCardKey ?: localExpandedReturnKey
+        val gridReturnCardFocus = rememberTrackedFocusRequester()
+        val gridOverlayReturnGate = rememberOverlayReturnFocusGate(isOverlayOpen = gridBlocked) {
+            if (!effectiveExpandedReturnKey.isNullOrBlank()) gridReturnCardFocus else null
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .focusProperties {
-                    enter = { if (gridBlocked) FocusRequester.Cancel else FocusRequester.Default }
+                    enter = { gridOverlayReturnGate.resolveEnter(gridBlocked) }
                 }
                 .focusGroup(),
         ) {
@@ -233,7 +251,9 @@ internal fun DashboardScreenOverlays(
                 onBack = onClosePersonalExpandedGrid,
                 gridState = effectiveExpandedGridState,
                 focusBlocked = gridBlocked,
-                returnFocusCardKey = if (gridBlocked) null else effectiveExpandedReturnKey,
+                returnCardFocus = gridReturnCardFocus,
+                overlayReturnGate = gridOverlayReturnGate,
+                returnFocusCardKey = effectiveExpandedReturnKey,
                 onReturnFocusConsumed = {
                     localExpandedReturnKey = null
                     onPersonalExpandedReturnFocusConsumed?.invoke()
@@ -243,52 +263,72 @@ internal fun DashboardScreenOverlays(
         }
     }
 
-    // 历史/收藏卡片长按（TV）或 ⋮（手机）操作面板（覆盖于主列表或全屏网格之上）。
+    // 历史/收藏卡片长按就地锚定精简菜单（覆盖于主列表或全屏网格之上）。
     if (personalActionTarget != null) {
+        val card = personalActionTarget.first
         PersonalCardActionSheet(
-            card = personalActionTarget.first,
+            card = card,
             feed = personalActionTarget.second,
+            isFavorite = isCardFavorite(card),
+            anchorRect = actionAnchorRect,
             onDismiss = { onSetPersonalActionTarget(null) },
-            onPlay = { card ->
-                if (personalExpandedGrid != null) {
-                    localExpandedReturnKey = card.key
-                    onSavePersonalExpandedReturnCardKey?.invoke(card.key)
-                }
-                onPersonalPlay(card)
-            },
-            onOpenDetails = { card ->
-                if (personalExpandedGrid != null) {
-                    localExpandedReturnKey = card.key
-                    onSavePersonalExpandedReturnCardKey?.invoke(card.key)
-                }
-                onPersonalClick(card)
-            },
-            onRemove = { card ->
+            onToggleFavorite = onTogglePersonalFavorite,
+            onTogglePlayed = onTogglePersonalPlayed,
+            onRemove = { target ->
                 if (personalActionTarget.second == PersonalFeed.RESUME) {
-                    onRemovePersonalResume(card)
+                    onRemovePersonalResume(target)
                 } else {
-                    onRemovePersonalFavorite(card)
+                    onRemovePersonalFavorite(target)
                 }
             },
         )
     }
 
-    // 首页当前服「继续观看」长按右侧面板。
+    // 首页当前服「继续观看 / 接下来观看」长按就地锚定精简菜单（非破坏操作置顶，移出沉底防误删）。
     if (homeResumeMenuTarget != null) {
-        val menuTitle = homeResumeMenuTarget.seriesName?.takeIf { it.isNotBlank() } ?: homeResumeMenuTarget.name
-        Box(
-            Modifier
-                .fillMaxSize()
-                .background(CineArkScrimMedium),
-        ) {
-            ResumeActionSidePanel(
-                title = menuTitle,
-                onRemove = {
-                    onSetHomeResumeMenuTarget(null)
-                    onRemoveResume(homeResumeMenuTarget)
-                },
-                modifier = Modifier.align(Alignment.CenterEnd),
-            )
-        }
+        val isFav = isResumeItemFavorite(homeResumeMenuTarget)
+        val isPlayed = homeResumeMenuTarget.userDataPlayed
+        val hasResumeProgress = (homeResumeMenuTarget.playbackPositionTicks ?: 0L) > 0L
+        val seriesTarget = resolveSeriesPlayedTarget(homeResumeMenuTarget)
+        AnchoredCardContextMenu(
+            anchorRect = actionAnchorRect,
+            actions = buildList {
+                add(
+                    AnchoredCardMenuAction(
+                        label = if (isFav) "取消收藏" else "收藏",
+                        icon = if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                        onClick = { onToggleResumeFavorite(homeResumeMenuTarget) },
+                    ),
+                )
+                add(
+                    AnchoredCardMenuAction(
+                        label = if (isPlayed) "标为未看" else "标为已看",
+                        icon = Icons.Filled.CheckCircle,
+                        onClick = { onToggleResumePlayed(homeResumeMenuTarget) },
+                    ),
+                )
+                if (seriesTarget != null) {
+                    add(
+                        AnchoredCardMenuAction(
+                            label = "整部剧标为已看",
+                            icon = Icons.Filled.DoneAll,
+                            onClick = { onToggleResumePlayed(seriesTarget) },
+                        ),
+                    )
+                }
+                if (hasResumeProgress) {
+                    add(
+                        AnchoredCardMenuAction(
+                            label = "移出继续观看",
+                            icon = Icons.Filled.DeleteOutline,
+                            destructive = true,
+                            onClick = { onRemoveResume(homeResumeMenuTarget) },
+                        ),
+                    )
+                }
+            },
+            onDismiss = { onSetHomeResumeMenuTarget(null) },
+            focusKey = homeResumeMenuTarget.id,
+        )
     }
 }

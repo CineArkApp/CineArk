@@ -76,7 +76,10 @@ import app.cineark.tv.core.ui.theme.ImagePaletteExtractor
 import app.cineark.tv.core.ui.theme.arkCardFocus
 import app.cineark.tv.core.ui.theme.arkHorizontalKeyThrottle
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
+import app.cineark.tv.core.ui.theme.arkHorizontalRowEntryContainer
+import app.cineark.tv.core.ui.theme.arkHorizontalRowEntryItem
 import app.cineark.tv.core.ui.theme.optimizeCardImageUrl
+import app.cineark.tv.core.ui.theme.rememberArkHorizontalRowEntryFocus
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.metadata.Trailer
@@ -202,9 +205,14 @@ internal fun DetailsCastRow(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
+    onMoveUp: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     var rowFocused by remember { mutableStateOf(false) }
+    val castEntryFocus = rememberArkHorizontalRowEntryFocus(
+        listState = listState,
+        itemCount = cast.size,
+    )
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
         sideMargin,
         keepWithinBounds = unpinLeftFocus,
@@ -227,8 +235,19 @@ internal fun DetailsCastRow(
                     bottom = 8.dp,
                 ),
                 modifier = Modifier
-                    .arkHorizontalKeyThrottle()
-                    .onFocusChanged { rowFocused = it.hasFocus },
+                    .arkHorizontalRowEntryContainer(
+                        entryFocus = castEntryFocus,
+                        enabled = LocalArkUiProfile.current.isTv,
+                        onRowFocusChanged = { rowFocused = it },
+                    )
+                    .then(
+                        if (onMoveUp != null) {
+                            Modifier.onPreviewKeyEvent { ev ->
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && onMoveUp()
+                            }
+                        } else Modifier,
+                    )
+                    .arkHorizontalKeyThrottle(),
             ) {
                 items(cast.size) { idx ->
                     val member = cast[idx]
@@ -238,6 +257,7 @@ internal fun DetailsCastRow(
                         Modifier
                             .width(156.dp)
                             .zIndex(if (focused) 1f else 0f)
+                            .arkHorizontalRowEntryItem(castEntryFocus, idx, attachRequester = true)
                             .then(
                                 if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
                                     Modifier.focusRequester(returnFocusRequester)
@@ -335,12 +355,17 @@ internal fun DetailsTrailerRow(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
+    onMoveUp: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val profile = LocalArkUiProfile.current
     val dimens = LocalArkDimens.current
     val cardWidth = if (profile.isTv) 262.dp else dimens.landscapeCardWidth
     var rowFocused by remember { mutableStateOf(false) }
+    val trailerEntryFocus = rememberArkHorizontalRowEntryFocus(
+        listState = listState,
+        itemCount = items.size,
+    )
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         ArkSectionTitle(
             title = "预告片与花絮",
@@ -363,8 +388,19 @@ internal fun DetailsTrailerRow(
                     bottom = 12.dp,
                 ),
                 modifier = Modifier
-                    .arkHorizontalKeyThrottle()
-                    .onFocusChanged { rowFocused = it.hasFocus },
+                    .arkHorizontalRowEntryContainer(
+                        entryFocus = trailerEntryFocus,
+                        enabled = profile.isTv,
+                        onRowFocusChanged = { rowFocused = it },
+                    )
+                    .then(
+                        if (onMoveUp != null) {
+                            Modifier.onPreviewKeyEvent { ev ->
+                                ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && onMoveUp()
+                            }
+                        } else Modifier,
+                    )
+                    .arkHorizontalKeyThrottle(),
             ) {
                 itemsIndexed(items, key = { _, item -> item.key }) { idx, item ->
                     TrailerCard(
@@ -382,6 +418,7 @@ internal fun DetailsTrailerRow(
                         cardGlowEnabled = cardGlowEnabled,
                         cardBorderBreathingEnabled = cardBorderBreathingEnabled,
                         modifier = Modifier
+                            .arkHorizontalRowEntryItem(trailerEntryFocus, idx, attachRequester = true)
                             .then(
                                 if (returnFocusRequester != null && idx == returnFocusTargetIndex) {
                                     Modifier.focusRequester(returnFocusRequester)
@@ -533,6 +570,7 @@ internal fun DetailsSimilarRow(
     cardGlowEnabled: Boolean = true,
     cardBorderBreathingEnabled: Boolean = true,
     unpinLeftFocus: Boolean = false,
+    onMoveUp: (() -> Boolean)? = null,
     modifier: Modifier = Modifier,
 ) {
     val pivotSpec = rememberArkPivotBringIntoViewSpec(
@@ -544,17 +582,23 @@ internal fun DetailsSimilarRow(
         title = "更多类似的",
         items = items,
         itemKey = { it.id },
-        modifier = modifier,
+        modifier = modifier.then(
+            if (onMoveUp != null) {
+                Modifier.onPreviewKeyEvent { ev ->
+                    ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp && onMoveUp()
+                }
+            } else Modifier,
+        ),
         spacing = LocalArkDimens.current.landscapeSpacing,
         horizontalPadding = sideMargin,
         topPadding = 0.dp,
         rowTopPadding = 16.dp,
-        rowBottomPadding = 16.dp,
+        rowBottomPadding = 10.dp,
         listState = listState,
         pivotSpec = pivotSpec,
         returnFocusTargetIndex = returnFocusTargetIndex,
         returnCardFocusRequester = returnFocusRequester,
-    ) { idx, sim, rowFocused, _, returnReq ->
+    ) { idx, sim, rowFocused, entryReq, returnReq ->
         ArkMediaCard(
             title = sim.cardTitleText(),
             subtitle = sim.cardSubtitleText(),
@@ -573,6 +617,7 @@ internal fun DetailsSimilarRow(
             alwaysShowCaption = true,
             cardGlowEnabled = cardGlowEnabled,
             cardBorderBreathingEnabled = cardBorderBreathingEnabled,
+            cardFocusRequester = entryReq,
             secondaryFocusRequester = returnReq,
             onClick = { onClick(idx, sim) },
             modifier = Modifier.onFocusChanged {
