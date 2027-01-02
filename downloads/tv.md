@@ -1,11 +1,11 @@
-# CineArk TV 0.1.12
+# CineArk TV 0.1.13
 
-app.cineark.tv · versionCode 13 · `tv-v0.1.12`
+app.cineark.tv · versionCode 14 · `tv-v0.1.13`
 
-- [arm64-v8a (CineArk-v0.1.12-tv-arm64-v8a.apk)](https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.12/CineArk-v0.1.12-tv-arm64-v8a.apk)  
-  SHA-256 `7421ae4972ffb39c4635ce0cd588c711c3fb7e54fabeb0247bbaa409d067c368`
-- [armeabi-v7a (CineArk-v0.1.12-tv-armeabi-v7a.apk)](https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.12/CineArk-v0.1.12-tv-armeabi-v7a.apk)  
-  SHA-256 `05c13600db2e2b1f23b5debf5904120ff93142feec146703ff5d47993076352d`
+- [arm64-v8a (CineArk-v0.1.13-tv-arm64-v8a.apk)](https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.13/CineArk-v0.1.13-tv-arm64-v8a.apk)  
+  SHA-256 `305bce6023d0348740964ccce365fd07faec46ad97a68db3447ccb0f6c22f6bd`
+- [armeabi-v7a (CineArk-v0.1.13-tv-armeabi-v7a.apk)](https://github.com/CineArkApp/CineArk/releases/download/tv-v0.1.13/CineArk-v0.1.13-tv-armeabi-v7a.apk)  
+  SHA-256 `9330130d00f584dbd89feee480e2f972bbcc42d3654454703c48213e7e1e8cf2`
 
 ## 覆盖安装说明
 
