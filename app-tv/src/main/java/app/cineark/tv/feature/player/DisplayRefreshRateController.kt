@@ -163,6 +163,8 @@ internal class DisplayRefreshRateController(
 
     override var currentDisplayRefreshRateHz by mutableFloatStateOf(0f)
         private set
+    override var currentDisplayOutputInfo by mutableStateOf(PlayerDisplayOutputInfo())
+        private set
     override var syncNoticeText by mutableStateOf<String?>(null)
         private set
 
@@ -205,6 +207,7 @@ internal class DisplayRefreshRateController(
             if (display.displayId != displayId) return
             val newHz = display.refreshRate
             val prevHz = lastObservedDisplayHz
+            currentDisplayOutputInfo = readDisplayOutputInfo(display, appContext)
             if (newHz.isFinite() && newHz > 0f) {
                 lastObservedDisplayHz = newHz
                 currentDisplayRefreshRateHz = newHz
@@ -232,9 +235,11 @@ internal class DisplayRefreshRateController(
 
     init {
         val initialDisplay = resolveCurrentDisplay()
-        val initialHz = initialDisplay?.refreshRate?.takeIf { it.isFinite() && it > 0f } ?: 0f
+        val initialInfo = readDisplayOutputInfo(initialDisplay, appContext)
+        val initialHz = initialInfo.refreshRateHz
         lastObservedDisplayHz = initialHz
         currentDisplayRefreshRateHz = initialHz
+        currentDisplayOutputInfo = initialInfo
         runCatching {
             displayManager?.registerDisplayListener(displayListener, handler)
         }

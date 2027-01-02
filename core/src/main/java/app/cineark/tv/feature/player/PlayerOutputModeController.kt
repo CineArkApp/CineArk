@@ -3,10 +3,12 @@ package app.cineark.tv.feature.player
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.media3.common.Format
 import androidx.media3.common.util.Util
 import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.feature.player.audio.ActiveAudioOutputPath
 import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
@@ -36,11 +38,21 @@ internal class PlayerOutputModeController {
     @Volatile var currentSourceDvProfile: String? = null
     @Volatile var activeAudioDecoderName: String? = null
 
+    internal data class AudioTrackHardwareSpec(
+        val encoding: Int = Format.NO_VALUE,
+        val sampleRate: Int = 0,
+        val channels: Int = 0,
+    )
+
     private val audioRuntimeGeneration = AtomicInteger(0)
     private var activeAudioOutputToken: Long = 0L
     private var activeAudioOutputEncoding: Int? = null
+    var activeAudioTrackSpec: AudioTrackHardwareSpec? = null
+        private set
+    var activeAudioOutputRoute: AudioOutputRouteType = AudioOutputRouteType.UNKNOWN
+        private set
     private val preloadedAudioDecoders = HashMap<Long, String>()
-    private val preloadedAudioTrackEncodings = HashMap<Long, Int>()
+    private val preloadedAudioTrackSpecs = HashMap<Long, AudioTrackHardwareSpec>()
     /** 管线/渲染器生命周期代次：仅在重建或释放播放器时递增，预加载切集复用渲染器时保持不变。 */
     private val dvPipelineGeneration = AtomicInteger(0)
     /** 单集/媒体项代次分配器：全局单调递增且永不复用，确保同 Profile 或 A→B→A 切集旧回调均失效。 */
@@ -76,8 +88,10 @@ internal class PlayerOutputModeController {
         activeAudioDecoderName = null
         activeAudioOutputToken = 0L
         activeAudioOutputEncoding = null
+        activeAudioTrackSpec = null
+        activeAudioOutputRoute = AudioOutputRouteType.UNKNOWN
         preloadedAudioDecoders.clear()
-        preloadedAudioTrackEncodings.clear()
+        preloadedAudioTrackSpecs.clear()
         audioRuntimeState = AudioOutputRuntimeState(
             configuredMode = audioOutputMode,
             activePath = if (effectiveAudioMode == AudioOutputMode.PCM) {
@@ -141,9 +155,13 @@ internal class PlayerOutputModeController {
             isBaseLayerActive = false,
         )
         preloadedAudioDecoders.keys.removeAll { it < nextMediaItemGen }
-        preloadedAudioTrackEncodings.keys.removeAll { it < nextMediaItemGen }
+        preloadedAudioTrackSpecs.keys.removeAll { it < nextMediaItemGen }
         val preloadedDecoder = preloadedAudioDecoders.remove(nextMediaItemGen)
-        val preloadedEncoding = preloadedAudioTrackEncodings.remove(nextMediaItemGen)
+        val preloadedSpec = preloadedAudioTrackSpecs.remove(nextMediaItemGen)
+        val preloadedEncoding = preloadedSpec?.encoding
+        if (preloadedSpec != null) {
+            activeAudioTrackSpec = preloadedSpec
+        }
         if (preloadedDecoder != null) {
             activeAudioDecoderName = preloadedDecoder
         } else if (preloadedEncoding != null && !Util.isEncodingLinearPcm(preloadedEncoding)) {
@@ -247,15 +265,24 @@ internal class PlayerOutputModeController {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    fun onAudioTrackInitialized(audioGen: Int, mediaItemGen: Long?, encoding: Int): Boolean {
+    fun onAudioTrackInitialized(
+        audioGen: Int,
+        mediaItemGen: Long?,
+        encoding: Int,
+        sampleRate: Int = 0,
+        channels: Int = 0,
+    ): Boolean {
         if (audioRuntimeGeneration.get() != audioGen) return false
+        val newSpec = AudioTrackHardwareSpec(encoding = encoding, sampleRate = sampleRate, channels = channels)
         val activeMediaGen = activeDvMediaItemGeneration.get()
         if (mediaItemGen != null && mediaItemGen != activeMediaGen) {
             if (mediaItemGen > activeMediaGen) {
-                preloadedAudioTrackEncodings[mediaItemGen] = encoding
+                preloadedAudioTrackSpecs[mediaItemGen] = newSpec
             }
             return false
         }
+        val specChanged = activeAudioTrackSpec != newSpec
+        activeAudioTrackSpec = newSpec
         val cur = audioRuntimeState
         val isPcm = Util.isEncodingLinearPcm(encoding)
         val encodingChangedToOtherNonPcm = !isPcm && activeAudioOutputEncoding != null && activeAudioOutputEncoding != encoding
@@ -293,7 +320,14 @@ internal class PlayerOutputModeController {
             audioRuntimeState = cur.copy(fallbackReason = null)
             return true
         }
-        return false
+        return specChanged
+    }
+
+    fun onAudioOutputRouteChanged(audioGen: Int, route: AudioOutputRouteType): Boolean {
+        if (audioRuntimeGeneration.get() != audioGen) return false
+        if (activeAudioOutputRoute == route) return false
+        activeAudioOutputRoute = route
+        return true
     }
 
     fun applyDvRuntimeIfCurrent(pipelineGen: Int, mediaItemGen: Long, state: DolbyVisionRuntimeState): Boolean {
@@ -308,8 +342,10 @@ internal class PlayerOutputModeController {
         activeAudioDecoderName = null
         activeAudioOutputToken = 0L
         activeAudioOutputEncoding = null
+        activeAudioTrackSpec = null
+        activeAudioOutputRoute = AudioOutputRouteType.UNKNOWN
         preloadedAudioDecoders.clear()
-        preloadedAudioTrackEncodings.clear()
+        preloadedAudioTrackSpecs.clear()
     }
 
     fun invalidateDvRuntime() {

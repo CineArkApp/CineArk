@@ -12,17 +12,22 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -43,13 +48,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.ui.theme.ArkAccentGold
@@ -70,92 +87,130 @@ import app.cineark.tv.core.ui.theme.CineArkWarningSoft
 import app.cineark.tv.feature.server.IntroSegment
 import app.cineark.tv.feature.server.MediaChapter
 import app.cineark.tv.feature.state.PlayerSession
-import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
-import app.cineark.tv.core.model.DvProfileRisk
-import app.cineark.tv.core.model.classifyDvProfileRisk
-import app.cineark.tv.core.model.isDolbyVisionRange
-import app.cineark.tv.core.model.normalizeDvProfile
 
 private val HudFallbackChipShape = RoundedCornerShape(4.dp)
+private val HudFlushTopStartShape = RoundedCornerShape(bottomEnd = 12.dp)
+private val HudFlushStartShape = RoundedCornerShape(topEnd = 12.dp, bottomEnd = 12.dp)
+
+private fun Modifier.drawMobileFlushHudBorder(
+    color: Color,
+    isFlushTop: Boolean,
+    cornerRadius: Dp = 12.dp,
+    strokeWidth: Dp = 1.dp,
+): Modifier = drawWithContent {
+    drawContent()
+    val strokePx = strokeWidth.toPx()
+    val half = strokePx / 2f
+    val r = cornerRadius.toPx().coerceAtMost(minOf(size.width, size.height) / 2f)
+    val path = Path().apply {
+        if (isFlushTop) {
+            moveTo(size.width - half, 0f)
+            lineTo(size.width - half, size.height - r)
+            arcTo(
+                rect = Rect(
+                    left = size.width - 2f * r + half,
+                    top = size.height - 2f * r + half,
+                    right = size.width - half,
+                    bottom = size.height - half,
+                ),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(0f, size.height - half)
+        } else {
+            moveTo(0f, half)
+            lineTo(size.width - r, half)
+            arcTo(
+                rect = Rect(
+                    left = size.width - 2f * r + half,
+                    top = half,
+                    right = size.width - half,
+                    bottom = 2f * r - half,
+                ),
+                startAngleDegrees = -90f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(size.width - half, size.height - r)
+            arcTo(
+                rect = Rect(
+                    left = size.width - 2f * r + half,
+                    top = size.height - 2f * r + half,
+                    right = size.width - half,
+                    bottom = size.height - half,
+                ),
+                startAngleDegrees = 0f,
+                sweepAngleDegrees = 90f,
+                forceMoveTo = false,
+            )
+            lineTo(0f, size.height - half)
+        }
+    }
+    drawPath(path = path, color = color, style = Stroke(width = strokePx))
+}
 
 @Composable
 internal fun PlayerInfoHud(
-    title: String,
     controller: PlayerController,
-    aspectMode: PlayerAspectMode,
+    displayOutputInfo: PlayerDisplayOutputInfo = PlayerDisplayOutputInfo(),
+    isFlushTop: Boolean = true,
     onDismiss: (() -> Unit)? = null,
     session: PlayerSession? = null,
 ) {
     val stats = controller.mediaStats
-    val dm = controller.danmakuState
-    val assActive = controller.isAssActive
+    val tracksRev = controller.tracksRevision
     val hasVersions = session?.item?.mediaVersions?.isNotEmpty() == true
     val activeVersion = remember(session?.item?.mediaVersions, session?.activeVersionId) {
         session?.activeVersionId?.let { id -> session.item.mediaVersions.firstOrNull { it.id == id } }
             ?: session?.item?.mediaVersions?.firstOrNull()
     }
-    val effectiveVideoRange = if (hasVersions) activeVersion?.videoRange else session?.item?.videoRange
-    val serverDvProfile = if (hasVersions) activeVersion?.dvProfile else session?.item?.dvProfile
-    val effectiveDvProfile = normalizeDvProfile(serverDvProfile) ?: normalizeDvProfile(stats.dvProfile)
-    val hudVideoCodec = formatHudVideoCodec(stats, serverDvProfile)
-    val dvPath = stats.dvRuntimeState.activePath
-    val showFallbackChip = (stats.dvFallbackActive || dvPath == ActiveDvOutputPath.FALLBACK_HDR10) && (
-        effectiveDvProfile != null ||
-            isDolbyVisionRange(effectiveVideoRange) ||
-            isDolbyVisionCodecLabel(stats.videoCodec) ||
-            dvPath == ActiveDvOutputPath.FALLBACK_HDR10
-        )
-    val hudHeaderChip: Triple<String, Color, Color>? = when {
-        dvPath == ActiveDvOutputPath.CONVERTED_P81 ->
-            Triple("已转 P8.1", CineArkInfo.copy(alpha = 0.20f), CineArkInfoSoft)
-        dvPath == ActiveDvOutputPath.CONVERTED_HDR10 ->
-            Triple("已转 HDR10", CineArkWarning.copy(alpha = 0.18f), CineArkWarningSoft)
-        showFallbackChip ->
-            Triple("已降级基础层", CineArkWarning.copy(alpha = 0.18f), CineArkWarningSoft)
-        else -> null
-    }
-    val baseCodecName = stats.videoBaseCodec ?: "HEVC"
-    val dvCompatSummary = stats.dvRuntimeState.formatHudSummary(baseCodecName)
-        ?: if (showFallbackChip) "MediaCodec $baseCodecName 硬解（DV 降级）" else null
-    val dvCompatColor = if (dvPath == ActiveDvOutputPath.CONVERTED_P81) CineArkInfoSoft else CineArkWarningSoft
-    val subStatus = when {
-        controller.selectedSubtitleTrackIndex() == null -> "已关闭"
-        assActive -> "libass (ass-media 0.5.1)"
-        else -> "ExoPlayer 内置"
-    }
-    val resText = if (stats.videoWidth > 0 && stats.videoHeight > 0) "${stats.videoWidth}×${stats.videoHeight}" else "读取中…"
-    val fpsText = if (stats.videoFps > 0f) " · %.2f fps".format(stats.videoFps) else ""
-    val videoLine = listOfNotNull(resText, hudVideoCodec).joinToString(" · ") + fpsText
-    val videoValueColor = when {
-        dvPath == ActiveDvOutputPath.CONVERTED_P81 -> CineArkInfoSoft
-        dvPath == ActiveDvOutputPath.CONVERTED_HDR10 || showFallbackChip -> CineArkWarningSoft
-        classifyDvProfileRisk(effectiveDvProfile) == DvProfileRisk.WARN -> CineArkWarningSoft
-        else -> OsdTextPrimary
-    }
-    val audioLine = listOfNotNull(
-        stats.audioLanguage,
-        stats.audioCodec,
-        formatChannelLayout(stats.audioChannels),
-        stats.audioSampleRate.takeIf { it > 0 }?.let { "${it / 1000} kHz" },
-    ).joinToString(" · ").ifBlank { "无音轨 / 读取中" }
-    val streamLine = buildString {
-        append(if (stats.directPlay) "DirectPlay 直连" else "HLS 转码串流")
-        if (stats.streamContainer.isNotBlank()) append(" · ${stats.streamContainer.uppercase()}")
-    }
-    val danmakuLine = when {
-        !controller.isDanmakuEnabled() -> "已关闭"
-        dm.loading -> "搜索中…"
-        dm.count > 0 -> "已加载 ${dm.count} 条"
-        else -> "无匹配弹幕"
-    }
+    val selectedAudioIndex = remember(tracksRev, controller) { controller.selectedAudioTrackIndex() }
+    val model = buildPlayerInfoHudModel(
+        stats = stats,
+        activeVersion = activeVersion,
+        itemVideoRange = session?.item?.videoRange,
+        itemDvProfile = session?.item?.dvProfile,
+        hasVersions = hasVersions,
+        serverName = session?.server?.name,
+        streamUrl = session?.playSource?.streamUrl,
+        resolvedStreamUrl = controller.resolvedStreamUrl,
+        effectiveStreamBitrateBps = controller.effectiveStreamBitrateBps,
+        droppedVideoFrames = controller.droppedVideoFrames,
+        bufferedAheadMs = controller.bufferedAheadMs,
+        downloadBytesPerSec = controller.downloadBytesPerSec,
+        isNextEpisodePreloaded = controller.isNextEpisodePreloaded,
+        displayOutputInfo = displayOutputInfo,
+        selectedAudioTrackIndex = selectedAudioIndex,
+    )
 
     val profile = LocalArkUiProfile.current
+    val cfg = LocalConfiguration.current
+    val cardShape = if (isFlushTop) HudFlushTopStartShape else HudFlushStartShape
+    val innerCutoutSides = if (isFlushTop) {
+        WindowInsetsSides.Start + WindowInsetsSides.Top
+    } else {
+        WindowInsetsSides.Start
+    }
+    val isCompactLandscape = profile.isMobileLayout && profile.isLandscape
+    // 横屏按半屏宽度扣减居中播放圆徽半径（32dp）与安全间距（12dp）自适应上限，杜绝 360dp×792dp 手机上与居中播放键重叠。
+    val maxCardWidth = if (isCompactLandscape) {
+        ((cfg.screenWidthDp / 2f) - 44f).coerceIn(280f, 384f).dp
+    } else {
+        360.dp
+    }
     Column(
         modifier = Modifier
-            .widthIn(max = if (profile.isMobileLayout && profile.isLandscape) 300.dp else 360.dp)
-            .clip(PlayerCardShape14)
+            .testTag("player_info_hud")
+            .widthIn(max = maxCardWidth)
+            .clip(cardShape)
             .background(CineArkPalette.MobilePlayerChrome.HudCardBg)
-            .border(1.dp, Color.White.copy(alpha = 0.14f), PlayerCardShape14)
+            .drawMobileFlushHudBorder(
+                color = Color.White.copy(alpha = 0.14f),
+                isFlushTop = isFlushTop,
+                cornerRadius = 12.dp,
+                strokeWidth = 1.dp,
+            )
             .then(
                 if (onDismiss != null) {
                     Modifier.clickable(
@@ -165,21 +220,37 @@ internal fun PlayerInfoHud(
                     )
                 } else Modifier,
             )
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            // 挖孔安全区放到玻璃底内侧：底色与底边真正延展至屏幕 x=0 / y=0 无黑缝，文字内容自动避开摄像头挖孔。
+            .windowInsetsPadding(WindowInsets.displayCutout.only(innerCutoutSides))
+            .padding(
+                start = if (isCompactLandscape) 10.dp else 12.dp,
+                end = if (isCompactLandscape) 12.dp else 14.dp,
+                top = 7.dp,
+                bottom = 7.dp,
+            ),
+        verticalArrangement = Arrangement.spacedBy(2.5.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text("播放信息", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, color = OsdAccentGold)
+            Text(
+                "播放信息",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = OsdAccentGold,
+            )
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (hudHeaderChip != null) {
-                    val (chipText, chipBg, chipColor) = hudHeaderChip
+                model.headerBadge?.let { badge ->
+                    val (chipBg, chipColor) = when (badge.tone) {
+                        HudTextTone.INFO -> CineArkInfo.copy(alpha = 0.20f) to CineArkInfoSoft
+                        HudTextTone.WARNING -> CineArkWarning.copy(alpha = 0.18f) to CineArkWarningSoft
+                        HudTextTone.PRIMARY -> CineArkGlassHighlight to OsdTextPrimary
+                    }
                     Box(
                         modifier = Modifier
                             .clip(HudFallbackChipShape)
@@ -187,7 +258,7 @@ internal fun PlayerInfoHud(
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     ) {
                         Text(
-                            text = chipText,
+                            text = badge.text,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = chipColor,
@@ -204,35 +275,11 @@ internal fun PlayerInfoHud(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(infoScrollState),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                InfoHudRow("片名", title)
-                InfoHudRow("视频", videoLine, valueColor = videoValueColor)
-                if (dvCompatSummary != null) {
-                    InfoHudRow("杜比兼容", dvCompatSummary, valueColor = dvCompatColor)
+                model.rows.forEach { row ->
+                    InfoHudRow(row = row, compact = isCompactLandscape)
                 }
-                InfoHudRow("音频", audioLine)
-                InfoHudRow("音频输出", stats.audioOutputSummary)
-                InfoHudRow("串流", streamLine)
-                InfoHudRow(
-                    "缓冲 / 速率",
-                    buildString {
-                        append(
-                            formatBufferHudText(
-                                bufferedAheadMs = controller.bufferedAheadMs,
-                                downloadBytesPerSec = controller.downloadBytesPerSec,
-                                readAheadMb = controller.activeReadAheadMb,
-                            ),
-                        )
-                        if (controller.isNextEpisodePreloaded) {
-                            append(" · 下集已预载")
-                        }
-                    },
-                )
-                InfoHudRow("字幕", subStatus)
-                InfoHudRow("片头片尾", formatIntroHudText(controller.introSegments))
-                InfoHudRow("弹幕", danmakuLine)
-                InfoHudRow("倍速 / 画幅", "${formatSpeedLabel(controller.playbackSpeed)} · ${aspectMode.label}")
             }
             if (infoScrollState.canScrollForward) {
                 Box(
@@ -252,21 +299,49 @@ internal fun PlayerInfoHud(
 }
 
 @Composable
-internal fun InfoHudRow(label: String, value: String, valueColor: Color = OsdTextPrimary) {
-    val rowStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 14.5.sp)
+internal fun InfoHudRow(row: PlayerInfoHudRow, compact: Boolean = false) {
+    val rowStyle = MaterialTheme.typography.bodySmall.copy(
+        fontSize = if (compact) 10.5.sp else 11.5.sp,
+        lineHeight = if (compact) 13.5.sp else 14.sp,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(
+            alignment = LineHeightStyle.Alignment.Center,
+            trim = LineHeightStyle.Trim.None,
+        ),
+    )
+    val annotated = buildAnnotatedString {
+        row.segments.forEach { seg ->
+            val segColor = when (seg.tone) {
+                HudTextTone.PRIMARY -> OsdTextPrimary
+                HudTextTone.INFO -> CineArkInfoSoft
+                HudTextTone.WARNING -> CineArkWarningSoft
+            }
+            withStyle(SpanStyle(color = segColor)) {
+                append(seg.text)
+            }
+        }
+    }
     Row(
         Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
     ) {
-        Text(label, style = rowStyle, color = OsdTextSecondary, maxLines = 1, modifier = Modifier.width(68.dp))
         Text(
-            value,
+            row.label,
             style = rowStyle,
-            color = valueColor,
-            maxLines = 2,
+            color = OsdTextSecondary,
+            maxLines = 1,
+            modifier = Modifier
+                .width(if (compact) 30.dp else 36.dp)
+                .alignByBaseline(),
+        )
+        Text(
+            text = annotated,
+            style = rowStyle,
+            maxLines = row.maxLines,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .alignByBaseline(),
         )
     }
 }

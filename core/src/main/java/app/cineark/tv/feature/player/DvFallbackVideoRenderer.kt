@@ -224,6 +224,15 @@ private val SOFTWARE_VIDEO_DECODER_PREFIXES = listOf(
     "c2.ffmpeg.",
 )
 
+/** 根据解码器名称判断是否为软件视频解码器（供 Surface 释放策略与播放信息 HUD 复用）。 */
+fun isSoftwareVideoDecoderName(codecName: String): Boolean {
+    val lower = codecName.trim().lowercase(Locale.US)
+    if (lower.isEmpty()) return false
+    return SOFTWARE_VIDEO_DECODER_PREFIXES.any { lower.startsWith(it) } ||
+        lower.contains(".sw.") ||
+        lower.startsWith("ffmpeg")
+}
+
 /**
  * TV 端硬件解码器在屏保/退后台销毁 Surface 后执行 `MediaCodec.setOutputSurface()` 热切极易导致
  * 底层 V4L2/OMX 驱动（尤其是 Amlogic）缓冲队列错乱并死锁。
@@ -235,8 +244,7 @@ internal fun shouldForceReleaseHardwareDecoderOnSurfaceLoss(
     isTv: Boolean,
 ): Boolean {
     if (!isTv || codecName.isBlank()) return false
-    val lower = codecName.lowercase(Locale.US)
-    return SOFTWARE_VIDEO_DECODER_PREFIXES.none { lower.startsWith(it) }
+    return !isSoftwareVideoDecoderName(codecName)
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)

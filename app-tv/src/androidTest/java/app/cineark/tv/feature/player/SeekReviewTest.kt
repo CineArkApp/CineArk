@@ -19,8 +19,10 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -689,6 +691,63 @@ class SeekReviewTest {
             instrumentation.runOnMainSync { ctrl.release() }
             graph.settingsStore.setSeekStepMs(old.seekStepMs)
             graph.settingsStore.setSeekDelaySec(old.seekDelaySec)
+        }
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun tvBentoToggleShowsInfoHudImmediatelyWhileKeepingPanelOpen() {
+        val graph = (context.applicationContext as CineArkApplication).graph
+        val http = wavClient(buildSilentWav(60))
+        val item = LibraryItem(id = "hud-item", name = "HudTest", type = ItemType.MOVIE)
+        lateinit var ctrl: PlayerController
+        instrumentation.runOnMainSync {
+            ctrl = PlayerController(context, graph.danmakuRepository, graph.introRepository, baseHttpClient = http)
+            ctrl.prepare(PlaySource("hud-item", "https://example.test/hud.wav", "wav", true))
+            ctrl.player!!.pause()
+        }
+        try {
+            val profile = resolveArkUiProfile(true, windowWidthDp = 960, windowHeightDp = 540)
+            compose.setContent {
+                CompositionLocalProvider(LocalArkUiProfile provides profile, LocalArkBackHandlerHost provides backHost) {
+                    PlayerScreen(
+                        session = PlayerSession(item = item),
+                        controller = ctrl,
+                        settingsStore = graph.settingsStore,
+                        onBack = {},
+                    )
+                }
+            }
+            compose.waitUntil(12_000) { compose.runOnUiThread { ctrl.player!!.duration > 50_000L } }
+            // 打开右侧「更多设置」Bento 面板
+            compose.onAllNodes(isFocusable()).onFirst()
+                .performSemanticsAction(SemanticsActions.RequestFocus)
+                .performKeyInput { pressKey(Key.Menu) }
+            compose.waitUntil(3_000) {
+                compose.onAllNodesWithText("播放信息").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodesWithText("倍速").fetchSemanticsNodes().isNotEmpty()
+            }
+            // 点击开启「播放信息」：左上角浮层应立即显示且右侧面板保持展开
+            compose.onNodeWithText("播放信息").performClick()
+            compose.waitUntil(3_000) {
+                compose.onAllNodesWithText("播放信息").fetchSemanticsNodes().size == 2 &&
+                    compose.onAllNodesWithText("视频").fetchSemanticsNodes().isNotEmpty() &&
+                    compose.onAllNodesWithText("倍速").fetchSemanticsNodes().isNotEmpty()
+            }
+            // 按返回键先关闭右侧面板，左上角播放信息保持显示
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(3_000) {
+                compose.onAllNodesWithText("倍速").fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithText("播放信息").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodesWithText("视频").fetchSemanticsNodes().isNotEmpty()
+            }
+            // 再按返回键关闭播放信息浮层
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(3_000) {
+                compose.onAllNodesWithText("播放信息").fetchSemanticsNodes().isEmpty()
+            }
+        } finally {
+            instrumentation.runOnMainSync { ctrl.release() }
         }
     }
 }

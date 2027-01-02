@@ -50,6 +50,7 @@ import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
 import app.cineark.tv.feature.player.ass.CineArkAssSubtitleParserFactory
 import app.cineark.tv.feature.player.ass.ExtractionBitmapSkipSubtitleParserFactory
 import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
@@ -748,6 +749,7 @@ internal fun buildCineArkRenderersFactory(
     onAudioOutputRuntimeEvent: ((outputToken: Long, sourceEncoding: Int, state: AudioOutputRuntimeState) -> Unit)? = null,
     dvFallbackReason: String? = null,
     activeAudioDecoderNameProvider: () -> String? = { null },
+    onAudioOutputRouteChanged: (AudioOutputRouteType) -> Unit = {},
     subtitleOffsetMsProvider: () -> Long = { 0L },
 ): RenderersFactory {
     val effectiveAudioOutputMode = AudioOutputMode.effectiveForPlatform(audioOutputMode, clientPlatform.isTv)
@@ -820,6 +822,7 @@ internal fun buildCineArkRenderersFactory(
             return clientPlatform.buildAudioSink(
                 context, effectiveAudioOutputMode, enableFloatOutput, enableAudioTrackPlaybackParams,
                 onAudioOutputRuntimeStateChanged, onAudioOutputRuntimeEvent, activeAudioDecoderNameProvider,
+                onAudioOutputRouteChanged,
             ) { super.buildAudioSink(context, enableFloatOutput, enableAudioTrackPlaybackParams) }
         }
     }
@@ -844,14 +847,15 @@ internal fun buildCineArkRenderersFactory(
             )
             return Array(raw.size) { idx ->
                 val r = raw[idx]
-                // 仅包装 AssRenderer（NoSampleRenderer）；保留原始 TextRenderer 实例，避免破坏 Media3 内部 instanceof TextRenderer 完播/预加载契约。
+                // 开启 TextRenderer 按需解码，仅对用户选中的内封图形字幕（PGS/VobSub/DVBSub）解码；
+                // 仅包装 AssRenderer（NoSampleRenderer），保留原始 TextRenderer 实例以维持 Media3 内部 instanceof TextRenderer 契约。
+                if (r is TextRenderer) {
+                    @Suppress("DEPRECATION")
+                    r.experimentalSetLegacyDecodingEnabled(true)
+                }
                 if (r.name == "AssRenderer") {
                     SubtitleOffsetRendererWrapper(r, subtitleOffsetMsProvider)
                 } else {
-                    if (r is TextRenderer) {
-                        @Suppress("DEPRECATION")
-                        r.experimentalSetLegacyDecodingEnabled(true)
-                    }
                     r
                 }
             }
@@ -874,13 +878,12 @@ internal fun buildCineArkRenderersFactory(
                 textRendererOutput,
                 metadataRendererOutput,
             ) ?: return null
+            if (secondary is TextRenderer) {
+                secondary.experimentalSetLegacyDecodingEnabled(true)
+            }
             return if (secondary.name == "AssRenderer") {
                 SubtitleOffsetRendererWrapper(secondary, subtitleOffsetMsProvider)
             } else {
-                if (secondary is TextRenderer) {
-                    @Suppress("DEPRECATION")
-                    secondary.experimentalSetLegacyDecodingEnabled(true)
-                }
                 secondary
             }
         }
@@ -893,7 +896,8 @@ internal fun buildCineArkExtractorsFactory(
     onAssIntroHints: (List<IntroSegment>) -> Unit,
 ): Pair<CineArkAssSubtitleParserFactory, ExtractorsFactory> {
     val assParserFactory = CineArkAssSubtitleParserFactory(assHandler, onAssIntroHints)
-    val extractionParserFactory = ExtractionBitmapSkipSubtitleParserFactory(assParserFactory)
+    var extractionParserFactory: SubtitleParser.Factory =
+        ExtractionBitmapSkipSubtitleParserFactory(assParserFactory)
     val baseExtractorsFactory = DefaultExtractorsFactory()
         .setSubtitleParserFactory(extractionParserFactory)
     val extractorsFactory = object : ExtractorsFactory {
@@ -909,9 +913,13 @@ internal fun buildCineArkExtractorsFactory(
         @Deprecated("Deprecated in Media3")
         @Suppress("DEPRECATION")
         override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): ExtractorsFactory {
-            baseExtractorsFactory.setSubtitleParserFactory(
-                ExtractionBitmapSkipSubtitleParserFactory(subtitleParserFactory),
-            )
+            val wrapped = if (subtitleParserFactory is ExtractionBitmapSkipSubtitleParserFactory) {
+                subtitleParserFactory
+            } else {
+                ExtractionBitmapSkipSubtitleParserFactory(subtitleParserFactory)
+            }
+            extractionParserFactory = wrapped
+            baseExtractorsFactory.setSubtitleParserFactory(wrapped)
             return this
         }
 

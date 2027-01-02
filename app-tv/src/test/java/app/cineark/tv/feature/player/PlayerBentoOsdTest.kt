@@ -248,4 +248,12 @@ class PlayerBentoOsdTest {
             ),
         )
     }
+
+    @Test
+    fun tvInfoHudShowsImmediatelyWheneverEnabledWithoutModalSuppression() {
+        assertTrue(shouldShowTvInfoHud(showInfoHud = true, hasController = true, hasError = false))
+        assertFalse(shouldShowTvInfoHud(showInfoHud = false, hasController = true, hasError = false))
+        assertFalse(shouldShowTvInfoHud(showInfoHud = true, hasController = false, hasError = false))
+        assertFalse(shouldShowTvInfoHud(showInfoHud = true, hasController = true, hasError = true))
+    }
 }

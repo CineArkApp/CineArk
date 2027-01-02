@@ -82,6 +82,7 @@ internal class Iec61937AudioOutputProvider(
     },
     private val activeAudioDecoderNameProvider: () -> String? = { null },
     private val awaitPendingIecRelease: () -> Boolean = { AndroidIec61937TrackSink.awaitPendingReleases() },
+    private val onRouteChanged: (AudioOutputRouteType) -> Unit = {},
 ) : AudioOutputProvider {
     private data class PlanKey(
         val encoding: Int,
@@ -277,6 +278,12 @@ internal class Iec61937AudioOutputProvider(
                         pendingRouteFallbackReason = "IEC 路由变更，已自动避让"
                     }
                     notifyFormatSupportChanged()
+                },
+                onRouteDeviceObserved = { dev ->
+                    if (!released && !outputReleased.get() && activeOutputToken.get() == outputToken) {
+                        val route = resolveAudioOutputRouteType(dev.type)
+                        if (route != AudioOutputRouteType.UNKNOWN) onRouteChanged(route)
+                    }
                 },
                 routeEvaluator = routingGuard::evaluateRoute,
             )

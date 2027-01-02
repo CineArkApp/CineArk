@@ -1,15 +1,23 @@
 package app.cineark.tv.feature.player
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +33,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.settings.AppSettingsStore
 import app.cineark.tv.core.ui.adaptive.ArkUiProfile
+import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.platform.ArkWindowChrome
 import app.cineark.tv.core.ui.theme.CineArkGlassBorder
 import app.cineark.tv.core.ui.theme.CineArkGlassBorderStrong
@@ -124,16 +133,20 @@ internal fun BoxScope.PlayerHudPromptHost(
             }
         }
 
-        // 顶部居中状态短提示
+        // 顶部状态短提示（横屏展开左上角播放信息 HUD 时右移避让，防止叠压）
+        val profile = LocalArkUiProfile.current
+        val displayOutputInfo = rememberMobileDisplayOutputInfo()
+        val infoHudActive = showInfoHud && controller != null && !hasError
         val topBannerText = statusToast
+        val topBannerAlign = if (infoHudActive && profile.isLandscape) Alignment.TopEnd else Alignment.TopCenter
         AnimatedVisibility(
             visible = topBannerText != null,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
+                .align(topBannerAlign)
                 .displayCutoutPadding()
-                .padding(top = 18.dp),
+                .padding(top = 18.dp, end = if (topBannerAlign == Alignment.TopEnd) 18.dp else 0.dp),
         ) {
             Box(
                 Modifier
@@ -171,27 +184,44 @@ internal fun BoxScope.PlayerHudPromptHost(
             }
         }
 
-        // 左上角播放信息 HUD（移动端顶栏信息按钮呼出，严格限制底边距避免与底栏控制台重叠）
+        // 左上角 0dp 贴边播放信息 HUD：玻璃底直接延展到 x=0/y=0，挖孔安全区位于卡片内部；顶栏 OSD 展开时平滑下移至顶栏下方避让，并按导航栏 inset 动态对齐底栏滑块上方。
+        val infoHudTopOffset by animateDpAsState(
+            targetValue = when {
+                !osdVisible -> 0.dp
+                profile.isLandscape -> 64.dp
+                else -> 88.dp
+            },
+            animationSpec = tween(durationMillis = 160),
+            label = "mobileInfoHudTopOffset",
+        )
         AnimatedVisibility(
-            visible = showInfoHud && controller != null && !hasError,
+            visible = infoHudActive,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .displayCutoutPadding()
-                .navigationBarsPadding()
+                .then(
+                    if (osdVisible) {
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Top))
+                            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))
+                    } else Modifier,
+                )
                 .padding(
-                    start = 18.dp,
-                    top = 56.dp,
-                    end = 18.dp,
-                    bottom = if (osdVisible) 86.dp else 18.dp,
+                    top = infoHudTopOffset,
+                    end = 12.dp,
+                    bottom = when {
+                        !osdVisible -> 8.dp
+                        profile.isLandscape -> 94.dp
+                        else -> 96.dp
+                    },
                 ),
         ) {
             if (controller != null) {
                 PlayerInfoHud(
-                    title = displayTitle,
                     controller = controller,
-                    aspectMode = aspectMode,
+                    displayOutputInfo = displayOutputInfo,
+                    isFlushTop = !osdVisible,
                     onDismiss = { onSetShowInfoHud(false) },
                     session = session,
                 )

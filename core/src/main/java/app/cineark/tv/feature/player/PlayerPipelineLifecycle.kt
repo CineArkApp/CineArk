@@ -8,6 +8,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.server.IntroSegment
@@ -65,6 +66,7 @@ internal object PlayerPipelineLifecycle {
         dvFallbackReason: String? = null,
         onAssIntroHints: (List<IntroSegment>) -> Unit,
         onVideoFrameRateDetected: (Float) -> Unit,
+        onVideoDecoderSelected: (decoderName: String) -> Unit = {},
         onFormatChanged: () -> Unit,
         subtitleOffsetMsProvider: () -> Long = { 0L },
         listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
@@ -89,6 +91,7 @@ internal object PlayerPipelineLifecycle {
         autoPlay = autoPlay,
         onAssIntroHints = { hints -> handler.post { onAssIntroHints(hints) } },
         onVideoFrameRateDetected = onVideoFrameRateDetected,
+        onVideoDecoderSelected = { decoderName -> handler.post { onVideoDecoderSelected(decoderName) } },
         onFormatChanged = onFormatChanged,
         dvCompatMode = outputMode.dvCompatMode,
         configuredAudioOutputMode = outputMode.audioOutputMode,
@@ -112,14 +115,19 @@ internal object PlayerPipelineLifecycle {
         },
         dvFallbackReason = dvFallbackReason,
         activeAudioDecoderNameProvider = { outputMode.activeAudioDecoderName },
+        onAudioOutputRouteChanged = { route ->
+            handler.post {
+                if (outputMode.onAudioOutputRouteChanged(audioGen, route)) onFormatChanged()
+            }
+        },
         onAudioDecoderSelected = { mediaItemGen, decoderName ->
             handler.post {
                 if (outputMode.onAudioDecoderInitialized(audioGen, mediaItemGen, decoderName)) onFormatChanged()
             }
         },
-        onAudioTrackStarted = { mediaItemGen, encoding ->
+        onAudioTrackStarted = { mediaItemGen, encoding, sampleRate, channels ->
             handler.post {
-                if (outputMode.onAudioTrackInitialized(audioGen, mediaItemGen, encoding)) onFormatChanged()
+                if (outputMode.onAudioTrackInitialized(audioGen, mediaItemGen, encoding, sampleRate, channels)) onFormatChanged()
             }
         },
         subtitleOffsetMsProvider = subtitleOffsetMsProvider,

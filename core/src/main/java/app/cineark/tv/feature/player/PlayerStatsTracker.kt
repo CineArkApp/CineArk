@@ -3,7 +3,10 @@ package app.cineark.tv.feature.player
 import androidx.compose.runtime.Immutable
 import androidx.media3.common.C
 import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.ExoPlayer
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
+import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.dv.ActiveDvOutputPath
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
 import app.cineark.tv.feature.server.PlaySource
@@ -11,6 +14,13 @@ import app.cineark.tv.core.model.extractDvProfileFromCodecs
 import app.cineark.tv.core.model.formatVideoResolutionBadge
 import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.server.formatTrackLanguageName
+
+/** 视频解码方式（HUD 展示硬件解码 / 软件解码，不暴露底层解码器名）。 */
+enum class VideoDecodeMode {
+    UNKNOWN,
+    HARDWARE,
+    SOFTWARE,
+}
 
 /** 播放中实时媒体信息（供左上角播放信息 HUD 与 OSD 技术徽章展示）。 */
 @androidx.compose.runtime.Immutable
@@ -30,6 +40,22 @@ data class PlayerMediaStats(
     val dvFallbackActive: Boolean = false,
     val videoBaseCodec: String? = null,
     val dvRuntimeState: DolbyVisionRuntimeState = DolbyVisionRuntimeState(),
+    val videoBitrateBps: Long = 0L,
+    val audioBitrateBps: Long = 0L,
+    val audioIsAtmos: Boolean = false,
+    val videoBitDepth: Int = 0,
+    val videoColorSpace: Int = Format.NO_VALUE,
+    val videoColorTransfer: Int = Format.NO_VALUE,
+    val videoColorRange: Int = Format.NO_VALUE,
+    val videoDecodeMode: VideoDecodeMode = VideoDecodeMode.UNKNOWN,
+    val audioOutputState: AudioOutputRuntimeState? = null,
+    val audioSpeedForcedPcm: Boolean = false,
+    val audioRecoveryForcedPcm: Boolean = false,
+    val audioTrackEncoding: Int = Format.NO_VALUE,
+    val audioTrackSampleRate: Int = 0,
+    val audioTrackChannels: Int = 0,
+    val audioOutputRoute: AudioOutputRouteType = AudioOutputRouteType.UNKNOWN,
+    val transcodeReasons: List<String> = emptyList(),
 )
 
 internal fun resolveDvBaseCodec(codecs: String?): String {
@@ -130,6 +156,14 @@ internal fun extractSelectedPlayerMediaStats(
     dvFallbackActive: Boolean,
     audioOutputSummary: String,
     dvRuntimeState: DolbyVisionRuntimeState = DolbyVisionRuntimeState(),
+    videoDecodeMode: VideoDecodeMode = VideoDecodeMode.UNKNOWN,
+    audioOutputState: AudioOutputRuntimeState? = null,
+    audioSpeedForcedPcm: Boolean = false,
+    audioRecoveryForcedPcm: Boolean = false,
+    audioTrackEncoding: Int = Format.NO_VALUE,
+    audioTrackSampleRate: Int = 0,
+    audioTrackChannels: Int = 0,
+    audioOutputRoute: AudioOutputRouteType = AudioOutputRouteType.UNKNOWN,
 ): Pair<PlayerMediaStats, Long?> {
     val vs = player.videoSize
     var vFmt: Format? = null
@@ -151,30 +185,55 @@ internal fun extractSelectedPlayerMediaStats(
             }
         }
     }
-    val isDv = isDolbyVisionStreamRaw(vFmt?.sampleMimeType, vFmt?.codecs)
+    val runtimeVideoFmt = player.videoFormat
+    val runtimeAudioFmt = player.audioFormat
+    val effVideoFmt = vFmt ?: runtimeVideoFmt
+    val effAudioFmt = aFmt ?: runtimeAudioFmt
+    val isDv = isDolbyVisionStreamRaw(effVideoFmt?.sampleMimeType, effVideoFmt?.codecs)
     val vCodec = formatVideoCodecLabel(
-        mimeType = vFmt?.sampleMimeType,
-        codecs = vFmt?.codecs,
+        mimeType = effVideoFmt?.sampleMimeType,
+        codecs = effVideoFmt?.codecs,
         dvFallbackActive = dvFallbackActive,
     )
-    val dvProfile = extractDvProfileFromCodecs(vFmt?.codecs)
-    val vBaseCodec = if (isDv || dvFallbackActive) resolveDvBaseCodec(vFmt?.codecs) else null
-    val aCodec = formatAudioCodecLabel(aFmt?.sampleMimeType, aFmt?.codecs)
-    val hasVideoTrack = vFmt != null || vs.width > 0 || vs.height > 0
+    val dvProfile = extractDvProfileFromCodecs(effVideoFmt?.codecs)
+    val vBaseCodec = if (isDv || dvFallbackActive) resolveDvBaseCodec(effVideoFmt?.codecs) else null
+    val aCodec = formatAudioCodecLabel(effAudioFmt?.sampleMimeType, effAudioFmt?.codecs)
+    val audioIsAtmos = effAudioFmt?.sampleMimeType == MimeTypes.AUDIO_E_AC3_JOC ||
+        runtimeAudioFmt?.sampleMimeType == MimeTypes.AUDIO_E_AC3_JOC ||
+        effAudioFmt?.codecs?.contains("ec+3", ignoreCase = true) == true ||
+        runtimeAudioFmt?.codecs?.contains("ec+3", ignoreCase = true) == true ||
+        effAudioFmt?.label?.contains("atmos", ignoreCase = true) == true ||
+        runtimeAudioFmt?.label?.contains("atmos", ignoreCase = true) == true
+    val videoBitrate = vFmt?.bitrate?.takeIf { it > 0 }
+        ?: runtimeVideoFmt?.bitrate?.takeIf { it > 0 }
+        ?: Format.NO_VALUE
+    val audioBitrate = aFmt?.bitrate?.takeIf { it > 0 }
+        ?: runtimeAudioFmt?.bitrate?.takeIf { it > 0 }
+        ?: Format.NO_VALUE
+    val hasVideoTrack = effVideoFmt != null || vs.width > 0 || vs.height > 0
     val combinedBitrate = resolveDetectedCombinedBitrateBps(
         hasVideoTrack = hasVideoTrack,
-        videoBitrate = vFmt?.bitrate ?: Format.NO_VALUE,
-        audioBitrate = aFmt?.bitrate ?: Format.NO_VALUE,
+        videoBitrate = videoBitrate,
+        audioBitrate = audioBitrate,
     )
+    val trackColor = vFmt?.colorInfo
+    val runtimeColor = runtimeVideoFmt?.colorInfo
+    val videoFps = vFmt?.frameRate?.takeIf { it.isFinite() && it > 0f }
+        ?: runtimeVideoFmt?.frameRate?.takeIf { it.isFinite() && it > 0f }
+        ?: 0f
     val stats = PlayerMediaStats(
-        videoWidth = if (vs.width > 0) vs.width else (vFmt?.width?.coerceAtLeast(0) ?: 0),
-        videoHeight = if (vs.height > 0) vs.height else (vFmt?.height?.coerceAtLeast(0) ?: 0),
+        videoWidth = if (vs.width > 0) vs.width else (effVideoFmt?.width?.coerceAtLeast(0) ?: 0),
+        videoHeight = if (vs.height > 0) vs.height else (effVideoFmt?.height?.coerceAtLeast(0) ?: 0),
         videoCodec = vCodec,
-        videoFps = vFmt?.frameRate?.takeIf { it > 0f } ?: 0f,
+        videoFps = videoFps,
         audioCodec = aCodec,
-        audioChannels = aFmt?.channelCount?.takeIf { it > 0 } ?: 0,
-        audioSampleRate = aFmt?.sampleRate?.takeIf { it > 0 } ?: 0,
-        audioLanguage = formatTrackLanguageName(aFmt?.language),
+        audioChannels = aFmt?.channelCount?.takeIf { it > 0 }
+            ?: runtimeAudioFmt?.channelCount?.takeIf { it > 0 }
+            ?: 0,
+        audioSampleRate = aFmt?.sampleRate?.takeIf { it > 0 }
+            ?: runtimeAudioFmt?.sampleRate?.takeIf { it > 0 }
+            ?: 0,
+        audioLanguage = formatTrackLanguageName(aFmt?.language ?: runtimeAudioFmt?.language),
         streamContainer = source?.container.orEmpty(),
         directPlay = source?.directPlay ?: true,
         audioOutputSummary = audioOutputSummary,
@@ -182,6 +241,30 @@ internal fun extractSelectedPlayerMediaStats(
         dvFallbackActive = dvFallbackActive,
         videoBaseCodec = vBaseCodec,
         dvRuntimeState = dvRuntimeState,
+        videoBitrateBps = videoBitrate.takeIf { it > 0 }?.toLong() ?: 0L,
+        audioBitrateBps = audioBitrate.takeIf { it > 0 }?.toLong() ?: 0L,
+        audioIsAtmos = audioIsAtmos,
+        videoBitDepth = trackColor?.lumaBitdepth?.takeIf { it > 0 }
+            ?: runtimeColor?.lumaBitdepth?.takeIf { it > 0 }
+            ?: 0,
+        videoColorSpace = trackColor?.colorSpace?.takeIf { it != Format.NO_VALUE }
+            ?: runtimeColor?.colorSpace
+            ?: Format.NO_VALUE,
+        videoColorTransfer = trackColor?.colorTransfer?.takeIf { it != Format.NO_VALUE }
+            ?: runtimeColor?.colorTransfer
+            ?: Format.NO_VALUE,
+        videoColorRange = trackColor?.colorRange?.takeIf { it != Format.NO_VALUE }
+            ?: runtimeColor?.colorRange
+            ?: Format.NO_VALUE,
+        videoDecodeMode = videoDecodeMode,
+        audioOutputState = audioOutputState,
+        audioSpeedForcedPcm = audioSpeedForcedPcm,
+        audioRecoveryForcedPcm = audioRecoveryForcedPcm,
+        audioTrackEncoding = audioTrackEncoding,
+        audioTrackSampleRate = audioTrackSampleRate,
+        audioTrackChannels = audioTrackChannels,
+        audioOutputRoute = audioOutputRoute,
+        transcodeReasons = source?.transcodeReasons.orEmpty(),
     )
     return stats to combinedBitrate
 }

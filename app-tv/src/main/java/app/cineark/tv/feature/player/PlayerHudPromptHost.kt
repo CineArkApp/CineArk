@@ -40,6 +40,7 @@ internal fun BoxScope.PlayerHudPromptHost(
     statusToast: String?,
     exitHintVisible: Boolean,
     hasModalOverlay: Boolean,
+    panelOpen: Boolean = false,
     hasError: Boolean,
     isPaused: Boolean,
     showInfoHud: Boolean,
@@ -99,16 +100,20 @@ internal fun BoxScope.PlayerHudPromptHost(
         }
     }
 
-    // 顶部状态短提示（刷新率同步等待 / 画幅切换等）：当左上角播放信息 HUD 展开时自动右移避让，防止与 HUD 边缘叠压。
+    // 顶部状态短提示（刷新率同步等待 / 画幅切换等）：当左上角播放信息 HUD 展开时自动避让；右侧面板同时开启时居中防撞两侧。
     val topBannerText = displayRateController?.syncNoticeText ?: statusToast
-    val hudActive = showInfoHud && !hasModalOverlay && controller != null && !hasError
+    val hudActive = showInfoHud && controller != null && !hasError
+    val bannerAlign = when {
+        hudActive && !panelOpen -> Alignment.TopEnd
+        else -> Alignment.TopCenter
+    }
     AnimatedVisibility(
         visible = topBannerText != null,
         enter = fadeIn(),
         exit = fadeOut(),
         modifier = Modifier
-            .align(if (hudActive) Alignment.TopEnd else Alignment.TopCenter)
-            .padding(top = 34.dp, end = if (hudActive) 36.dp else 0.dp),
+            .align(bannerAlign)
+            .padding(top = 22.dp, end = if (bannerAlign == Alignment.TopEnd) 24.dp else 0.dp),
     ) {
         Box(
             Modifier
@@ -141,26 +146,6 @@ internal fun BoxScope.PlayerHudPromptHost(
                 "再按一次返回退出",
                 style = MaterialTheme.typography.labelLarge,
                 color = OsdTextPrimary,
-            )
-        }
-    }
-
-    // 左上角播放信息 HUD（↑ 键呼出；打开底部选集/章节抽屉或右侧 Bento 面板时自动暂隐避让，显示底栏 OSD 时底部留出避让区）
-    AnimatedVisibility(
-        visible = hudActive,
-        enter = fadeIn(),
-        exit = fadeOut(),
-        modifier = Modifier
-            .align(Alignment.TopStart)
-            .padding(start = 36.dp, top = 22.dp, bottom = if (osdVisible) 142.dp else 22.dp),
-    ) {
-        if (controller != null) {
-            PlayerInfoHud(
-                title = displayTitle,
-                controller = controller,
-                aspectMode = aspectMode,
-                displayRefreshRateHz = displayRateController?.currentDisplayRefreshRateHz ?: 0f,
-                session = session,
             )
         }
     }

@@ -299,6 +299,7 @@ internal class Iec61937AudioOutput(
         carrierFrameSize = spec.carrierChannelCount * 2,
     ),
     private val onRoutingBecameUnsafe: (routedDeviceType: Int) -> Unit = {},
+    private val onRouteDeviceObserved: (AudioRouteDeviceInfo) -> Unit = {},
     private val routeEvaluator: (() -> Iec61937RouteDecision)? = null,
     private val wallClockMsProvider: () -> Long = System::currentTimeMillis,
 ) : AudioOutput {
@@ -326,8 +327,10 @@ internal class Iec61937AudioOutput(
             PlayerDiagnosticLogger.TAG_AUDIO,
             "Iec61937AudioOutput init codec=${spec.codecId} srcRate=${spec.sourceSampleRate} carrierRate=${spec.carrierSampleRate} carrierCh=${spec.carrierChannelCount} buf=$carrierBufferSizeBytes audioSession=${sink.audioSessionId}",
         )
+        sink.routedDevice?.let(onRouteDeviceObserved)
         sink.setRoutingDeviceChangeListener { routedDevice ->
             if (released) return@setRoutingDeviceChangeListener
+            onRouteDeviceObserved(routedDevice)
             if (!isRoutedDeviceAllowed(routedDevice)) {
                 routeInvalidated.set(true)
                 runCatching { sink.setVolume(0f) }

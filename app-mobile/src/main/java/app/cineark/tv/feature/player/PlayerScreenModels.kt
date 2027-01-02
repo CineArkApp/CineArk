@@ -224,11 +224,3 @@ internal fun formatIntroStatusBrief(segments: List<IntroSegment>): String {
     }
     return if (manual) "手动 $tag" else tag
 }
-
-internal fun formatIntroHudText(segments: List<IntroSegment>): String {
-    if (segments.isEmpty()) return "未识别"
-    return segments.take(2).joinToString(" / ") { seg ->
-        val lbl = if (seg.kind == IntroKind.OP) "OP" else "ED"
-        "$lbl ${fmtMs(seg.startMs)}–${fmtMs(seg.endMs)} (${introSourceDisplayName(seg.source)})"
-    }
-}

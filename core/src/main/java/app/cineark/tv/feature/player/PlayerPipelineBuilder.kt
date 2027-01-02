@@ -21,6 +21,7 @@ import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.core.model.normalizeDvProfile
 import app.cineark.tv.feature.player.ass.createCineArkAssHandler
 import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
 import app.cineark.tv.feature.player.dv.DolbyVisionRuntimeState
@@ -124,6 +125,7 @@ internal fun buildCineArkPlayerPipeline(
     autoPlay: Boolean,
     onAssIntroHints: (List<IntroSegment>) -> Unit,
     onVideoFrameRateDetected: (Float) -> Unit,
+    onVideoDecoderSelected: (decoderName: String) -> Unit = {},
     onFormatChanged: () -> Unit,
     dvCompatMode: DolbyVisionCompatMode = DolbyVisionCompatMode.DEFAULT,
     configuredAudioOutputMode: AudioOutputMode = audioOutputMode,
@@ -136,8 +138,9 @@ internal fun buildCineArkPlayerPipeline(
     onAudioOutputRuntimeEvent: ((outputToken: Long, sourceEncoding: Int, state: AudioOutputRuntimeState) -> Unit)? = null,
     dvFallbackReason: String? = null,
     activeAudioDecoderNameProvider: () -> String? = { null },
+    onAudioOutputRouteChanged: (AudioOutputRouteType) -> Unit = {},
     onAudioDecoderSelected: (mediaItemGen: Long?, decoderName: String) -> Unit = { _, _ -> },
-    onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int) -> Unit = { _, _ -> },
+    onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int, sampleRate: Int, channels: Int) -> Unit = { _, _, _, _ -> },
     subtitleOffsetMsProvider: () -> Long = { 0L },
     listenerFactory: (ExoPlayer, AssHandler) -> Player.Listener,
 ): BuiltPlayerPipeline {
@@ -201,6 +204,7 @@ internal fun buildCineArkPlayerPipeline(
         onAudioOutputRuntimeEvent = onAudioOutputRuntimeEvent,
         dvFallbackReason = dvFallbackReason,
         activeAudioDecoderNameProvider = activeAudioDecoderNameProvider,
+        onAudioOutputRouteChanged = onAudioOutputRouteChanged,
         subtitleOffsetMsProvider = subtitleOffsetMsProvider,
     )
     val (assParserFactory, extractorsFactory) = buildCineArkExtractorsFactory(newAssHandler, onAssIntroHints)
@@ -242,6 +246,7 @@ internal fun buildCineArkPlayerPipeline(
             addAnalyticsListener(
                 buildPlayerDiagnosticAnalyticsListener(
                     onVideoFrameRateDetected = onVideoFrameRateDetected,
+                    onVideoDecoderSelected = onVideoDecoderSelected,
                     onFormatChanged = onFormatChanged,
                     onAudioDecoderSelected = onAudioDecoderSelected,
                     onAudioTrackStarted = onAudioTrackStarted,
@@ -261,9 +266,10 @@ internal fun buildCineArkPlayerPipeline(
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private fun buildPlayerDiagnosticAnalyticsListener(
     onVideoFrameRateDetected: (Float) -> Unit,
+    onVideoDecoderSelected: (decoderName: String) -> Unit = {},
     onFormatChanged: () -> Unit,
     onAudioDecoderSelected: (mediaItemGen: Long?, decoderName: String) -> Unit = { _, _ -> },
-    onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int) -> Unit = { _, _ -> },
+    onAudioTrackStarted: (mediaItemGen: Long?, encoding: Int, sampleRate: Int, channels: Int) -> Unit = { _, _, _, _ -> },
 ): AnalyticsListener = object : AnalyticsListener {
     private var lastVideoFormatKey: String? = null
     private var lastAudioFormatKey: String? = null
@@ -297,6 +303,7 @@ private fun buildPlayerDiagnosticAnalyticsListener(
             PlayerDiagnosticLogger.TAG_PLAYER,
             "video_decoder_init name=$decoderName initMs=$initializationDurationMs",
         )
+        onVideoDecoderSelected(decoderName)
     }
 
     override fun onAudioInputFormatChanged(
@@ -338,7 +345,8 @@ private fun buildPlayerDiagnosticAnalyticsListener(
             "audio_track_init enc=${PlayerDiagnosticLogger.formatAudioEncodingName(audioTrackConfig.encoding)} sr=${audioTrackConfig.sampleRate} chMask=0x${audioTrackConfig.channelConfig.toString(16)} buf=${audioTrackConfig.bufferSize} offload=${audioTrackConfig.offload} tunnel=${audioTrackConfig.tunneling}",
         )
         val mediaItemGen = resolveDvMediaItemTag(eventTime.timeline, eventTime.mediaPeriodId)?.mediaItemGen
-        onAudioTrackStarted(mediaItemGen, audioTrackConfig.encoding)
+        val outChannels = app.cineark.tv.feature.player.audio.resolveAudioTrackChannelCount(audioTrackConfig.channelConfig)
+        onAudioTrackStarted(mediaItemGen, audioTrackConfig.encoding, audioTrackConfig.sampleRate, outChannels)
     }
 
     override fun onAudioTrackReleased(

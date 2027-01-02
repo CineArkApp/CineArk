@@ -131,6 +131,10 @@ class PlayerController(
     var bufferedAheadMs by mutableLongStateOf(0L); private set
     var downloadBytesPerSec by mutableLongStateOf(0L); private set
     var activeReadAheadMb by mutableIntStateOf(0); private set
+    var droppedVideoFrames by mutableIntStateOf(0); private set
+    var resolvedStreamUrl by mutableStateOf<String?>(null); private set
+    private var droppedVideoFramesBaseline: Int = 0
+    private var activeVideoDecodeMode: VideoDecodeMode = VideoDecodeMode.UNKNOWN
     var assHandler by mutableStateOf<AssHandler?>(null); private set
     var isAssActive by mutableStateOf(false); private set
     /** 当前激活播放媒体项的不可复用代次令牌（与 DV 输出模式解耦，Compose 可观察）。 */
@@ -138,6 +142,7 @@ class PlayerController(
 
     private val res = PlayerSessionResources()
     private val outputMode = PlayerOutputModeController()
+    val effectiveStreamBitrateBps: Long? get() = res.effectiveBitrateBps()
     val audioOutputMode: AudioOutputMode get() = outputMode.audioOutputMode
     val dvCompatMode: DolbyVisionCompatMode get() = outputMode.dvCompatMode
     val dvRuntimeState: DolbyVisionRuntimeState get() = outputMode.dvRuntimeState
@@ -352,10 +357,24 @@ class PlayerController(
         p.removeMediaItem(0)
         if (p.playbackState == Player.STATE_IDLE) p.prepare()
         p.playWhenReady = true; playWhenReady = true
+        droppedVideoFramesBaseline = p.videoDecoderCounters?.droppedBufferCount ?: 0
+        droppedVideoFrames = 0
+        resolvedStreamUrl = res.sessionRedirectCache[nextSrc.streamUrl]?.toString()
+        val recoveryForcedPcm = res.retriedWithFfmpegFallback && outputMode.audioOutputMode != AudioOutputMode.PCM
+        val trackSpec = outputMode.activeAudioTrackSpec
         mediaStats = PlayerMediaStats(
             streamContainer = nextSrc.container, directPlay = nextSrc.directPlay,
             audioOutputSummary = outputMode.formatCurrentAudioOutputSummary(res.retriedWithFfmpegFallback),
             dvRuntimeState = outputMode.dvRuntimeState,
+            videoDecodeMode = activeVideoDecodeMode,
+            audioOutputState = outputMode.audioRuntimeState,
+            audioSpeedForcedPcm = outputMode.forcePcmAudioForSpeed,
+            audioRecoveryForcedPcm = recoveryForcedPcm,
+            audioTrackEncoding = trackSpec?.encoding ?: androidx.media3.common.Format.NO_VALUE,
+            audioTrackSampleRate = trackSpec?.sampleRate ?: 0,
+            audioTrackChannels = trackSpec?.channels ?: 0,
+            audioOutputRoute = outputMode.activeAudioOutputRoute,
+            transcodeReasons = nextSrc.transcodeReasons,
         )
         tracksRevision += 1
         refreshMediaStats()
@@ -505,10 +524,20 @@ class PlayerController(
             val (effectiveAudioMode, audioGen) = outputMode.stageAudioRuntimeForBuild(forceFfmpegFallback)
             val dvGen = outputMode.stageDvRuntimeForBuild(forceDvFallback, res.dvFallbackReason, forceDvP81Fallback)
             val mediaItemGen = outputMode.currentDvMediaItemGeneration()
+            activeVideoDecodeMode = VideoDecodeMode.UNKNOWN
+            droppedVideoFramesBaseline = 0
+            droppedVideoFrames = 0
+            resolvedStreamUrl = res.sessionRedirectCache[source.streamUrl]?.toString()
+            val recoveryForcedPcm = forceFfmpegFallback && outputMode.audioOutputMode != AudioOutputMode.PCM
             mediaStats = PlayerMediaStats(
                 streamContainer = source.container, directPlay = source.directPlay,
                 audioOutputSummary = outputMode.formatCurrentAudioOutputSummary(forceFfmpegFallback),
                 dvRuntimeState = outputMode.dvRuntimeState,
+                videoDecodeMode = VideoDecodeMode.UNKNOWN,
+                audioOutputState = outputMode.audioRuntimeState,
+                audioSpeedForcedPcm = outputMode.forcePcmAudioForSpeed,
+                audioRecoveryForcedPcm = recoveryForcedPcm,
+                transcodeReasons = source.transcodeReasons,
             )
             assHandler?.release(); isAssActive = false
             activeReadAheadMb = effectiveBufferConfig.readAheadBytes / (1024 * 1024)
@@ -538,6 +567,17 @@ class PlayerController(
                 dvFallbackReason = res.dvFallbackReason,
                 onAssIntroHints = { hints -> introDanmaku.mergeAssStyleIntroSegments(hints) },
                 onVideoFrameRateDetected = { fps -> onVideoFrameRateDetected?.invoke(fps) },
+                onVideoDecoderSelected = { decoderName ->
+                    val nextMode = if (isSoftwareVideoDecoderName(decoderName)) {
+                        VideoDecodeMode.SOFTWARE
+                    } else {
+                        VideoDecodeMode.HARDWARE
+                    }
+                    if (activeVideoDecodeMode != nextMode) {
+                        activeVideoDecodeMode = nextMode
+                        refreshMediaStats()
+                    }
+                },
                 onFormatChanged = ::refreshMediaStats,
                 subtitleOffsetMsProvider = { subtitleOffsetMsVolatile },
                 listenerFactory = { exoPlayer, newAssHandler ->
@@ -675,10 +715,20 @@ class PlayerController(
 
     private fun refreshMediaStats() {
         val p = player ?: return
+        val recoveryForcedPcm = res.retriedWithFfmpegFallback && outputMode.audioOutputMode != AudioOutputMode.PCM
+        val trackSpec = outputMode.activeAudioTrackSpec
         val (stats, combinedBitrate) = extractSelectedPlayerMediaStats(
             player = p, source = res.lastSource, dvFallbackActive = res.retriedWithDvFallback,
             audioOutputSummary = outputMode.formatCurrentAudioOutputSummary(res.retriedWithFfmpegFallback),
             dvRuntimeState = outputMode.dvRuntimeState,
+            videoDecodeMode = activeVideoDecodeMode,
+            audioOutputState = outputMode.audioRuntimeState,
+            audioSpeedForcedPcm = outputMode.forcePcmAudioForSpeed,
+            audioRecoveryForcedPcm = recoveryForcedPcm,
+            audioTrackEncoding = trackSpec?.encoding ?: androidx.media3.common.Format.NO_VALUE,
+            audioTrackSampleRate = trackSpec?.sampleRate ?: 0,
+            audioTrackChannels = trackSpec?.channels ?: 0,
+            audioOutputRoute = outputMode.activeAudioOutputRoute,
         )
         if (combinedBitrate != null) res.detectedBitrateBps = combinedBitrate
         mediaStats = stats
@@ -808,6 +858,7 @@ class PlayerController(
     }
 
     private val tickRunnable = object : Runnable {
+        @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
         override fun run() {
             val p = player
             val playing = p?.isPlaying == true
@@ -825,6 +876,11 @@ class PlayerController(
                     bufferedAheadMs = tel.bufferedAheadMs
                     activeReadAheadMb = tel.activeReadAheadMb
                     downloadBytesPerSec = tel.downloadBytesPerSec
+                    val totalDropped = p.videoDecoderCounters?.droppedBufferCount ?: 0
+                    val currentDropped = (totalDropped - droppedVideoFramesBaseline).coerceAtLeast(0)
+                    if (currentDropped != droppedVideoFrames) droppedVideoFrames = currentDropped
+                    val redirectTarget = res.lastSource?.streamUrl?.let { res.sessionRedirectCache[it]?.toString() }
+                    if (redirectTarget != resolvedStreamUrl) resolvedStreamUrl = redirectTarget
                     if (playing && !playbackEnded && preloadSlot.preloadedNextItemId == null) {
                         onPreloadCheckTick?.invoke(pos, effectiveDurationMs(), tel.bufferedPosMs)
                     }

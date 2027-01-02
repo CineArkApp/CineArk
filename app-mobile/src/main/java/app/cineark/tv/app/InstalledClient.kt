@@ -6,6 +6,7 @@ import app.cineark.tv.BuildConfig
 import app.cineark.tv.core.ClientPlatform
 import app.cineark.tv.core.DeviceSettingsSchema
 import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.feature.player.buildDeviceAudioSink
 import app.cineark.tv.feature.settings.MobileSettingsStore
@@ -31,9 +32,11 @@ class InstalledClient : ClientPlatform {
         onAudioOutputRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit,
         onAudioOutputRuntimeEvent: ((Long, Int, AudioOutputRuntimeState) -> Unit)?,
         activeAudioDecoderNameProvider: () -> String?,
+        onAudioOutputRouteChanged: (AudioOutputRouteType) -> Unit,
         defaultSink: () -> AudioSink?,
     ): AudioSink? = buildDeviceAudioSink(
         context, effectiveAudioOutputMode, enableFloatOutput, enableAudioTrackPlaybackParams,
-        onAudioOutputRuntimeStateChanged, onAudioOutputRuntimeEvent, activeAudioDecoderNameProvider, defaultSink,
+        onAudioOutputRuntimeStateChanged, onAudioOutputRuntimeEvent, activeAudioDecoderNameProvider,
+        onAudioOutputRouteChanged, defaultSink,
     )
 }

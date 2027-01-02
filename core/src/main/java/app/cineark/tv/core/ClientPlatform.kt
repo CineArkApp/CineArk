@@ -3,6 +3,7 @@ package app.cineark.tv.core
 import android.content.Context
 import androidx.media3.exoplayer.audio.AudioSink
 import app.cineark.tv.core.settings.AudioOutputMode
+import app.cineark.tv.feature.player.audio.AudioOutputRouteType
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import java.util.ServiceLoader
 
@@ -43,6 +44,7 @@ interface ClientPlatform {
         onAudioOutputRuntimeStateChanged: (AudioOutputRuntimeState) -> Unit,
         onAudioOutputRuntimeEvent: ((Long, Int, AudioOutputRuntimeState) -> Unit)?,
         activeAudioDecoderNameProvider: () -> String?,
+        onAudioOutputRouteChanged: (AudioOutputRouteType) -> Unit = {},
         defaultSink: () -> AudioSink?,
     ): AudioSink?
 }

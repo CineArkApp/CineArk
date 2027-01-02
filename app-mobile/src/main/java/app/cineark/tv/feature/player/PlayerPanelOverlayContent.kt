@@ -261,11 +261,18 @@ internal fun BoxScope.PlayerBentoOrSheetOverlay(
         onClearIntroMark(session.item, dur)
         onShowToast("已清除手动标记")
     }
+    val onDoSetShowInfoHud: (Boolean) -> Unit = { visible ->
+        if (visible) {
+            onSetReturnToOsd(false)
+            onSetOsdRestoreFocusTarget(null)
+        }
+        onSetShowInfoHud(visible)
+    }
     PlaybackPanel(
         panelKind, session, controller, profile,
         settings, settingsStore, aspectMode, showInfoHud,
         panelSubRoute, panelOpenedDirectlyToSub, returnToOsdOnOverlayClose, onSetPanelSubRoute,
-        onSetPanelOpenedDirectlyToSub, onSetShowInfoHud, onCloseSidePanelOneStep, onOpenItemDetails,
+        onSetPanelOpenedDirectlyToSub, onDoSetShowInfoHud, onCloseSidePanelOneStep, onOpenItemDetails,
         onTabChange, onAspectModeChange, onSpeedChanged, onDoSwitchVersion,
         panelProgress, onDoMarkIntroStart, onDoMarkIntroEnd, onDoMarkOutroStart,
         onDoClearIntroMark,

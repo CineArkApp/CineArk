@@ -318,9 +318,10 @@ class PlaybackBufferingTest {
 
     @Test
     fun formatBufferHudTextFormatsSpeedAndReadAhead() {
-        assertEquals("已缓冲 42s · 18.5 MB/s · 堆外预读 48M", formatBufferHudText(42_500L, (18.5 * 1024 * 1024).toLong(), 48))
+        assertEquals("已缓冲 42s · 18.5 MB/s", formatBufferHudText(42_500L, (18.5 * 1024 * 1024).toLong(), 48))
         assertEquals("已缓冲 12s · 512 KB/s", formatBufferHudText(12_000L, 512L * 1024L, 0))
-        assertEquals("已缓冲 5s · 空闲", formatBufferHudText(5_000L, 0L, 0))
+        assertEquals("已缓冲 5s · 已就绪", formatBufferHudText(5_000L, 0L, 0))
+        assertEquals("已缓冲 0s · 缓冲中", formatBufferHudText(0L, 0L, 0))
     }
 
     @Test

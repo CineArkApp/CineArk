@@ -80,7 +80,11 @@ internal fun BoxScope.PlaybackControls(
         },
         onSkipIntro = { seg -> controller.player?.seekTo(seg.endMs); onBumpOsdHide() },
         onOpenPanelTab = { target, sub -> onOpenPanel(target, sub, true, null) },
-        onToggleInfoHud = { onSetShowInfoHud(!showInfoHud) },
+        onToggleInfoHud = {
+            val next = !showInfoHud
+            onSetShowInfoHud(next)
+            if (next) onSetOsdVisible(false)
+        },
         onLockScreen = {
             onSetScreenLocked(true); onSetOsdVisible(false); onSetLockOverlayVisible(true); onBumpLockOverlay()
         },

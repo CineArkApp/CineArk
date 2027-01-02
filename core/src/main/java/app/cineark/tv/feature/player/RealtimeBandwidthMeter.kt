@@ -155,22 +155,20 @@ internal fun estimateReadAheadBufferedMs(
     return ((readAheadBufferedBytes.toLong() * 1000L) / bytesPerSec).coerceAtMost(600_000L)
 }
 
-/** 格式化 HUD 中的缓冲时长、实时下载速率与堆外预读占用。 */
+/** 格式化 HUD 中的缓冲时长与实时下载速率（不暴露堆外预读等底层实现词）。 */
 fun formatBufferHudText(
     bufferedAheadMs: Long,
     downloadBytesPerSec: Long,
-    readAheadMb: Int,
+    @Suppress("UNUSED_PARAMETER") readAheadMb: Int = 0,
 ): String {
     val bufferedSec = (bufferedAheadMs.coerceAtLeast(0L) / 1000L)
     val speedText = when {
-        downloadBytesPerSec >= 1024L * 1024L -> "%.1f MB/s".format(downloadBytesPerSec / (1024.0 * 1024.0))
-        downloadBytesPerSec >= 1024L -> "%d KB/s".format(downloadBytesPerSec / 1024L)
-        else -> "空闲"
+        downloadBytesPerSec >= 1024L * 1024L -> "%.1f MB/s".format(java.util.Locale.ROOT, downloadBytesPerSec / (1024.0 * 1024.0))
+        downloadBytesPerSec >= 1024L -> "%d KB/s".format(java.util.Locale.ROOT, downloadBytesPerSec / 1024L)
+        bufferedSec > 0L -> "已就绪"
+        else -> "缓冲中"
     }
-    return buildString {
-        append("已缓冲 ${bufferedSec}s · $speedText")
-        if (readAheadMb > 0) append(" · 堆外预读 ${readAheadMb}M")
-    }
+    return "已缓冲 ${bufferedSec}s · $speedText"
 }
 
 

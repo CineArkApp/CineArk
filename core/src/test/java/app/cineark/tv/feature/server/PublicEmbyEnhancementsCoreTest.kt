@@ -855,6 +855,8 @@ class PublicEmbyEnhancementsCoreTest {
         assertEquals(3840, ver.videoWidth)
         assertEquals(2160, ver.videoHeight)
         assertEquals(10, ver.videoBitDepth)
+        assertEquals(34_200_000L, ver.videoBitrate)
+        assertEquals(1_850_000L, ver.audioTracks.single().bitrate)
         assertEquals(2, ver.subtitleTracks.size)
 
         val namelessParsed = parser.mapItem(

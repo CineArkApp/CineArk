@@ -335,7 +335,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                         vProfile = s.str("Profile").trim().takeIf { it.isNotEmpty() }
                         vLevel = formatVideoCodecLevel(vCodec, s.str("Level").trim())
                         vBitDepth = s.int("BitDepth")?.takeIf { it > 0 }
-                        vBitrate = s.long("Bitrate")?.takeIf { it > 0 }
+                        vBitrate = (s.long("BitRate") ?: s.long("Bitrate"))?.takeIf { it > 0 }
                         vColorSpace = parseVideoColorSpaceLabel(s)
                     }
                     "Audio" -> {
@@ -358,7 +358,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                             isDefault = s.bool("IsDefault"),
                             isForced = s.bool("IsForced"),
                             sampleRate = s.int("SampleRate")?.takeIf { it > 0 },
-                            bitrate = s.long("Bitrate")?.takeIf { it > 0 },
+                            bitrate = (s.long("BitRate") ?: s.long("Bitrate"))?.takeIf { it > 0 },
                         )
                         audioOrder += 1
                         val rank = codecRank * 100 + (chCount ?: 0)
@@ -423,7 +423,7 @@ internal class LibraryItemParser(rawBase: String, private val token: String?, pr
                 id = srcId,
                 name = rawName.ifBlank { resolvedRes ?: "默认片源" },
                 container = src.str("Container").takeIf { it.isNotBlank() },
-                bitrate = src.long("Bitrate")?.takeIf { it > 0 },
+                bitrate = (src.long("Bitrate") ?: src.long("BitRate"))?.takeIf { it > 0 },
                 sizeBytes = src.long("Size")?.takeIf { it > 0 },
                 resolution = resolvedRes,
                 videoCodec = resolvedVideoCodec,

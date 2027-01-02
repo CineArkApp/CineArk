@@ -1,6 +1,9 @@
 package app.cineark.tv.feature.player
 
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
@@ -27,6 +31,12 @@ import app.cineark.tv.feature.settings.rememberTvSettings
 import app.cineark.tv.feature.state.PlayerSession
 import kotlinx.coroutines.flow.MutableStateFlow
 import okhttp3.OkHttpClient
+
+internal fun shouldShowTvInfoHud(
+    showInfoHud: Boolean,
+    hasController: Boolean,
+    hasError: Boolean,
+): Boolean = showInfoHud && hasController && !hasError
 
 /**
  * CineArk 播放页 V2（直觉化电视遥控交互 + 分段快翻选集 + 四标签融合侧边栏）：
@@ -271,7 +281,7 @@ fun PlayerScreen(
             session = session, controller = controller, player = player, displayTitle = displayTitle,
             settings = settings, tvSettings = tvSettings,
             aspectMode = ui.aspectMode, displayRateController = displayRateController, statusToast = ui.statusToast,
-            exitHintVisible = ui.exitHintVisible, hasModalOverlay = hasModalOverlay, hasError = hasError,
+            exitHintVisible = ui.exitHintVisible, hasModalOverlay = hasModalOverlay, panelOpen = ui.panel != null, hasError = hasError,
             isPaused = isPaused, showInfoHud = ui.showInfoHud, osdVisible = ui.osdVisible,
             seekOriginMs = activeSeekOriginMs, seekPreviewMs = activeSeekPreviewMs,
             previewBitmap = previewBitmap, showSkipPill = showSkipPill, promptSeg = promptSeg,
@@ -325,5 +335,21 @@ fun PlayerScreen(
             onMarkIntroStart = onMarkIntroStart, onMarkIntroEnd = onMarkIntroEnd,
             onMarkOutroStart = onMarkOutroStart, onClearIntroMark = onClearIntroMark,
         )
+
+        // 左上角 0dp 贴边播放信息 HUD：置于面板与抽屉最上层，点击「更多设置 → 播放信息」即刻显示且全程常驻，不抢占遥控器焦点。
+        AnimatedVisibility(
+            visible = shouldShowTvInfoHud(ui.showInfoHud, controller != null, hasError),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.TopStart),
+        ) {
+            if (controller != null) {
+                PlayerInfoHud(
+                    controller = controller,
+                    displayOutputInfo = displayRateController?.currentDisplayOutputInfo ?: PlayerDisplayOutputInfo(),
+                    session = session,
+                )
+            }
+        }
     }
 }
