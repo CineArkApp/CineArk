@@ -47,6 +47,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +77,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -167,6 +169,64 @@ internal fun formatHubServerFilterLabel(
     return personalServerDisplayName(srv)
 }
 
+internal const val TV_HUB_GRID_TOP_PIVOT_DP = 20f
+
+internal data class HubVisibleGridSlot(
+    val flatIndex: Int,
+    val offsetX: Int,
+    val offsetY: Int,
+    val height: Int,
+)
+
+/**
+ * 影库网格动态纵向枢轴（归一化 dp）：
+ * - 当聚焦卡片位于多服务器分组标题正下方第一行时，预留分组标题 + 行距（约 80dp，随字体缩放微调），完整露出服务器标题；
+ * - 同组内第 2、3… 行以及单服/已筛选模式对齐网格顶部 20dp，上方零残缺进度条且同屏完整展示两整行卡片。
+ */
+internal fun resolveHubGridPivotDp(
+    belowSectionHeader: Boolean,
+    fontScale: Float = 1f,
+): Dp {
+    if (!belowSectionHeader) return TV_HUB_GRID_TOP_PIVOT_DP.dp
+    val clampedFont = fontScale.coerceIn(0.90f, 1.15f)
+    return (56f + 24f * clampedFont).dp
+}
+
+/**
+ * 从当前可见网格项中解析按 ↓ 进入网格时应落焦的「当前可见首卡」扁平索引：
+ * - 跳过非可聚焦的分组标题项；
+ * - 优先选择顶部完整位于视口内（`offsetY >= -16`）的最左上可聚焦项，避免误选顶部被裁切一半的残行；
+ * - 若视口内暂无顶部未裁切项（如极矮窗口），回退至当前可见区域内首个可聚焦项；仍无则返回 null。
+ */
+internal fun resolveHubVisibleEntryFlatIndex(
+    visibleSlots: List<HubVisibleGridSlot>,
+    focusableFlatIndices: Set<Int>,
+): Int? {
+    if (visibleSlots.isEmpty() || focusableFlatIndices.isEmpty()) return null
+    val focusableVisible = visibleSlots
+        .filter { it.flatIndex in focusableFlatIndices }
+        .sortedWith(compareBy<HubVisibleGridSlot> { it.offsetY }.thenBy { it.offsetX })
+    if (focusableVisible.isEmpty()) return null
+    return focusableVisible.firstOrNull { it.offsetY >= -16 }?.flatIndex
+        ?: focusableVisible.firstOrNull { it.offsetY + it.height / 2 > 0 }?.flatIndex
+        ?: focusableVisible.first().flatIndex
+}
+
+private fun LazyGridState.resolveVisibleEntryIndex(
+    focusableFlatIndices: Set<Int>,
+    fallbackIndex: Int,
+): Int {
+    val visibleSlots = layoutInfo.visibleItemsInfo.map { info ->
+        HubVisibleGridSlot(
+            flatIndex = info.index,
+            offsetX = info.offset.x,
+            offsetY = info.offset.y,
+            height = info.size.height,
+        )
+    }
+    return resolveHubVisibleEntryFlatIndex(visibleSlots, focusableFlatIndices) ?: fallbackIndex
+}
+
 internal fun <T> filterHubServerSections(
     sections: List<T>,
     effectiveServerId: String?,
@@ -241,7 +301,8 @@ internal fun TvDashboardHubContent(
     val segRequesters = remember { HUB_SUB_TABS.associate { (tab, _) -> tab to FocusRequester() } }
     val manageLayoutButtonFocus = rememberTrackedFocusRequester()
     val filterButtonFocus = rememberTrackedFocusRequester()
-    val firstContentRequester = remember { FocusRequester() }
+    val firstContentFocus = rememberTrackedFocusRequester()
+    val firstContentRequester = firstContentFocus.requester
     val returnCardFocus = rememberTrackedFocusRequester()
     val popoverFirstRequester = remember { FocusRequester() }
     val manageLayoutButtonRequester = manageLayoutButtonFocus.requester
@@ -256,15 +317,20 @@ internal fun TvDashboardHubContent(
         else -> favoritesGridState
     }
 
+    var focusedRowNeedsHeaderClearance by remember(selectedSubTab) { mutableStateOf(false) }
+
     val focusGridContentFromSubBar: () -> Boolean = {
-        if (runCatching { firstContentRequester.requestFocus() }.isSuccess) {
+        if (firstContentFocus.isAttached && runCatching { firstContentRequester.requestFocus() }.isSuccess) {
             true
         } else if (activeGridStateForSubTab.layoutInfo.totalItemsCount > 0) {
             scope.launch {
-                activeGridStateForSubTab.scrollToItem(0)
+                if (activeGridStateForSubTab.layoutInfo.visibleItemsInfo.isEmpty()) {
+                    activeGridStateForSubTab.scrollToItem(0)
+                }
                 withFrameNanos { }
                 for (attempt in 0 until 6) {
-                    if (runCatching { firstContentRequester.requestFocus() }.isSuccess) break
+                    if (firstContentFocus.isAttached && runCatching { firstContentRequester.requestFocus() }.isSuccess) break
+                    if (attempt == 2) activeGridStateForSubTab.scrollToItem(0)
                     delay(16)
                 }
             }
@@ -466,6 +532,19 @@ internal fun TvDashboardHubContent(
         onDispose { onServerPopoverTopBarBlockedChanged(false) }
     }
 
+    // 影库二段式返回：焦点位于网格内容区时，第 1 次按返回先同步退焦至当前次级标签再回顶，避免卡片卸载丢焦；第 2 次再回首页。
+    ArkBackHandler(enabled = !hasModal && !showServerPopover && hubGridFocused) {
+        focusedRowNeedsHeaderClearance = false
+        focusActiveSegTab()
+        scope.launch {
+            if (activeGridStateForSubTab.firstVisibleItemIndex > 0 ||
+                activeGridStateForSubTab.firstVisibleItemScrollOffset > 0
+            ) {
+                activeGridStateForSubTab.scrollToItem(0)
+            }
+        }
+    }
+
     ArkBackHandler(enabled = showServerPopover) {
         showServerPopover = false
     }
@@ -629,15 +708,25 @@ internal fun TvDashboardHubContent(
 
             Spacer(Modifier.height(10.dp))
 
-            val hubGridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
+            val hubGridPivotSpec = rememberArkPivotBringIntoViewSpec(
+                pivotOffsetDp = TV_HUB_GRID_TOP_PIVOT_DP.dp,
+                pivotOffsetDpProvider = {
+                    resolveHubGridPivotDp(
+                        belowSectionHeader = focusedRowNeedsHeaderClearance,
+                        fontScale = density.fontScale,
+                    )
+                },
+            )
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
                     .onFocusChanged { hubGridFocused = it.hasFocus }
                     .arkVerticalEdgeFade(
-                        topFadeHeight = 22.dp,
+                        topFadeHeight = 16.dp,
+                        bottomFadeHeight = 28.dp,
                         showTopFade = activeGridStateForSubTab.canScrollBackward,
+                        showBottomFade = activeGridStateForSubTab.canScrollForward,
                     ),
             ) {
             CompositionLocalProvider(LocalBringIntoViewSpec provides hubGridPivotSpec) {
@@ -651,11 +740,13 @@ internal fun TvDashboardHubContent(
                     marginH = marginH,
                     cardAppearance = cardAppearance,
                     firstCardRequester = firstContentRequester,
+                    firstCardFocusAttachment = firstContentFocus.attachment,
                     returnFocusItemKey = activeReturnKeyForTab,
                     returnFallbackFlatIndex = activeReturnFallbackIdxForTab,
                     returnCardFocusRequester = returnCardFocusRequester,
                     returnCardFocusAttachment = returnCardFocus.attachment,
                     onMoveUpToSubBar = focusActiveSegTab,
+                    onFocusedRowHeaderClearanceChanged = { focusedRowNeedsHeaderClearance = it },
                     onItemClick = { card, flatIdx ->
                         onSaveReturnFocus?.invoke(DashboardReturnFocus(HUB_HISTORY_SECTION_KEY, card.key, flatIdx))
                         onPersonalClick(card)
@@ -680,10 +771,12 @@ internal fun TvDashboardHubContent(
                     marginH = marginH,
                     cardAppearance = cardAppearance,
                     firstCardRequester = firstContentRequester,
+                    firstCardFocusAttachment = firstContentFocus.attachment,
                     returnFocusItemKey = activeReturnKeyForTab,
                     returnCardFocusRequester = returnCardFocusRequester,
                     returnCardFocusAttachment = returnCardFocus.attachment,
                     onMoveUpToSubBar = focusActiveSegTab,
+                    onFocusedRowHeaderClearanceChanged = { focusedRowNeedsHeaderClearance = it },
                     onOpenLibraryView = { srv, view, flatIdx ->
                         onSaveReturnFocus?.invoke(
                             DashboardReturnFocus(HUB_LIBRARY_SECTION_KEY, "${srv.id}:${view.id}", flatIdx),
@@ -702,11 +795,13 @@ internal fun TvDashboardHubContent(
                     marginH = marginH,
                     cardAppearance = cardAppearance,
                     firstCardRequester = firstContentRequester,
+                    firstCardFocusAttachment = firstContentFocus.attachment,
                     returnFocusItemKey = activeReturnKeyForTab,
                     returnFallbackFlatIndex = activeReturnFallbackIdxForTab,
                     returnCardFocusRequester = returnCardFocusRequester,
                     returnCardFocusAttachment = returnCardFocus.attachment,
                     onMoveUpToSubBar = focusActiveSegTab,
+                    onFocusedRowHeaderClearanceChanged = { focusedRowNeedsHeaderClearance = it },
                     onItemClick = { card, flatIdx ->
                         onSaveReturnFocus?.invoke(DashboardReturnFocus(HUB_FAVORITES_SECTION_KEY, card.key, flatIdx))
                         onPersonalClick(card)
@@ -1012,8 +1107,10 @@ private fun TvHubSectionHeader(
     errorMessage: String? = null,
     retrying: Boolean = false,
     retryFocusRequester: FocusRequester? = null,
+    retryFocusAttachment: FocusAttachmentCounter? = null,
     onRetry: (() -> Unit)? = null,
     onMoveUpToSubBar: (() -> Unit)? = null,
+    onRetryFocused: (() -> Unit)? = null,
     topSpace: androidx.compose.ui.unit.Dp = 6.dp,
 ) {
     Row(
@@ -1068,13 +1165,26 @@ private fun TvHubSectionHeader(
             PersonalFrostedRetryButton(
                 retrying = retrying,
                 focusRequester = retryFocusRequester,
-                modifier = if (onMoveUpToSubBar != null) {
-                    Modifier.onPreviewKeyEvent { ev ->
-                        if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
-                            onMoveUpToSubBar(); true
-                        } else false
-                    }
-                } else Modifier,
+                modifier = Modifier
+                    .then(
+                        if (retryFocusRequester != null && retryFocusAttachment != null) {
+                            Modifier.trackFocusAttachment(retryFocusAttachment)
+                        } else Modifier,
+                    )
+                    .then(
+                        if (onRetryFocused != null) {
+                            Modifier.onFocusChanged { if (it.isFocused || it.hasFocus) onRetryFocused() }
+                        } else Modifier,
+                    )
+                    .then(
+                        if (onMoveUpToSubBar != null) {
+                            Modifier.onPreviewKeyEvent { ev ->
+                                if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                    onMoveUpToSubBar(); true
+                                } else false
+                            }
+                        } else Modifier,
+                    ),
                 onClick = onRetry,
             )
         } else if (!countLabel.isNullOrBlank()) {
@@ -1098,11 +1208,13 @@ private fun TvHubHistoryGrid(
     marginH: androidx.compose.ui.unit.Dp,
     cardAppearance: DashboardCardAppearance,
     firstCardRequester: FocusRequester,
+    firstCardFocusAttachment: FocusAttachmentCounter? = null,
     returnFocusItemKey: String?,
     returnFallbackFlatIndex: Int? = null,
     returnCardFocusRequester: FocusRequester,
     returnCardFocusAttachment: FocusAttachmentCounter? = null,
     onMoveUpToSubBar: () -> Unit,
+    onFocusedRowHeaderClearanceChanged: (Boolean) -> Unit = {},
     onItemClick: (PersonalCard, Int) -> Unit,
     onItemMoreClick: (PersonalCard, Int) -> Unit,
     onRetryServer: (String) -> Unit,
@@ -1145,12 +1257,31 @@ private fun TvHubHistoryGrid(
             flatCards.minByOrNull { kotlin.math.abs(it.first - want) }?.second
         }
     }
+    val focusableFlatIndices = remember(visibleSections, showSectionHeaders) {
+        buildSet {
+            var cursor = 0
+            visibleSections.forEach { sec ->
+                if (showSectionHeaders || sec.isError) {
+                    if (sec.isError) add(cursor)
+                    cursor += 1
+                }
+                repeat(sec.cards.size) {
+                    add(cursor)
+                    cursor += 1
+                }
+            }
+        }
+    }
+    val firstFocusableFlatIdx = remember(focusableFlatIndices) { focusableFlatIndices.minOrNull() ?: 0 }
+    val entryFlatIdxState = remember(gridState, focusableFlatIndices, firstFocusableFlatIdx) {
+        derivedStateOf { gridState.resolveVisibleEntryIndex(focusableFlatIndices, firstFocusableFlatIdx) }
+    }
     val cols = 4
     var firstBound = false
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(cols),
-        contentPadding = PaddingValues(start = marginH, end = marginH, top = 20.dp, bottom = 56.dp),
+        contentPadding = PaddingValues(start = marginH, end = marginH, top = 20.dp, bottom = 36.dp),
         horizontalArrangement = Arrangement.spacedBy(18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp),
         modifier = modifier,
@@ -1158,7 +1289,9 @@ private fun TvHubHistoryGrid(
         var flatCursor = 0
         visibleSections.forEachIndexed { secIdx, section ->
             val isFirstFocusableSection = secIdx == 0
-            if (showSectionHeaders || section.isError) {
+            val sectionHasHeader = showSectionHeaders || section.isError
+            if (sectionHasHeader) {
+                val hdrFlatIdx = flatCursor
                 val bindRetryAsFirst = section.isError && !firstBound
                 if (bindRetryAsFirst) firstBound = true
                 flatCursor += 1
@@ -1166,15 +1299,18 @@ private fun TvHubHistoryGrid(
                     key = "tv_hist_hdr_${section.server.id}",
                     span = { GridItemSpan(maxLineSpan) },
                 ) {
+                    val isEntryTarget = section.isError && entryFlatIdxState.value == hdrFlatIdx
                     TvHubSectionHeader(
                         serverName = personalServerDisplayName(section.server, section.cards),
                         isMainServer = section.server.id == activeServerId,
                         countLabel = if (section.cards.isNotEmpty()) "${section.cards.size} 项" else null,
                         errorMessage = if (section.isError) section.errorMessage ?: "连接超时" else null,
                         retrying = section.retrying,
-                        retryFocusRequester = if (bindRetryAsFirst) firstCardRequester else null,
+                        retryFocusRequester = if (isEntryTarget) firstCardRequester else null,
+                        retryFocusAttachment = if (isEntryTarget) firstCardFocusAttachment else null,
                         onRetry = if (section.isError) ({ onRetryServer(section.server.id) }) else null,
                         onMoveUpToSubBar = if (bindRetryAsFirst) onMoveUpToSubBar else null,
+                        onRetryFocused = { onFocusedRowHeaderClearanceChanged(false) },
                         topSpace = if (secIdx == 0) 2.dp else 14.dp,
                     )
                 }
@@ -1190,6 +1326,8 @@ private fun TvHubHistoryGrid(
             ) { idx, card ->
                 val flatIdx = sectionStartFlatIdx + idx
                 val isFirstRowOfFirstSection = bindCardsAsFirstRow && idx < cols
+                val isFirstRowUnderHeader = sectionHasHeader && idx < cols
+                val isEntryTarget = entryFlatIdxState.value == flatIdx
                 val isReturnBind = card.key == resolvedReturnCardKey
                 PersonalResumeCard(
                     card = card,
@@ -1197,15 +1335,23 @@ private fun TvHubHistoryGrid(
                     rowFocused = true,
                     cardAppearance = cardAppearance,
                     focusScale = 1.06f,
-                    cardFocusRequester = if (bindCardsAsFirstRow && idx == 0) firstCardRequester else null,
+                    cardFocusRequester = if (isEntryTarget) firstCardRequester else null,
                     secondaryFocusRequester = if (isReturnBind) returnCardFocusRequester else null,
-                    focusModifier = if (isFirstRowOfFirstSection) {
-                        Modifier.onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
-                                onMoveUpToSubBar(); true
-                            } else false
+                    focusModifier = Modifier
+                        .onFocusChanged {
+                            if (it.isFocused || it.hasFocus) {
+                                onFocusedRowHeaderClearanceChanged(isFirstRowUnderHeader)
+                            }
                         }
-                    } else Modifier,
+                        .then(
+                            if (isFirstRowOfFirstSection) {
+                                Modifier.onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                        onMoveUpToSubBar(); true
+                                    } else false
+                                }
+                            } else Modifier,
+                        ),
                     onClick = { onItemClick(card, flatIdx) },
                     onMoreClick = { onItemMoreClick(card, flatIdx) },
                     onCardFocused = { url ->
@@ -1214,6 +1360,11 @@ private fun TvHubHistoryGrid(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (isEntryTarget && firstCardFocusAttachment != null) {
+                                Modifier.trackFocusAttachment(firstCardFocusAttachment)
+                            } else Modifier,
+                        )
                         .then(
                             if (isReturnBind && returnCardFocusAttachment != null) {
                                 Modifier.trackFocusAttachment(returnCardFocusAttachment)
@@ -1235,10 +1386,12 @@ private fun TvHubLibrariesGrid(
     marginH: androidx.compose.ui.unit.Dp,
     cardAppearance: DashboardCardAppearance,
     firstCardRequester: FocusRequester,
+    firstCardFocusAttachment: FocusAttachmentCounter? = null,
     returnFocusItemKey: String?,
     returnCardFocusRequester: FocusRequester,
     returnCardFocusAttachment: FocusAttachmentCounter? = null,
     onMoveUpToSubBar: () -> Unit,
+    onFocusedRowHeaderClearanceChanged: (Boolean) -> Unit = {},
     onOpenLibraryView: (MediaServer, MediaLibraryView, Int) -> Unit,
     onRetryServer: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -1261,37 +1414,66 @@ private fun TvHubLibrariesGrid(
         )
         return
     }
+    val focusableFlatIndices = remember(visibleSections, showSectionHeaders) {
+        buildSet {
+            var cursor = 0
+            visibleSections.forEach { sec ->
+                val hasError = !sec.error.isNullOrBlank()
+                if (showSectionHeaders || hasError) {
+                    if (hasError) add(cursor)
+                    cursor += 1
+                }
+                if (sec.loading && sec.views.isEmpty()) {
+                    cursor += 1
+                } else {
+                    repeat(sec.views.size) {
+                        add(cursor)
+                        cursor += 1
+                    }
+                }
+            }
+        }
+    }
+    val firstFocusableFlatIdx = remember(focusableFlatIndices) { focusableFlatIndices.minOrNull() ?: 0 }
+    val entryFlatIdxState = remember(gridState, focusableFlatIndices, firstFocusableFlatIdx) {
+        derivedStateOf { gridState.resolveVisibleEntryIndex(focusableFlatIndices, firstFocusableFlatIdx) }
+    }
     val cols = 4
     var gridFocused by remember { mutableStateOf(false) }
     var firstBound = false
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(cols),
-        contentPadding = PaddingValues(start = marginH, end = marginH, top = 20.dp, bottom = 56.dp),
+        contentPadding = PaddingValues(start = marginH, end = marginH, top = 20.dp, bottom = 44.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
         modifier = modifier.onFocusChanged { gridFocused = it.hasFocus },
     ) {
         var flatCursor = 0
         visibleSections.forEachIndexed { secIdx, section ->
-            val isFirstSection = secIdx == 0
-            if (showSectionHeaders || !section.error.isNullOrBlank()) {
-                val bindRetryAsFirst = !section.error.isNullOrBlank() && !firstBound
+            val hasError = !section.error.isNullOrBlank()
+            val sectionHasHeader = showSectionHeaders || hasError
+            if (sectionHasHeader) {
+                val hdrFlatIdx = flatCursor
+                val bindRetryAsFirst = hasError && !firstBound
                 if (bindRetryAsFirst) firstBound = true
                 flatCursor += 1
                 item(
                     key = "tv_lib_hdr_${section.server.id}",
                     span = { GridItemSpan(maxLineSpan) },
                 ) {
+                    val isEntryTarget = hasError && entryFlatIdxState.value == hdrFlatIdx
                     TvHubSectionHeader(
                         serverName = personalServerDisplayName(section.server),
                         isMainServer = section.server.id == activeServerId,
                         countLabel = if (section.views.isNotEmpty()) "${section.views.size} 个库" else null,
                         errorMessage = section.error,
                         retrying = section.loading,
-                        retryFocusRequester = if (bindRetryAsFirst) firstCardRequester else null,
-                        onRetry = if (!section.error.isNullOrBlank()) ({ onRetryServer(section.server.id) }) else null,
+                        retryFocusRequester = if (isEntryTarget) firstCardRequester else null,
+                        retryFocusAttachment = if (isEntryTarget) firstCardFocusAttachment else null,
+                        onRetry = if (hasError) ({ onRetryServer(section.server.id) }) else null,
                         onMoveUpToSubBar = if (bindRetryAsFirst) onMoveUpToSubBar else null,
+                        onRetryFocused = { onFocusedRowHeaderClearanceChanged(false) },
                         topSpace = if (secIdx == 0) 2.dp else 14.dp,
                     )
                 }
@@ -1330,7 +1512,8 @@ private fun TvHubLibrariesGrid(
                 ) { idx, view ->
                     val flatIdx = sectionStartFlatIdx + idx
                     val viewKey = "${section.server.id}:${view.id}"
-                    val isFirstCard = bindViewsAsFirstRow && idx == 0
+                    val isEntryTarget = entryFlatIdxState.value == flatIdx
+                    val isFirstRowUnderHeader = sectionHasHeader && idx < cols
                     val isReturnCard = viewKey == returnFocusItemKey
                     FullScreenLibraryCoverCard(
                         view = view,
@@ -1340,7 +1523,7 @@ private fun TvHubLibrariesGrid(
                         focusScale = 1.04f,
                         focusRequester = when {
                             isReturnCard -> returnCardFocusRequester
-                            isFirstCard -> firstCardRequester
+                            isEntryTarget -> firstCardRequester
                             else -> null
                         },
                         onMoveUp = if (bindViewsAsFirstRow && idx < cols) onMoveUpToSubBar else null,
@@ -1348,12 +1531,22 @@ private fun TvHubLibrariesGrid(
                         onClick = { onOpenLibraryView(section.server, view, flatIdx) },
                         modifier = Modifier
                             .fillMaxWidth()
+                            .onFocusChanged {
+                                if (it.isFocused || it.hasFocus) {
+                                    onFocusedRowHeaderClearanceChanged(isFirstRowUnderHeader)
+                                }
+                            }
+                            .then(
+                                if (isEntryTarget && firstCardFocusAttachment != null) {
+                                    Modifier.trackFocusAttachment(firstCardFocusAttachment)
+                                } else Modifier,
+                            )
                             .then(
                                 if (isReturnCard && returnCardFocusAttachment != null) {
                                     Modifier.trackFocusAttachment(returnCardFocusAttachment)
                                 } else Modifier,
                             )
-                            .then(if (isFirstCard && isReturnCard) Modifier.focusRequester(firstCardRequester) else Modifier),
+                            .then(if (isEntryTarget && isReturnCard) Modifier.focusRequester(firstCardRequester) else Modifier),
                     )
                 }
             }
@@ -1371,11 +1564,13 @@ private fun TvHubFavoritesGrid(
     marginH: androidx.compose.ui.unit.Dp,
     cardAppearance: DashboardCardAppearance,
     firstCardRequester: FocusRequester,
+    firstCardFocusAttachment: FocusAttachmentCounter? = null,
     returnFocusItemKey: String?,
     returnFallbackFlatIndex: Int? = null,
     returnCardFocusRequester: FocusRequester,
     returnCardFocusAttachment: FocusAttachmentCounter? = null,
     onMoveUpToSubBar: () -> Unit,
+    onFocusedRowHeaderClearanceChanged: (Boolean) -> Unit = {},
     onItemClick: (PersonalCard, Int) -> Unit,
     onItemMoreClick: (PersonalCard, Int) -> Unit,
     onRetryServer: (String) -> Unit,
@@ -1433,12 +1628,35 @@ private fun TvHubFavoritesGrid(
             flatCards.minByOrNull { kotlin.math.abs(it.first - want) }?.second
         }
     }
+    val focusableFlatIndices = remember(visibleSections, showSectionHeaders) {
+        buildSet {
+            var cursor = 0
+            visibleSections.forEach { sec ->
+                val secCards = sec.rows
+                    .filterNot { it.type == app.cineark.tv.feature.server.ItemType.EPISODE }
+                    .flatMap { it.cards }
+                    .filterNot { it.item.type == app.cineark.tv.feature.server.ItemType.EPISODE }
+                if (showSectionHeaders || sec.isError) {
+                    if (sec.isError) add(cursor)
+                    cursor += 1
+                }
+                repeat(secCards.size) {
+                    add(cursor)
+                    cursor += 1
+                }
+            }
+        }
+    }
+    val firstFocusableFlatIdx = remember(focusableFlatIndices) { focusableFlatIndices.minOrNull() ?: 0 }
+    val entryFlatIdxState = remember(gridState, focusableFlatIndices, firstFocusableFlatIdx) {
+        derivedStateOf { gridState.resolveVisibleEntryIndex(focusableFlatIndices, firstFocusableFlatIdx) }
+    }
     val cols = 6
     var firstBound = false
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(cols),
-        contentPadding = PaddingValues(start = marginH, end = marginH, top = 20.dp, bottom = 56.dp),
+        contentPadding = PaddingValues(start = marginH, end = marginH, top = 20.dp, bottom = 44.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp),
         verticalArrangement = Arrangement.spacedBy(22.dp),
         modifier = modifier,
@@ -1450,7 +1668,9 @@ private fun TvHubFavoritesGrid(
                 .flatMap { it.cards }
                 .filterNot { it.item.type == app.cineark.tv.feature.server.ItemType.EPISODE }
             val isFirstSection = secIdx == 0
-            if (showSectionHeaders || section.isError) {
+            val sectionHasHeader = showSectionHeaders || section.isError
+            if (sectionHasHeader) {
+                val hdrFlatIdx = flatCursor
                 val bindRetryAsFirst = section.isError && !firstBound
                 if (bindRetryAsFirst) firstBound = true
                 flatCursor += 1
@@ -1458,15 +1678,18 @@ private fun TvHubFavoritesGrid(
                     key = "tv_fav_hdr_${section.server.id}",
                     span = { GridItemSpan(maxLineSpan) },
                 ) {
+                    val isEntryTarget = section.isError && entryFlatIdxState.value == hdrFlatIdx
                     TvHubSectionHeader(
                         serverName = personalServerDisplayName(section.server, cards),
                         isMainServer = section.server.id == activeServerId,
                         countLabel = if (cards.isNotEmpty()) "${cards.size} 项" else null,
                         errorMessage = if (section.isError) section.errorMessage ?: "连接超时" else null,
                         retrying = section.retrying,
-                        retryFocusRequester = if (bindRetryAsFirst) firstCardRequester else null,
+                        retryFocusRequester = if (isEntryTarget) firstCardRequester else null,
+                        retryFocusAttachment = if (isEntryTarget) firstCardFocusAttachment else null,
                         onRetry = if (section.isError) ({ onRetryServer(section.server.id) }) else null,
                         onMoveUpToSubBar = if (bindRetryAsFirst) onMoveUpToSubBar else null,
+                        onRetryFocused = { onFocusedRowHeaderClearanceChanged(false) },
                         topSpace = if (secIdx == 0) 2.dp else 14.dp,
                     )
                 }
@@ -1481,6 +1704,8 @@ private fun TvHubFavoritesGrid(
             ) { idx, card ->
                 val flatIdx = sectionStartFlatIdx + idx
                 val isFirstRowOfFirstSection = bindCardsAsFirstRow && idx < cols
+                val isFirstRowUnderHeader = sectionHasHeader && idx < cols
+                val isEntryTarget = entryFlatIdxState.value == flatIdx
                 val isReturnBind = card.key == resolvedReturnCardKey
                 PersonalFavoritePosterCard(
                     card = card,
@@ -1489,15 +1714,23 @@ private fun TvHubFavoritesGrid(
                     cardAppearance = cardAppearance,
                     isLandscape = false,
                     focusScale = 1.06f,
-                    cardFocusRequester = if (bindCardsAsFirstRow && idx == 0) firstCardRequester else null,
+                    cardFocusRequester = if (isEntryTarget) firstCardRequester else null,
                     secondaryFocusRequester = if (isReturnBind) returnCardFocusRequester else null,
-                    focusModifier = if (isFirstRowOfFirstSection) {
-                        Modifier.onPreviewKeyEvent { ev ->
-                            if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
-                                onMoveUpToSubBar(); true
-                            } else false
+                    focusModifier = Modifier
+                        .onFocusChanged {
+                            if (it.isFocused || it.hasFocus) {
+                                onFocusedRowHeaderClearanceChanged(isFirstRowUnderHeader)
+                            }
                         }
-                    } else Modifier,
+                        .then(
+                            if (isFirstRowOfFirstSection) {
+                                Modifier.onPreviewKeyEvent { ev ->
+                                    if (ev.type == KeyEventType.KeyDown && ev.key == Key.DirectionUp) {
+                                        onMoveUpToSubBar(); true
+                                    } else false
+                                }
+                            } else Modifier,
+                        ),
                     onClick = { onItemClick(card, flatIdx) },
                     onMoreClick = { onItemMoreClick(card, flatIdx) },
                     onCardFocused = { url ->
@@ -1506,6 +1739,11 @@ private fun TvHubFavoritesGrid(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(
+                            if (isEntryTarget && firstCardFocusAttachment != null) {
+                                Modifier.trackFocusAttachment(firstCardFocusAttachment)
+                            } else Modifier,
+                        )
                         .then(
                             if (isReturnBind && returnCardFocusAttachment != null) {
                                 Modifier.trackFocusAttachment(returnCardFocusAttachment)

@@ -215,6 +215,7 @@ fun rememberArkPivotBringIntoViewSpec(
     endBoundsPaddingDp: Dp = boundsPaddingDp,
     prioritizeEndPadding: Boolean = false,
     minStartPaddingDp: Dp = 0.dp,
+    pivotOffsetDpProvider: (() -> Dp)? = null,
     enabled: () -> Boolean = { true },
 ): BringIntoViewSpec {
     if (!LocalArkUiProfile.current.usePivotScroll) return LocalBringIntoViewSpec.current
@@ -225,7 +226,9 @@ fun rememberArkPivotBringIntoViewSpec(
     val minStartPaddingPx = with(density) { minStartPaddingDp.toPx() }
     val deadZonePx = with(density) { 1.5.dp.toPx() }
     val currentEnabled by rememberUpdatedState(enabled)
+    val currentPivotProvider by rememberUpdatedState(pivotOffsetDpProvider)
     return remember(
+        density,
         pivotPx,
         boundsPaddingPx,
         endBoundsPaddingPx,
@@ -256,7 +259,7 @@ fun rememberArkPivotBringIntoViewSpec(
                     )
                 }
                 val fits = size <= containerSize
-                var targetPivot = pivotPx
+                var targetPivot = currentPivotProvider?.invoke()?.let { with(density) { it.toPx() } } ?: pivotPx
                 if (fits && (containerSize - targetPivot) < size) {
                     targetPivot = containerSize - size
                 }

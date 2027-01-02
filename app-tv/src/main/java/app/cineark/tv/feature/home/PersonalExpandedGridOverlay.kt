@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +69,7 @@ import app.cineark.tv.core.ui.theme.CineArkGoldLight
 import app.cineark.tv.core.ui.theme.OverlayReturnFocusGate
 import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.core.ui.theme.arkHorizontalRowBoundaryTrap
+import app.cineark.tv.core.ui.theme.arkVerticalEdgeFade
 import app.cineark.tv.core.ui.theme.rememberArkPivotBringIntoViewSpec
 import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 import app.cineark.tv.core.ui.theme.trackFocusAttachment
@@ -306,7 +308,22 @@ internal fun PersonalExpandedGridOverlay(
             return@Column
         }
 
-        val gridPivotSpec = rememberArkPivotBringIntoViewSpec(96.dp)
+        val gridTopPadding = if (isCompactMobile) 6.dp else 14.dp
+        val gridPivotSpec = rememberArkPivotBringIntoViewSpec(gridTopPadding)
+        val focusableIndices = remember(cards.size) { (0 until cards.size).toSet() }
+        val visibleEntryIdxState = remember(gridState, focusableIndices) {
+            derivedStateOf {
+                val slots = gridState.layoutInfo.visibleItemsInfo.map { info ->
+                    HubVisibleGridSlot(
+                        flatIndex = info.index,
+                        offsetX = info.offset.x,
+                        offsetY = info.offset.y,
+                        height = info.size.height,
+                    )
+                }
+                resolveHubVisibleEntryFlatIndex(slots, focusableIndices) ?: 0
+            }
+        }
         val lastRowStart = remember(cards.size, cols) { ((cards.size - 1) / cols) * cols }
         val gridContent: @Composable () -> Unit = {
             LazyVerticalGrid(
@@ -315,8 +332,8 @@ internal fun PersonalExpandedGridOverlay(
                 contentPadding = PaddingValues(
                     start = dimens.pageMarginHorizontal,
                     end = dimens.pageMarginHorizontal,
-                    top = if (isCompactMobile) 6.dp else 14.dp,
-                    bottom = if (isCompactMobile) 32.dp else 56.dp,
+                    top = gridTopPadding,
+                    bottom = if (isCompactMobile) 32.dp else if (isPortrait) 44.dp else 36.dp,
                 ),
                 horizontalArrangement = Arrangement.spacedBy(
                     if (isPortrait) dimens.portraitSpacing else dimens.landscapeSpacing,
@@ -324,6 +341,12 @@ internal fun PersonalExpandedGridOverlay(
                 verticalArrangement = Arrangement.spacedBy(if (isCompactMobile) 14.dp else 22.dp),
                 modifier = Modifier
                     .fillMaxSize()
+                    .arkVerticalEdgeFade(
+                        topFadeHeight = 16.dp,
+                        bottomFadeHeight = 28.dp,
+                        showTopFade = gridState.canScrollBackward,
+                        showBottomFade = gridState.canScrollForward,
+                    )
                     .onFocusChanged {
                         gridFocused = it.hasFocus
                         if (!it.hasFocus) focusedCardKey = null
@@ -334,6 +357,7 @@ internal fun PersonalExpandedGridOverlay(
                     val isLastInRow = idx % cols == cols - 1 || idx == cards.lastIndex
                     val isTopRow = idx < cols
                     val isBottomRow = idx >= lastRowStart
+                    val isEntryTarget = visibleEntryIdxState.value == idx
                     val edgeNavMod = if (isTopRow || isBottomRow) {
                         Modifier.onPreviewKeyEvent { ev ->
                             if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -366,7 +390,7 @@ internal fun PersonalExpandedGridOverlay(
                             cardWidth = null,
                             rowFocused = gridFocused,
                             cardAppearance = cardAppearance,
-                            cardFocusRequester = if (idx == 0) firstCardFocus else null,
+                            cardFocusRequester = if (isEntryTarget) firstCardFocus else null,
                             secondaryFocusRequester = if (idx == returnTargetIdx) returnCardFocus.requester else null,
                             focusModifier = edgeNavMod,
                             onClick = { onItemClick(card) },
@@ -380,7 +404,7 @@ internal fun PersonalExpandedGridOverlay(
                             cardWidth = null,
                             rowFocused = gridFocused,
                             cardAppearance = cardAppearance,
-                            cardFocusRequester = if (idx == 0) firstCardFocus else null,
+                            cardFocusRequester = if (isEntryTarget) firstCardFocus else null,
                             secondaryFocusRequester = if (idx == returnTargetIdx) returnCardFocus.requester else null,
                             focusModifier = edgeNavMod,
                             onClick = { onItemClick(card) },

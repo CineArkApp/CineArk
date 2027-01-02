@@ -9,21 +9,26 @@ import org.junit.Test
 class DetailsHeroLayoutPolicyTest {
 
     @Test
-    fun movieAndSeriesReserveTheSameSpaceAcrossSystemDensities() {
+    fun movieAndSeriesReserveConsistentPeekSpaceAcrossSystemDensities() {
         for (dpi in listOf(160, 213, 240, 320, 480, 640)) {
             val height = resolveTvViewport(1920, 1080, Density(dpi / 160f)).profile.windowHeightDp.dp
-            assertEquals(488.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = false))
-            assertEquals(440.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = true))
+            assertEquals(446.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = false, hasEpisodes = false))
+            assertEquals(440.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = false, hasEpisodes = true))
+            assertEquals(392.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = true, hasEpisodes = true))
         }
+        assertEquals(44.dp, resolveTvDetailsHeroContentBottomPadding(hasEpisodes = false, splitBucketsToSecondRow = false))
+        assertEquals(42.dp, resolveTvDetailsHeroContentBottomPadding(hasEpisodes = true, splitBucketsToSecondRow = false))
+        assertEquals(22.dp, resolveTvDetailsHeroContentBottomPadding(hasEpisodes = true, splitBucketsToSecondRow = true))
     }
 
     @Test
     fun heroUsesAvailableHeightAndBoundsForNonStandardWindows() {
-        assertEquals(448.dp, resolveTvDetailsHeroMinHeight(500.dp, false))
-        assertEquals(548.dp, resolveTvDetailsHeroMinHeight(600.dp, false))
-        assertEquals(500.dp, resolveTvDetailsHeroMinHeight(600.dp, true))
-        assertEquals(396.dp, resolveTvDetailsHeroMinHeight(450.dp, true))
-        assertEquals(560.dp, resolveTvDetailsHeroMinHeight(800.dp, false))
+        assertEquals(406.dp, resolveTvDetailsHeroMinHeight(500.dp, splitBucketsToSecondRow = false, hasEpisodes = false))
+        assertEquals(506.dp, resolveTvDetailsHeroMinHeight(600.dp, splitBucketsToSecondRow = false, hasEpisodes = false))
+        assertEquals(500.dp, resolveTvDetailsHeroMinHeight(600.dp, splitBucketsToSecondRow = false, hasEpisodes = true))
+        assertEquals(452.dp, resolveTvDetailsHeroMinHeight(600.dp, splitBucketsToSecondRow = true, hasEpisodes = true))
+        assertEquals(388.dp, resolveTvDetailsHeroMinHeight(450.dp, splitBucketsToSecondRow = true, hasEpisodes = true))
+        assertEquals(560.dp, resolveTvDetailsHeroMinHeight(800.dp, splitBucketsToSecondRow = false, hasEpisodes = false))
     }
 
     @Test

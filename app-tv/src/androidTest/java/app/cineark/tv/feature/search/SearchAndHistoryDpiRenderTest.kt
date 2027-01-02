@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,14 +48,21 @@ import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.feature.details.MediaDetailsScreen
 import app.cineark.tv.feature.home.DashboardCardAppearance
 import app.cineark.tv.feature.home.PersonalResumeCard
+import app.cineark.tv.feature.home.TvDashboardHubContent
+import app.cineark.tv.feature.metadata.CastMember
 import app.cineark.tv.feature.server.CrossServerSearchGroup
 import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaServer
 import app.cineark.tv.feature.state.AccountUiState
+import app.cineark.tv.feature.state.DashboardTab
 import app.cineark.tv.feature.state.DetailsUiState
 import app.cineark.tv.feature.state.PersonalCard
+import app.cineark.tv.feature.state.PersonalFavoritesShelf
+import app.cineark.tv.feature.state.PersonalHistoryServerSection
+import app.cineark.tv.feature.state.PersonalHistoryShelf
 import app.cineark.tv.feature.state.SearchUiState
+import androidx.compose.ui.focus.FocusRequester
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -331,6 +339,196 @@ class SearchAndHistoryDpiRenderTest {
                     )
                 }
             }
+        }
+    }
+
+    @Test
+    fun detailsHeroDecoupledLayoutShowsControlledPeekAndBalancedTopMarginAcrossDpis() {
+        val sampleMovie = LibraryItem(
+            id = "hero-m1",
+            name = "壮志凌云：独行侠",
+            type = ItemType.MOVIE,
+            year = 2022,
+            overview = "海军顶尖飞行员皮特·米切尔继续担任试飞员，在奉命训练一批顶尖毕业生执行特殊任务时面对过去的心结与未知挑战。",
+            castMembers = (1..6).map { CastMember(name = "演员$it", character = "角色$it") },
+        )
+        var viewport by mutableStateOf(ViewportCase(1920, 1080, 240, 1.0f))
+        var rootTopPx = 0f
+        var rootBottomPx = 0f
+
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            val current = viewport
+            val system = Density(current.dpi / 160f, current.font)
+            CompositionLocalProvider(LocalDensity provides system) {
+                Box(
+                    Modifier
+                        .requiredSize(with(system) { current.w.toDp() }, with(system) { current.h.toDp() })
+                        .focusGroup()
+                        .onGloballyPositioned {
+                            val b = it.boundsInRoot()
+                            rootTopPx = b.top
+                            rootBottomPx = b.bottom
+                        },
+                ) {
+                    CineArkTheme {
+                        MediaDetailsScreen(
+                            detailsState = DetailsUiState(currentItem = sampleMovie),
+                            onPlay = { _, _ -> },
+                            onBack = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val cases = listOf(
+            ViewportCase(1920, 1080, 240, 1.0f),
+            ViewportCase(1920, 1080, 320, 1.0f),
+        )
+        for (case in cases) {
+            compose.runOnIdle { viewport = case }
+            compose.waitForIdle()
+            val scale = case.w / 960f
+            val castTitleNode = compose.onNodeWithText("演职员")
+            castTitleNode.assertIsDisplayed()
+            val castTitleTopDp = (castTitleNode.fetchSemanticsNode().boundsInRoot.top - rootTopPx) / scale
+            // Hero 446dp + DetailsCastRow top 14dp → 演职员标题落在 ~460..465dp，下方留出 ~38dp (28%) 头像克制露头
+            assertTrue("$case 演职员标题顶边=${castTitleTopDp}dp 应在 455..470dp", castTitleTopDp in 455f..470f)
+
+            val playBtn = hasText("立即观看") and hasClickAction()
+            val playBottomDp = (rootBottomPx - compose.onNode(playBtn).fetchSemanticsNode().boundsInRoot.bottom) / scale
+            // 94dp 底部预留 + 44dp 独立呼吸底边距 = ~138dp
+            assertTrue("$case 播放胶囊距底=${playBottomDp}dp 应在 132..144dp", playBottomDp in 132f..144f)
+        }
+    }
+
+    @Test
+    fun watchHistoryTopAlignedGridShowsTwoFullRowsWithoutTopClippingAcrossDpis() {
+        val historyCards = (1..12).map { idx ->
+            PersonalCard(
+                server = srv1,
+                item = LibraryItem(
+                    id = "hist-$idx",
+                    name = "测试影片$idx",
+                    type = ItemType.MOVIE,
+                    year = 2015 + idx,
+                    runTicks = 100L * 60L * 10_000_000L,
+                    playbackPositionTicks = 25L * 60L * 10_000_000L,
+                ),
+            )
+        }
+        val historyShelf = PersonalHistoryShelf(
+            servers = listOf(srv1),
+            sections = listOf(PersonalHistoryServerSection(server = srv1, cards = historyCards)),
+            loading = false,
+            isMultiServer = false,
+        )
+        var viewport by mutableStateOf(ViewportCase(1920, 1080, 240, 1.0f))
+        val historyGridState = LazyGridState()
+        val contentFocus = FocusRequester()
+        var rootBottomPx = 0f
+
+        InstrumentationRegistry.getInstrumentation().setInTouchMode(false)
+        compose.setContent {
+            val inputModeManager = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputModeManager.requestInputMode(InputMode.Keyboard)
+            }
+            val current = viewport
+            val system = Density(current.dpi / 160f, current.font)
+            CompositionLocalProvider(LocalDensity provides system) {
+                Box(
+                    Modifier
+                        .requiredSize(with(system) { current.w.toDp() }, with(system) { current.h.toDp() })
+                        .focusGroup()
+                        .onGloballyPositioned { rootBottomPx = it.boundsInRoot().bottom },
+                ) {
+                    CineArkTheme {
+                        TvDashboardHubContent(
+                            selectedSubTab = DashboardTab.HISTORY,
+                            onSelectSubTab = {},
+                            servers = listOf(srv1),
+                            activeServerId = srv1.id,
+                            selectedServerFilterId = null,
+                            onSelectServerFilterId = {},
+                            historyShelf = historyShelf,
+                            favoritesShelf = PersonalFavoritesShelf(
+                                servers = listOf(srv1),
+                                sections = emptyList(),
+                                loading = false,
+                                isMultiServer = false,
+                            ),
+                            librarySections = emptyList(),
+                            cardAppearance = DashboardCardAppearance(
+                                showWatchIndicators = true,
+                                showRatings = true,
+                                cardGlowEnabled = true,
+                                cardBorderBreathingEnabled = true,
+                            ),
+                            contentFocusRequester = contentFocus,
+                            historyGridState = historyGridState,
+                            onPersonalClick = {},
+                            onPersonalMoreClick = { _, _ -> },
+                            onOpenServerLibraryView = { _, _ -> },
+                            onRetryHistoryServer = {},
+                            onRetryFavoritesServer = {},
+                            onRetryLibraryServer = {},
+                            onBodyCardFocused = {},
+                            onNavigateUpToTopBar = {},
+                        )
+                    }
+                }
+            }
+        }
+
+        val cases = listOf(
+            ViewportCase(1920, 1080, 240, 1.0f),
+            ViewportCase(1920, 1080, 320, 1.0f),
+            ViewportCase(1920, 1080, 240, 1.15f),
+        )
+        for (case in cases) {
+            compose.runOnIdle { viewport = case }
+            compose.waitForIdle()
+            val subTab = hasText("观看记录") and hasClickAction()
+            val subTabBottomPx = compose.onAllNodes(subTab).onFirst().fetchSemanticsNode().boundsInRoot.bottom
+            val row1Title = compose.onNodeWithText("测试影片1")
+            val row2Card = hasText("测") and hasClickAction()
+            compose.onAllNodes(row2Card).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
+            compose.waitForIdle()
+            // 按 ↓ 滚到第 2 行（测试影片5..8），第 2 行应紧贴网格顶部，第 3 行（测试影片9..12）完整可见
+            compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+            compose.waitUntil(5_000) { !historyGridState.isScrollInProgress }
+            compose.waitForIdle()
+
+            val scale = case.w / 960f
+            val row2TitleNode = compose.onNodeWithText("测试影片5")
+            val row3TitleNode = compose.onNodeWithText("测试影片9")
+            row2TitleNode.assertIsDisplayed()
+            row3TitleNode.assertIsDisplayed()
+            val row2TitleTopPx = row2TitleNode.fetchSemanticsNode().boundsInRoot.top
+            val row3TitleBottomPx = row3TitleNode.fetchSemanticsNode().boundsInRoot.bottom
+            // 第 2 行对齐顶部 20dp 后，第 2 行聚焦片名（含 +12dp 聚焦下移）距子栏底边约 166dp（旧 96dp 枢轴约 242dp）
+            val row2OffsetBelowSubBarDp = (row2TitleTopPx - subTabBottomPx) / scale
+            assertTrue(
+                "$case 第2行片名距子栏=${row2OffsetBelowSubBarDp}dp 应紧贴顶部行位（145..178dp）",
+                row2OffsetBelowSubBarDp in 145f..178f,
+            )
+            // 第 3 行片名必须完整落在屏幕内，底部留白 >= 20dp
+            val row3BottomMarginDp = (rootBottomPx - row3TitleBottomPx) / scale
+            assertTrue(
+                "$case 第3行片名距底=${row3BottomMarginDp}dp 应 >= 20dp（两整行完整可见）",
+                row3BottomMarginDp >= 20f,
+            )
+            // 复位回第 1 行供下一组 DPI 用例继续测
+            compose.onRoot().performKeyInput { pressKey(Key.DirectionUp) }
+            compose.waitUntil(5_000) { !historyGridState.isScrollInProgress }
+            compose.waitForIdle()
+            row1Title.assertIsDisplayed()
         }
     }
 }

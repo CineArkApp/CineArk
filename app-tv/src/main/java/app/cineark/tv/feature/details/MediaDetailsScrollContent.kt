@@ -188,6 +188,7 @@ internal fun MediaDetailsScrollContent(
             val splitBucketsToSecondRow = heroBucketsCount > 1 &&
                 (detailsState.seasons.size > 1 || heroBucketsCount > 2)
 
+            val hasEpisodesSection = detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty()
             DetailsHeroSection(
                 item = item, md = md, displayTitle = data.displayTitle, eyebrowText = data.eyebrowText,
                 ratingBadges = data.ratingBadges, metaTextLine = data.metaTextLine, overview = data.overview,
@@ -196,10 +197,12 @@ internal fun MediaDetailsScrollContent(
                 hasMultiVersion = data.hasMultiVersion, hasMultiAudio = data.hasMultiAudio,
                 currentWatchingEpisode = data.currentWatchingEpisode,
                 detailsPreviewEpisode = detailsState.detailsPreviewEpisode,
-                hasEpisodes = detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty(),
+                hasEpisodes = hasEpisodesSection,
+                splitBucketsToSecondRow = splitBucketsToSecondRow,
                 heroMinHeight = resolveTvDetailsHeroMinHeight(
                     viewportHeight = viewportHeight,
                     splitBucketsToSecondRow = splitBucketsToSecondRow,
+                    hasEpisodes = hasEpisodesSection,
                 ),
                 isFavorite = isFavorite, isPlayed = isPlayed,
                 showCrossServerPanel = data.showCrossServerPanel,
@@ -222,7 +225,6 @@ internal fun MediaDetailsScrollContent(
                 crossServerOriginLabel = formatDetailsCrossServerOriginLabel(detailsState.detailServer, data.activeServer),
             )
 
-            val hasEpisodesSection = detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty()
             if (hasEpisodesSection) {
                 val activeEpisodeTarget = resolveDetailsResumeTarget(
                     item = item,

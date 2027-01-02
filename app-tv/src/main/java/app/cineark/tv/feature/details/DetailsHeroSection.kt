@@ -154,19 +154,41 @@ internal val DetailsPillShape = RoundedCornerShape(50)
 internal val DetailsCardShape10 = RoundedCornerShape(10.dp)
 internal val DetailsFocusScaleSpec = tween<Float>(durationMillis = 130, easing = FastOutSlowInEasing)
 
+internal const val DETAILS_HERO_MOVIE_BELOW_RESERVE_DP = 94f
+internal const val DETAILS_HERO_SERIES_SINGLE_ROW_RESERVE_DP = 100f
+internal const val DETAILS_HERO_SERIES_SPLIT_ROW_RESERVE_DP = 148f
+internal const val DETAILS_HERO_MOVIE_BOTTOM_PADDING_DP = 44f
+internal const val DETAILS_HERO_SERIES_SINGLE_ROW_BOTTOM_PADDING_DP = 42f
+internal const val DETAILS_HERO_SERIES_SPLIT_ROW_BOTTOM_PADDING_DP = 22f
+
 /**
- * TV 端首屏 Hero 自适应最小高度：
- * - 电影（下方为演职员行）：预留 52dp 露出「演职员」标题，不切演员头像；
- * - 剧集 1 行选集头（及异步加载剧集期间预留态）：预留 52dp 完整露出季标题与排序控件，不切分集卡顶边；
- * - 剧集 2 行选集头（多分段胶囊拆到第二行）：预留 100dp 完整托出两行选集头与分段胶囊。
+ * TV 端首屏 Hero 自适应最小高度（全部基于归一化 viewportHeight，跨 DPI 等比一致）：
+ * - 电影（下方演职员行自带 14dp 顶距 + 26dp 标题 + 16dp 列表顶距 = 56dp）：预留 94dp → 头像克制露头 ~38dp（28%）；
+ * - 剧集 1 行选集头（自带 6dp 顶距 + 42dp 选集头 + 14dp 行顶距 = 62dp）：预留 100dp → 16:9 剧照卡露头 ~38dp（25%）；
+ * - 剧集 2 行选集头（多季多分段胶囊，总头高约 116dp）：预留 148dp → 剧照卡露头 ~32dp（21%），
+ *   极端超长简介或大字体下靠外层 heightIn(min = ...) 自然弹性撑开保护顶部不压顶。
  */
 internal fun resolveTvDetailsHeroMinHeight(
     viewportHeight: Dp,
     splitBucketsToSecondRow: Boolean,
+    hasEpisodes: Boolean = false,
 ): Dp {
-    // 电影与剧集都取滚动容器外的可用高度，分段选集头额外预留一行。
-    val belowReserve = if (splitBucketsToSecondRow) 100.dp else 52.dp
-    return (viewportHeight - belowReserve).coerceIn(396.dp, 560.dp)
+    val belowReserve = when {
+        splitBucketsToSecondRow -> DETAILS_HERO_SERIES_SPLIT_ROW_RESERVE_DP.dp
+        hasEpisodes -> DETAILS_HERO_SERIES_SINGLE_ROW_RESERVE_DP.dp
+        else -> DETAILS_HERO_MOVIE_BELOW_RESERVE_DP.dp
+    }
+    return (viewportHeight - belowReserve).coerceIn(388.dp, 560.dp)
+}
+
+/** 解耦左侧信息重心与底部露头：通过独立底部呼吸留白将片名/简介/播放胶囊上移，填补左上空旷同时保持播放键基线稳定。 */
+internal fun resolveTvDetailsHeroContentBottomPadding(
+    hasEpisodes: Boolean,
+    splitBucketsToSecondRow: Boolean,
+): Dp = when {
+    splitBucketsToSecondRow -> DETAILS_HERO_SERIES_SPLIT_ROW_BOTTOM_PADDING_DP.dp
+    hasEpisodes -> DETAILS_HERO_SERIES_SINGLE_ROW_BOTTOM_PADDING_DP.dp
+    else -> DETAILS_HERO_MOVIE_BOTTOM_PADDING_DP.dp
 }
 
 @Composable
@@ -294,6 +316,7 @@ internal fun DetailsHeroSection(
     currentWatchingEpisode: LibraryItem?,
     detailsPreviewEpisode: LibraryItem?,
     hasEpisodes: Boolean,
+    splitBucketsToSecondRow: Boolean = false,
     heroMinHeight: Dp,
     isFavorite: Boolean,
     isPlayed: Boolean,
@@ -360,7 +383,14 @@ internal fun DetailsHeroSection(
         activeVersion?.let { buildHeroLiveVersionSpec(it, capsuleTitleHints, capsuleYear) }
     }
 
-    // 首屏 Hero 区按视口与下方内容结构自适应留白，不裁切演职员头像或分集卡顶边
+    val contentBottomPadding = resolveTvDetailsHeroContentBottomPadding(
+        hasEpisodes = hasEpisodes,
+        splitBucketsToSecondRow = splitBucketsToSecondRow,
+    )
+    val contentTopPadding = if (splitBucketsToSecondRow) 18.dp else 22.dp
+    val creditsBottomPadding = (contentBottomPadding - 2.dp).coerceAtLeast(22.dp)
+
+    // 首屏 Hero 区按视口与下方内容结构自适应留白，左侧独立上移、底部克制露出 ~25% 演职员/分集卡片
     Box(
         Modifier
             .fillMaxWidth()
@@ -374,8 +404,8 @@ internal fun DetailsHeroSection(
                 .padding(
                     start = sideMargin,
                     end = 24.dp,
-                    top = 24.dp,
-                    bottom = 32.dp,
+                    top = contentTopPadding,
+                    bottom = contentBottomPadding,
                 ),
             verticalArrangement = Arrangement.Bottom,
         ) {
@@ -739,7 +769,7 @@ internal fun DetailsHeroSection(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .fillMaxWidth(0.36f)
-                    .padding(start = 24.dp, end = sideMargin, top = 12.dp, bottom = 30.dp),
+                    .padding(start = 24.dp, end = sideMargin, top = 12.dp, bottom = creditsBottomPadding),
                 contentAlignment = Alignment.BottomEnd,
             ) {
                 Column(

@@ -562,12 +562,12 @@ class TvAuditVerificationTest {
         val versionChip = hasText("68.4 Mbps", substring = true) and hasClickAction()
         val audioChip = hasText("英语 · TrueHD 7.1", substring = true) and hasClickAction()
         waitFor(playBtn and isFocused())
-        // 52dp 预留 + 32dp 底部内距，允许焦点放大和像素取整。
+        // 电影首屏：94dp 底部演职员露头预留 + 44dp 左侧独立呼吸底边距 = 138dp，允许焦点放大与像素取整。
         val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
         val play = compose.onNode(playBtn).fetchSemanticsNode().boundsInRoot
         val tvScale = minOf(root.width / 960f, root.height / 540f)
         val bottomGap = (root.bottom - play.bottom) / tvScale
-        assertTrue("播放胶囊下方留白异常：${bottomGap}dp", bottomGap in 80f..86f)
+        assertTrue("播放胶囊下方留白异常：${bottomGap}dp", bottomGap in 133f..143f)
 
         // 1. 多源多音轨态：从主播放键按一次 ↑ 直达片源活芯片
         key(Key.DirectionUp)

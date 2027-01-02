@@ -36,8 +36,12 @@ class TvViewportScaleTest {
                     val gridWidth = (w - 2 * dims.pageMarginHorizontal.toPx() - 4 * dims.portraitSpacing.toPx()) / 5
                     assertEquals(label, w * 148f / 960, gridWidth, 0.01f)
                     assertTrue(label, gridWidth * (dims.defaultCardScale - 1) < dims.portraitSpacing.toPx())
-                    val hero = resolveTvDetailsHeroMinHeight(profile.windowHeightDp.dp, false)
-                    assertEquals(label, h * 488f / 540, hero.toPx(), 0.01f)
+                    val movieHero = resolveTvDetailsHeroMinHeight(profile.windowHeightDp.dp, splitBucketsToSecondRow = false, hasEpisodes = false)
+                    assertEquals(label, h * 446f / 540, movieHero.toPx(), 0.01f)
+                    val seriesHero = resolveTvDetailsHeroMinHeight(profile.windowHeightDp.dp, splitBucketsToSecondRow = false, hasEpisodes = true)
+                    assertEquals(label, h * 440f / 540, seriesHero.toPx(), 0.01f)
+                    val splitHero = resolveTvDetailsHeroMinHeight(profile.windowHeightDp.dp, splitBucketsToSecondRow = true, hasEpisodes = true)
+                    assertEquals(label, h * 392f / 540, splitHero.toPx(), 0.01f)
                     val panelWidth = (BENTO_TV_PANEL_WIDTH_DP + BENTO_TV_PANEL_END_PADDING_DP).dp.toPx()
                     assertEquals(label, w * 382f / 960, panelWidth, 0.01f)
                 }

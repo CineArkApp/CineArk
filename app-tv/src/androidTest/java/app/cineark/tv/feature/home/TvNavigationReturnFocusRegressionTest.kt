@@ -1209,18 +1209,35 @@ class TvNavigationReturnFocusRegressionTest {
         waitGridSettled(historyGridState)
         assertHeaderUnclipped("家庭NAS", subBarBottom)
 
-        // 4. 滚离首行后回到影库子栏，按向下键必须自动滚回首行并正确落焦且标题完整
+        // 4. 滚离首行后回到影库子栏，按 ↓ 必须直接落焦当前屏幕可见的首卡（所见即所焦，不再强行跳回最顶第 1 张卡）；
+        //    随后在网格内第 1 次按返回应平滑回顶并退回子栏「观看记录」，第 2 次按返回才切回首页。
         key(Key.DirectionDown)
         waitFor((card2 or card2b) and isFocused())
         key(Key.DirectionDown)
         waitFor((card3 or card3b) and isFocused())
         waitGridSettled(historyGridState)
+        val firstVisibleBeforeSubBar = historyGridState.firstVisibleItemIndex
         compose.onAllNodes(subBarHistory).onFirst().performSemanticsAction(SemanticsActions.RequestFocus)
         waitFor(subBarHistory and isFocused())
         key(Key.DirectionDown)
-        waitFor(card1 and isFocused())
+        waitFor((card2 or card2b or card3 or card3b) and isFocused())
         waitGridSettled(historyGridState)
+        assertTrue(
+            "按 ↓ 应落焦当前可见卡片，不得强制弹回最顶 idx=0 (before=$firstVisibleBeforeSubBar, now=${historyGridState.firstVisibleItemIndex})",
+            historyGridState.firstVisibleItemIndex > 0,
+        )
+
+        // 网格内第 1 次返回：停留在观看记录子栏且网格回顶
+        back()
+        waitFor(subBarHistory and isFocused())
+        waitGridSettled(historyGridState)
+        assertEquals("第 1 次按返回应先留在观看记录子栏，不得直接退回首页", DashboardTab.HISTORY, selectedTab)
+        assertEquals("第 1 次按返回应将观看记录网格平滑回顶", 0, historyGridState.firstVisibleItemIndex)
         assertHeaderUnclipped("家庭NAS", subBarBottom)
+
+        // 子栏再按第 2 次返回：回到首页，随后切回收藏继续验证多服收藏分组标题
+        back()
+        compose.waitUntil(4_000) { selectedTab == DashboardTab.HOME }
 
         // 5. 多服收藏网格：上下翻页跨服务器分组，服务器标题均不得被遮挡或裁切
         compose.runOnIdle { selectedTab = DashboardTab.FAVORITES }
