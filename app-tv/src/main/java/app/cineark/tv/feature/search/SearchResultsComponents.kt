@@ -73,6 +73,9 @@ internal fun TmdbProvider.SearchHit.toSearchCardModel(): SearchPosterCardModel =
     searchHit = this,
 )
 
+internal val SearchRowTopPadding = 6.dp
+internal val SearchRowBottomPadding = 18.dp
+
 /** 统一懒加载 2:3 搜索海报书架行（合并站内与外部推荐渲染，支持左枢轴固定焦点与返回精准回焦）。 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -106,9 +109,9 @@ internal fun SearchPosterBookshelfRow(
         itemKey = { it.key },
         modifier = modifier,
         spacing = dimens.portraitSpacing,
-        topPadding = 6.dp,
+        topPadding = SearchRowTopPadding,
         rowTopPadding = dimens.portraitRowTopPadding,
-        rowBottomPadding = 18.dp,
+        rowBottomPadding = SearchRowBottomPadding,
         listState = listState,
         pivotSpec = searchPivot,
         firstCardFocusRequester = firstCardFocus,

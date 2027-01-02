@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.ui.adaptive.ArkBackHandler
@@ -89,6 +90,7 @@ fun PersonDetailsScreen(
     val sideMargin = dimens.pageMarginHorizontal
     val member = personState?.member
     val scrollState = rememberScrollState()
+    val restoreTolerancePx = with(LocalDensity.current) { 12.dp.roundToPx() }
     val worksListState = rememberLazyListState()
     val tmdbListState = rememberLazyListState()
     val episodesListState = rememberLazyListState()
@@ -245,7 +247,7 @@ fun PersonDetailsScreen(
             withFrameNanos { }
             if (pending.scrollY > 0) {
                 for (waitFrame in 0 until 12) {
-                    if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
+                    if (scrollState.maxValue >= (pending.scrollY - restoreTolerancePx).coerceAtLeast(0)) break
                     withFrameNanos { }
                 }
                 scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))

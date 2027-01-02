@@ -16,14 +16,10 @@ class PlayerBentoOsdTest {
     }
 
     @Test
-    fun bentoPanelWidthStaysCompactAndSubtitleInsetMatchesExactly() {
+    fun bentoPanelWidthStaysCompact() {
         assertTrue(
             "TV Bento panel should stay compact (<= 364dp), got $BENTO_TV_PANEL_WIDTH_DP",
             BENTO_TV_PANEL_WIDTH_DP <= 364,
-        )
-        assertEquals(
-            BENTO_TV_PANEL_WIDTH_DP + BENTO_TV_PANEL_END_PADDING_DP,
-            BENTO_TV_SUBTITLE_END_INSET_DP,
         )
     }
 

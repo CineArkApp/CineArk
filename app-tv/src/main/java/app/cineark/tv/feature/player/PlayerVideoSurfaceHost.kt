@@ -16,13 +16,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import app.cineark.tv.core.settings.AppSettingsStore
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.feature.player.ass.CineArkAssOverlayHost
 
 @Composable
@@ -35,7 +32,6 @@ internal fun PlayerVideoSurfaceHost(
     displayRateController: PlayerDisplaySync?,
     episodeDrawerVisible: Boolean,
     osdVisible: Boolean,
-    bentoPanelOpen: Boolean = false,
     hasModalOverlay: Boolean,
     isPaused: Boolean,
     seekPreviewMs: Long?,
@@ -45,13 +41,6 @@ internal fun PlayerVideoSurfaceHost(
     onToggleInfoHud: () -> Unit,
     onTriggerSeekStep: (Int) -> Unit,
 ) {
-    val profile = LocalArkUiProfile.current
-    val density = LocalDensity.current
-    val bentoEndInsetPx = if (bentoPanelOpen && profile.isTv) {
-        with(density) { BENTO_TV_SUBTITLE_END_INSET_DP.dp.roundToPx() }
-    } else {
-        0
-    }
     val assActive = controller?.isAssActive ?: false
     val currentAssHandler = controller?.assHandler
     val subtitleBottomMode = when {
@@ -149,10 +138,10 @@ internal fun PlayerVideoSurfaceHost(
                         view.keepScreenOn = !isPaused
                         displayRateController?.attachPlayerView(view)
                         attachSurfaceRecovery(view)
-                        val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive|$bentoEndInsetPx"
+                        val subKey = "${settings.subtitleSize}|${settings.subtitleColor}|${settings.subtitlePosition}|$subtitleBottomMode|$assActive"
                         if (lastAppliedSubKey != subKey) {
                             lastAppliedSubKey = subKey
-                            applySubtitleViewStyle(view, settings, subtitleBottomMode, assActive, bentoEndInsetPx)
+                            applySubtitleViewStyle(view, settings, subtitleBottomMode, assActive)
                         }
                         assHostRef[0]?.bind(currentAssHandler, assActive)
                     },

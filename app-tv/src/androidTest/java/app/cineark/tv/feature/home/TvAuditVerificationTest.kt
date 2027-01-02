@@ -4,6 +4,7 @@ import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
@@ -61,6 +62,7 @@ import app.cineark.tv.core.ui.theme.CineArkTheme
 import app.cineark.tv.core.ui.theme.rememberTrackedFocusRequester
 import app.cineark.tv.feature.danmaku.DanmakuRepository
 import app.cineark.tv.feature.details.DetailsHeroSection
+import app.cineark.tv.feature.details.resolveTvDetailsHeroMinHeight
 import app.cineark.tv.feature.details.DetailsMediaInfoOverlay
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.player.OsdPanel
@@ -126,10 +128,9 @@ class TvAuditVerificationTest {
     }
 
     private fun hardwareBack() {
-        compose.runOnIdle {
-            compose.activity.dispatchKeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_BACK))
-            compose.activity.dispatchKeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_BACK))
-        }
+        // 通过系统输入队列发送真实返回键，避免直接调用 Activity 绕过系统返回分发。
+        compose.waitForIdle()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(AndroidKeyEvent.KEYCODE_BACK)
         compose.waitForIdle()
     }
 
@@ -513,7 +514,7 @@ class TvAuditVerificationTest {
                     runCatching { playFocus.requester.requestFocus() }
                 }
             }
-            Box(Modifier.size(960.dp, 540.dp)) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
                 DetailsHeroSection(
                     item = movie,
                     md = null,
@@ -530,6 +531,7 @@ class TvAuditVerificationTest {
                     currentWatchingEpisode = null,
                     detailsPreviewEpisode = null,
                     hasEpisodes = false,
+                    heroMinHeight = resolveTvDetailsHeroMinHeight(maxHeight, splitBucketsToSecondRow = false),
                     isFavorite = false,
                     isPlayed = false,
                     showCrossServerPanel = false,
@@ -560,6 +562,12 @@ class TvAuditVerificationTest {
         val versionChip = hasText("68.4 Mbps", substring = true) and hasClickAction()
         val audioChip = hasText("英语 · TrueHD 7.1", substring = true) and hasClickAction()
         waitFor(playBtn and isFocused())
+        // 52dp 预留 + 32dp 底部内距，允许焦点放大和像素取整。
+        val root = compose.onRoot().fetchSemanticsNode().boundsInRoot
+        val play = compose.onNode(playBtn).fetchSemanticsNode().boundsInRoot
+        val tvScale = minOf(root.width / 960f, root.height / 540f)
+        val bottomGap = (root.bottom - play.bottom) / tvScale
+        assertTrue("播放胶囊下方留白异常：${bottomGap}dp", bottomGap in 80f..86f)
 
         // 1. 多源多音轨态：从主播放键按一次 ↑ 直达片源活芯片
         key(Key.DirectionUp)

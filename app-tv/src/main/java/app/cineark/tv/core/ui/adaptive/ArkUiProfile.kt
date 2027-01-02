@@ -95,17 +95,6 @@ fun resolveInputModeTransition(
     ArkRawInputEvent.DPAD_KEY, ArkRawInputEvent.KEYBOARD_KEY -> ArkInputMode.DPAD
 }
 
-/**
- * 纯函数（供 JVM 单测）：TV 端启用 960×540dp 归一化密度。
- */
-fun resolveEffectiveDensity(
-    @Suppress("UNUSED_PARAMETER") formFactor: ArkFormFactor,
-    widthPx: Int,
-    heightPx: Int,
-    systemDensity: Float,
-    tvNormalizer: (Int, Int, Float) -> Float,
-): Float = tvNormalizer(widthPx, heightPx, systemDensity)
-
 val LocalArkUiProfile = compositionLocalOf {
     resolveArkUiProfile(
         isTvDevice = true,

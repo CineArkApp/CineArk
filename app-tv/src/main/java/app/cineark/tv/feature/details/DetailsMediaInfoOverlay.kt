@@ -74,6 +74,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -347,6 +348,7 @@ internal fun DetailsMediaInfoOverlay(
         HorizontalDivider(color = Color.White.copy(alpha = 0.10f), thickness = 1.dp)
 
         // 主体滚区：支持遥控器方向键翻页滚动，确保无可选音轨或展开多条字幕时均可顺畅触达底部
+        val stepPx = with(LocalDensity.current) { 110.dp.toPx() }
         val coroutineScope = rememberCoroutineScope()
         BoxWithConstraints(
             modifier = Modifier
@@ -357,7 +359,7 @@ internal fun DetailsMediaInfoOverlay(
                     if (!hasSelectableAudio && spec.subtitleTracks.isEmpty() &&
                         (ev.key == Key.DirectionDown || ev.key == Key.DirectionUp)
                     ) {
-                        val delta = if (ev.key == Key.DirectionDown) 220f else -220f
+                        val delta = if (ev.key == Key.DirectionDown) stepPx else -stepPx
                         val canScroll = if (delta > 0f) scrollState.canScrollForward else scrollState.canScrollBackward
                         if (canScroll) {
                             coroutineScope.launch { scrollState.animateScrollBy(delta) }
@@ -450,11 +452,11 @@ internal fun DetailsMediaInfoOverlay(
                                         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                                         when (ev.key) {
                                             Key.DirectionDown -> if (scrollState.canScrollForward) {
-                                                coroutineScope.launch { scrollState.animateScrollBy(220f) }
+                                                coroutineScope.launch { scrollState.animateScrollBy(stepPx) }
                                                 true
                                             } else false
                                             Key.DirectionUp -> if (scrollState.canScrollBackward) {
-                                                coroutineScope.launch { scrollState.animateScrollBy(-220f) }
+                                                coroutineScope.launch { scrollState.animateScrollBy(-stepPx) }
                                                 true
                                             } else false
                                             else -> false

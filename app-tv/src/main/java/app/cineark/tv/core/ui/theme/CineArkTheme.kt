@@ -1,5 +1,6 @@
 package app.cineark.tv.core.ui.theme
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -10,8 +11,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -23,12 +22,11 @@ import app.cineark.tv.core.ui.adaptive.ArkUiProfile
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.resolveArkDimens
-import app.cineark.tv.core.ui.adaptive.resolveEffectiveDensity
 import app.cineark.tv.core.ui.platform.LocalArkBackHandlerHost
 import app.cineark.tv.core.ui.platform.LocalArkWindowChrome
 import app.cineark.tv.core.ui.platform.android.AndroidArkBackHandlerHost
-import app.cineark.tv.core.ui.platform.android.rememberAndroidArkUiProfile
 import app.cineark.tv.core.ui.platform.android.rememberAndroidArkWindowChrome
+import kotlin.math.roundToInt
 
 // —— CineArk 影院琥珀金核心色板（唯一真实来源）——
 // Brand / Amber-Gold Spectrum
@@ -199,47 +197,57 @@ internal fun computeTvNormalizedDensity(
     }
     val byWidth = widthPx / 960f
     val byHeight = heightPx / 540f
-    return minOf(byWidth, byHeight).coerceIn(1.0f, 6.0f)
+    return minOf(byWidth, byHeight)
+}
+
+internal data class TvViewport(val density: Density, val profile: ArkUiProfile)
+
+// 先按窗口的实际像素求缩放，再用同一个缩放换算宽高。禁止把系统 dp 当作 TV dp。
+internal fun resolveTvViewport(
+    widthPx: Int,
+    heightPx: Int,
+    systemDensity: Density,
+    profile: ArkUiProfile = ArkUiProfile(),
+): TvViewport {
+    val scale = computeTvNormalizedDensity(widthPx, heightPx, systemDensity.density)
+    val density = Density(scale, systemDensity.fontScale.coerceIn(0.90f, 1.15f))
+    return TvViewport(
+        density,
+        profile.copy(
+            windowWidthDp = (widthPx.coerceAtLeast(0) / scale).roundToInt(),
+            windowHeightDp = (heightPx.coerceAtLeast(0) / scale).roundToInt(),
+            isLandscape = widthPx >= heightPx,
+        ),
+    )
 }
 
 @Composable
 fun CineArkTheme(
     profile: ArkUiProfile? = null,
-    lastInputMode: ArkInputMode? = null,
+    @Suppress("UNUSED_PARAMETER") lastInputMode: ArkInputMode? = null,
     content: @Composable () -> Unit,
 ) {
-    val currentDensity = LocalDensity.current
-    val config = LocalConfiguration.current
-    val dm = LocalContext.current.resources.displayMetrics
-    val resolvedProfile = profile ?: rememberAndroidArkUiProfile(lastInputMode = lastInputMode)
+    val systemDensity = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth
+        val heightPx = constraints.maxHeight
+        val viewport = remember(widthPx, heightPx, systemDensity, profile) {
+            resolveTvViewport(
+                widthPx, heightPx, systemDensity,
+                profile ?: ArkUiProfile(), // TV 始终保留遥控器焦点和滚动行为。
+            )
+        }
+        TvThemeContent(viewport, content)
+    }
+}
+
+@Composable
+private fun TvThemeContent(viewport: TvViewport, content: @Composable () -> Unit) {
+    val resolvedProfile = viewport.profile
     val dimens = remember(resolvedProfile) { resolveArkDimens(resolvedProfile) }
     val windowChrome = rememberAndroidArkWindowChrome()
-    val effectiveDensity = remember(
-        resolvedProfile.formFactor,
-        dm.widthPixels,
-        dm.heightPixels,
-        currentDensity.density,
-        config.screenWidthDp,
-        config.screenHeightDp,
-    ) {
-        resolveEffectiveDensity(
-            formFactor = resolvedProfile.formFactor,
-            widthPx = dm.widthPixels,
-            heightPx = dm.heightPixels,
-            systemDensity = currentDensity.density,
-            tvNormalizer = ::computeTvNormalizedDensity,
-        )
-    }
-    val normalizedDensity = Density(
-        density = effectiveDensity,
-        fontScale = if (resolvedProfile.isTv) {
-            currentDensity.fontScale.coerceIn(0.90f, 1.15f)
-        } else {
-            currentDensity.fontScale.coerceIn(0.85f, 1.30f)
-        },
-    )
     CompositionLocalProvider(
-        LocalDensity provides normalizedDensity,
+        LocalDensity provides viewport.density,
         LocalArkUiProfile provides resolvedProfile,
         LocalArkDimens provides dimens,
         LocalArkBackHandlerHost provides AndroidArkBackHandlerHost,

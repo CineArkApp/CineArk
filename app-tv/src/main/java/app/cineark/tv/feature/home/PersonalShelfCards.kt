@@ -55,6 +55,7 @@ import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.adaptive.arkInteractive
 import app.cineark.tv.core.ui.theme.ArkCardMetrics
+import app.cineark.tv.core.ui.theme.ArkCardSubtitleParts
 import app.cineark.tv.core.ui.theme.ArkFocusBg
 import app.cineark.tv.core.ui.theme.ArkFocusText
 import app.cineark.tv.core.ui.theme.ArkMediaCard
@@ -108,8 +109,14 @@ internal fun personalSectionErrorText(errorMessage: String?): String {
     return if (clean.any { it in '\u4e00'..'\u9fff' }) clean else "连接超时"
 }
 
-internal fun formatHistoryResumeSubtitle(item: LibraryItem): String? {
-    val ep = item.cardSubtitleText()
+/**
+ * 拆解观看记录卡片的三段优先级副标题：
+ * - `leading`（高优）：剧集集数（如 `S1:E1`）或电影/剧集年份；
+ * - `middle`（中优）：分集名或单季名，空间不足时优先截断（聚焦跑马灯）或隐藏；
+ * - `trailing`（高优）：剩余时长 / 观看百分比 / 接下来观看，优先完整展示。
+ */
+internal fun resolveHistoryResumeSubtitleParts(item: LibraryItem): ArkCardSubtitleParts? {
+    val epSubtitle = item.cardSubtitleText()?.trim()?.takeIf { it.isNotEmpty() }
     val run = item.runTicks ?: 0L
     val pos = item.playbackPositionTicks ?: 0L
     val remaining = if (run > 0L && pos in 1L until run) {
@@ -130,8 +137,49 @@ internal fun formatHistoryResumeSubtitle(item: LibraryItem): String? {
     } else {
         null
     }
-    return listOfNotNull(ep, remaining).joinToString(" · ").ifBlank { null }
+
+    val leading: String?
+    val middle: String?
+    when (item.type) {
+        ItemType.EPISODE -> {
+            val se = buildString {
+                item.parentIndexNumber?.let { append("S$it:") }
+                item.indexNumber?.let { append("E$it") }
+            }.ifBlank { null }
+            when {
+                se != null && epSubtitle != null && epSubtitle.startsWith("$se - ") -> {
+                    leading = se
+                    middle = epSubtitle.removePrefix("$se - ").trim().takeIf { it.isNotEmpty() }
+                }
+                se != null -> {
+                    leading = se
+                    middle = item.distinctEpisodeTitle()?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                else -> {
+                    leading = null
+                    middle = epSubtitle
+                }
+            }
+        }
+        ItemType.SEASON -> {
+            leading = null
+            middle = epSubtitle
+        }
+        else -> {
+            leading = epSubtitle
+            middle = null
+        }
+    }
+
+    return ArkCardSubtitleParts(
+        leading = leading,
+        middle = middle,
+        trailing = remaining,
+    ).takeUnless { it.isEmpty() }
 }
+
+internal fun formatHistoryResumeSubtitle(item: LibraryItem): String? =
+    resolveHistoryResumeSubtitleParts(item)?.toPlainText()
 
 @Composable
 internal fun PersonalFrostedRetryButton(

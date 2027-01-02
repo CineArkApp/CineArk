@@ -1,52 +1,29 @@
 package app.cineark.tv.feature.details
 
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
+import app.cineark.tv.core.ui.theme.resolveTvViewport
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class DetailsHeroLayoutPolicyTest {
 
     @Test
-    fun heroMinHeightAdaptsToBelowSectionShapeOn540dpTv() {
-        // 电影（下方为演职员行）：预留 52dp 露出标题不切头像
-        assertEquals(
-            488.dp,
-            resolveTvDetailsHeroMinHeight(
-                viewportHeightDp = 540,
-                isSeriesLike = false,
-                hasEpisodes = false,
-                splitBucketsToSecondRow = false,
-            ),
-        )
-        // 单行选集头剧集（以及异步加载中预留态）：预留 52dp，加载前后零跳动且不切分集卡顶边
-        assertEquals(
-            488.dp,
-            resolveTvDetailsHeroMinHeight(
-                viewportHeightDp = 540,
-                isSeriesLike = true,
-                hasEpisodes = false,
-                splitBucketsToSecondRow = false,
-            ),
-        )
-        assertEquals(
-            488.dp,
-            resolveTvDetailsHeroMinHeight(
-                viewportHeightDp = 540,
-                isSeriesLike = true,
-                hasEpisodes = true,
-                splitBucketsToSecondRow = false,
-            ),
-        )
-        // 两行选集头长剧集（分段胶囊在第二行）：预留 100dp 完整托出两行头
-        assertEquals(
-            440.dp,
-            resolveTvDetailsHeroMinHeight(
-                viewportHeightDp = 540,
-                isSeriesLike = true,
-                hasEpisodes = true,
-                splitBucketsToSecondRow = true,
-            ),
-        )
+    fun movieAndSeriesReserveTheSameSpaceAcrossSystemDensities() {
+        for (dpi in listOf(160, 213, 240, 320, 480, 640)) {
+            val height = resolveTvViewport(1920, 1080, Density(dpi / 160f)).profile.windowHeightDp.dp
+            assertEquals(488.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = false))
+            assertEquals(440.dp, resolveTvDetailsHeroMinHeight(height, splitBucketsToSecondRow = true))
+        }
+    }
+
+    @Test
+    fun heroUsesAvailableHeightAndBoundsForNonStandardWindows() {
+        assertEquals(448.dp, resolveTvDetailsHeroMinHeight(500.dp, false))
+        assertEquals(548.dp, resolveTvDetailsHeroMinHeight(600.dp, false))
+        assertEquals(500.dp, resolveTvDetailsHeroMinHeight(600.dp, true))
+        assertEquals(396.dp, resolveTvDetailsHeroMinHeight(450.dp, true))
+        assertEquals(560.dp, resolveTvDetailsHeroMinHeight(800.dp, false))
     }
 
     @Test

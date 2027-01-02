@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -53,6 +54,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -69,6 +71,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
@@ -126,6 +129,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -150,7 +154,10 @@ internal val ArkPivotScrollAnimationSpec: AnimationSpec<Float> = spring(
 )
 
 /**
- * 边界保持滚动距离计算（支持非对称前后留白，且在焦点项加留白大于视口时按比例缩放留白防止抖动）。
+ * 边界保持滚动距离计算（支持非对称前后留白）：
+ * - 默认在焦点项加留白大于视口时按比例缩放留白防止抖动；
+ * - 当 `prioritizeEndPadding = true` 时（如搜索结果海报行），在保障 `minStartPadding` 顶边焦点环的前提下，
+ *   优先满足下方 `endPadding`（聚焦标题/年份 + 底部安全区）不被裁切。
  */
 internal fun computeKeepInBoundsScrollDelta(
     offset: Float,
@@ -159,6 +166,8 @@ internal fun computeKeepInBoundsScrollDelta(
     startPadding: Float,
     endPadding: Float = startPadding,
     deadZone: Float = 0f,
+    prioritizeEndPadding: Boolean = false,
+    minStartPadding: Float = 0f,
 ): Float {
     if (containerSize <= 0f) return 0f
     val available = (containerSize - size).coerceAtLeast(0f)
@@ -166,9 +175,15 @@ internal fun computeKeepInBoundsScrollDelta(
     val effStart: Float
     val effEnd: Float
     if (totalPad > available && totalPad > 0f) {
-        val ratio = available / totalPad
-        effStart = startPadding * ratio
-        effEnd = endPadding * ratio
+        if (prioritizeEndPadding) {
+            val safeMinStart = minStartPadding.coerceIn(0f, available * 0.35f)
+            effEnd = endPadding.coerceAtMost((available - safeMinStart).coerceAtLeast(0f))
+            effStart = (available - effEnd).coerceAtLeast(0f)
+        } else {
+            val ratio = available / totalPad
+            effStart = startPadding * ratio
+            effEnd = endPadding * ratio
+        }
     } else {
         effStart = startPadding
         effEnd = endPadding
@@ -188,8 +203,8 @@ internal fun computeKeepInBoundsScrollDelta(
 /**
  * 统一枢轴/边界滚动规格：
  * - 默认固定枢轴：焦点卡前缘平稳对齐至 `pivotOffsetDp`（接近末尾自动限幅；1.5dp 死区防微抖）。
- * - `keepWithinBounds = true`（设置「不固定焦点在左侧」或详情页纵向滚动）：
- *   焦点项保持在 `[boundsPaddingDp, containerSize - endBoundsPaddingDp]` 内（支持非对称前后安全留白）。
+ * - `keepWithinBounds = true`（设置「不固定焦点在左侧」、详情页或搜索页纵向滚动）：
+ *   焦点项保持在 `[boundsPaddingDp, containerSize - endBoundsPaddingDp]` 内（支持非对称前后安全留白与底边优先策略）。
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -198,6 +213,8 @@ fun rememberArkPivotBringIntoViewSpec(
     keepWithinBounds: Boolean = false,
     boundsPaddingDp: Dp = 58.dp,
     endBoundsPaddingDp: Dp = boundsPaddingDp,
+    prioritizeEndPadding: Boolean = false,
+    minStartPaddingDp: Dp = 0.dp,
     enabled: () -> Boolean = { true },
 ): BringIntoViewSpec {
     if (!LocalArkUiProfile.current.usePivotScroll) return LocalBringIntoViewSpec.current
@@ -205,9 +222,18 @@ fun rememberArkPivotBringIntoViewSpec(
     val pivotPx = with(density) { pivotOffsetDp.toPx() }
     val boundsPaddingPx = with(density) { boundsPaddingDp.toPx() }
     val endBoundsPaddingPx = with(density) { endBoundsPaddingDp.toPx() }
+    val minStartPaddingPx = with(density) { minStartPaddingDp.toPx() }
     val deadZonePx = with(density) { 1.5.dp.toPx() }
     val currentEnabled by rememberUpdatedState(enabled)
-    return remember(pivotPx, boundsPaddingPx, endBoundsPaddingPx, deadZonePx, keepWithinBounds) {
+    return remember(
+        pivotPx,
+        boundsPaddingPx,
+        endBoundsPaddingPx,
+        minStartPaddingPx,
+        deadZonePx,
+        keepWithinBounds,
+        prioritizeEndPadding,
+    ) {
         object : BringIntoViewSpec {
             override val scrollAnimationSpec: AnimationSpec<Float> = ArkPivotScrollAnimationSpec
 
@@ -225,6 +251,8 @@ fun rememberArkPivotBringIntoViewSpec(
                         startPadding = boundsPaddingPx,
                         endPadding = endBoundsPaddingPx,
                         deadZone = deadZonePx,
+                        prioritizeEndPadding = prioritizeEndPadding,
+                        minStartPadding = minStartPaddingPx,
                     )
                 }
                 val fits = size <= containerSize
@@ -512,6 +540,292 @@ fun ArkCardRatingText(
 }
 
 /**
+ * 三段优先级副标题模型（用于观看记录等包含「集数 · 集名 · 剩余时间」的卡片副标题）：
+ * - `leading`（如 S1:E1）与 `trailing`（如 剩余 41分钟）为高优先级，优先完整保留；
+ * - `middle`（如分集标题）占用剩余宽度，超长省略且聚焦时在中间槽位跑马灯滚动；空间极窄时自动降级隐藏 `middle`。
+ */
+@Immutable
+data class ArkCardSubtitleParts(
+    val leading: String? = null,
+    val middle: String? = null,
+    val trailing: String? = null,
+    val leadingSeparator: String = " · ",
+    val trailingSeparator: String = " · ",
+) {
+    fun isEmpty(): Boolean =
+        leading.isNullOrBlank() && middle.isNullOrBlank() && trailing.isNullOrBlank()
+
+    fun toPlainText(): String? = buildString {
+        val l = leading?.trim()?.takeIf { it.isNotEmpty() }
+        val m = middle?.trim()?.takeIf { it.isNotEmpty() }
+        val t = trailing?.trim()?.takeIf { it.isNotEmpty() }
+        if (l != null) append(l)
+        if (m != null) {
+            if (isNotEmpty()) append(leadingSeparator)
+            append(m)
+        }
+        if (t != null) {
+            if (isNotEmpty()) append(trailingSeparator)
+            append(t)
+        }
+    }.ifBlank { null }
+}
+
+internal data class PrioritySubtitleLayoutPlan(
+    val showLeading: Boolean = false,
+    val leadingNeedsEllipsis: Boolean = false,
+    val showLeadingSeparator: Boolean = false,
+    val showMiddle: Boolean = false,
+    val middleNeedsTruncation: Boolean = false,
+    val showTrailingSeparator: Boolean = false,
+    val showTrailing: Boolean = false,
+    val trailingNeedsEllipsis: Boolean = false,
+)
+
+/**
+ * 按实际测量的单行像素宽度分配三段副标题展示策略：
+ * 1. `trailing`（剩余时间）与 `leading`（集数/年份）优先完整保留；
+ * 2. `middle`（集名）使用剩余宽度；放得下完整展示，放不下但剩余宽度 `>= minTruncatedMiddleWidth` 时在中间槽截断/聚焦跑马灯；
+ * 3. 若剩余宽度不足 `minTruncatedMiddleWidth`，自动隐藏 `middle` 退回 `leading · trailing`。
+ */
+internal fun resolvePrioritySubtitleLayout(
+    maxWidth: Int,
+    leadingWidth: Int,
+    hasLeading: Boolean,
+    leadingSepWidth: Int,
+    middleNaturalWidth: Int,
+    hasMiddle: Boolean,
+    trailingSepWidth: Int,
+    trailingWidth: Int,
+    hasTrailing: Boolean,
+    minTruncatedMiddleWidth: Int,
+): PrioritySubtitleLayoutPlan {
+    if (maxWidth <= 0 || (!hasLeading && !hasMiddle && !hasTrailing)) {
+        return PrioritySubtitleLayoutPlan()
+    }
+    return when {
+        hasLeading && hasMiddle && hasTrailing -> {
+            val availForMiddle = maxWidth - leadingWidth - leadingSepWidth - trailingSepWidth - trailingWidth
+            if (availForMiddle >= middleNaturalWidth || availForMiddle >= minTruncatedMiddleWidth) {
+                PrioritySubtitleLayoutPlan(
+                    showLeading = true,
+                    showLeadingSeparator = true,
+                    showMiddle = true,
+                    middleNeedsTruncation = middleNaturalWidth > availForMiddle,
+                    showTrailingSeparator = true,
+                    showTrailing = true,
+                )
+            } else {
+                resolvePrioritySubtitleLayout(
+                    maxWidth = maxWidth,
+                    leadingWidth = leadingWidth,
+                    hasLeading = true,
+                    leadingSepWidth = leadingSepWidth,
+                    middleNaturalWidth = 0,
+                    hasMiddle = false,
+                    trailingSepWidth = trailingSepWidth,
+                    trailingWidth = trailingWidth,
+                    hasTrailing = true,
+                    minTruncatedMiddleWidth = minTruncatedMiddleWidth,
+                )
+            }
+        }
+        hasLeading && hasTrailing -> {
+            val total = leadingWidth + trailingSepWidth + trailingWidth
+            if (total <= maxWidth) {
+                PrioritySubtitleLayoutPlan(
+                    showLeading = true,
+                    showTrailingSeparator = true,
+                    showTrailing = true,
+                )
+            } else {
+                val remForLeading = maxWidth - trailingWidth - trailingSepWidth
+                if (remForLeading > 0) {
+                    PrioritySubtitleLayoutPlan(
+                        showLeading = true,
+                        leadingNeedsEllipsis = leadingWidth > remForLeading,
+                        showTrailingSeparator = true,
+                        showTrailing = true,
+                        trailingNeedsEllipsis = trailingWidth > maxWidth,
+                    )
+                } else {
+                    PrioritySubtitleLayoutPlan(
+                        showTrailing = true,
+                        trailingNeedsEllipsis = trailingWidth > maxWidth,
+                    )
+                }
+            }
+        }
+        hasMiddle && hasTrailing -> {
+            val availForMiddle = maxWidth - trailingSepWidth - trailingWidth
+            if (availForMiddle >= middleNaturalWidth || availForMiddle >= minTruncatedMiddleWidth) {
+                PrioritySubtitleLayoutPlan(
+                    showMiddle = true,
+                    middleNeedsTruncation = middleNaturalWidth > availForMiddle,
+                    showTrailingSeparator = true,
+                    showTrailing = true,
+                    trailingNeedsEllipsis = trailingWidth > maxWidth,
+                )
+            } else {
+                PrioritySubtitleLayoutPlan(
+                    showTrailing = true,
+                    trailingNeedsEllipsis = trailingWidth > maxWidth,
+                )
+            }
+        }
+        hasLeading && hasMiddle -> {
+            val availForMiddle = maxWidth - leadingWidth - leadingSepWidth
+            if (availForMiddle >= middleNaturalWidth || availForMiddle >= minTruncatedMiddleWidth) {
+                PrioritySubtitleLayoutPlan(
+                    showLeading = true,
+                    showLeadingSeparator = true,
+                    showMiddle = true,
+                    middleNeedsTruncation = middleNaturalWidth > availForMiddle,
+                )
+            } else {
+                PrioritySubtitleLayoutPlan(
+                    showLeading = true,
+                    leadingNeedsEllipsis = leadingWidth > maxWidth,
+                )
+            }
+        }
+        hasLeading -> PrioritySubtitleLayoutPlan(
+            showLeading = true,
+            leadingNeedsEllipsis = leadingWidth > maxWidth,
+        )
+        hasMiddle -> PrioritySubtitleLayoutPlan(
+            showMiddle = true,
+            middleNeedsTruncation = middleNaturalWidth > maxWidth,
+        )
+        else -> PrioritySubtitleLayoutPlan(
+            showTrailing = true,
+            trailingNeedsEllipsis = trailingWidth > maxWidth,
+        )
+    }
+}
+
+@Composable
+internal fun ArkPrioritySubtitleRow(
+    parts: ArkCardSubtitleParts,
+    style: TextStyle,
+    color: Color,
+    cardFocused: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val leading = parts.leading?.trim()?.takeIf { it.isNotEmpty() }
+    val middle = parts.middle?.trim()?.takeIf { it.isNotEmpty() }
+    val trailing = parts.trailing?.trim()?.takeIf { it.isNotEmpty() }
+    if (leading == null && middle == null && trailing == null) return
+
+    val density = LocalDensity.current
+    val textMeasurer = rememberTextMeasurer(cacheSize = 16)
+    val minTruncatedMiddlePx = with(density) { 28.sp.roundToPx() }
+    val measureWidth: (String?) -> Int = { text ->
+        if (text.isNullOrEmpty()) 0
+        else textMeasurer.measure(text = text, style = style, maxLines = 1, softWrap = false).size.width
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val maxWidthPx = constraints.maxWidth
+        val leadingW = remember(textMeasurer, leading, style, density) { measureWidth(leading) }
+        val leadingSepW = remember(textMeasurer, parts.leadingSeparator, style, density) { measureWidth(parts.leadingSeparator) }
+        val middleW = remember(textMeasurer, middle, style, density) { measureWidth(middle) }
+        val trailingSepW = remember(textMeasurer, parts.trailingSeparator, style, density) { measureWidth(parts.trailingSeparator) }
+        val trailingW = remember(textMeasurer, trailing, style, density) { measureWidth(trailing) }
+        val plan = remember(
+            maxWidthPx,
+            leadingW,
+            leading != null,
+            leadingSepW,
+            middleW,
+            middle != null,
+            trailingSepW,
+            trailingW,
+            trailing != null,
+            minTruncatedMiddlePx,
+        ) {
+            resolvePrioritySubtitleLayout(
+                maxWidth = maxWidthPx,
+                leadingWidth = leadingW,
+                hasLeading = leading != null,
+                leadingSepWidth = leadingSepW,
+                middleNaturalWidth = middleW,
+                hasMiddle = middle != null,
+                trailingSepWidth = trailingSepW,
+                trailingWidth = trailingW,
+                hasTrailing = trailing != null,
+                minTruncatedMiddleWidth = minTruncatedMiddlePx,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (plan.showLeading && leading != null) {
+                Text(
+                    text = leading,
+                    style = style,
+                    color = color,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (plan.leadingNeedsEllipsis) Modifier.weight(1f, fill = false) else Modifier,
+                )
+            }
+            if (plan.showLeadingSeparator) {
+                Text(
+                    text = parts.leadingSeparator,
+                    style = style,
+                    color = color,
+                    maxLines = 1,
+                )
+            }
+            if (plan.showMiddle && middle != null) {
+                Text(
+                    text = middle,
+                    style = style,
+                    color = color,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .then(
+                            if (cardFocused && plan.middleNeedsTruncation) {
+                                Modifier.basicMarquee(
+                                    iterations = Int.MAX_VALUE,
+                                    initialDelayMillis = 700,
+                                    repeatDelayMillis = 1500,
+                                    velocity = 30.dp,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        ),
+                )
+            }
+            if (plan.showTrailingSeparator) {
+                Text(
+                    text = parts.trailingSeparator,
+                    style = style,
+                    color = color,
+                    maxLines = 1,
+                )
+            }
+            if (plan.showTrailing && trailing != null) {
+                Text(
+                    text = trailing,
+                    style = style,
+                    color = color,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (plan.trailingNeedsEllipsis) Modifier.weight(1f, fill = false) else Modifier,
+                )
+            }
+        }
+    }
+}
+
+/**
  * 卡片下方固定高度文字槽：
  * - 始终保留固定高度（twoLines=50dp / 单行=32dp），切换焦点行时仅通过 GPU alpha 淡入淡出，零重排零抖动。
  * - 卡片聚焦时跟随 1.08x 放大平滑下移 5dp 避让外框，文字同步提亮至纯白。
@@ -521,6 +835,7 @@ fun ArkCardCaption(
     title: String,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    subtitleParts: ArkCardSubtitleParts? = null,
     rowFocused: Boolean,
     cardFocused: Boolean,
     twoLines: Boolean = true,
@@ -550,6 +865,8 @@ fun ArkCardCaption(
     val minHeight = if (twoLines) {
         if (subtitleMaxLines > 1) 66.dp else 54.dp
     } else 34.dp
+    val subtitleStyle = MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp)
+    val subtitleColor = if (cardFocused) CineArkGoldLight.copy(alpha = 0.88f) else ArkTextSecondary.copy(alpha = 0.72f)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -585,11 +902,19 @@ fun ArkCardCaption(
                 )
                 .graphicsLayer { alpha = titleAlphaState.value },
         )
-        if (twoLines && !subtitle.isNullOrBlank()) {
+        if (twoLines && subtitleParts != null && !subtitleParts.isEmpty()) {
+            ArkPrioritySubtitleRow(
+                parts = subtitleParts,
+                style = subtitleStyle,
+                color = subtitleColor,
+                cardFocused = cardFocused,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+        } else if (twoLines && !subtitle.isNullOrBlank()) {
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 15.sp),
-                color = if (cardFocused) CineArkGoldLight.copy(alpha = 0.88f) else ArkTextSecondary.copy(alpha = 0.72f),
+                style = subtitleStyle,
+                color = subtitleColor,
                 maxLines = subtitleMaxLines,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

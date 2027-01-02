@@ -44,6 +44,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkTextPrimary
@@ -94,6 +95,8 @@ private fun CrashReportScreen(
 ) {
     val scope = rememberCoroutineScope()
     val scrollState = rememberScrollState()
+    val stepPx = with(LocalDensity.current) { 110.dp.roundToPx() }
+    val pagePx = with(LocalDensity.current) { 240.dp.roundToPx() }
     val copyFocus = remember { FocusRequester() }
     val readerFocus = remember { FocusRequester() }
     var readerFocused by remember { mutableStateOf(false) }
@@ -161,7 +164,7 @@ private fun CrashReportScreen(
                             Key.DirectionDown -> {
                                 if (scrollState.value < scrollState.maxValue) {
                                     scope.launch {
-                                        scrollState.animateScrollTo((scrollState.value + 220).coerceAtMost(scrollState.maxValue))
+                                        scrollState.animateScrollTo((scrollState.value + stepPx).coerceAtMost(scrollState.maxValue))
                                     }
                                 }
                                 true
@@ -169,7 +172,7 @@ private fun CrashReportScreen(
                             Key.DirectionUp -> {
                                 if (scrollState.value > 0) {
                                     scope.launch {
-                                        scrollState.animateScrollTo((scrollState.value - 220).coerceAtLeast(0))
+                                        scrollState.animateScrollTo((scrollState.value - stepPx).coerceAtLeast(0))
                                     }
                                     true
                                 } else {
@@ -178,13 +181,13 @@ private fun CrashReportScreen(
                             }
                             Key.PageDown -> {
                                 scope.launch {
-                                    scrollState.animateScrollTo((scrollState.value + 480).coerceAtMost(scrollState.maxValue))
+                                    scrollState.animateScrollTo((scrollState.value + pagePx).coerceAtMost(scrollState.maxValue))
                                 }
                                 true
                             }
                             Key.PageUp -> {
                                 scope.launch {
-                                    scrollState.animateScrollTo((scrollState.value - 480).coerceAtLeast(0))
+                                    scrollState.animateScrollTo((scrollState.value - pagePx).coerceAtLeast(0))
                                 }
                                 true
                             }

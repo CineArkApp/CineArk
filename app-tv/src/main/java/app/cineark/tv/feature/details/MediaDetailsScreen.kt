@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -148,6 +149,7 @@ fun MediaDetailsScreen(
     val md = detailsState.metadata
     val pageKey = item?.id ?: md?.externalIds?.imdb ?: md?.externalIds?.douban ?: md?.title
     val scrollState = rememberScrollState()
+    val restoreTolerancePx = with(LocalDensity.current) { 12.dp.roundToPx() }
 
     var showVersionPanel by remember { mutableStateOf(false) }
     var showAudioPanel by remember { mutableStateOf(false) }
@@ -510,7 +512,7 @@ fun MediaDetailsScreen(
             if (pending.scrollY > 0) {
                 // 等待底部行（演职员/预告片/更多类似的）完成测量撑开 scrollState.maxValue，避免沿用上一级短详情页的旧高度被截断。
                 for (waitFrame in 0 until 12) {
-                    if (scrollState.maxValue >= (pending.scrollY - 24).coerceAtLeast(0)) break
+                    if (scrollState.maxValue >= (pending.scrollY - restoreTolerancePx).coerceAtLeast(0)) break
                     withFrameNanos { }
                 }
                 scrollState.scrollTo(pending.scrollY.coerceIn(0, scrollState.maxValue))
@@ -753,7 +755,10 @@ fun MediaDetailsScreen(
     val effectiveDetailsTrailers = remember(collectedDetailsTrailerList, collectedDetailsTrailer) {
         if (collectedDetailsTrailerList.isNotEmpty()) collectedDetailsTrailerList else listOfNotNull(collectedDetailsTrailer)
     }
-    val nearTopForTrailer by remember { derivedStateOf { scrollState.value <= 80 } }
+    val trailerThresholdPx = with(LocalDensity.current) { 40.dp.roundToPx() }
+    val nearTopForTrailer by remember(scrollState, trailerThresholdPx) {
+        derivedStateOf { scrollState.value <= trailerThresholdPx }
+    }
     val effectiveDetailsTrailerVisible = allowAutoTrailer && lifecycleStarted && nearTopForTrailer && !hasSideOverlay
     val detailsTrailerTargetId = remember(item?.id, item?.seriesId, md?.externalIds?.imdb, md?.externalIds?.douban, md?.title) {
         when {
@@ -861,9 +866,10 @@ fun MediaDetailsScreen(
                 )
             }
         }
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = foregroundAlpha }) {
+        BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = foregroundAlpha }) {
             MediaDetailsScrollContent(
             profile = profile,
+            viewportHeight = maxHeight,
             scrollState = scrollState,
             verticalKeepInBoundsSpec = verticalKeepInBoundsSpec,
             data = DetailsScrollData(

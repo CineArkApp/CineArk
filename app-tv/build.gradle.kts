@@ -195,3 +195,28 @@ dependencies {
     androidTestImplementation(libs.squareup.mockwebserver)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
+
+// TV 的 Compose 布局只使用归一化后的尺寸。随单测运行，防止业务页重新混入系统 dp。
+val checkTvLayoutUnits by tasks.registering {
+    group = "verification"
+    val sources = fileTree("src/main/java/app/cineark/tv") {
+        include("app/**/*.kt", "feature/**/*.kt", "core/ui/**/*.kt", "core/crash/**/*.kt")
+    }
+    inputs.files(sources).withPathSensitivity(PathSensitivity.RELATIVE)
+    doLast {
+        val rawMetrics = Regex("""\b(screenWidthDp|screenHeightDp|smallestScreenWidthDp|displayMetrics|densityDpi)\b""")
+        val violations = sources.files.flatMap { file ->
+            file.readLines().mapIndexedNotNull { index, line ->
+                val code = line.substringBefore("//").trimStart()
+                if (!code.startsWith("*") && rawMetrics.containsMatchIn(code)) {
+                    "${file.name}:${index + 1} $code"
+                } else null
+            }
+        }
+        check(violations.isEmpty()) {
+            "TV 布局请使用 LocalArkUiProfile、LocalDensity 或容器约束。\n" + violations.joinToString("\n")
+        }
+    }
+}
+
+tasks.withType<Test>().configureEach { dependsOn(checkTvLayoutUnits) }

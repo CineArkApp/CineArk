@@ -24,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
@@ -164,9 +165,10 @@ internal fun DashboardContent(
     val heroStripListState = rowListState(DASHBOARD_RETURN_HERO_SECTION)
     val heroFocusedSync = remember { object { var value = false } }
     val showHero = !hideHomeRecommendations && heroItems.isNotEmpty()
-    val heroVisible by remember(showHero, hasModal) {
+    val heroThresholdPx = with(LocalDensity.current) { 130.dp.roundToPx() }
+    val heroVisible by remember(showHero, hasModal, listState, heroThresholdPx) {
         derivedStateOf {
-            showHero && !hasModal && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < 260
+            showHero && !hasModal && listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset < heroThresholdPx
         }
     }
     val restoringNonHeroReturn = returnFocus != null && returnFocus.sectionKey != DASHBOARD_RETURN_HERO_SECTION

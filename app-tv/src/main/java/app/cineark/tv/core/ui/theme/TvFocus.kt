@@ -16,6 +16,7 @@ import app.cineark.tv.core.ui.adaptive.ArkBackHandler
 import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.ArkTextField
 import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
+import app.cineark.tv.core.ui.adaptive.TvDefaultArkDimens
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationSpec
@@ -245,26 +246,26 @@ fun focusFillText(focused: Boolean, idle: Color = Color.White): Color = if (focu
  * 留足横向间距与顶部/底部安全留白，保证 1.11x 缩放 + 暗缝白框 + 28dp 光晕不被相邻卡片遮挡或裁剪。
  */
 object ArkCardMetrics {
-    val PageMarginHorizontal: Dp = 58.dp
-    val PortraitWidth: Dp = 138.dp
-    val LandscapeWidth: Dp = 222.dp
-    val HeroThumbWidth: Dp = 164.dp
-    val PortraitSpacing: Dp = 26.dp
-    val LandscapeSpacing: Dp = 28.dp
-    val HeroThumbSpacing: Dp = 22.dp
-    val RowTopPadding: Dp = 16.dp
-    val PortraitRowTopPadding: Dp = 20.dp
-    val RowBottomPadding: Dp = 10.dp
-    val CastAvatarSize: Dp = 134.dp
-    val CastSpacing: Dp = 26.dp
-    val EpisodeSpacing: Dp = 28.dp
-    val CardCornerRadius: Dp = 14.dp
-    val CompactCornerRadius: Dp = 10.dp
-    val DockCornerRadius: Dp = 16.dp
-    val DockItemCornerRadius: Dp = 12.dp
-    const val DefaultCardScale: Float = 1.11f
-    const val WideCardScale: Float = 1.09f
-    const val CircleCardScale: Float = 1.12f
+    val PageMarginHorizontal: Dp get() = TvDefaultArkDimens.pageMarginHorizontal
+    val PortraitWidth: Dp get() = TvDefaultArkDimens.portraitCardWidth
+    val LandscapeWidth: Dp get() = TvDefaultArkDimens.landscapeCardWidth
+    val HeroThumbWidth: Dp get() = TvDefaultArkDimens.heroThumbWidth
+    val PortraitSpacing: Dp get() = TvDefaultArkDimens.portraitSpacing
+    val LandscapeSpacing: Dp get() = TvDefaultArkDimens.landscapeSpacing
+    val HeroThumbSpacing: Dp get() = TvDefaultArkDimens.heroThumbSpacing
+    val RowTopPadding: Dp get() = TvDefaultArkDimens.rowTopPadding
+    val PortraitRowTopPadding: Dp get() = TvDefaultArkDimens.portraitRowTopPadding
+    val RowBottomPadding: Dp get() = TvDefaultArkDimens.rowBottomPadding
+    val CastAvatarSize: Dp get() = TvDefaultArkDimens.castAvatarSize
+    val CastSpacing: Dp get() = TvDefaultArkDimens.castSpacing
+    val EpisodeSpacing: Dp get() = TvDefaultArkDimens.episodeSpacing
+    val CardCornerRadius: Dp get() = TvDefaultArkDimens.cardCornerRadius
+    val CompactCornerRadius: Dp get() = TvDefaultArkDimens.compactCornerRadius
+    val DockCornerRadius: Dp get() = TvDefaultArkDimens.dockCornerRadius
+    val DockItemCornerRadius: Dp get() = TvDefaultArkDimens.dockItemCornerRadius
+    val DefaultCardScale: Float get() = TvDefaultArkDimens.defaultCardScale
+    val WideCardScale: Float get() = TvDefaultArkDimens.wideCardScale
+    val CircleCardScale: Float get() = TvDefaultArkDimens.circleCardScale
     const val PortraitImageMaxWidth: Int = 400
     const val LandscapeImageMaxWidth: Int = 640
 }

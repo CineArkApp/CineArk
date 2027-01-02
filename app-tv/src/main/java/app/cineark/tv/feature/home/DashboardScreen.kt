@@ -32,6 +32,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.auth.store.db.ServerType
 import app.cineark.tv.core.data.home.ChartWork
 import app.cineark.tv.core.data.home.HomeChartRow
@@ -301,10 +303,11 @@ fun DashboardScreen(
         heroTrailerUserActivityTickFlow.value += 1L
         heroTrailerImmersive = false
     }
-    val showAmbientBackdrop by remember(selectedTab, showHero, effectiveListState) {
+    val backdropThresholdPx = with(LocalDensity.current) { 70.dp.roundToPx() }
+    val showAmbientBackdrop by remember(selectedTab, showHero, effectiveListState, backdropThresholdPx) {
         derivedStateOf {
             selectedTab != DashboardTab.HOME || !showHero ||
-                effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > 140
+                effectiveListState.firstVisibleItemIndex > 0 || effectiveListState.firstVisibleItemScrollOffset > backdropThresholdPx
         }
     }
     val returnToTopBar: () -> Unit = {

@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import app.cineark.tv.core.ui.adaptive.LocalArkDimens
 import app.cineark.tv.feature.state.DashboardTab
@@ -82,7 +83,7 @@ internal fun BoxScope.DashboardTopAndBottomChrome(
         label = "dashboardTopBarAlpha",
     )
     val topBarTranslationYState = animateFloatAsState(
-        targetValue = if (showTopBar && personalExpandedGrid == null) 0f else -110f,
+        targetValue = if (showTopBar && personalExpandedGrid == null) 0f else with(LocalDensity.current) { -55.dp.toPx() },
         animationSpec = tween(durationMillis = 150, easing = FastOutSlowInEasing),
         label = "dashboardTopBarTranslateY",
     )

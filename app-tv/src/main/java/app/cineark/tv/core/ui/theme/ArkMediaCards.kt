@@ -183,6 +183,7 @@ fun CineArkCardBottomVignette(
 fun ArkMediaCard(
     title: String,
     subtitle: String? = null,
+    subtitleParts: ArkCardSubtitleParts? = null,
     imageUrl: String?,
     aspectRatio: Float,
     onClick: () -> Unit,
@@ -374,6 +375,7 @@ fun ArkMediaCard(
         ArkCardCaption(
             title = title,
             subtitle = subtitle,
+            subtitleParts = subtitleParts,
             rowFocused = if (profile.useFocusZoom) (rowFocused || keepHighlighted) else true,
             cardFocused = if (profile.useFocusZoom) visuallyFocused else hovered,
             twoLines = twoLineCaption,

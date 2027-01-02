@@ -161,6 +161,24 @@ class TvFocusTest {
     }
 
     @Test
+    fun prioritizeEndPaddingPreservesBottomSafeAreaAndTopFocusRingInTightViewports() {
+        // 多服搜索 + 告警栏的紧凑视口（317dp，海报 207dp）：优先保留下方 83dp（聚焦字幕+底部安全区），顶部保留 >= 18dp 焦点环余量。
+        val delta = computeKeepInBoundsScrollDelta(
+            offset = 391f,
+            size = 207f,
+            containerSize = 317f,
+            startPadding = 52f,
+            endPadding = 83f,
+            prioritizeEndPadding = true,
+            minStartPadding = 18f,
+        )
+        val newPosterTop = 391f - delta
+        val newPosterBottom = newPosterTop + 207f
+        assertEquals(83f, 317f - newPosterBottom, 0.01f)
+        assertTrue("顶部焦点环余量必须 >= 18dp", newPosterTop >= 18f)
+    }
+
+    @Test
     fun verticalDpadRepeatThrottlerPacesHoldAndResetsOnKeyUp() {
         val throttler = DpadRepeatThrottler(repeatIntervalMs = 225L)
         val down = 20 // KeyEvent.KEYCODE_DPAD_DOWN

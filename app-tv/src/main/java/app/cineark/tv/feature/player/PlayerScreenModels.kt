@@ -22,14 +22,11 @@ internal fun applySubtitleViewStyle(
     settings: AppSettingsStore.Settings,
     bottomMode: SubtitleBottomMode,
     assActive: Boolean = false,
-    endInsetPx: Int = 0,
 ) {
     val sv = view.subtitleView ?: return
     // libass 接管 ASS/SSA 特效字幕时隐藏系统 SubtitleView，避免双层叠字。
     sv.visibility = if (assActive) android.view.View.GONE else android.view.View.VISIBLE
-    if (sv.paddingRight != endInsetPx || sv.paddingLeft != 0 || sv.paddingTop != 0 || sv.paddingBottom != 0) {
-        sv.setPadding(0, 0, endInsetPx, 0)
-    }
+    // 右侧设置浮窗只覆盖画面，字幕始终沿用完整视频区域的水平中心。
     sv.setApplyEmbeddedStyles(true)
     sv.setApplyEmbeddedFontSizes(false)
     sv.setFractionalTextSize(subtitleFractionalTextSize(settings.subtitleSize))

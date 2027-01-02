@@ -329,6 +329,7 @@ fun SearchScreen(
                 isSearchingCurrent = isSearchingCurrent, isTv = profile.isTv,
                 showMultiServerControls = showMultiServerControls, showCardServerBadge = showCardServerBadge,
                 firstHistoryFocus = firstHistoryFocus, firstResultFocus = firstResultFocus,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
                 resultsListState = effectiveResultsListState,
                 rowListStates = effectiveRowListStates,
                 returnFocus = returnFocus,

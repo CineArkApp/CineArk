@@ -37,6 +37,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.BuildConfig
@@ -89,6 +90,8 @@ internal fun OpenSourceLicensesSubPage(
     }
 
     val licenseProfile = LocalArkUiProfile.current
+    val stepPx = with(LocalDensity.current) { 90.dp.roundToPx() }
+    val pagePx = with(LocalDensity.current) { 180.dp.roundToPx() }
     LaunchedEffect(licenseProfile.isTv) {
         if (licenseProfile.isTv) runCatching { readerFocus.requestFocus() }
     }
@@ -138,7 +141,7 @@ internal fun OpenSourceLicensesSubPage(
                         Key.DirectionDown -> {
                             if (scrollState.value < scrollState.maxValue) {
                                 scope.launch {
-                                    scrollState.animateScrollTo((scrollState.value + 180).coerceAtMost(scrollState.maxValue))
+                                    scrollState.animateScrollTo((scrollState.value + stepPx).coerceAtMost(scrollState.maxValue))
                                 }
                                 true
                             } else {
@@ -148,20 +151,20 @@ internal fun OpenSourceLicensesSubPage(
                         Key.DirectionUp -> {
                             if (scrollState.value > 0) {
                                 scope.launch {
-                                    scrollState.animateScrollTo((scrollState.value - 180).coerceAtLeast(0))
+                                    scrollState.animateScrollTo((scrollState.value - stepPx).coerceAtLeast(0))
                                 }
                             }
                             true
                         }
                         Key.PageDown -> {
                             scope.launch {
-                                scrollState.animateScrollTo((scrollState.value + 360).coerceAtMost(scrollState.maxValue))
+                                scrollState.animateScrollTo((scrollState.value + pagePx).coerceAtMost(scrollState.maxValue))
                             }
                             true
                         }
                         Key.PageUp -> {
                             scope.launch {
-                                scrollState.animateScrollTo((scrollState.value - 360).coerceAtLeast(0))
+                                scrollState.animateScrollTo((scrollState.value - pagePx).coerceAtLeast(0))
                             }
                             true
                         }

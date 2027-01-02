@@ -67,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.exoplayer.ExoPlayer
 import app.cineark.tv.core.media.ClearLogoTone
 import app.cineark.tv.core.model.isDolbyVisionRange
-import app.cineark.tv.core.ui.adaptive.LocalArkUiProfile
 import app.cineark.tv.core.ui.theme.ArkAccentGold
 import app.cineark.tv.core.ui.theme.ArkBgDeep
 import app.cineark.tv.core.ui.theme.ArkFocusBg
@@ -89,7 +88,6 @@ import app.cineark.tv.core.ui.theme.TrackedFocusRequester
 import app.cineark.tv.core.ui.theme.trackedFocusRequester
 import app.cineark.tv.feature.home.DashboardHeroTrailerView
 import app.cineark.tv.feature.metadata.AggregatedMetadata
-import app.cineark.tv.feature.server.ItemType
 import app.cineark.tv.feature.server.LibraryItem
 import app.cineark.tv.feature.server.MediaAudioTrack
 import app.cineark.tv.feature.server.MediaServer
@@ -163,18 +161,12 @@ internal val DetailsFocusScaleSpec = tween<Float>(durationMillis = 130, easing =
  * - 剧集 2 行选集头（多分段胶囊拆到第二行）：预留 100dp 完整托出两行选集头与分段胶囊。
  */
 internal fun resolveTvDetailsHeroMinHeight(
-    viewportHeightDp: Int,
-    isSeriesLike: Boolean,
-    hasEpisodes: Boolean,
+    viewportHeight: Dp,
     splitBucketsToSecondRow: Boolean,
 ): Dp {
-    val safeViewport = viewportHeightDp.coerceAtLeast(480)
-    val belowReserve = when {
-        splitBucketsToSecondRow -> 100
-        isSeriesLike || hasEpisodes -> 52
-        else -> 52
-    }
-    return (safeViewport - belowReserve).coerceIn(396, 560).dp
+    // 电影与剧集都取滚动容器外的可用高度，分段选集头额外预留一行。
+    val belowReserve = if (splitBucketsToSecondRow) 100.dp else 52.dp
+    return (viewportHeight - belowReserve).coerceIn(396.dp, 560.dp)
 }
 
 @Composable
@@ -250,7 +242,7 @@ internal fun BoxScope.DetailsBackdropLayer(
         Modifier
             .fillMaxSize()
             .drawBehind {
-                val dim = (scrollState.value / 320f).coerceIn(0f, 1f)
+                val dim = (scrollState.value / 160.dp.toPx()).coerceIn(0f, 1f)
                 if (dim > 0.01f) {
                     drawRect(ambientColor.copy(alpha = dim * 0.56f))
                     drawRect(ArkBgDeep.copy(alpha = dim * 0.72f))
@@ -302,7 +294,7 @@ internal fun DetailsHeroSection(
     currentWatchingEpisode: LibraryItem?,
     detailsPreviewEpisode: LibraryItem?,
     hasEpisodes: Boolean,
-    splitBucketsToSecondRow: Boolean = false,
+    heroMinHeight: Dp,
     isFavorite: Boolean,
     isPlayed: Boolean,
     showCrossServerPanel: Boolean,
@@ -330,18 +322,8 @@ internal fun DetailsHeroSection(
     crossServerOriginLabel: String? = null,
     onPlayFromStart: (MediaVersion?, MediaAudioTrack?) -> Unit = { ver, audio -> onPlay(ver, audio) },
 ) {
-    val profile = LocalArkUiProfile.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isSeriesLike = item?.type == ItemType.SERIES ||
-        item?.type == ItemType.SEASON ||
-        item?.type == ItemType.EPISODE
-    val heroMinHeight = resolveTvDetailsHeroMinHeight(
-        viewportHeightDp = profile.windowHeightDp,
-        isSeriesLike = isSeriesLike,
-        hasEpisodes = hasEpisodes,
-        splitBucketsToSecondRow = splitBucketsToSecondRow,
-    )
 
     val splitSpecs = remember(activeVersion, activeAudio, hasExplicitAudioSelection, mediaOwner, item, hasMultiVersion) {
         buildDetailsSplitSpecBadges(

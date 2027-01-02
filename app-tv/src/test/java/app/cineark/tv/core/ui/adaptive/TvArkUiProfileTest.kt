@@ -1,6 +1,7 @@
 package app.cineark.tv.core.ui.adaptive
 
-import app.cineark.tv.core.ui.theme.computeTvNormalizedDensity
+import androidx.compose.ui.unit.Density
+import app.cineark.tv.core.ui.theme.resolveTvViewport
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
@@ -49,14 +50,10 @@ class TvArkUiProfileTest {
 
     @Test
     fun effectiveDensityNormalizesOnTv() {
-        val tvDensity = resolveEffectiveDensity(
-            formFactor = ArkFormFactor.TV,
-            widthPx = 1920,
-            heightPx = 1080,
-            systemDensity = 1.5f,
-            tvNormalizer = ::computeTvNormalizedDensity,
-        )
-        assertEquals(2.0f, tvDensity, 0.001f)
+        val viewport = resolveTvViewport(1920, 1080, Density(1.5f))
+        assertEquals(2.0f, viewport.density.density, 0.001f)
+        assertEquals(960, viewport.profile.windowWidthDp)
+        assertEquals(540, viewport.profile.windowHeightDp)
     }
 
     @Test

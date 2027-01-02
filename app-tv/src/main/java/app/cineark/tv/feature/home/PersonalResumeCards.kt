@@ -87,7 +87,8 @@ internal fun PersonalResumeCard(
     val pos = item.playbackPositionTicks ?: 0L
     val progress = if (run > 0L) (pos.toFloat() / run.toFloat()).coerceIn(0f, 1f) else 0f
     val mainTitle = item.cardTitleText()
-    val subtitle = remember(item) { formatHistoryResumeSubtitle(item) }
+    val subtitleParts = remember(item) { resolveHistoryResumeSubtitleParts(item) }
+    val subtitle = remember(subtitleParts) { subtitleParts?.toPlainText() }
     val anchorRegistry = LocalCardMenuAnchorRegistry.current
     var cardCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val effectiveFocusScale = if (profile.useFocusZoom) (focusScale ?: dimens.defaultCardScale) else 1f
@@ -96,6 +97,7 @@ internal fun PersonalResumeCard(
     ArkMediaCard(
         title = mainTitle,
         subtitle = subtitle,
+        subtitleParts = subtitleParts,
         alwaysShowCaption = true,
         imageUrl = item.backdropUrl ?: item.imageTag,
         aspectRatio = 16f / 9f,

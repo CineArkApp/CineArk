@@ -2,15 +2,7 @@ package app.cineark.tv.core.ui.platform.android
 
 import android.content.Context
 import android.view.KeyEvent
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalConfiguration
-import app.cineark.tv.core.ui.adaptive.ArkInputMode
 import app.cineark.tv.core.ui.adaptive.ArkRawInputEvent
-import app.cineark.tv.core.ui.adaptive.ArkUiProfile
-import app.cineark.tv.core.ui.adaptive.resolveArkUiProfile
 
 /** 本应用为独立 Android TV 端，形态恒定为 TV。 */
 fun detectIsAndroidTv(@Suppress("UNUSED_PARAMETER") context: Context): Boolean = true
@@ -44,19 +36,4 @@ fun classifyAndroidKeyEvent(keyCode: Int): ArkRawInputEvent? = when (keyCode) {
     -> null
 
     else -> ArkRawInputEvent.KEYBOARD_KEY
-}
-
-/** 在 Compose 树顶层动态计算并记住当前 Android 窗口的 [ArkUiProfile]。 */
-@Composable
-fun rememberAndroidArkUiProfile(lastInputMode: ArkInputMode? = null): ArkUiProfile {
-    val config = LocalConfiguration.current
-    return remember(config.screenWidthDp, config.screenHeightDp, lastInputMode) {
-        resolveArkUiProfile(
-            isTvDevice = true,
-            isDesktopDevice = false,
-            windowWidthDp = config.screenWidthDp,
-            windowHeightDp = config.screenHeightDp,
-            lastInputMode = ArkInputMode.DPAD,
-        )
-    }
 }

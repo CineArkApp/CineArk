@@ -63,6 +63,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -93,6 +94,7 @@ internal fun OverviewReaderOverlay(
     onDismiss: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
+    val stepPx = with(LocalDensity.current) { 130.dp.roundToPx() }
     val scope = rememberCoroutineScope()
     val overlayFocus = remember { FocusRequester() }
     LaunchedEffect(title, overview) {
@@ -115,11 +117,11 @@ internal fun OverviewReaderOverlay(
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.DirectionDown -> {
-                        scope.launch { scrollState.animateScrollTo((scrollState.value + 260).coerceAtMost(scrollState.maxValue)) }
+                        scope.launch { scrollState.animateScrollTo((scrollState.value + stepPx).coerceAtMost(scrollState.maxValue)) }
                         true
                     }
                     Key.DirectionUp -> {
-                        scope.launch { scrollState.animateScrollTo((scrollState.value - 260).coerceAtLeast(0)) }
+                        scope.launch { scrollState.animateScrollTo((scrollState.value - stepPx).coerceAtLeast(0)) }
                         true
                     }
                     else -> false

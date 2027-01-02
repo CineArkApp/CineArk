@@ -19,7 +19,6 @@ import kotlin.math.abs
 
 internal const val BENTO_TV_PANEL_WIDTH_DP = 356
 internal const val BENTO_TV_PANEL_END_PADDING_DP = 26
-internal const val BENTO_TV_SUBTITLE_END_INSET_DP = BENTO_TV_PANEL_WIDTH_DP + BENTO_TV_PANEL_END_PADDING_DP
 
 internal val SPEED_OPTION_ROWS = SPEED_OPTIONS.chunked(2)
 internal val BentoPanelShape = RoundedCornerShape(24.dp)

@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.cineark.tv.core.data.home.ChartWork
@@ -446,6 +447,7 @@ internal fun PersonBioOverlay(
         return
     }
     val bioScrollState = rememberScrollState()
+    val stepPx = with(LocalDensity.current) { 120.dp.roundToPx() }
     val scope = rememberCoroutineScope()
     val overlayFocus = remember { FocusRequester() }
     LaunchedEffect(name, bio) {
@@ -466,11 +468,11 @@ internal fun PersonBioOverlay(
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (ev.key) {
                     Key.DirectionDown -> {
-                        scope.launch { bioScrollState.animateScrollTo((bioScrollState.value + 240).coerceAtMost(bioScrollState.maxValue)) }
+                        scope.launch { bioScrollState.animateScrollTo((bioScrollState.value + stepPx).coerceAtMost(bioScrollState.maxValue)) }
                         true
                     }
                     Key.DirectionUp -> {
-                        scope.launch { bioScrollState.animateScrollTo((bioScrollState.value - 240).coerceAtLeast(0)) }
+                        scope.launch { bioScrollState.animateScrollTo((bioScrollState.value - stepPx).coerceAtLeast(0)) }
                         true
                     }
                     else -> false

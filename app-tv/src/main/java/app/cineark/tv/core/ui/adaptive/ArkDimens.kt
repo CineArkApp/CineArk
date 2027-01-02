@@ -6,7 +6,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * 三端动态度量令牌，平滑替代静态写死的 `ArkCardMetrics`。
+ * TV 公共尺寸，单位为归一化后的 dp。
  */
 @Immutable
 data class ArkDimens(
@@ -34,7 +34,7 @@ data class ArkDimens(
     val sidePanelWidth: Dp,
 )
 
-/** TV 默认度量：与现有 `ArkCardMetrics` 逐项完全一致，确保 Android TV 零回归。 */
+/** TV 默认度量，旧版 ArkCardMetrics 也从这里读取。 */
 val TvDefaultArkDimens = ArkDimens(
     pageMarginHorizontal = 58.dp,
     portraitCardWidth = 138.dp,

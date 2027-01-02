@@ -142,6 +142,7 @@ internal data class DetailsScrollActions(
 @Composable
 internal fun MediaDetailsScrollContent(
     profile: ArkUiProfile,
+    viewportHeight: Dp,
     scrollState: ScrollState,
     verticalKeepInBoundsSpec: BringIntoViewSpec,
     data: DetailsScrollData,
@@ -196,7 +197,10 @@ internal fun MediaDetailsScrollContent(
                 currentWatchingEpisode = data.currentWatchingEpisode,
                 detailsPreviewEpisode = detailsState.detailsPreviewEpisode,
                 hasEpisodes = detailsState.episodes.isNotEmpty() || detailsState.seasons.isNotEmpty(),
-                splitBucketsToSecondRow = splitBucketsToSecondRow,
+                heroMinHeight = resolveTvDetailsHeroMinHeight(
+                    viewportHeight = viewportHeight,
+                    splitBucketsToSecondRow = splitBucketsToSecondRow,
+                ),
                 isFavorite = isFavorite, isPlayed = isPlayed,
                 showCrossServerPanel = data.showCrossServerPanel,
                 isCompactMobile = data.isCompactMobile, sideMargin = sideMargin,
