@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [tv-0.1.14 / mobile-v0.1.13] - 2027-01-02
+
+> 本版本包含公共播放引擎与详情页起播预取优化，同步发布 **Android TV**（`app.cineark.tv`，`versionCode = 15`，标签 `tv-v0.1.14`）与 **手机和平板**（`app.cineark.app`，`versionCode = 14`，标签 `mobile-v0.1.13`）。
+
+### 播放与起播性能优化
+
+- **高码率回看缓冲策略收敛与前向防饿死**：针对高码率（`>= 25 Mbps` / `>= 50 Mbps`）及未知码率流关闭 `retainBackBufferFromKeyframe` 并将回看缓冲收敛至 `2s`–`3s`，避免 `DefaultLoadControl` 被历史 GOP 长期占用而挤干前向缓冲；同时将 `HeapGuardedLoadControl` 紧急前向阈值放宽至 `160%`（前向不足 `1.5s` 且 JVM 堆健康时放宽至 `200%`），显著降低高码率原盘播放抖动。
+- **内嵌位图字幕（PGS/VobSub/DVBSub）抽取阶段零转码与按需解码**：新增 `ExtractionBitmapSkipSubtitleParserFactory` 在解复用抽取阶段跳过未选中位图字幕轨的无效转码，同时通过 `TextRenderer.experimentalSetLegacyDecodingEnabled(true)` 保留选中字幕时的按需解码与渲染，大幅降低多轨大体积原盘（如 70+ 轨 MKV）在低算力设备上的 `ExoPlayer:Loader` CPU 占用。
+- **HTTPS 流媒体预读链路低开销改造**：2xx 流媒体直连响应清除 Okio `AsyncTimeout`（同时保留内核 `SO_TIMEOUT = 45s`），彻底消除 `Okio Watchdog` 后台线程空转；`SingleStreamReadAheadDataSource` 上游拉流合并为 `128 KiB` 批量写入并精确唤醒等待线程，消费侧新增 `16 KiB` 局部缓存消除 MKV 解析期高频小字节锁竞争；`SessionRedirectDataSource` 去除限频采样自动装箱开销，大幅提升长距离 TLS 拉流吞吐稳定性。
+- **MKV `ID_CUES` 非视频轨索引跳过与全场景兜底**：在 `CineArkAssMatroskaExtractor` 新增 `MkvCueFilterState` 状态机，解析文件尾 `ID_CUES` 时仅保留视频轨 Seek 索引、跳过海量音频/字幕轨索引，显著缩短高轨数 MKV 起播初始化耗时，并对多视频轨、纯音频、Cues 先于 Tracks 及无视频 Cue 的容器自动回退至默认行为。
+- **详情页冷起播预取前置与 302 边缘直链预填**：在 `DetailsNavigationCoordinator` 中将流媒体首段预取（`onSchedulePrefetch`）提前至豆瓣/IMDb/TMDB 等慢外部元数据抓取之前并发执行；`MediaPrefetcher` 保留预取首段跟随 302 拿到的边缘直链 `resolvedUrl`，并在 `PlayerPipelineBuilder` 启动时自动预填会话重定向缓存，避免跳文件尾读取 `ID_CUES` 时重复回主站 302。
+
 ## [tv-0.1.13] - 2027-01-02
 
 > 本版本仅包含 **Android TV** 端独立更新（`app.cineark.tv`，`versionCode = 14`）；手机与平板端维持 `mobile-v0.1.12` 不变。
