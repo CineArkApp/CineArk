@@ -164,7 +164,7 @@ Debug 产物位于各模块的 `build/outputs/apk/debug/`（包名后缀 `.debug
 
 | 端 | 应用 ID | Release 标签示例 | 分包 APK 后缀 |
 | :--- | :--- | :--- | :--- |
-| Android TV | `app.cineark.tv` | `tv-v0.1.12` | `tv-arm64-v8a`、`tv-armeabi-v7a` |
+| Android TV | `app.cineark.tv` | `tv-v0.1.13` | `tv-arm64-v8a`、`tv-armeabi-v7a` |
 | 手机和平板 | `app.cineark.app` | `mobile-v0.1.12` | `mobile-aarch64`、`mobile-armv7` |
 
 发布时在目标模块的 `build.gradle.kts` 单独递增 `versionCode` 与 `versionName` 后推送对应端标签；工作流会校验标签版本、包名隔离、关键类保留及 ABI 产物完整性，仅上传本端双 ABI 签名包、`SHA256SUMS.txt` 与稳定版清单。普通 `v*` 标签不再触发发布；带 `-beta.1` 等后缀的预发布版本不会进入正式更新通道。
