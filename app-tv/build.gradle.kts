@@ -65,8 +65,8 @@ android {
     buildToolsVersion = "35.0.0"
 
     defaultConfig {
-        versionCode = 15
-        versionName = "0.1.14"
+        versionCode = 16
+        versionName = "0.1.15"
         applicationId = "app.cineark.tv"
         buildConfigField("String", "EMBY_DEVICE_ID", "\"cineark-tv\"")
         buildConfigField("String", "EMBY_DEVICE_NAME", "\"Android TV\"")

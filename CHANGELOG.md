@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [tv-0.1.15 / mobile-v0.1.14] - 2027-01-02
+
+> 本版本升级双端全新播放信息面板（视频/色彩/解码/显示/音频/输出路由/片源/缓冲实时遥测），同步发布 **Android TV**（`app.cineark.tv`，`versionCode = 16`，标签 `tv-v0.1.15`）与 **手机和平板**（`app.cineark.app`，`versionCode = 15`，标签 `mobile-v0.1.14`）。
+
+### 新增与增强
+
+- **双端统一新版播放信息面板（`PlayerInfoHudModel`）**：重构播放器实时信息浮层，按固定两字标签与语义高亮清晰呈现「视频、色彩、解码、显示、音频、输出、片源、文件、来源、缓冲」十维运行遥测，包含实时视频编码/Profile/位深/码率/帧率、色彩空间与 HDR/杜比视界动态范围（含 P7 转 P8.1 / FEL / MEL 剥离与降级状态徽章）、活跃硬件/软件解码器名称与实时丢帧数、文件体积与 302 实际边缘来源、以及简洁清晰的缓冲时长与实时速率文案。
+- **实时音频输出路由与规格观测（`AudioTrackRouteObserver`）**：接入 Android 音频路由与 `AudioTrack` 实时输出状态监听（含 TV 端 `Iec61937AudioOutput` 直通载体与路由变更回传），在播放信息页准确区分并展示扬声器 / 蓝牙 / 有线耳机 / USB / HDMI / ARC / eARC / 光纤输出通道，以及实际输出采样率、声道数、PCM 位深或 IEC61937 直通载体规格。
+- **双端显示输出信息与贴边防遮挡布局**：新增 `PlayerDisplayOutputInfo`（TV 端联动 `DisplayRefreshRateController`、移动端新增 `MobileDisplayOutputInfo`）实时反馈当前屏幕物理分辨率、刷新率与 HDR 输出能力；升级 TV 与手机/平板 `PlayerHudOverlays` 为贴左上角紧凑布局，TV 端兼容 Bento 面板与选集抽屉同屏常驻，移动端支持横/竖屏呼出顶栏时自动平滑下移避让且点击浮层即可收起。
+
 ## [tv-0.1.14 / mobile-v0.1.13] - 2027-01-02
 
 > 本版本包含公共播放引擎与详情页起播预取优化，同步发布 **Android TV**（`app.cineark.tv`，`versionCode = 15`，标签 `tv-v0.1.14`）与 **手机和平板**（`app.cineark.app`，`versionCode = 14`，标签 `mobile-v0.1.13`）。
