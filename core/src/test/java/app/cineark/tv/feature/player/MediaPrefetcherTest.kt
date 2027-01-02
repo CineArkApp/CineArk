@@ -197,4 +197,52 @@ class MediaPrefetcherTest {
         assertEquals(200, code)
         assertEquals(1, apiHits)
     }
+
+    @Test
+    fun warmStreamHeadCapturesResolved302UrlAndSeedsRedirectCache() = runBlocking {
+        val originalUrl = "https://emby.home.test/Videos/42/stream.mkv?Static=true"
+        val resolvedEdgeUrl = "https://edge-cdn.example.net/signed/titanic.mkv?token=edge123"
+        val payload = ByteArray(MediaPrefetcher.MAX_HEAD_BYTES) { (it and 0xFF).toByte() }
+        val http = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val redirectedReq = req.newBuilder().url(resolvedEdgeUrl).build()
+                Response.Builder()
+                    .request(redirectedReq)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(206)
+                    .message("Partial Content")
+                    .header("Content-Range", "bytes 0-${payload.size - 1}/${payload.size * 10L}")
+                    .body(payload.toResponseBody("video/x-matroska".toMediaType()))
+                    .build()
+            })
+            .build()
+        val prefetcher = MediaPrefetcher(http, nowMs = { 30_000L })
+        val src = PlaySource("m-302", originalUrl, "mkv", directPlay = true)
+        assertTrue(prefetcher.warmStreamHead(src, accountScope = "srv-1"))
+
+        val chunk = prefetcher.consumePrefetchedHead(originalUrl, accountScope = "srv-1")
+        assertNotNull(chunk)
+        assertEquals(resolvedEdgeUrl, chunk!!.resolvedUrl)
+
+        val redirectCache = java.util.concurrent.ConcurrentHashMap<String, android.net.Uri>()
+        assertTrue(
+            seedRedirectCacheFromPrefetchedHead(
+                redirectCache = redirectCache,
+                streamUrl = originalUrl,
+                prefetchedHead = chunk,
+                uriParser = { android.net.TestUri(it) },
+            ),
+        )
+        assertEquals(resolvedEdgeUrl, redirectCache[originalUrl]?.toString())
+        // URL 不匹配时不得污染重定向缓存
+        assertFalse(
+            seedRedirectCacheFromPrefetchedHead(
+                redirectCache = redirectCache,
+                streamUrl = "https://emby.home.test/Videos/99/stream.mkv?Static=true",
+                prefetchedHead = chunk,
+                uriParser = { android.net.TestUri(it) },
+            ),
+        )
+    }
 }

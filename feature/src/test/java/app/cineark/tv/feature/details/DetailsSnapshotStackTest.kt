@@ -455,4 +455,95 @@ class DetailsSnapshotStackTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun loadItemOnServerSchedulesPrefetchBeforeSlowExternalMetadataCompletes() {
+        val metadataGate = CountDownLatch(1)
+        val prefetchTriggered = CountDownLatch(1)
+        val detailHttp = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                val req = chain.request()
+                val body = if (req.url.encodedPath.contains("/Similar")) {
+                    """{"Items":[]}"""
+                } else {
+                    """{"Id":"titanic-1","Name":"泰坦尼克号","Type":"Movie","ProductionYear":1997,"MediaSources":[{"Id":"src-1","Name":"4K","Container":"mkv"}]}"""
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            })
+            .build()
+        val fakeServerDao = object : ServerAccountDao {
+            override suspend fun all(): List<ServerAccount> = emptyList()
+            override suspend fun byServerId(serverId: String): ServerAccount? = null
+            override suspend fun active(): ServerAccount? = null
+            override suspend fun upsert(account: ServerAccount): Long = 1L
+            override suspend fun delete(id: Long) = Unit
+            override suspend fun deleteByServerId(serverId: String) = Unit
+            override suspend fun updateProfileFields(profile: ServerProfileUpdate) = 0
+            override suspend fun touch(id: Long, ts: Long) = Unit
+        }
+        val blockingMetaDao = object : app.cineark.tv.core.data.cache.db.MetadataCacheDao {
+            override suspend fun get(p: String, k: String): app.cineark.tv.core.data.cache.db.MetadataCache? {
+                metadataGate.await(5, TimeUnit.SECONDS)
+                return null
+            }
+            override suspend fun put(entry: app.cineark.tv.core.data.cache.db.MetadataCache) = Unit
+            override suspend fun prune(cutoff: Long) = Unit
+            override suspend fun pruneExpired(nowMs: Long) = Unit
+            override suspend fun clearProvider(p: String) = Unit
+            override suspend fun clearAllTables() = Unit
+        }
+        val noopPosDao = object : app.cineark.tv.core.player.db.PlaybackPositionDao {
+            override suspend fun get(serverId: String, itemId: String) = null
+            override suspend fun getByIds(serverId: String, itemIds: List<String>) = emptyList<app.cineark.tv.core.player.db.PlaybackPosition>()
+            override suspend fun latestPlayedByServer() = emptyList<app.cineark.tv.core.player.db.ServerLastPlayedSummary>()
+            override suspend fun upsert(pos: app.cineark.tv.core.player.db.PlaybackPosition) = Unit
+            override suspend fun markWatched(serverId: String, itemId: String) = Unit
+            override suspend fun delete(serverId: String, itemId: String) = Unit
+            override suspend fun prune(cutoff: Long) = Unit
+        }
+        val repo = ServerRepository(fakeServerDao, detailHttp)
+        val metaRepo = app.cineark.tv.feature.metadata.MetadataRepository(cache = blockingMetaDao, http = detailHttp)
+        val store = MainStateStore(MainUiState(activeServer = serverA))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val prefetchedIds = mutableListOf<String>()
+        try {
+            val coordinator = DetailsNavigationCoordinator(
+                serverRepository = { repo },
+                metadataRepository = { metaRepo },
+                playbackPositionDao = { noopPosDao },
+                externalVideoProvider = { error("unused") },
+                settingsState = { AppSettingsStore.Settings(mediaPrefetch = true) },
+                scope = scope,
+                readAccount = { store.accountState.value },
+                readDetails = { store.detailsState.value },
+                readPersonal = { store.personalState.value },
+                readResumeItems = { store.homeState.value.resumeItems },
+                updateDetails = store::updateDetails,
+                applyFavoriteLocally = { _, _, _, _, _ -> },
+                applyPlayedLocally = store::applyItemPlayedLocally,
+                applyResumeRemovedLocally = store::applyResumeRemovedLocally,
+                currentEpoch = { 1L },
+                currentSessionItemSeriesId = { null },
+                onLoadFavorites = {},
+                onRefreshResumeFromServer = {},
+                onSchedulePrefetch = { _, item ->
+                    prefetchedIds += item.id
+                    prefetchTriggered.countDown()
+                },
+            )
+            coordinator.loadItemOnServer(serverA, sampleItem("titanic-1", ItemType.MOVIE), fromCrossServer = false)
+            // 外部评分 metadataGate 仍阻塞期间，媒体预取必须已立刻触发，不得被豆瓣/IMDb/TMDB 拖住
+            assertTrue("详情主数据就绪后必须立刻触发预取，不得等待外部评分抓取完成", prefetchTriggered.await(3, TimeUnit.SECONDS))
+            assertEquals(listOf("titanic-1"), prefetchedIds)
+        } finally {
+            metadataGate.countDown()
+            scope.cancel()
+        }
+    }
 }

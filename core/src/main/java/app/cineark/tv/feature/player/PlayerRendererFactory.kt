@@ -31,6 +31,7 @@ import androidx.media3.exoplayer.source.SingleSampleMediaSource
 import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.source.WrappingMediaSource
 import androidx.media3.exoplayer.text.TextOutput
+import androidx.media3.exoplayer.text.TextRenderer
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.trackselection.FixedTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
@@ -47,6 +48,7 @@ import androidx.media3.extractor.text.SubtitleParser
 import app.cineark.tv.core.clientPlatform
 import app.cineark.tv.feature.player.ass.CineArkAssMatroskaExtractor
 import app.cineark.tv.feature.player.ass.CineArkAssSubtitleParserFactory
+import app.cineark.tv.feature.player.ass.ExtractionBitmapSkipSubtitleParserFactory
 import app.cineark.tv.core.settings.AudioOutputMode
 import app.cineark.tv.feature.player.audio.AudioOutputRuntimeState
 import app.cineark.tv.core.settings.DolbyVisionCompatMode
@@ -846,6 +848,10 @@ internal fun buildCineArkRenderersFactory(
                 if (r.name == "AssRenderer") {
                     SubtitleOffsetRendererWrapper(r, subtitleOffsetMsProvider)
                 } else {
+                    if (r is TextRenderer) {
+                        @Suppress("DEPRECATION")
+                        r.experimentalSetLegacyDecodingEnabled(true)
+                    }
                     r
                 }
             }
@@ -871,6 +877,10 @@ internal fun buildCineArkRenderersFactory(
             return if (secondary.name == "AssRenderer") {
                 SubtitleOffsetRendererWrapper(secondary, subtitleOffsetMsProvider)
             } else {
+                if (secondary is TextRenderer) {
+                    @Suppress("DEPRECATION")
+                    secondary.experimentalSetLegacyDecodingEnabled(true)
+                }
                 secondary
             }
         }
@@ -883,8 +893,9 @@ internal fun buildCineArkExtractorsFactory(
     onAssIntroHints: (List<IntroSegment>) -> Unit,
 ): Pair<CineArkAssSubtitleParserFactory, ExtractorsFactory> {
     val assParserFactory = CineArkAssSubtitleParserFactory(assHandler, onAssIntroHints)
+    val extractionParserFactory = ExtractionBitmapSkipSubtitleParserFactory(assParserFactory)
     val baseExtractorsFactory = DefaultExtractorsFactory()
-        .setSubtitleParserFactory(assParserFactory)
+        .setSubtitleParserFactory(extractionParserFactory)
     val extractorsFactory = object : ExtractorsFactory {
         override fun createExtractors(): Array<Extractor> =
             wrapMatroska(baseExtractorsFactory.createExtractors())
@@ -898,7 +909,9 @@ internal fun buildCineArkExtractorsFactory(
         @Deprecated("Deprecated in Media3")
         @Suppress("DEPRECATION")
         override fun setSubtitleParserFactory(subtitleParserFactory: SubtitleParser.Factory): ExtractorsFactory {
-            baseExtractorsFactory.setSubtitleParserFactory(subtitleParserFactory)
+            baseExtractorsFactory.setSubtitleParserFactory(
+                ExtractionBitmapSkipSubtitleParserFactory(subtitleParserFactory),
+            )
             return this
         }
 
@@ -912,7 +925,7 @@ internal fun buildCineArkExtractorsFactory(
         private fun wrapMatroska(arr: Array<Extractor>): Array<Extractor> {
             for (i in arr.indices) {
                 if (arr[i] is MatroskaExtractor) {
-                    arr[i] = CineArkAssMatroskaExtractor(assParserFactory, assHandler)
+                    arr[i] = CineArkAssMatroskaExtractor(extractionParserFactory, assHandler)
                 }
             }
             return arr

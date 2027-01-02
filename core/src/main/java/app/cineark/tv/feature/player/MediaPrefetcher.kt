@@ -185,12 +185,18 @@ class MediaPrefetcher(
                                         else -> -1L
                                     }
                                     if (totalLength > 0L) {
+                                        val finalRequestUrl = resp.request.url.toString()
+                                        val resolvedRedirectUrl = finalRequestUrl.takeIf {
+                                            it != url && (it.startsWith("http://", ignoreCase = true) ||
+                                                it.startsWith("https://", ignoreCase = true))
+                                        }
                                         headCache[key] = PrefetchedHeadChunk(
                                             url = url,
                                             bytes = headBuffer.toByteArray(),
                                             totalLength = totalLength,
                                             responseHeaders = resp.headers.toMultimap(),
                                             storedAtMs = nowMs(),
+                                            resolvedUrl = resolvedRedirectUrl,
                                         )
                                     }
                                 }

@@ -361,6 +361,10 @@ internal class DetailsNavigationCoordinator(
                 if (epoch != currentEpoch()) return@coroutineScope
                 if (readDetails().currentItem?.id == item.id) {
                     updateDetails { it.copy(currentItem = finalWithLocal) }
+                    // 详情主数据落地后即刻启动媒体预取（PlaybackInfo + 256 KiB 首段），不等待慢速外部评分抓取（豆瓣/IMDb/TMDB）。
+                    if (settingsState().mediaPrefetch && server != null) {
+                        onSchedulePrefetch(server, finalItem)
+                    }
                 }
                 if (server != null && finalItem.type == ItemType.EPISODE) {
                     launch { ensureEpisodesLoadedForEpisode(server, finalItem) }
@@ -466,9 +470,6 @@ internal class DetailsNavigationCoordinator(
                             loading = false,
                             error = if (md == null && fullItem == null) "未匹配到元数据" else null,
                         )
-                    }
-                    if (settingsState().mediaPrefetch && server != null) {
-                        onSchedulePrefetch(server, finalItem)
                     }
                 }
             }

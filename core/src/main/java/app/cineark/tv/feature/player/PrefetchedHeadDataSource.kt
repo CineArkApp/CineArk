@@ -9,13 +9,14 @@ import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 import java.io.InterruptedIOException
 
-/** 预取阶段已下载并校验过的视频首段字节缓存（用于无缝喂给正式播放器避免重复下载）。 */
+/** 预取阶段已下载并校验过的视频首段字节缓存（用于无缝喂给正式播放器避免重复下载，并顺带透传已解析的 302 边缘直链）。 */
 class PrefetchedHeadChunk(
     val url: String,
     val bytes: ByteArray,
     val totalLength: Long,
     val responseHeaders: Map<String, List<String>> = emptyMap(),
     val storedAtMs: Long = System.currentTimeMillis(),
+    val resolvedUrl: String? = null,
 )
 
 private val HEAD_RANGE = Regex("""bytes[ \t]+0-([0-9]+)/([0-9]+)""", RegexOption.IGNORE_CASE)

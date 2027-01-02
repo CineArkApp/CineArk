@@ -124,6 +124,7 @@ internal const val DEFAULT_CRITICAL_HEAP_USED_PERCENT: Int = 85
 internal const val DEFAULT_RESUME_HEAP_USED_PERCENT: Int = 78
 internal const val HEAP_GUARD_MIN_BUFFERED_US: Long = 10_000_000L
 internal const val HEAP_GUARD_HYSTERESIS_RESUME_US: Long = 5_000_000L
+internal const val EMERGENCY_CRITICAL_BUFFER_US: Long = 1_500_000L
 internal const val EMERGENCY_FORWARD_BUFFER_US: Long = 4_000_000L
 internal const val EMERGENCY_FORWARD_BUFFER_EXIT_US: Long = 6_000_000L
 internal const val NEXT_EPISODE_PRELOAD_TARGET_US: Long = 30_000_000L
@@ -311,7 +312,9 @@ internal class HeapGuardedLoadControl(
         val maxHeap = maxHeapBytesProvider()
         if (!delegate.shouldContinueLoading(parameters)) {
             val allocatedBytes = runCatching { delegate.getAllocator(parameters.playerId).totalBytesAllocated }.getOrDefault(0)
-            val emergencyCeiling = if (targetBufferBytes > 0) (targetBufferBytes.toLong() * 135L) / 100L else Long.MAX_VALUE
+            val isCriticallyDry = parameters.bufferedDurationUs < EMERGENCY_CRITICAL_BUFFER_US
+            val ceilingPercent = if (isCriticallyDry) 200L else 160L
+            val emergencyCeiling = if (targetBufferBytes > 0) (targetBufferBytes.toLong() * ceilingPercent) / 100L else Long.MAX_VALUE
             val heapSafe = !isJvmHeapCriticallyLow(freeHeap, maxHeap, minFreeHeapBytes)
             if (!heapSafe || allocatedBytes.toLong() >= emergencyCeiling) {
                 emergencyFilling = false
@@ -387,7 +390,7 @@ internal fun buildAdaptiveLoadControl(
         )
         .setTargetBufferBytes(config.targetBufferBytes)
         .setPrioritizeTimeOverSizeThresholds(false)
-        .setBackBuffer(config.backBufferMs, true)
+        .setBackBuffer(config.backBufferMs, config.retainBackBufferFromKeyframe)
         .build()
     return HeapGuardedLoadControl(
         delegate = delegate,

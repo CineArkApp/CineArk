@@ -20,6 +20,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -69,6 +70,7 @@ class PlaybackBufferingTest {
         assertEquals(1_000, normalCfg.bufferForPlaybackMs)
         assertEquals(2_500, normalCfg.bufferForPlaybackAfterRebufferMs)
         assertEquals(6_000, normalCfg.backBufferMs)
+        assertTrue(normalCfg.retainBackBufferFromKeyframe)
         assertTrue(normalCfg.readAheadBytes > 0)
 
         val unknownBitrateCfg = resolvePlaybackBufferConfig(
@@ -79,6 +81,8 @@ class PlaybackBufferingTest {
         )
         assertEquals(75_000, unknownBitrateCfg.maxBufferMs)
         assertEquals(1_000, unknownBitrateCfg.bufferForPlaybackMs)
+        assertEquals(3_000, unknownBitrateCfg.backBufferMs)
+        assertFalse(unknownBitrateCfg.retainBackBufferFromKeyframe)
         assertTrue(
             "未知码率（如 .strm）自动模式应分配高于常规低码率的缓冲预算",
             unknownBitrateCfg.targetBufferBytes + unknownBitrateCfg.readAheadBytes >
@@ -94,7 +98,21 @@ class PlaybackBufferingTest {
         assertEquals(90_000, highBitrateCfg.maxBufferMs)
         assertEquals(1_500, highBitrateCfg.bufferForPlaybackMs)
         assertEquals(4_000, highBitrateCfg.bufferForPlaybackAfterRebufferMs)
+        assertEquals(3_000, highBitrateCfg.backBufferMs)
+        assertFalse(highBitrateCfg.retainBackBufferFromKeyframe)
         assertTrue(highBitrateCfg.targetBufferBytes + highBitrateCfg.readAheadBytes > normalCfg.targetBufferBytes + normalCfg.readAheadBytes)
+
+        val ultraHighBitrateCfg = resolvePlaybackBufferConfig(
+            settings = autoSettings,
+            streamBitrateBps = 76_000_000L,
+            largeMemoryClassMb = 512,
+            totalRamMb = 4096L,
+        )
+        assertEquals(90_000, ultraHighBitrateCfg.maxBufferMs)
+        assertEquals(2_000, ultraHighBitrateCfg.backBufferMs)
+        assertFalse(ultraHighBitrateCfg.retainBackBufferFromKeyframe)
+        assertTrue(ultraHighBitrateCfg.targetBufferBytes >= 96 * 1024 * 1024)
+        assertTrue(ultraHighBitrateCfg.readAheadBytes >= 64 * 1024 * 1024)
 
         val customCfg = resolvePlaybackBufferConfig(
             settings = AppSettingsStore.Settings(
@@ -108,10 +126,11 @@ class PlaybackBufferingTest {
             totalRamMb = 1500L,
         )
         assertEquals(120_000, customCfg.maxBufferMs)
-        // 低内存设备必须严格封顶并收缩回看缓冲，防止 OOM/LMK 与前向缓冲饿死
+        // 低内存设备 + 超高码率必须严格封顶并收缩回看缓冲、关闭关键帧对齐回看，防止 OOM/LMK 与前向缓冲饿死
         assertTrue(customCfg.targetBufferBytes <= 65 * 1024 * 1024)
         assertTrue(customCfg.readAheadBytes <= 24 * 1024 * 1024)
-        assertEquals(3_000, customCfg.backBufferMs)
+        assertEquals(2_000, customCfg.backBufferMs)
+        assertFalse(customCfg.retainBackBufferFromKeyframe)
 
         val midRamCfg = resolvePlaybackBufferConfig(
             settings = autoSettings,
@@ -1033,6 +1052,226 @@ class PlaybackBufferingTest {
         } finally {
             releaseLazyOpen.countDown()
             readAhead.close()
+            slot.dispose()
+        }
+    }
+
+    @Test
+    fun heapGuardPreventsImminentStarvationAbove160PercentWhenHeapIsHealthy() {
+        val mb = 1024L * 1024L
+        val freeHeap = AtomicLong(160 * mb)
+        val maxHeap = 512 * mb
+        val cfg = resolvePlaybackBufferConfig(
+            settings = AppSettingsStore.Settings(playbackBufferMode = "标准", readAheadEnabled = false),
+            streamBitrateBps = 76_000_000L,
+            largeMemoryClassMb = 128,
+            totalRamMb = 1500L,
+        )
+        val loadControl = buildAdaptiveLoadControl(
+            config = cfg,
+            freeHeapBytesProvider = { freeHeap.get() },
+            maxHeapBytesProvider = { maxHeap },
+        )
+        val pid = PlayerId.UNSET
+        loadControl.onPrepared(pid)
+        assertFalse("超高码率应关闭 retainBackBufferFromKeyframe", loadControl.retainBackBufferFromKeyframe(pid))
+        assertEquals(2_000_000L, loadControl.getBackBufferDurationUs(pid))
+
+        val allocator = loadControl.getAllocator(pid)
+        val allocations = mutableListOf<androidx.media3.exoplayer.upstream.Allocation>()
+        val target170Pct = (cfg.targetBufferBytes.toLong() * 170L) / 100L
+        while (allocator.totalBytesAllocated.toLong() < target170Pct) {
+            allocations += allocator.allocate()
+        }
+        val timeline = SinglePeriodTimeline(600_000_000L, true, false, false, null, MediaItem.EMPTY)
+        val periodId = MediaSource.MediaPeriodId(timeline.getUidOfPeriod(0))
+        fun params(bufferedUs: Long) = LoadControl.Parameters(
+            pid, timeline, periodId, 0L, bufferedUs, 1.0f, true, false, C.TIME_UNSET, 0L,
+        )
+        try {
+            assertFalse(loadControl.shouldContinueLoading(params(2_500_000L)))
+            assertTrue(loadControl.shouldContinueLoading(params(1_000_000L)))
+            androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_OFF)
+            try {
+                assertTrue(loadControl.shouldContinueLoading(params(400_000L)))
+                freeHeap.set(12 * mb)
+                assertFalse(loadControl.shouldContinueLoading(params(400_000L)))
+            } finally {
+                androidx.media3.common.util.Log.setLogLevel(androidx.media3.common.util.Log.LOG_LEVEL_ALL)
+            }
+        } finally {
+            allocations.forEach { allocator.release(it) }
+        }
+    }
+
+    @Test
+    fun disableStreamingResponseAsyncTimeoutClears2xxBodyTimeoutAndPreservesSocketReadTimeout() {
+        val bodyTimeout = okio.Timeout().timeout(45, TimeUnit.SECONDS).deadlineNanoTime(System.nanoTime() + 1_000_000_000L)
+        val fakeBody = object : okhttp3.ResponseBody() {
+            private val src = okio.Buffer().writeUtf8("stream-payload")
+            private val buffered = object : okio.ForwardingSource(src) {
+                override fun timeout(): okio.Timeout = bodyTimeout
+            }.buffer()
+            override fun contentType(): okhttp3.MediaType? = null
+            override fun contentLength(): Long = 14L
+            override fun source(): okio.BufferedSource = buffered
+        }
+        val req = Request.Builder().url("https://emby.home.test/Videos/1/stream.mkv?Static=true").build()
+        val okResp = Response.Builder()
+            .request(req)
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(206)
+            .message("Partial Content")
+            .body(fakeBody)
+            .build()
+        val redirectTimeout = okio.Timeout().timeout(45, TimeUnit.SECONDS)
+        val redirectResp = Response.Builder()
+            .request(req)
+            .protocol(okhttp3.Protocol.HTTP_1_1)
+            .code(302)
+            .message("Found")
+            .body(object : okhttp3.ResponseBody() {
+                private val buffered = object : okio.ForwardingSource(okio.Buffer()) {
+                    override fun timeout(): okio.Timeout = redirectTimeout
+                }.buffer()
+                override fun contentType(): okhttp3.MediaType? = null
+                override fun contentLength(): Long = 0L
+                override fun source(): okio.BufferedSource = buffered
+            })
+            .build()
+
+        assertFalse("302 非流响应不得清掉 AsyncTimeout", disableStreamingResponseAsyncTimeout(redirectResp))
+        assertEquals(TimeUnit.SECONDS.toNanos(45), redirectTimeout.timeoutNanos())
+
+        val streaming = createStreamingHttpClient(
+            baseClient = OkHttpClient.Builder().build(),
+            primaryUrl = "https://emby.home.test",
+            activePlayback = true,
+        )
+        assertEquals(45_000, streaming.readTimeoutMillis)
+        val interceptor = streaming.networkInterceptors.first()
+        interceptor.intercept(object : okhttp3.Interceptor.Chain {
+            override fun request(): Request = req
+            override fun proceed(request: Request): Response = okResp
+            override fun connection(): okhttp3.Connection? = null
+            override fun call(): Call = throw UnsupportedOperationException()
+            override fun connectTimeoutMillis(): Int = 15_000
+            override fun withConnectTimeout(timeout: Int, unit: TimeUnit) = this
+            override fun readTimeoutMillis(): Int = 45_000
+            override fun withReadTimeout(timeout: Int, unit: TimeUnit) = this
+            override fun writeTimeoutMillis(): Int = 25_000
+            override fun withWriteTimeout(timeout: Int, unit: TimeUnit) = this
+        })
+        assertEquals("流式响应体 AsyncTimeout 必须清零以消除 Okio Watchdog 唤醒", 0L, bodyTimeout.timeoutNanos())
+        assertFalse("流式响应体 deadline 必须清零", bodyTimeout.hasDeadline())
+    }
+
+    @Test
+    fun singleStreamReadAheadBatches8KiBReadsAccuratelyAcrossRingWrapAndError() {
+        val totalBytes = 600 * 1024
+        val sourceData = ByteArray(totalBytes) { ((it * 73 + 19) and 0xFF).toByte() }
+        val upstreamPos = AtomicInteger(0)
+        val fakeUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = Unit
+            override fun open(dataSpec: DataSpec): Long = totalBytes.toLong()
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val pos = upstreamPos.get()
+                if (pos >= totalBytes) return C.RESULT_END_OF_INPUT
+                val toCopy = minOf(length, 8 * 1024, totalBytes - pos)
+                System.arraycopy(sourceData, pos, buffer, offset, toCopy)
+                upstreamPos.addAndGet(toCopy)
+                return toCopy
+            }
+            override fun getUri(): android.net.Uri? = null
+            override fun close() = Unit
+        }
+        val slot = SessionDirectBufferSlot(capacityBytes = 256 * 1024)
+        val ds = SingleStreamReadAheadDataSource(fakeUpstream, slot, chunkBytes = 128 * 1024)
+        try {
+            ds.startReadAhead(totalBytes.toLong())
+            val out = java.io.ByteArrayOutputStream(totalBytes)
+            val readBuf = ByteArray(19 * 1024)
+            while (true) {
+                val n = ds.read(readBuf, 0, readBuf.size)
+                if (n == C.RESULT_END_OF_INPUT) break
+                assertTrue(n > 0)
+                out.write(readBuf, 0, n)
+            }
+            assertTrue("批合并与环形回绕后数据必须逐字节一致", sourceData.contentEquals(out.toByteArray()))
+        } finally {
+            ds.close()
+            slot.dispose()
+        }
+    }
+
+    @Test
+    fun conscryptFdSocketHelperFallsBackCleanlyOnNonConscryptClient() {
+        val jvmClient = OkHttpClient.Builder().build()
+        assertNull(StreamingHttpPool.resolveConscryptFdSslSocketFactory(jvmClient))
+        assertFalse(StreamingHttpPool.tryDisableConscryptEngineSocket(jvmClient.sslSocketFactory))
+    }
+
+    @Test
+    fun singleStreamReadAheadConsumerCacheServesTinyReadsWithMinimalRingLocking() {
+        val totalBytes = 96 * 1024
+        val sourceData = ByteArray(totalBytes) { ((it * 131 + 7) and 0xFF).toByte() }
+        val upstreamPos = AtomicInteger(0)
+        val fakeUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: androidx.media3.datasource.TransferListener) = Unit
+            override fun open(dataSpec: DataSpec): Long = totalBytes.toLong()
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val pos = upstreamPos.get()
+                if (pos >= totalBytes) return C.RESULT_END_OF_INPUT
+                val toCopy = minOf(length, 8 * 1024, totalBytes - pos)
+                System.arraycopy(sourceData, pos, buffer, offset, toCopy)
+                upstreamPos.addAndGet(toCopy)
+                return toCopy
+            }
+            override fun getUri(): android.net.Uri? = null
+            override fun close() = Unit
+        }
+        val slot = SessionDirectBufferSlot(capacityBytes = 32 * 1024)
+        val ds = SingleStreamReadAheadDataSource(fakeUpstream, slot, chunkBytes = 16 * 1024)
+        try {
+            ds.startReadAhead(totalBytes.toLong())
+            val out = java.io.ByteArrayOutputStream(totalBytes)
+            val oneByte = ByteArray(1)
+            repeat(16 * 1024) {
+                assertEquals(1, ds.read(oneByte, 0, 1))
+                out.write(oneByte[0].toInt())
+            }
+            val sevenBytes = ByteArray(7)
+            repeat(1000) {
+                var got = 0
+                while (got < 7) {
+                    val n = ds.read(sevenBytes, got, 7 - got)
+                    assertTrue(n > 0)
+                    got += n
+                }
+                out.write(sevenBytes)
+            }
+            val largeBuf = ByteArray(24 * 1024)
+            var largeRemaining = 48 * 1024
+            while (largeRemaining > 0) {
+                val n = ds.read(largeBuf, 0, minOf(largeBuf.size, largeRemaining))
+                assertTrue(n > 0)
+                out.write(largeBuf, 0, n)
+                largeRemaining -= n
+            }
+            val tailBuf = ByteArray(3)
+            while (true) {
+                val n = ds.read(tailBuf, 0, tailBuf.size)
+                if (n == C.RESULT_END_OF_INPUT) break
+                assertTrue(n > 0)
+                out.write(tailBuf, 0, n)
+            }
+            assertTrue("混合 1B/7B/24KiB/3B 读与环形回绕后必须逐字节一致", sourceData.contentEquals(out.toByteArray()))
+            assertTrue(
+                "16,384 次 1B 读 + 1,000 次 7B 读应被 16 KiB 消费缓存合并为极少数堆外环加锁（实际 ${ds.ringBufferReadCount} 次）",
+                ds.ringBufferReadCount <= 24,
+            )
+        } finally {
+            ds.close()
             slot.dispose()
         }
     }

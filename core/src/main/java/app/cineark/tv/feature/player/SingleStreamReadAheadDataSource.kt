@@ -142,6 +142,7 @@ internal fun shouldEnableReadAhead(dataSpec: DataSpec, capacityBytes: Int): Bool
 
 internal const val READAHEAD_PROBE_INITIAL_CAP_BYTES: Int = 2 * 1024 * 1024
 internal const val READAHEAD_PROBE_UNLOCK_BYTES: Long = 256L * 1024L
+internal const val READAHEAD_CONSUMER_CACHE_BYTES: Int = 16 * 1024
 
 internal fun computeReadAheadResumeFreeBytes(capacity: Int, chunkBytes: Int): Int {
     if (capacity <= 0) return 0
@@ -161,7 +162,7 @@ internal fun computeReadAheadResumeFreeBytes(capacity: Int, chunkBytes: Int): In
 internal class SingleStreamReadAheadDataSource(
     private val upstream: DataSource,
     private val bufferSlot: SessionDirectBufferSlot,
-    private val chunkBytes: Int = 64 * 1024,
+    private val chunkBytes: Int = 128 * 1024,
     private val onCancelUpstream: (() -> Unit)? = null,
 ) : DataSource {
 
@@ -182,15 +183,30 @@ internal class SingleStreamReadAheadDataSource(
     private var initialFillCap = 0
     private var totalConsumedBytes = 0L
     private var waitingForDrain = false
+    private var waitingConsumers = 0
+    @Volatile
+    private var hasWaitingConsumer = false
+    private var producerWaiting = false
     private var eof = false
     private var closed = false
     private var readerError: IOException? = null
+
+    // 仅由单线程消费者（ExoPlayer:Loader 的 open()/read()）访问的 16 KiB 本地小块读缓存，
+    // 消除 DefaultExtractorInput.readFully() 逐 1–8 字节读取 EBML/ID_CUES 时的百万次加锁与 JNI Memory.peekByteArray。
+    private var consumerCache: ByteArray? = null
+    private var consumerPos = 0
+    private var consumerLimit = 0
+    internal var ringBufferReadCount: Int = 0
+        private set
 
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
     }
 
     override fun open(dataSpec: DataSpec): Long {
+        consumerPos = 0
+        consumerLimit = 0
+        ringBufferReadCount = 0
         upstreamClosed.set(false)
         val openedLength = upstream.open(dataSpec)
         val eligible = shouldEnableReadAhead(dataSpec, bufferSlot.capacityBytes) &&
@@ -213,11 +229,17 @@ internal class SingleStreamReadAheadDataSource(
         initialCapBytes: Int = Int.MAX_VALUE,
         ownerKey: String? = null,
     ): Long {
+        consumerPos = 0
+        consumerLimit = 0
+        ringBufferReadCount = 0
         upstreamClosed.set(false)
         val buf = bufferSlot.borrow(ownerKey = ownerKey)
         if (buf == null) {
             passThrough = true
             return openedLength
+        }
+        if (consumerCache == null) {
+            consumerCache = ByteArray(READAHEAD_CONSUMER_CACHE_BYTES)
         }
         val releasedFlag = AtomicBoolean(false)
         passThrough = false
@@ -231,6 +253,9 @@ internal class SingleStreamReadAheadDataSource(
             initialFillCap = initialCapBytes.coerceIn(1, capacity)
             totalConsumedBytes = 0L
             waitingForDrain = false
+            waitingConsumers = 0
+            hasWaitingConsumer = false
+            producerWaiting = false
             eof = false
             closed = false
             readerError = null
@@ -247,22 +272,53 @@ internal class SingleStreamReadAheadDataSource(
     private fun currentEffectiveCapLocked(): Int =
         if (totalConsumedBytes >= READAHEAD_PROBE_UNLOCK_BYTES) capacity else initialFillCap
 
+    private fun commitBatchLocked(buf: ByteBuffer, staging: ByteArray, length: Int) {
+        if (length <= 0 || closed) return
+        val firstPart = minOf(length, capacity - writePos)
+        buf.position(writePos)
+        buf.put(staging, 0, firstPart)
+        val remaining = length - firstPart
+        if (remaining > 0) {
+            buf.position(0)
+            buf.put(staging, firstPart, remaining)
+        }
+        writePos = (writePos + length) % capacity
+        available += length
+        bufferSlot.updateBufferedBytes(available)
+        if (waitingConsumers > 0) {
+            notEmpty.signalAll()
+        }
+    }
+
     private fun pumpUpstream(buf: ByteBuffer, releasedFlag: AtomicBoolean) {
         val staging = ByteArray(chunkBytes.coerceIn(8 * 1024, 256 * 1024))
         try {
             while (true) {
-                val maxWritable = lock.withLock {
+                var maxWritable = 0
+                var consumerStarving = false
+                var initialProbePhase = false
+                lock.withLock {
                     while (!closed) {
                         val effectiveCap = currentEffectiveCapLocked()
                         val freeInCap = effectiveCap - available
                         if (freeInCap <= 0) {
                             waitingForDrain = true
-                            notFull.await()
+                            producerWaiting = true
+                            try {
+                                notFull.await()
+                            } finally {
+                                producerWaiting = false
+                            }
                             continue
                         }
                         val resumeFreeBytes = computeReadAheadResumeFreeBytes(effectiveCap, chunkBytes)
                         if (waitingForDrain && freeInCap < resumeFreeBytes && available > 0) {
-                            notFull.await()
+                            producerWaiting = true
+                            try {
+                                notFull.await()
+                            } finally {
+                                producerWaiting = false
+                            }
                             continue
                         }
                         waitingForDrain = false
@@ -270,32 +326,59 @@ internal class SingleStreamReadAheadDataSource(
                     }
                     if (closed) return
                     val effectiveCap = currentEffectiveCapLocked()
-                    minOf(staging.size, (effectiveCap - available).coerceAtLeast(1))
+                    maxWritable = minOf(staging.size, (effectiveCap - available).coerceAtLeast(1))
+                    consumerStarving = available == 0 || waitingConsumers > 0
+                    initialProbePhase = totalConsumedBytes == 0L
                 }
-                val n = upstream.read(staging, 0, maxWritable)
-                if (n == C.RESULT_END_OF_INPUT) {
+
+                // 在锁外将 Okio 8 KiB 小块合并攒满一批（64–128 KiB），将加锁/堆外拷贝/unpark 频率降低 8–16 倍；
+                // 首包探测或慢网（消费等待且累计耗时 >= 4ms）立刻交付，保证零首帧延迟。
+                val batchLimit = if (consumerStarving) minOf(maxWritable, 64 * 1024) else maxWritable
+                var filled = 0
+                var hitEof = false
+                var pendingError: Throwable? = null
+                var batchStartNs = if (consumerStarving && !initialProbePhase) System.nanoTime() else 0L
+                try {
+                    while (filled < batchLimit && !closed) {
+                        val n = upstream.read(staging, filled, batchLimit - filled)
+                        if (n == C.RESULT_END_OF_INPUT) {
+                            hitEof = true
+                            break
+                        }
+                        if (n <= 0) break
+                        filled += n
+                        if (initialProbePhase) break
+                        if ((consumerStarving || hasWaitingConsumer) && filled < batchLimit) {
+                            val nowNs = System.nanoTime()
+                            if (batchStartNs == 0L) {
+                                batchStartNs = nowNs
+                            } else if (nowNs - batchStartNs >= 4_000_000L) {
+                                break
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    pendingError = t
+                }
+
+                if (filled > 0 || hitEof) {
                     lock.withLock {
-                        eof = true
-                        notEmpty.signalAll()
+                        if (closed) return
+                        if (filled > 0) {
+                            commitBatchLocked(buf, staging, filled)
+                        }
+                        if (hitEof) {
+                            eof = true
+                            if (waitingConsumers > 0) {
+                                notEmpty.signalAll()
+                            }
+                        }
                     }
-                    return
                 }
-                if (n <= 0) continue
-                lock.withLock {
-                    if (closed) return
-                    val firstPart = minOf(n, capacity - writePos)
-                    buf.position(writePos)
-                    buf.put(staging, 0, firstPart)
-                    val remaining = n - firstPart
-                    if (remaining > 0) {
-                        buf.position(0)
-                        buf.put(staging, firstPart, remaining)
-                    }
-                    writePos = (writePos + n) % capacity
-                    available += n
-                    bufferSlot.updateBufferedBytes(available)
-                    notEmpty.signalAll()
+                if (pendingError != null) {
+                    throw pendingError
                 }
+                if (hitEof) return
             }
         } catch (e: IOException) {
             lock.withLock {
@@ -337,39 +420,80 @@ internal class SingleStreamReadAheadDataSource(
         if (length == 0) return 0
         if (passThrough) return upstream.read(buffer, offset, length)
         val buf = ringBuffer ?: return upstream.read(buffer, offset, length)
+        val cached = consumerLimit - consumerPos
+        if (cached > 0) {
+            val cache = consumerCache!!
+            if (length == 1) {
+                buffer[offset] = cache[consumerPos++]
+                return 1
+            }
+            val toCopy = minOf(length, cached)
+            System.arraycopy(cache, consumerPos, buffer, offset, toCopy)
+            consumerPos += toCopy
+            return toCopy
+        }
+        // 大块读（>= 16 KiB，如视频帧）直读堆外环零多余拷贝；小块读（EBML 标签/Cue/帧头）批量回填 16 KiB 本地缓存。
+        val cache = consumerCache
+        if (cache == null || length >= cache.size) {
+            return readFromRingBuffer(buf, buffer, offset, length)
+        }
+        val filled = readFromRingBuffer(buf, cache, 0, cache.size)
+        if (filled <= 0) return filled
+        if (length == 1) {
+            buffer[offset] = cache[0]
+            consumerPos = 1
+            consumerLimit = filled
+            return 1
+        }
+        val toCopy = minOf(length, filled)
+        System.arraycopy(cache, 0, buffer, offset, toCopy)
+        consumerPos = toCopy
+        consumerLimit = filled
+        return toCopy
+    }
+
+    private fun readFromRingBuffer(buf: ByteBuffer, dst: ByteArray, dstOffset: Int, maxLen: Int): Int {
         lock.withLock {
             while (available == 0 && !eof && readerError == null && !closed) {
+                waitingConsumers++
+                hasWaitingConsumer = true
                 try {
                     notEmpty.await()
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw IOException("Read-ahead wait interrupted", e)
+                } finally {
+                    waitingConsumers--
+                    hasWaitingConsumer = waitingConsumers > 0
                 }
             }
             if (available > 0) {
+                ringBufferReadCount++
                 val prevConsumed = totalConsumedBytes
-                val toRead = minOf(length, available)
+                val toRead = minOf(maxLen, available)
                 val firstPart = minOf(toRead, capacity - readPos)
                 buf.position(readPos)
-                buf.get(buffer, offset, firstPart)
+                buf.get(dst, dstOffset, firstPart)
                 val remaining = toRead - firstPart
                 if (remaining > 0) {
                     buf.position(0)
-                    buf.get(buffer, offset + firstPart, remaining)
+                    buf.get(dst, dstOffset + firstPart, remaining)
                 }
                 readPos = (readPos + toRead) % capacity
                 available -= toRead
                 totalConsumedBytes += toRead.toLong()
                 bufferSlot.updateBufferedBytes(available)
-                val probeJustUnlocked = prevConsumed < READAHEAD_PROBE_UNLOCK_BYTES &&
-                    totalConsumedBytes >= READAHEAD_PROBE_UNLOCK_BYTES &&
-                    initialFillCap < capacity
-                val effectiveCap = currentEffectiveCapLocked()
-                val freeInCap = effectiveCap - available
-                val resumeFreeBytes = computeReadAheadResumeFreeBytes(effectiveCap, chunkBytes)
-                if (probeJustUnlocked || !waitingForDrain || freeInCap >= resumeFreeBytes || available == 0) {
-                    waitingForDrain = false
-                    notFull.signalAll()
+                if (producerWaiting) {
+                    val probeJustUnlocked = prevConsumed < READAHEAD_PROBE_UNLOCK_BYTES &&
+                        totalConsumedBytes >= READAHEAD_PROBE_UNLOCK_BYTES &&
+                        initialFillCap < capacity
+                    val effectiveCap = currentEffectiveCapLocked()
+                    val freeInCap = effectiveCap - available
+                    val resumeFreeBytes = computeReadAheadResumeFreeBytes(effectiveCap, chunkBytes)
+                    if (probeJustUnlocked || !waitingForDrain || freeInCap >= resumeFreeBytes || available == 0) {
+                        waitingForDrain = false
+                        notFull.signalAll()
+                    }
                 }
                 return toRead
             }

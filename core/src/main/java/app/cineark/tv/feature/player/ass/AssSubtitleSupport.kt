@@ -55,8 +55,125 @@ fun createCineArkAssHandler(): AssHandler = AssHandler(
 )
 
 /**
- * 扩展官方 AssMatroskaExtractor：补齐非标准 font MIME 与文件扩展名兜底识别，
- * 避免部分压制组将 TTF/OTF/TTC 附件标记为 application/octet-stream 时字体丢失。
+ * 纯 Kotlin Matroska `ID_CUES` 非视频轨过滤状态机（便于 JVM 单测直接覆盖全部极端片源兼容性）：
+ * - 在 `ID_TRACKS` 中收集所有视频轨号（含多视频轨）；
+ * - 在 `ID_CUES` 中仅当存在视频轨且已捕获到首条视频轨 Cue 后，才跳过非视频轨（音轨/字幕轨）的
+ *   `ID_CUE_CLUSTER_POSITION` / `ID_CUE_RELATIVE_POSITION` / `ID_CUE_TRACK_POSITIONS`，
+ *   自动兜底纯音频 MKV、`ID_CUES` 先于 `ID_TRACKS`、以及无视频 Cue 的异常 MKV。
+ */
+internal class MkvCueFilterState {
+    private val videoTrackNumbers = HashSet<Int>(2)
+    private var parsingTrackEntry: Boolean = false
+    private var currentTrackEntryNumber: Int = -1
+    private var currentTrackEntryType: Int = -1
+    private var inCues: Boolean = false
+    private var currentCueTrackNumber: Int = -1
+    private var seenAnyVideoCue: Boolean = false
+
+    var skippedNonVideoCueCount: Int = 0
+        private set
+
+    private fun shouldSkipCurrentCueTrack(): Boolean =
+        inCues &&
+            seenAnyVideoCue &&
+            videoTrackNumbers.isNotEmpty() &&
+            currentCueTrackNumber > 0 &&
+            currentCueTrackNumber !in videoTrackNumbers
+
+    fun onStartMasterElement(id: Int) {
+        when (id) {
+            ID_TRACKS -> {
+                videoTrackNumbers.clear()
+                parsingTrackEntry = false
+            }
+            ID_TRACK_ENTRY -> {
+                parsingTrackEntry = true
+                currentTrackEntryNumber = -1
+                currentTrackEntryType = -1
+            }
+            ID_CUES -> {
+                inCues = true
+                seenAnyVideoCue = false
+                currentCueTrackNumber = -1
+            }
+            ID_CUE_TRACK_POSITIONS -> {
+                currentCueTrackNumber = -1
+            }
+        }
+    }
+
+    /** 返回 `true` 表示调用方应跳过 `super.endMasterElement(id)`。 */
+    fun onEndMasterElementShouldSkip(id: Int): Boolean {
+        when (id) {
+            ID_TRACK_ENTRY -> {
+                if (currentTrackEntryType == MATROSKA_TRACK_TYPE_VIDEO && currentTrackEntryNumber > 0) {
+                    videoTrackNumbers.add(currentTrackEntryNumber)
+                }
+                parsingTrackEntry = false
+                currentTrackEntryNumber = -1
+                currentTrackEntryType = -1
+            }
+            ID_CUE_TRACK_POSITIONS -> {
+                val skip = shouldSkipCurrentCueTrack()
+                currentCueTrackNumber = -1
+                if (skip) {
+                    skippedNonVideoCueCount++
+                    return true
+                }
+            }
+            ID_CUES -> {
+                inCues = false
+                currentCueTrackNumber = -1
+            }
+        }
+        return false
+    }
+
+    /** 返回 `true` 表示调用方应跳过 `super.integerElement(id, value)`。 */
+    fun onIntegerElementShouldSkip(id: Int, value: Long): Boolean {
+        if (parsingTrackEntry) {
+            when (id) {
+                ID_TRACK_NUMBER -> currentTrackEntryNumber = value.toInt()
+                ID_TRACK_TYPE -> currentTrackEntryType = value.toInt()
+            }
+        } else if (inCues) {
+            when (id) {
+                ID_CUE_TRACK -> {
+                    val trackNum = value.toInt()
+                    currentCueTrackNumber = trackNum
+                    if (trackNum in videoTrackNumbers) {
+                        seenAnyVideoCue = true
+                    }
+                }
+                ID_CUE_CLUSTER_POSITION, ID_CUE_RELATIVE_POSITION -> {
+                    if (shouldSkipCurrentCueTrack()) return true
+                }
+            }
+        }
+        return false
+    }
+
+    companion object {
+        const val ID_TRACKS = 0x1654AE6B
+        const val ID_TRACK_ENTRY = 0xAE
+        const val ID_TRACK_NUMBER = 0xD7
+        const val ID_TRACK_TYPE = 0x83
+        const val ID_CUES = 0x1C53BB6B
+        const val ID_CUE_TRACK_POSITIONS = 0xB7
+        const val ID_CUE_TRACK = 0xF7
+        const val ID_CUE_CLUSTER_POSITION = 0xF1
+        const val ID_CUE_RELATIVE_POSITION = 0xF0
+        const val MATROSKA_TRACK_TYPE_VIDEO = 1
+        const val MATROSKA_TRACK_TYPE_AUDIO = 2
+        const val MATROSKA_TRACK_TYPE_SUBTITLE = 17
+    }
+}
+
+/**
+ * 扩展官方 AssMatroskaExtractor：
+ * 1. 补齐非标准 font MIME 与文件扩展名兜底识别，避免 TTF/OTF/TTC 附件标记为 `application/octet-stream` 时字体丢失；
+ * 2. 在 Media3 1.9+ 的 `ID_CUES` 解析期保留全部视频轨索引，跳过音轨/字幕轨的无用 `CuePointData` 分配与排序
+ *   （对纯音频、无视频 Cue、`ID_CUES` 在 `ID_TRACKS` 之前及多视频轨 MKV 自动全量保留，零兼容性风险）。
  */
 @OptIn(UnstableApi::class)
 class CineArkAssMatroskaExtractor(
@@ -67,12 +184,17 @@ class CineArkAssMatroskaExtractor(
 
     private var localAttachmentName: String? = null
     private var localAttachmentMime: String? = null
+    private val cueFilter = MkvCueFilterState()
+
+    internal val skippedNonVideoCueCount: Int
+        get() = cueFilter.skippedNonVideoCueCount
 
     override fun startMasterElement(id: Int, contentPosition: Long, contentSize: Long) {
         if (id == ID_ATTACHED_FILE) {
             localAttachmentName = null
             localAttachmentMime = null
         }
+        cueFilter.onStartMasterElement(id)
         super.startMasterElement(id, contentPosition, contentSize)
     }
 
@@ -81,7 +203,13 @@ class CineArkAssMatroskaExtractor(
             localAttachmentName = null
             localAttachmentMime = null
         }
+        if (cueFilter.onEndMasterElementShouldSkip(id)) return
         super.endMasterElement(id)
+    }
+
+    override fun integerElement(id: Int, value: Long) {
+        if (cueFilter.onIntegerElementShouldSkip(id, value)) return
+        super.integerElement(id, value)
     }
 
     override fun stringElement(id: Int, value: String) {
@@ -160,6 +288,35 @@ class CineArkAssSubtitleParserFactory(
             override fun reset() = parser.reset()
         }
     }
+}
+
+internal val EMBEDDED_BITMAP_SUBTITLE_MIMES: Set<String> = setOf(
+    MimeTypes.APPLICATION_PGS,
+    MimeTypes.APPLICATION_VOBSUB,
+    MimeTypes.APPLICATION_DVBSUBS,
+)
+
+/**
+ * 容器解封装专用字幕解析工厂包装：
+ * - 对内封图形字幕（PGS / VobSub / DVBSub）返回 `supportsFormat = false`，让 Media3 的
+ *   `SubtitleTranscodingTrackOutput` 直接零拷贝透传原始压缩字节，避免 `ExoPlayer:Loader`
+ *   在解封装期对几十条未选中的图形字幕轨全量软解 Bitmap + PNG 重压缩；
+ * - 选中后的实际解码交给已开启 `experimentalSetLegacyDecodingEnabled(true)` 的 `TextRenderer` 按需执行；
+ * - 对内封 MKV ASS（`text/x-ssa`）与纯文本字幕保持原样委托，确保 `assHandler.createTrack()` 正常注册。
+ */
+@OptIn(UnstableApi::class)
+internal class ExtractionBitmapSkipSubtitleParserFactory(
+    private val delegate: SubtitleParser.Factory,
+) : SubtitleParser.Factory {
+    override fun supportsFormat(format: Format): Boolean {
+        if (format.sampleMimeType in EMBEDDED_BITMAP_SUBTITLE_MIMES) return false
+        return delegate.supportsFormat(format)
+    }
+
+    override fun getCueReplacementBehavior(format: Format): Int =
+        delegate.getCueReplacementBehavior(format)
+
+    override fun create(format: Format): SubtitleParser = delegate.create(format)
 }
 
 /**

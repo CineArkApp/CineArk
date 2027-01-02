@@ -57,6 +57,7 @@ data class PlaybackBufferConfig(
     val bufferForPlaybackMs: Int,
     val bufferForPlaybackAfterRebufferMs: Int,
     val backBufferMs: Int = 6_000,
+    val retainBackBufferFromKeyframe: Boolean = true,
     val targetBufferBytes: Int,
     val readAheadBytes: Int,
     val modeLabel: String,
@@ -95,12 +96,14 @@ fun resolvePlaybackBufferConfig(
         else -> 128
     }
     val highBitrate = streamBitrateBps != null && streamBitrateBps >= 25_000_000L
+    val ultraHighBitrate = streamBitrateBps != null && streamBitrateBps >= 50_000_000L
     val unknownBitrate = streamBitrateBps == null
     val (durationSec, totalBudgetMb) = when (settings.playbackBufferMode) {
         "标准" -> 50 to 64
         "高码率大缓冲" -> 90 to 160
         "自定义" -> settings.customBufferDurationSec.coerceIn(15, 180) to settings.customBufferMemoryMb.coerceIn(32, 256)
         else -> when {
+            ultraHighBitrate -> 90 to 160
             highBitrate -> 90 to 144
             // .strm / 302 远端直链常缺少码率元数据，自动模式按高码率兜底预留充足前向缓冲（受设备安全上限兜底）。
             unknownBitrate -> 75 to 128
@@ -132,12 +135,19 @@ fun resolvePlaybackBufferConfig(
         durationSec >= 90 -> 3_500
         else -> 2_500
     }.coerceAtMost(minBufferMs)
-    // 精简回看缓冲（3–6s），避免 4K 高码率下 retainBackBufferFromKeyframe 吞噬掉 targetBufferBytes 饿死前向缓冲。
-    val backBufferMs = when {
+    // 高码率 / 未知码率下严格收缩回看缓冲并关闭 retainBackBufferFromKeyframe，
+    // 防止 4K Remux 长 GOP 回看吞掉 80–120 MB 配额导致 DefaultLoadControl 假满饿死前向缓冲。
+    val ramBackBufferMs = when {
         (totalRamMb in 1L..1600L) || heapMb <= 32 -> 3_000
         (totalRamMb in 1601L..2600L) || heapMb <= 48 -> 4_000
         else -> 6_000
     }
+    val backBufferMs = when {
+        ultraHighBitrate -> minOf(ramBackBufferMs, 2_000)
+        highBitrate || unknownBitrate -> minOf(ramBackBufferMs, 3_000)
+        else -> ramBackBufferMs
+    }
+    val retainBackBufferFromKeyframe = !highBitrate && !unknownBitrate
 
     return PlaybackBufferConfig(
         minBufferMs = minBufferMs,
@@ -145,6 +155,7 @@ fun resolvePlaybackBufferConfig(
         bufferForPlaybackMs = bufferForPlaybackMs,
         bufferForPlaybackAfterRebufferMs = bufferForPlaybackAfterRebufferMs,
         backBufferMs = backBufferMs,
+        retainBackBufferFromKeyframe = retainBackBufferFromKeyframe,
         targetBufferBytes = heapMb * 1024 * 1024,
         readAheadBytes = offHeapMb * 1024 * 1024,
         modeLabel = settings.playbackBufferMode,
@@ -274,6 +285,22 @@ internal fun stripLeakedServerTokensFromRawUrl(rawUrl: String, serverTokens: Set
     }
 }
 
+/**
+ * 对长流式 2xx 响应体清掉 Okio `AsyncTimeout`（仅作用于本次流响应，`RealConnection.newCodec`
+ * 已将底层 TCP `rawSocket.soTimeout` 设为 45s 内核读超时，且 keep-alive 下次请求会重新赋值），
+ * 避免每 8 KiB 读都加锁并唤醒 `Okio Watchdog` 线程。
+ */
+internal fun disableStreamingResponseAsyncTimeout(response: okhttp3.Response): Boolean {
+    if (response.code !in 200..299) return false
+    val body = response.body ?: return false
+    return runCatching {
+        val timeout = body.source().timeout()
+        timeout.clearTimeout()
+        timeout.clearDeadline()
+        true
+    }.getOrDefault(false)
+}
+
 /** 派生专用于流媒体播放的 OkHttpClient：默认复用全局流媒体专用 Dispatcher 与 ConnectionPool（与 API/图片队列隔离，同时供预取/播放/预告片复用暖连接且零线程泄漏），固定 HTTP/1.1 规避 TUN/反代 RST_STREAM 断流，并在同源补鉴权/跨域 302 剥离 Emby 认证头，同时透传 `.strm` 的 RequiredHttpHeaders。 */
 fun createStreamingHttpClient(
     baseClient: OkHttpClient,
@@ -303,11 +330,17 @@ fun createStreamingHttpClient(
         }
     }
     val sanitizedRequiredHeaders = MediaBrowserApiClient.sanitizeRequiredHttpHeaders(requiredHttpHeaders)
+    val conscryptFdSsl = StreamingHttpPool.resolveConscryptFdSslSocketFactory(baseClient) { msg ->
+        PlayerDiagnosticLogger.i("CineArkHttp", msg)
+    }
     return baseClient.newBuilder()
         .dispatcher(streamingDispatcher)
         .connectionPool(streamingConnectionPool)
         // 正在播放的媒体分段不应被海报或目录的请求冷却打断。
         .apply {
+            if (conscryptFdSsl != null) {
+                sslSocketFactory(conscryptFdSsl.first, conscryptFdSsl.second)
+            }
             if (activePlayback) interceptors().removeAll { it is app.cineark.tv.core.data.net.RequestBackoff }
             // 主流媒体播放器按 allowInsecureHttp 独立放行媒体流与跨协议 302 跳转（与控制面标签隔离，安全边界由跨源剥离鉴权头与固定域名强制 HTTPS 保障）。
             if (allowInsecureHttp) {
@@ -377,7 +410,11 @@ fun createStreamingHttpClient(
                     }
                 }
             }.build()
-            chain.proceed(finalReq)
+            val response = chain.proceed(finalReq)
+            if (activePlayback) {
+                disableStreamingResponseAsyncTimeout(response)
+            }
+            response
         }
         .restrictCleartextToLan()
         .build()

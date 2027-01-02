@@ -85,6 +85,23 @@ internal class BuiltPlayerPipeline(
     val config: PlayerPipelineConfig,
 )
 
+/** 将预取首段时已跟随 302 拿到的边缘直链预填进会话重定向缓存，避免跳文件尾 ID_CUES 时再回主站多走一次 302。 */
+internal fun seedRedirectCacheFromPrefetchedHead(
+    redirectCache: ConcurrentHashMap<String, Uri>,
+    streamUrl: String,
+    prefetchedHead: PrefetchedHeadChunk?,
+    uriParser: (String) -> Uri? = Uri::parse,
+): Boolean {
+    val head = prefetchedHead ?: return false
+    val resolved = head.resolvedUrl?.trim().takeIf { !it.isNullOrEmpty() } ?: return false
+    if (head.url != streamUrl || resolved == streamUrl) return false
+    if (!resolved.startsWith("http://", ignoreCase = true) && !resolved.startsWith("https://", ignoreCase = true)) {
+        return false
+    }
+    val parsed = runCatching { uriParser(resolved) }.getOrNull() ?: return false
+    return redirectCache.putIfAbsent(streamUrl, parsed) == null
+}
+
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun buildCineArkPlayerPipeline(
     context: Context,
@@ -142,6 +159,7 @@ internal fun buildCineArkPlayerPipeline(
     val bufferSlot = if (effectiveBufferConfig.readAheadBytes > 0) {
         SessionDirectBufferSlot(effectiveBufferConfig.readAheadBytes)
     } else null
+    seedRedirectCacheFromPrefetchedHead(redirectCache, source.streamUrl, prefetchedHead)
     val dataSourceFactory = buildBufferingDataSourceFactory(
         streamingClient = streamingClient,
         bandwidthMeter = bandwidthMeter,

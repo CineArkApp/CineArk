@@ -193,7 +193,7 @@ internal const val MAX_SLOW_REDIRECT_FAILOVERS_PER_SESSION = 2
  */
 internal class SessionRedirectState<T : Any>(
     private val redirectCache: ConcurrentHashMap<String, T>,
-    private val clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val clockMs: (() -> Long)? = null,
     private val slowDetectWindowMs: Long = SLOW_REDIRECT_DETECT_WINDOW_MS,
     private val slowMinBytesPerSec: Long = SLOW_REDIRECT_MIN_BYTES_PER_SEC,
     private val sessionFailoverCount: AtomicInteger = AtomicInteger(0),
@@ -204,9 +204,20 @@ internal class SessionRedirectState<T : Any>(
     private var activeCachedTarget: T? = null
     private var eligibleForSlowFailover: Boolean = true
     private var effectiveMinBytesPerSec: Long = slowMinBytesPerSec
+    @Volatile
+    private var slowMonitoringActive: Boolean = false
     private val bucketSeconds = LongArray(SLOW_REDIRECT_WINDOW_SECONDS) { Long.MIN_VALUE }
     private val bucketActiveMs = LongArray(SLOW_REDIRECT_WINDOW_SECONDS)
     private val bucketBytes = LongArray(SLOW_REDIRECT_WINDOW_SECONDS)
+
+    private fun refreshSlowMonitoringLocked() {
+        slowMonitoringActive = activeCachedTarget != null &&
+            eligibleForSlowFailover &&
+            slowDetectWindowMs > 0L &&
+            sessionFailoverCount.get() < maxFailoversPerSession
+    }
+
+    fun isSlowMonitoringActive(): Boolean = slowMonitoringActive
 
     private fun resetWindowLocked() {
         for (i in 0 until SLOW_REDIRECT_WINDOW_SECONDS) {
@@ -225,11 +236,13 @@ internal class SessionRedirectState<T : Any>(
         activeCachedTarget = null
         resetWindowLocked()
         updateEligibilityLocked(contentLength, expectedBitrateBps)
+        refreshSlowMonitoringLocked()
         redirectCache[key]
     }
 
     fun updateOpenedContentLength(contentLength: Long, expectedBitrateBps: Long? = null) = synchronized(lock) {
         updateEligibilityLocked(contentLength, expectedBitrateBps)
+        refreshSlowMonitoringLocked()
     }
 
     private fun updateEligibilityLocked(contentLength: Long, expectedBitrateBps: Long?) {
@@ -246,12 +259,14 @@ internal class SessionRedirectState<T : Any>(
     fun markOpenedViaCache(key: String, cached: T) = synchronized(lock) {
         activeCacheKey = key
         activeCachedTarget = cached
+        refreshSlowMonitoringLocked()
     }
 
     fun onCachedOpenFailed(key: String, cached: T) = synchronized(lock) {
         redirectCache.remove(key, cached)
         activeCacheKey = null
         activeCachedTarget = null
+        refreshSlowMonitoringLocked()
     }
 
     fun recordResolvedRedirect(key: String, resolved: T) = synchronized(lock) {
@@ -261,12 +276,13 @@ internal class SessionRedirectState<T : Any>(
         redirectCache[key] = resolved
         activeCacheKey = key
         activeCachedTarget = resolved
+        refreshSlowMonitoringLocked()
     }
 
     fun onReadSucceeded(
         bytesRead: Int,
         readElapsedMs: Long,
-        nowMs: Long = clockMs(),
+        nowMs: Long = nowMs(),
     ): Boolean = synchronized(lock) {
         if (bytesRead <= 0) return@synchronized false
         val clampedElapsed = readElapsedMs.coerceAtLeast(0L)
@@ -281,9 +297,11 @@ internal class SessionRedirectState<T : Any>(
         bucketBytes[idx] += bytesRead.toLong()
 
         if (activeCachedTarget == null || !eligibleForSlowFailover || slowDetectWindowMs <= 0L) {
+            refreshSlowMonitoringLocked()
             return@synchronized false
         }
         if (sessionFailoverCount.get() >= maxFailoversPerSession) {
+            refreshSlowMonitoringLocked()
             return@synchronized false
         }
         var windowActiveMs = 0L
@@ -325,10 +343,14 @@ internal class SessionRedirectState<T : Any>(
         }
         activeCacheKey = null
         activeCachedTarget = null
+        refreshSlowMonitoringLocked()
     }
 
-    fun nowMs(): Long = clockMs()
+    fun nowMs(): Long = clockMs?.invoke() ?: (System.nanoTime() / 1_000_000L)
 }
+
+internal const val REDIRECT_SAMPLE_BATCH_BYTES: Int = 256 * 1024
+internal const val REDIRECT_SAMPLE_FLUSH_ELAPSED_MS: Long = 200L
 
 /** 会话级纯内存 302 重定向 URL 复用数据源：Seek/主动关闭保留健康缓存，真实断流/超时或滑动窗口持续极低吞吐时主动驱逐并触发中段重连换边。 */
 @OptIn(UnstableApi::class)
@@ -341,14 +363,14 @@ internal class SessionRedirectDataSource(
     private val isUpstreamCancelled: (() -> Boolean)? = null,
     private val expectedBitrateBpsProvider: () -> Long? = { null },
     sessionFailoverCount: AtomicInteger = AtomicInteger(0),
-    clockMs: () -> Long = { System.nanoTime() / 1_000_000L },
+    private val customClockMs: (() -> Long)? = null,
     slowDetectWindowMs: Long = SLOW_REDIRECT_DETECT_WINDOW_MS,
     slowMinBytesPerSec: Long = SLOW_REDIRECT_MIN_BYTES_PER_SEC,
 ) : DataSource {
 
     private val state = SessionRedirectState(
         redirectCache = redirectCache,
-        clockMs = clockMs,
+        clockMs = customClockMs,
         slowDetectWindowMs = slowDetectWindowMs,
         slowMinBytesPerSec = slowMinBytesPerSec,
         sessionFailoverCount = sessionFailoverCount,
@@ -360,6 +382,9 @@ internal class SessionRedirectDataSource(
     @Volatile
     private var reachedEof: Boolean = false
 
+    private var pendingSampleBytes: Int = 0
+    private var pendingSampleElapsedMs: Long = 0L
+
     override fun addTransferListener(transferListener: TransferListener) {
         upstream.addTransferListener(transferListener)
     }
@@ -367,6 +392,8 @@ internal class SessionRedirectDataSource(
     override fun open(dataSpec: DataSpec): Long {
         closed = false
         reachedEof = false
+        pendingSampleBytes = 0
+        pendingSampleElapsedMs = 0L
         onResetOpen?.invoke()
         val key = dataSpec.uri.toString()
         val expectedBitrate = expectedBitrateBpsProvider()
@@ -400,7 +427,8 @@ internal class SessionRedirectDataSource(
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
-        val beforeMs = state.nowMs()
+        val monitoring = state.isSlowMonitoringActive()
+        val beforeMs = if (monitoring) state.nowMs() else 0L
         val n = try {
             upstream.read(buffer, offset, length)
         } catch (e: IOException) {
@@ -409,15 +437,26 @@ internal class SessionRedirectDataSource(
             }
             throw e
         }
-        val afterMs = state.nowMs()
-        val elapsedMs = (afterMs - beforeMs).coerceAtLeast(0L)
         if (n == C.RESULT_END_OF_INPUT) {
             reachedEof = true
-        } else if (n > 0) {
-            val shouldFailover = state.onReadSucceeded(n, elapsedMs, afterMs)
-            if (shouldFailover && !closed && isUpstreamCancelled?.invoke() != true) {
-                onCancelUpstream?.invoke()
-                throw SlowRedirectStreamException("302 CDN node sustained low throughput; failing over")
+        } else if (n > 0 && monitoring) {
+            val afterMs = state.nowMs()
+            val elapsedMs = (afterMs - beforeMs).coerceAtLeast(0L)
+            pendingSampleBytes += n
+            pendingSampleElapsedMs += elapsedMs
+            if (customClockMs != null ||
+                pendingSampleBytes >= REDIRECT_SAMPLE_BATCH_BYTES ||
+                pendingSampleElapsedMs >= REDIRECT_SAMPLE_FLUSH_ELAPSED_MS
+            ) {
+                val sampleBytes = pendingSampleBytes
+                val sampleElapsed = pendingSampleElapsedMs
+                pendingSampleBytes = 0
+                pendingSampleElapsedMs = 0L
+                val shouldFailover = state.onReadSucceeded(sampleBytes, sampleElapsed, afterMs)
+                if (shouldFailover && !closed && isUpstreamCancelled?.invoke() != true) {
+                    onCancelUpstream?.invoke()
+                    throw SlowRedirectStreamException("302 CDN node sustained low throughput; failing over")
+                }
             }
         }
         return n
