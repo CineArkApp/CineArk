@@ -1,11 +1,11 @@
-# CineArk 手机和平板 0.1.12
+# CineArk 手机和平板 0.1.13
 
-app.cineark.app · versionCode 13 · `mobile-v0.1.12`
+app.cineark.app · versionCode 14 · `mobile-v0.1.13`
 
-- [arm64-v8a (CineArk-v0.1.12-mobile-aarch64.apk)](https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.12/CineArk-v0.1.12-mobile-aarch64.apk)  
-  SHA-256 `24163755562ae72856f3e018c4a6dae0a9c645da9326d0c23d3e877679dbe831`
-- [armeabi-v7a (CineArk-v0.1.12-mobile-armv7.apk)](https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.12/CineArk-v0.1.12-mobile-armv7.apk)  
-  SHA-256 `c9082175f4a5f5857c922b18cc3293712ff1009769da2d3be427ad2f55c4cc9e`
+- [arm64-v8a (CineArk-v0.1.13-mobile-aarch64.apk)](https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.13/CineArk-v0.1.13-mobile-aarch64.apk)  
+  SHA-256 `3fa37679ab7ed7d93da6683494baaefea7972e020f3e197e33dfb82e8768d304`
+- [armeabi-v7a (CineArk-v0.1.13-mobile-armv7.apk)](https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.13/CineArk-v0.1.13-mobile-armv7.apk)  
+  SHA-256 `80af42078424b7cdf043e3ce1c8632917d76c9ffaa307db355c772a99cc8003d`
 
 ## 覆盖安装说明
 

@@ -2,22 +2,22 @@
   "schemaVersion": 1,
   "channel": "mobile",
   "packageName": "app.cineark.app",
-  "versionName": "0.1.12",
-  "versionCode": 13,
-  "tag": "mobile-v0.1.12",
+  "versionName": "0.1.13",
+  "versionCode": 14,
+  "tag": "mobile-v0.1.13",
   "certificateSha256": "8f549957c5a8081f8f58bf07b382c20afa7c06b616c17e01d138c5e96c432761",
   "assets": {
     "arm64-v8a": {
-      "file": "CineArk-v0.1.12-mobile-aarch64.apk",
-      "url": "https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.12/CineArk-v0.1.12-mobile-aarch64.apk",
+      "file": "CineArk-v0.1.13-mobile-aarch64.apk",
+      "url": "https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.13/CineArk-v0.1.13-mobile-aarch64.apk",
       "size": 11151904,
-      "sha256": "24163755562ae72856f3e018c4a6dae0a9c645da9326d0c23d3e877679dbe831"
+      "sha256": "3fa37679ab7ed7d93da6683494baaefea7972e020f3e197e33dfb82e8768d304"
     },
     "armeabi-v7a": {
-      "file": "CineArk-v0.1.12-mobile-armv7.apk",
-      "url": "https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.12/CineArk-v0.1.12-mobile-armv7.apk",
+      "file": "CineArk-v0.1.13-mobile-armv7.apk",
+      "url": "https://github.com/CineArkApp/CineArk/releases/download/mobile-v0.1.13/CineArk-v0.1.13-mobile-armv7.apk",
       "size": 9575744,
-      "sha256": "c9082175f4a5f5857c922b18cc3293712ff1009769da2d3be427ad2f55c4cc9e"
+      "sha256": "80af42078424b7cdf043e3ce1c8632917d76c9ffaa307db355c772a99cc8003d"
     }
   }
 }
